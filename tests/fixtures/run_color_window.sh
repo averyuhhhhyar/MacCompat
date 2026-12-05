@@ -34,9 +34,23 @@ status=0
 test "$status" -eq 1
 grep 'guest main returned 1' "$scratch/error"
 
-"$launcher" --root "$root" "$app" &
-pid=$!
-"$observer" "$pid"
-wait "$pid"
-pid=
-echo "ColorWindow launcher and external observer both exited with status 0"
+run_window() {
+    "$launcher" --root "$1/root" "$1/ColorWindow" &
+    pid=$!
+    "$observer" "$pid"
+    wait "$pid"
+    pid=
+    echo "ColorWindow launcher and external observer both exited with status 0"
+}
+run_window "$scratch/app"
+
+sh "$fixtures/build_color_window.sh" "$scratch/initialized" "$3" "$4" initializers
+run_window "$scratch/initialized"
+
+# The earlier provider initializer traps if entered. Only a clean plan error is acceptable.
+sh "$fixtures/build_color_window.sh" "$scratch/invalid" "$3" "$4" invalid-plan
+status=0
+"$launcher" --root "$scratch/invalid/root" "$scratch/invalid/ColorWindow" \
+    > "$scratch/error" 2>&1 || status=$?
+test "$status" -eq 1
+grep -F "invalid initializer plan: $scratch/invalid/ColorWindow: initializer target is outside file-backed executable segments" "$scratch/error"

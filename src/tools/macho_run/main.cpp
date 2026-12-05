@@ -19,6 +19,7 @@ namespace
 {
 
 using logic_compat::macho::BoundGraph;
+struct ProgramVars;
 
 bool install(const BoundGraph& bound, std::size_t index, std::string_view name, const auto& value)
 {
@@ -50,9 +51,10 @@ int launch(const char* root, int argc, char** argv)
         log_error("expected an Intel executable with a validated LC_MAIN and default stack size");
         return EXIT_FAILURE;
     }
-    if (!bound->initializers() || !bound->initializers()->empty())
+    const auto& initializers = bound->initializers();
+    if (!initializers)
     {
-        log_error("launcher requires an empty, valid initializer plan");
+        log_error("invalid initializer plan: {}", initializers.error().message);
         return EXIT_FAILURE;
     }
     const auto& images = bound->graph().images;
@@ -100,7 +102,15 @@ int launch(const char* root, int argc, char** argv)
         return EXIT_FAILURE;
     }
     using Entry = int (*)(int, char**, const char**, const char**);
+    using Initializer =
+        void (*)(int, const char* const*, const char**, const char**, const ProgramVars*);
     const char* empty[] = {nullptr};
+    for (const auto& initializer : *initializers)
+    {
+        auto* const target =
+            bound->mappings()[initializer.image_index].host_base() + initializer.target_offset;
+        reinterpret_cast<Initializer>(target)(argc, argv, empty, empty, nullptr);
+    }
     auto* const target = bound->mappings().front().host_base() + (*entry)->target_offset;
     log_info("starting {} at LC_MAIN", argv[0]);
     const int status = reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
