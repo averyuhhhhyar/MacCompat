@@ -23,6 +23,7 @@
 
 #include <dlfcn.h>
 #include <link.h>
+#include <sys/random.h>
 #include <unistd.h>
 
 #ifdef LOGIC_GNUSTEP_GUI
@@ -51,6 +52,27 @@ using objc::gnu::message;
 [[noreturn]] void dyld_stub_binder()
 {
     std::fputs("dyld_stub_binder reached: a lazy pointer was not bound at load\n", stderr);
+    std::abort();
+}
+
+std::array<std::uint64_t, 8> make_stack_chk_guard() noexcept
+{
+    std::array<std::uint64_t, 8> guard;
+    do
+    {
+        if (::getentropy(guard.data(), sizeof(guard)) != 0)
+        {
+            std::perror("cannot initialize guest stack protector");
+            std::abort();
+        }
+    } while (guard.front() == 0);
+    return guard;
+}
+
+[[noreturn]] void stack_chk_fail() noexcept
+{
+    constexpr char message[] = "logic-compat: guest stack protector failure\n";
+    [[maybe_unused]] const auto written = ::write(STDERR_FILENO, message, sizeof(message) - 1);
     std::abort();
 }
 
@@ -309,6 +331,10 @@ struct Tables
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
+        system.push_back({"___stack_chk_guard",
+                          reinterpret_cast<std::uintptr_t>(stack_guard.data()),
+                          sizeof(stack_guard)});
+        system.push_back(function("___stack_chk_fail", &stack_chk_fail));
         append_shared_c_library(system);
         // libobjc2's block runtime and classes follow the Apple block ABI.
         system.push_back(function("__Block_copy", &::_Block_copy));
@@ -430,6 +456,7 @@ struct Tables
     const std::array<macho::HostSymbol, 1> foundation{
         macho::HostSymbol{"_NSZeroRect", reinterpret_cast<std::uintptr_t>(ns_zero_rect.data()),
                           sizeof(ns_zero_rect)}};
+    const std::array<std::uint64_t, 8> stack_guard = make_stack_chk_guard();
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
     const std::array<macho::HostSymbol, 1> iokit{

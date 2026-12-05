@@ -423,6 +423,24 @@ using a work-thread run loop and libcurl. MacCompat enables and tests
 that implementation with the native system library. It imports no
 Darling session code, headers or test code.
 
+### libSystem stack protection
+
+The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)
+re-exports `libsystem_c` and invokes `_libc_initializer` from `init.c`.
+In [`darling-Libc@c0cd6950`](https://github.com/darlinghq/darling-Libc/tree/c0cd6950468ffbc0b29ef37322badee49da61054),
+`sys/_libc_init.c` calls `__guard_setup`. Both initializer sources carry
+Apple license notices. `sys/OpenBSD/stack_protector.c` carries a
+two-clause BSD notice (Hiroaki Etoh, Federico G. Schwindt, and Miodrag
+Vallat, 2002). It initializes eight `long` words from the Apple vector
+or OS entropy and routes failure diagnostics through ASL and CrashReporter
+before aborting.
+
+MacCompat uses the same LP64 object extent and terminating behavior.
+It obtains entropy directly from Linux, with no fixed fallback, and
+keeps the failure diagnostic independent of Darwin crash logging.
+The Intel disassembly and SDK-free guest confirm the relevant binding
+behavior. No Darling source or headers were imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

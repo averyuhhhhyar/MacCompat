@@ -487,6 +487,26 @@ Sparkle uses a GOT bind for `___stack_chk_guard` and a lazy bind for
 `___stack_chk_fail`. Only the fixture executed the URLSession path.
 The app did not open a window or start an update.
 
+### Sloth after stack protection
+
+Sparkle 2.7.0's Intel code reads the first 64-bit guard word through a
+libSystem GOT bind and branches to the fail stub
+if the saved guard differs. The [SDK-free guest](host-frameworks.md#libsystem-stack-protection)
+verifies the initialized guard, an interior data bind, and a terminating
+failure call in both fixup formats.
+
+Under Xvfb, unmodified Sloth 3.6 bound past both stack-protector imports
+in ASan+UBSan with leak detection and in Release. It exited 1 before
+`LC_MAIN` at:
+
+```text
+Sparkle: missing strong import __dispatch_main_q from host image /usr/lib/libSystem.B.dylib
+```
+
+The Intel bind table also contains `__dispatch_source_type_timer` and
+dispatch functions for async work, once-only initialization and timers.
+Sloth did not execute any guest code or open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

@@ -98,6 +98,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   another live process, bundle-name precedence, and invalid/missing PIDs.
   The Foundation guest reads `NSZeroRect` through the GOT and its height
   through a separate bind with a byte-24 addend.
+  Its stack-protected guest verifies guard initialization before
+  constructors and the terminating handler in both fixup formats.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -200,10 +202,18 @@ when explicitly configured. TSan also passed three consecutive focused
 loopback runs with libobjc2's ARC atomics instrumented and no new
 suppressions.
 
+At the stack-protector checkpoint, ASan+UBSan with leak detection, TSan,
+Release, and the clean network-isolated dev build passed 21/21 tests
+under Xvfb. The offline build took 45.51 s at four jobs without ccache,
+its no-op build took under 0.01 s, and its tests took 27.10 s.
+The Release incremental build took 5.51 s. The stack-protected guest
+took a median 13.4 ms over 16 fresh Release launches. The no-GUI build
+passed `objc.fixture`, `launch.fixture` and `foundation.urlsession`.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-urlsession)
-   past binding. Sloth's Sparkle stops at `___stack_chk_guard` from
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-stack-protection)
+   past binding. Sloth's Sparkle stops at `__dispatch_main_q` from
    libSystem; KeyCastr's ShortcutRecorder needs
    `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one

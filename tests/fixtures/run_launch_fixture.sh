@@ -7,6 +7,7 @@ launcher=$1
 stub_writer=$2
 clang=$3
 linker=$4
+python=${5:-python3}
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -23,6 +24,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_process_name_app.m" -o "$scratch/process_name.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_zero_rect_app.c" -o "$scratch/zero_rect.o"
+"$clang" -target x86_64-apple-macos13 -O1 -fstack-protector-all -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_stack_protector_app.c" -o "$scratch/stack_protector.o"
 
 build() {
     directory=$scratch/$1
@@ -227,6 +230,22 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/libSystem.B.dylib.tbd"
     expect 0 "$launcher" "$scratch/ZeroRect"
     echo "Foundation ($fixups): NSZeroRect and its height addend bind to positive zero"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
+        -o "$scratch/StackProtector" "$scratch/stack_protector.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 "$launcher" "$scratch/StackProtector"
+    (ulimit -c 0; "$python" - "$launcher" "$scratch/StackProtector" <<'PY'
+import signal
+import subprocess
+import sys
+
+result = subprocess.run([*sys.argv[1:], "fail"], capture_output=True, timeout=8)
+if result.returncode != -signal.SIGABRT or b"guest stack protector failure\n" not in result.stderr:
+    print(f"Expected stack protector SIGABRT; got {result.returncode}", file=sys.stderr)
+    sys.stderr.buffer.write(result.stderr)
+    sys.exit(1)
+PY
+    )
+    echo "Stack protector ($fixups): initialized before guest constructors; failure terminates with SIGABRT"
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"

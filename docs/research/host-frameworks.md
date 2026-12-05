@@ -103,6 +103,22 @@ when its fixture CA was explicitly configured. This verifies Sparkle's
 download path, not background sessions, a full native ATS policy, or an
 application update.
 
+## libSystem stack protection
+
+The Intel guest imports `___stack_chk_guard` as a data object: eight
+64-bit words, with compiler-generated checks reading the first word.
+The launcher initializes the whole object once from Linux `getentropy`
+before binding or running guest initializers. It fails startup if it
+cannot obtain entropy. The guard is separate from the host compiler's
+TLS guard and is never logged. `___stack_chk_fail` emits a fixed
+diagnostic and aborts without returning.
+
+`launch.fixture` compiles a guest with `-fstack-protector-all` in both
+Mach-O fixup formats. It checks the initialized first word from a
+guest constructor and a bind to the last word at byte offset 56. A
+separate invocation calls the failure handler and verifies `SIGABRT`
+with core dumps disabled for the fixture process only.
+
 ## Deferred libcompression load
 
 `macho-run` accepts the libcompression load command when the graph does not
@@ -403,6 +419,7 @@ and some contracts:
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
 | `exit`, `abort` | The host's |
+| `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `_Block_copy`, `_Block_release`, `_Block_object_assign`, `_Block_object_dispose`, the `_NSConcrete…Block` classes | libobjc2's block runtime, which uses the Apple block layout |
 | `dyld_stub_binder`, `_Unwind_Resume` | Abort with a message if reached |
 

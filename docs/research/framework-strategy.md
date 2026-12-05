@@ -192,8 +192,8 @@ Evidence, all in the default build:
 ## Next steps
 
 1. Trace a windowed independent app past binding. [The next observed
-   blockers](independent-gui-app.md#sloth-after-urlsession)
-   are libSystem's stack-protector guard bind in Sloth's Sparkle and CoreData
+   blockers](independent-gui-app.md#sloth-after-stack-protection)
+   are libSystem's `__dispatch_main_q` bind in Sloth's Sparkle and CoreData
    discovery in KeyCastr's ShortcutRecorder.
    The full KeepingYouAwake app first needs `libc++.1.dylib`.
 2. A window manager in the test display, so focus, decorations and

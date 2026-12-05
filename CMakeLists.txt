@@ -279,7 +279,7 @@ if(LOGIC_GNUSTEP)
             add_test(NAME launch.fixture
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_launch_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
-                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
             add_test(NAME security.fixture
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_security_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
