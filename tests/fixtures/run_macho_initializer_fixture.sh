@@ -6,6 +6,7 @@ runner=$1
 clang=$2
 linker=$3
 python=$4
+build_window=${5:-OFF}
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -72,6 +73,9 @@ build_bridge_fixture static_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_
 build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 build_bridge_fixture cfstring macho_cfstring_bridge.c MACCOMPAT_GRAPH_CFSTRING macho_cfstring_fixture.c
 build_bridge_fixture runloop macho_run_loop_bridge.c MACCOMPAT_GRAPH_RUN_LOOP macho_run_loop_fixture.c
+if [ "$build_window" = ON ]; then
+    build_bridge_fixture window macho_window_bridge.c MACCOMPAT_GRAPH_WINDOW macho_window_fixture.c
+fi
 
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"
@@ -192,4 +196,4 @@ for field, displacement in (("selector", 1), ("type", -(1 << 31)), ("implementat
     file.write_bytes(image)
 PY
 
-MACCOMPAT_TEST_FIXTURE_DIR=$scratch "$runner"
+SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-dummy} MACCOMPAT_TEST_FIXTURE_DIR=$scratch "$runner"

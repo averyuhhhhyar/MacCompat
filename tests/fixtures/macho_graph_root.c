@@ -59,6 +59,9 @@ extern int maccompat_fixture_cf_run(void);
 #ifdef MACCOMPAT_GRAPH_RUN_LOOP
 extern int maccompat_fixture_run_loop_run(void);
 #endif
+#ifdef MACCOMPAT_GRAPH_WINDOW
+extern int maccompat_fixture_window_run(void);
+#endif
 
 int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], const char* apple[])
 {
@@ -95,6 +98,12 @@ int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], con
     if (!maccompat_fixture_run_loop_run())
     {
         return 5;
+    }
+#endif
+#ifdef MACCOMPAT_GRAPH_WINDOW
+    if (!maccompat_fixture_window_run())
+    {
+        return 6;
     }
 #endif
     maccompat_root_state = 21;

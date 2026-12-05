@@ -9,6 +9,11 @@
 #include "../fixtures/macho_run_loop_fixture.h"
 #include "../fixtures/macho_write_fixture.h"
 
+#ifdef LOGIC_TEST_WINDOW_FIXTURE
+#include "../fixtures/macho_window_fixture.h"
+#include "sdl_window_fixture.hpp"
+#endif
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
@@ -892,5 +897,54 @@ TEST(MachOInitializerFixtureDeathTest, CoreFoundationSourceDeliversOnceAndStops)
     std::cout << "Mach-O CFRunLoop: two signals, one callback; stopped (2), then timed out (3), "
                  "then finished (1) after removal\n";
 }
+
+#ifdef LOGIC_TEST_WINDOW_FIXTURE
+int run_window_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "window";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_window.dylib", sentinels, offsets))
+    {
+        return EXIT_FAILURE;
+    }
+    const MaccompatWindowBridge bridge{open_and_queue_fixture_close, logic_compat_window_wait,
+                                       destroy_fixture_window};
+    auto* const bridge_slot = writable_fixture_slot(
+        *bound, provider_index, "_maccompat_fixture_host_window", sizeof(bridge));
+    if (!bridge_slot)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(bridge_slot, &bridge, sizeof(bridge));
+    const auto status = invoke_fixture_main(*bound, sentinels, offsets);
+    if (status != 73 || !fixture_window_destroyed())
+    {
+        std::cerr << "fixture window did not complete its close lifecycle\n";
+        return EXIT_FAILURE;
+    }
+    std::cerr << "guest received the close request, destroyed its window, and returned 73\n";
+    return *status;
+}
+
+TEST(MachOInitializerFixtureDeathTest, WindowReceivesCloseRequestAndExitsCleanly)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::exit(run_window_case()), ::testing::ExitedWithCode(73),
+                "guest received the close request, destroyed its window, and returned 73");
+    std::cout << "Mach-O window fixture handled close, destroyed the window, and exited with 73\n";
+}
+#endif
 
 } // namespace

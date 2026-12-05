@@ -302,3 +302,19 @@ Darling's implementation depends on Mach ports, CF runtime collections,
 timers and runtime thread integration. MacCompat uses an independent,
 same-thread implementation for one default-mode source. No Darling
 or Apple code was imported.
+
+## AppKit window close path
+
+Darling pins [`darling-cocotron`](https://github.com/darlinghq/darling-cocotron/tree/fea5f3222081461c7af4520ec1304a4f7a5ccf88)
+at `fea5f3222081461c7af4520ec1304a4f7a5ccf88`. `AppKit/X11.backend/X11Window.m`
+receives `kCGSToplevelEventCloseRequested` from the CoreGraphics window
+boundary and schedules `platformWindowWillClose:` on its run loop.
+`AppKit/NSWindow.m` forwards that request to `performClose:`, which checks
+delegate and document policy before closing. `AppKit/NSApplication.m`
+contains the dispatch loop. The inspected files carry MIT license notices.
+
+These paths require the Cocotron Objective-C runtime, AppKit and CoreGraphics
+window server interfaces. The first MacCompat fixture reuses the boundary
+between a close request and the decision to destroy the window, with the
+existing vendored SDL 3.4.22 Linux backend. No Cocotron source was imported;
+this interface does not implement `NSWindow` or `NSApplication`.

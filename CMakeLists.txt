@@ -56,7 +56,7 @@ endif()
 option(LOGIC_BUILD_SDL "Build the vendored SDL GUI library" OFF)
 option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
-option(LOGIC_TEST_GUEST_INITIALIZERS "Test locally cross-linked initializer fixtures" OFF)
+option(LOGIC_TEST_GUEST_INITIALIZERS "Test locally cross-linked Mach-O fixtures" OFF)
 add_subdirectory(third_party)
 
 add_library(logic_macho
@@ -89,6 +89,12 @@ target_compile_definitions(logic_logging PUBLIC
 target_link_libraries(logic_logging
     PUBLIC spdlog::spdlog
     PRIVATE logic_warnings logic_options)
+
+if(LOGIC_BUILD_SDL)
+    add_library(logic_window src/platform/linux/sdl_window.cpp)
+    target_include_directories(logic_window PUBLIC include)
+    target_link_libraries(logic_window PRIVATE logic_warnings logic_options logic_logging SDL3::SDL3)
+endif()
 
 add_executable(macho-inspect src/tools/macho_inspect/main.cpp)
 target_link_libraries(macho-inspect
@@ -139,10 +145,15 @@ if(BUILD_TESTING)
         target_link_libraries(macho-initializer-fixture-test
             PRIVATE logic_warnings logic_options logic_macho logic_darwin logic_objc
                     logic_corefoundation GTest::gtest_main)
+        if(LOGIC_BUILD_SDL)
+            target_sources(macho-initializer-fixture-test PRIVATE tests/integration/sdl_window_fixture.cpp)
+            target_link_libraries(macho-initializer-fixture-test PRIVATE logic_window SDL3::SDL3)
+            target_compile_definitions(macho-initializer-fixture-test PRIVATE LOGIC_TEST_WINDOW_FIXTURE)
+        endif()
         add_test(NAME macho-initializer.fixture
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_macho_initializer_fixture.sh"
                 "$<TARGET_FILE:macho-initializer-fixture-test>" "${LOGIC_FIXTURE_CLANG}"
-                "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+                "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}" "${LOGIC_BUILD_SDL}")
         set_tests_properties(macho-initializer.fixture PROPERTIES LABELS "integration" TIMEOUT 30)
     endif()
 endif()

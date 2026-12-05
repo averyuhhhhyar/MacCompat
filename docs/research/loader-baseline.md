@@ -452,6 +452,44 @@ The adapter supports only the owning thread, one source, default mode,
 and runs of up to one second. Cross-thread wakeups, timers, nested loops,
 and GUI integration are tracked in [DEFECTS.md](../../DEFECTS.md).
 
+### Intel window lifecycle fixture
+
+An SDK-free Intel Mach-O fixture calls the project-owned window interface
+through a fixture dylib. `logic_window` implements that interface with SDL
+inside `src/platform/linux/`. The test observes a shown **320 × 200**
+window with the requested title, then queues SDL close requests with an
+unrelated ID and with the real window ID. The guest gets only the matching
+request, verifies a subsequent wait times out, destroys the still-live
+window, and returns `73`. The child verifies video shutdown and exit status.
+The injected events exercise backend translation, not a window manager or
+user input.
+
+Turn on both `LOGIC_BUILD_SDL` and `LOGIC_TEST_GUEST_INITIALIZERS` to build
+this test. It defaults to SDL's dummy video driver for headless runs; set
+`SDL_VIDEO_DRIVER=x11` under a display server to exercise a real X window.
+The project-owned API does not expose SDL handles or event types. AppKit
+classes, event-loop integration, input and rendering remain unimplemented.
+
+The X11 lifecycle passed under ASan+UBSan with leak detection on Xvfb.
+Reproduction on the development host (set `LOGIC_FIXTURE_LD64` if `ld64.lld`
+is outside `PATH`):
+
+```sh
+cmake --preset asan -B build/asan-gui-fixture \
+    -DLOGIC_BUILD_SDL=ON -DLOGIC_TEST_GUEST_INITIALIZERS=ON \
+    -DSDL_X11=ON -DSDL_X11_SHARED=OFF -DSDL_WAYLAND=OFF \
+    -DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF
+cmake --build build/asan-gui-fixture
+SDL_VIDEO_DRIVER=x11 ASAN_OPTIONS=exitcode=86:detect_leaks=1 \
+    UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
+    xvfb-run -a ctest --test-dir build/asan-gui-fixture -V -R '^macho-initializer.fixture$'
+```
+
+With SDL's dlopen-based X11 configuration, the lifecycle completed but
+LeakSanitizer reported allocations originating in X11 input-method and display
+scale initialization after shutdown. Linking SDL directly to X11 avoided
+those reports without disabling leak detection or adding suppressions.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and

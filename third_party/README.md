@@ -23,8 +23,8 @@ examples, tests, upstream benchmarks and installation are off. `LOGIC_USE_STD_FO
 selects spdlog's standard-format backend as an explicit comparison mode. Project warning flags
 are target-local. Sanitizer instrumentation covers dependencies as well as project code.
 
-`LOGIC_BUILD_SDL=ON` builds the shared SDL library with Wayland enabled by default; no project
-target links it yet. X11, KMS/DRM, GPU, Vulkan, camera, joystick, haptic, HID, sensor and power
+`LOGIC_BUILD_SDL=ON` builds the shared SDL library with Wayland enabled by default and the
+project's Linux window backend. X11, KMS/DRM, GPU, Vulkan, camera, joystick, haptic, HID, sensor and power
 are off by default. SDL tests, test library, examples and installation are off. `SDL_AUDIO` and
 `SDL_PIPEWIRE` are forced off. SDL still emits an internal dummy-driver definition when audio is
 disabled; its generated header defines `SDL_AUDIO_DISABLED`. See the [verified host
