@@ -381,3 +381,18 @@ sequence as references. Porting the body would require application, screen,
 responder, menu and view implementations. The subset passes the supported
 content dimensions to the existing window backend when shown. Neither
 Cocotron nor `objc4` code was imported.
+
+### `NSApplication` close dispatch
+
+At the same Cocotron pin, the MIT-licensed `AppKit/NSApplication.m`
+creates the singleton in `sharedApplication`, calls `finishLaunching` in
+`run`, and fetches and dispatches events until `stop:` clears `_running`.
+`AppKit/X11.backend/X11Window.m` schedules close handling on the run loop;
+`AppKit/NSWindow.m` then calls `performClose:`, which consults
+`windowShouldClose:` before applying document and modal policy.
+
+MacCompat reuses its project-owned window wait and implements the singleton,
+dispatch and delegate veto independently. Directly porting the loop would
+require Cocotron's Foundation run loop, date and autorelease types, event
+queue, launch and termination handling, and window update machinery.
+No upstream code was imported.

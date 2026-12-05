@@ -190,6 +190,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   sends `orderFront:`, `isVisible`, and `close` to a host-owned receiver.
   The [guest construction fixture](research/loader-baseline.md#guest-nswindow-construction)
   allocates and initializes its own receiver; X11 verifies its requested dimensions.
+  The [application loop fixture](research/loader-baseline.md#guest-nsapplication-close-dispatch)
+  runs `NSApplication` and verifies that a guest delegate can veto or accept native close.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.

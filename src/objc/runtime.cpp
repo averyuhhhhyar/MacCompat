@@ -91,7 +91,7 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
     const bool word_return = encoding == "Q@:" || encoding == "Q16@0:8";
     if (!valid_selector(selector) || !method ||
         (!word_return && encoding != "v16@0:8" && encoding != "v24@0:8@16" &&
-         encoding != "c16@0:8" && encoding != "@16@0:8" &&
+         encoding != "c16@0:8" && encoding != "c24@0:8@16" && encoding != "@16@0:8" &&
          encoding != "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56c64") ||
         std::ranges::find(methods, selector, &Method::selector) != methods.end())
     {

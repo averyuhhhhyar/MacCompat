@@ -27,6 +27,8 @@ class Window
     [[nodiscard]] int wait_for_close(int timeout_ms) const;
 
   private:
+    friend class Application;
+
     struct ContentRect
     {
         double x;
@@ -42,6 +44,8 @@ class Window
     static void release(MaccompatObject self, MaccompatSelector);
     static void order_front(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
     static signed char is_visible(MaccompatObject self, MaccompatSelector);
+    static void set_delegate(MaccompatObject self, MaccompatSelector, MaccompatObject delegate);
+    static void perform_close(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
     static void close(MaccompatObject self, MaccompatSelector);
 
     std::string title_;
@@ -49,7 +53,9 @@ class Window
     int height_ = 0;
     MaccompatClass class_ = nullptr;
     MaccompatObject receiver_ = nullptr;
+    MaccompatObject delegate_ = nullptr;
     MaccompatWindow* native_ = nullptr;
+    bool dispatching_close_ = false;
 };
 
 } // namespace logic_compat::appkit

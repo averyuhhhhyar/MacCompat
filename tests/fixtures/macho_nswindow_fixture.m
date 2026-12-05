@@ -7,6 +7,15 @@ extern int maccompat_fixture_nswindow_wait_for_close(void);
 extern id objc_getClass(const char*);
 extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
+#ifdef MACCOMPAT_FIXTURE_APP_LOOP
+extern int maccompat_fixture_nswindow_post_close(void);
+extern MaccompatClass objc_allocateClassPair(MaccompatClass, const char*, size_t);
+extern void objc_registerClassPair(MaccompatClass);
+extern void objc_disposeClassPair(MaccompatClass);
+extern MaccompatSelector sel_registerName(const char*);
+extern signed char class_addMethod(MaccompatClass, MaccompatSelector, MaccompatObjcImp,
+                                   const char*);
+#endif
 
 typedef struct CGPoint
 {
@@ -29,10 +38,72 @@ typedef struct CGRect
                             backing:(unsigned long)backing
                               defer:(signed char)defer;
 - (void)orderFront:(id)sender;
+- (void)setDelegate:(id)delegate;
 - (signed char)isVisible;
 - (void)close;
 - (void)release;
 @end
+
+#ifdef MACCOMPAT_FIXTURE_APP_LOOP
+@interface NSApplication
++ (NSApplication*)sharedApplication;
+- (void)run;
+- (void)stop:(id)sender;
+@end
+
+static NSApplication* application;
+static NSWindow* expected_window;
+static int close_requests;
+
+static signed char should_close(MaccompatObject self, MaccompatSelector command,
+                                MaccompatObject sender)
+{
+    (void)self;
+    (void)command;
+    NSWindow* window = (NSWindow*)sender;
+    [application stop:window];
+    if (window != expected_window || ![window isVisible])
+    {
+        return 0;
+    }
+    return ++close_requests == 2;
+}
+
+static int run_application(NSWindow* window)
+{
+    const Class application_class = (Class)objc_getClass("NSApplication");
+    application = [application_class sharedApplication];
+    if (!application || application != [application_class sharedApplication] || ![window isVisible])
+    {
+        return 0;
+    }
+    const MaccompatClass delegate_class = objc_allocateClassPair(0, "MaccompatCloseDelegate", 0);
+    if (!delegate_class || !class_addMethod(delegate_class, sel_registerName("windowShouldClose:"),
+                                            (MaccompatObjcImp)should_close, "c24@0:8@16"))
+    {
+        objc_disposeClassPair(delegate_class);
+        return 0;
+    }
+    objc_registerClassPair(delegate_class);
+    const MaccompatObject delegate = class_createInstance(delegate_class, 0);
+    expected_window = window;
+    [window setDelegate:(id)delegate];
+    int completed = 0;
+    if (delegate && maccompat_fixture_nswindow_post_close())
+    {
+        [application run];
+        if (close_requests == 1 && [window isVisible] && maccompat_fixture_nswindow_post_close())
+        {
+            [application run];
+            completed = close_requests == 2 && ![window isVisible];
+        }
+    }
+    [window setDelegate:(id)0];
+    object_dispose(delegate);
+    objc_disposeClassPair(delegate_class);
+    return completed;
+}
+#endif
 
 __attribute__((objc_root_class))
 @interface MaccompatNSWindowFixture
@@ -77,6 +148,9 @@ __attribute__((objc_root_class))
     }
     [window orderFront:(id)0];
     [window orderFront:(id)0];
+#ifdef MACCOMPAT_FIXTURE_APP_LOOP
+    const int closed = run_application(window);
+#else
     if (![window isVisible] ||
         maccompat_fixture_nswindow_wait_for_close() != MACCOMPAT_WINDOW_CLOSE_REQUESTED ||
         ![window isVisible])
@@ -86,6 +160,7 @@ __attribute__((objc_root_class))
     [window close];
     [window close];
     const int closed = ![window isVisible];
+#endif
 #ifdef MACCOMPAT_FIXTURE_GUEST_NSWINDOW
     [window release];
     NSWindow* replacement = [window_class alloc];

@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <logic_compat/objc/runtime.h>
+
+namespace logic_compat::appkit
+{
+
+class Window;
+
+// Main-thread NSApplication singleton. The window owner must outlive it.
+class Application
+{
+  public:
+    explicit Application(Window& window);
+    ~Application();
+    Application(const Application&) = delete;
+    Application& operator=(const Application&) = delete;
+
+    [[nodiscard]] bool registered() const noexcept;
+
+  private:
+    static MaccompatObject shared_application(MaccompatObject self, MaccompatSelector);
+    static void run(MaccompatObject self, MaccompatSelector);
+    static void stop(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
+
+    Window& window_;
+    MaccompatClass class_ = nullptr;
+    MaccompatObject receiver_ = nullptr;
+    bool running_ = false;
+    bool stop_requested_ = false;
+};
+
+} // namespace logic_compat::appkit

@@ -11,4 +11,5 @@ struct MaccompatNSWindowBridge
     MaccompatObject receiver;
     void* context;
     int (*wait_for_close)(void* context);
+    int (*post_close)(void);
 };

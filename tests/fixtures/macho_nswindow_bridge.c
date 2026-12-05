@@ -12,3 +12,8 @@ int maccompat_fixture_nswindow_wait_for_close(void)
 {
     return maccompat_fixture_host_nswindow.wait_for_close(maccompat_fixture_host_nswindow.context);
 }
+
+int maccompat_fixture_nswindow_post_close(void)
+{
+    return maccompat_fixture_host_nswindow.post_close();
+}

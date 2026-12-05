@@ -10,11 +10,14 @@
 #include "../fixtures/macho_write_fixture.h"
 
 #ifdef LOGIC_TEST_WINDOW_FIXTURE
+#include <logic_compat/appkit/application.hpp>
 #include <logic_compat/appkit/window.hpp>
 
 #include "../fixtures/macho_nswindow_fixture.h"
 #include "../fixtures/macho_window_fixture.h"
 #include "sdl_window_fixture.hpp"
+
+#include <optional>
 #endif
 
 #include <algorithm>
@@ -958,15 +961,16 @@ TEST(MachOInitializerFixtureDeathTest, WindowRepaintsAfterSpaceAndExitsCleanly)
                  "and exited with 73\n";
 }
 
-template <bool GuestAllocates> int run_nswindow_case()
+template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
 {
+    static_assert(!RunApp || GuestAllocates);
+    constexpr auto bundle = RunApp ? "app_loop" : GuestAllocates ? "guest_nswindow" : "nswindow";
     const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
     if (!directory)
     {
         return EXIT_FAILURE;
     }
-    const auto root =
-        std::filesystem::path(directory) / (GuestAllocates ? "guest_nswindow" : "nswindow");
+    const auto root = std::filesystem::path(directory) / bundle;
     const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
     if (!bound)
     {
@@ -975,11 +979,8 @@ template <bool GuestAllocates> int run_nswindow_case()
     }
     Sentinels sentinels{};
     Offsets offsets{};
-    if (!locate_bridge_fixture(*bound,
-                               GuestAllocates ? "libmaccompat_guest_nswindow.dylib"
-                                              : "libmaccompat_nswindow.dylib",
-                               sentinels, offsets) ||
-        !install_objc_bridge(*bound))
+    const auto dylib = std::string("libmaccompat_") + bundle + ".dylib";
+    if (!locate_bridge_fixture(*bound, dylib, sentinels, offsets) || !install_objc_bridge(*bound))
     {
         return EXIT_FAILURE;
     }
@@ -1015,13 +1016,31 @@ template <bool GuestAllocates> int run_nswindow_case()
             return EXIT_FAILURE;
         }
     }
-    const MaccompatNSWindowBridge bridge{
-        window.receiver(), &window, [](void* context)
+    std::optional<logic_compat::appkit::Application> application;
+    MaccompatNSWindowBridge bridge{.receiver = window.receiver(),
+                                   .context = &window,
+                                   .wait_for_close = nullptr,
+                                   .post_close = nullptr};
+    if constexpr (RunApp)
+    {
+        if (!application.emplace(window).registered())
+        {
+            return EXIT_FAILURE;
+        }
+        bridge.post_close = []()
+        {
+            return request_fixture_window_close(width, height, title) ? 1 : 0;
+        };
+    }
+    else
+    {
+        bridge.wait_for_close = [](void* context)
         {
             return request_fixture_window_close(width, height, title)
                        ? static_cast<logic_compat::appkit::Window*>(context)->wait_for_close(1000)
                        : MACCOMPAT_WINDOW_ERROR;
-        }};
+        };
+    }
     auto* const slot = writable_fixture_slot(*bound, provider_index,
                                              "_maccompat_fixture_host_nswindow", sizeof(bridge));
     if (!slot)
@@ -1043,7 +1062,8 @@ template <bool GuestAllocates> int run_nswindow_case()
     {
         return EXIT_FAILURE;
     }
-    std::cerr << (GuestAllocates
+    std::cerr << (RunApp ? "Guest NSApplication dispatched and stopped after each close request\n"
+                  : GuestAllocates
                       ? "Guest NSWindow allocation, initialization, close and release matched\n"
                       : "NSWindow orderFront:, isVisible and close matched\n");
     return *status;
@@ -1063,6 +1083,15 @@ TEST(MachOInitializerFixtureDeathTest, GuestNSWindowInitializesContentRectAndRel
     ASSERT_EXIT(std::exit(run_nswindow_case<true>()), ::testing::ExitedWithCode(73),
                 "Guest NSWindow allocation, initialization, close and release matched");
     std::cout << "Mach-O guest initialized, showed, closed and released its NSWindow; exit 73\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, GuestNSApplicationDispatchesNativeClose)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::exit((run_nswindow_case<true, true>())), ::testing::ExitedWithCode(73),
+                "Guest NSApplication dispatched and stopped after each close request");
+    std::cout << "Mach-O NSApplication dispatched two close requests: guest vetoed the first, "
+                 "accepted the second and exited with 73\n";
 }
 #endif
 

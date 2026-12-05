@@ -42,6 +42,12 @@ void Window::register_class()
                                       "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("isVisible"),
                                       reinterpret_cast<MaccompatObjcImp>(is_visible), "c16@0:8") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("setDelegate:"),
+                                      reinterpret_cast<MaccompatObjcImp>(set_delegate),
+                                      "v24@0:8@16") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("performClose:"),
+                                      reinterpret_cast<MaccompatObjcImp>(perform_close),
+                                      "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("close"),
                                       reinterpret_cast<MaccompatObjcImp>(close), "v16@0:8"))
     {
@@ -151,6 +157,7 @@ void Window::release(MaccompatObject self, MaccompatSelector)
     if (active_window && self && active_window->receiver_ == self)
     {
         close(self, nullptr);
+        active_window->delegate_ = nullptr;
         logic_compat_objc_dispose_object(std::exchange(active_window->receiver_, nullptr));
         active_window->width_ = 0;
         active_window->height_ = 0;
@@ -162,10 +169,41 @@ signed char Window::is_visible(MaccompatObject self, MaccompatSelector)
     return active_window && active_window->receiver_ == self && active_window->native_ ? 1 : 0;
 }
 
+void Window::set_delegate(MaccompatObject self, MaccompatSelector, MaccompatObject delegate)
+{
+    if (active_window && self && self == active_window->receiver_)
+    {
+        active_window->delegate_ = delegate;
+    }
+}
+
+void Window::perform_close(MaccompatObject self, MaccompatSelector, MaccompatObject)
+{
+    auto* const window = active_window;
+    if (!window || self != window->receiver_ || !window->native_ || window->dispatching_close_)
+    {
+        return;
+    }
+    using ShouldClose = signed char (*)(MaccompatObject, MaccompatSelector, MaccompatObject);
+    const auto selector = logic_compat_objc_selector("windowShouldClose:");
+    const auto delegate = window->delegate_;
+    const auto should_close =
+        reinterpret_cast<ShouldClose>(logic_compat_objc_lookup_imp(delegate, selector));
+    window->dispatching_close_ = true;
+    const bool allowed = !should_close || should_close(delegate, selector, self) != 0;
+    // The callback may close and reopen the window, or release the receiver.
+    // In either case the request must not close the replacement window.
+    if (std::exchange(window->dispatching_close_, false) && allowed)
+    {
+        close(self, nullptr);
+    }
+}
+
 void Window::close(MaccompatObject self, MaccompatSelector)
 {
     if (active_window && active_window->receiver_ == self && active_window->native_)
     {
+        active_window->dispatching_close_ = false;
         logic_compat_window_destroy(std::exchange(active_window->native_, nullptr));
     }
 }

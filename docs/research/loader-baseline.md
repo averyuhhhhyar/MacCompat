@@ -563,6 +563,34 @@ The GUI ASan incremental rebuild took 3.51 s for five changed C++ translation
 units and relinking. A no-op build took 0.01 s. The full Xvfb fixture,
 including guest cross-linking, took 1.01 s and passed three consecutive reruns.
 
+#### Guest `NSApplication` close dispatch
+
+The SDK-free guest looks up `NSApplication`, checks that repeated
+`sharedApplication` sends return the same object, and calls `run`. AppKit
+waits on the project-owned window interface and routes a native close to
+`NSWindow`'s `performClose:` implementation. The guest's borrowed window
+delegate receives `windowShouldClose:` with the still-visible window.
+The test bridge sends `WM_DELETE_WINDOW` over its independent X11 connection;
+it does not dequeue events or close the window.
+
+The delegate calls `stop:` and vetoes the first request. The guest verifies
+that `run` returned after one callback with the window still visible. It
+sends a second native request and runs again. This time the delegate calls
+`stop:` and accepts; AppKit closes the window before returning to the guest.
+The guest verifies that it is hidden, then releases it. The observer records
+`DestroyNotify`, the video subsystem shuts down, and the child exits with `73`.
+
+This main-thread subset dispatches only close requests for one shown window.
+`run` returns when stopped or when the window backend cannot wait, including
+when there is no shown window. General `NSEvent` dispatch, run-loop modes,
+cross-thread wakeups, launch callbacks, modal and document policy, and
+termination are unsupported. No Intel macOS runtime comparison was run.
+
+The GUI ASan incremental build took 3.94 s including reconfiguration, and a
+no-op build took 0.01 s. Xvfb ran all five CTest targets with ASan+UBSan and
+leak detection; the Mach-O fixture took 1.18 s and passed three consecutive
+reruns.
+
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.
 The subsequent Ninja no-op build took 0.01 s; the Xvfb fixture test,
