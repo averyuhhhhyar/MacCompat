@@ -68,10 +68,10 @@ static int draw_calls;
 static int inside_key_down;
 static int paint_ok;
 
-static void fill_color(CGContextRef context, CGRect rect, unsigned rgb)
+static void fill_color(CGContextRef context, CGRect rect, unsigned rgb, double alpha)
 {
     CGContextSetRGBFillColor(context, ((rgb >> 16) & 255U) / 255.0, ((rgb >> 8) & 255U) / 255.0,
-                             (rgb & 255U) / 255.0, 1);
+                             (rgb & 255U) / 255.0, alpha);
     CGContextFillRect(context, rect);
 }
 
@@ -91,22 +91,28 @@ static void draw_rect(MaccompatObject self, MaccompatSelector command, CGRect re
     {
         const double half_width = rect.size.width / 2;
         const double half_height = rect.size.height / 2;
+        const CGRect top_left = {{-7, half_height}, {half_width + 7, half_height + 3}};
         if (!after_space)
         {
             fill_color(context, (CGRect){{half_width, half_height}, {half_width, half_height}},
-                       MACCOMPAT_FIXTURE_RGB_TOP_RIGHT);
+                       MACCOMPAT_FIXTURE_RGB_TOP_RIGHT, 1);
             fill_color(context, (CGRect){{0, 0}, {half_width, half_height}},
-                       MACCOMPAT_FIXTURE_RGB_BOTTOM_LEFT);
+                       MACCOMPAT_FIXTURE_RGB_BOTTOM_LEFT, 1);
             fill_color(context, (CGRect){{half_width, 0}, {half_width, half_height}},
-                       MACCOMPAT_FIXTURE_RGB_BOTTOM_RIGHT);
+                       MACCOMPAT_FIXTURE_RGB_BOTTOM_RIGHT, 1);
+            fill_color(context, top_left, 0xd82c32U, 1);
+            // Red blends to 223 + 135/255, which the X11 oracle expects as 224.
+            fill_color(context, top_left, 0xe71658U, 0.5);
         }
-        fill_color(context, (CGRect){{-7, half_height}, {half_width + 7, half_height + 3}},
-                   after_space ? MACCOMPAT_FIXTURE_RGB_AFTER_SPACE
-                               : MACCOMPAT_FIXTURE_RGB_TOP_LEFT);
-        CGContextSetRGBFillColor(context, 1, 0, 1, 0.5);
-        CGContextFillRect(context, rect);
+        else
+        {
+            fill_color(context, top_left, 0x0ee4f7U, 224 / 255.0);
+        }
+        fill_color(context, rect, 0xff00ffU, 0);
         CGContextSetRGBFillColor(context, 1, 0, 1, 1);
         CGContextFillRect(context, (CGRect){{0.5, 0}, rect.size});
+        CGContextSetRGBFillColor(context, 1, 0, 1, 1.5);
+        CGContextFillRect(context, rect);
     }
     if (!after_space || !paint_ok)
     {

@@ -11,13 +11,12 @@ struct CGContext
     int width;
     int height;
     std::array<unsigned char, 4> color{0, 0, 0, 255};
-    bool opaque_fill = true;
 };
 
 namespace logic_compat::coregraphics
 {
 
-// Borrows width * height RGBA8 pixels for one synchronous draw.
+// Borrows width * height opaque RGBA8 pixels for one synchronous draw.
 class DrawContext
 {
   public:
