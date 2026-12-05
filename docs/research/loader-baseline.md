@@ -511,7 +511,7 @@ a +1 reference to a live object, which the caller must release. Destroy
 weak locations before their storage goes away. These calls participate in
 the existing **serial** object runtime, not concurrent weak load/final
 release synchronization. The Intel Logic main also imports `_objc_copyWeak`
-and `_objc_moveWeak`; neither is implemented.
+and `_objc_moveWeak`.
 
 The Intel guest observed that releasing A cleared its independent witness
 but left the reassigned slot pointing to B. A retained weak load kept B
@@ -526,6 +526,16 @@ variant verified its event's weak slot cleared after the strong slot was
 released. The observer matched all 64,000 pixels on both frames and received
 `DestroyNotify`; both processes exited 0. Dev, ASan and non-GUI TSan each
 passed 5/5; the release guest suite passed 6/6.
+
+`objc_copyWeak` and `objc_moveWeak` initialize distinct fresh destination
+slots. Copy leaves the source attached; move transfers the registration
+and leaves the source nil. Neither operation gives the caller ownership
+of the referent. Moving an existing registration needs no free table
+entry. A move during the referent's `dealloc` still clears the destination
+on return and does not permit a retained load to resurrect the object.
+The updated `pools` ColorWindow checks copied and moved weak slots against
+the retained key event, then checks that both remaining registrations are
+nil after its last strong release.
 
 ### Compiler-emitted Objective-C metadata
 

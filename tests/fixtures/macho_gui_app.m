@@ -24,6 +24,9 @@ extern id objc_getClass(const char*);
 extern id objc_autorelease(id object);
 extern void objc_storeStrong(id* slot, id object);
 extern id objc_storeWeak(id* slot, id object);
+extern void objc_copyWeak(id* destination, id* source);
+extern void objc_moveWeak(id* destination, id* source);
+extern void objc_destroyWeak(id* slot);
 #endif
 extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
@@ -144,8 +147,15 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
             [NSApp stop:(id)0];
             return;
         }
+        id copy;
+        id moved;
+        objc_copyWeak(&copy, &weak_event);
+        objc_moveWeak(&moved, &copy);
+        const int transferred = !copy && moved == retained_event;
         objc_storeStrong(&retained_event, (id)0);
-        if (weak_event)
+        const int cleared = !moved && !weak_event;
+        objc_destroyWeak(&moved);
+        if (!transferred || !cleared)
         {
             [NSApp stop:(id)0];
             return;

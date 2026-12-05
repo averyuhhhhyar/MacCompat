@@ -49,6 +49,8 @@ extern "C"
     MaccompatObject logic_compat_objc_init_weak(MaccompatObject* slot, MaccompatObject value);
     // Destroy unregisters without writing; the slot is then uninitialized.
     void logic_compat_objc_destroy_weak(MaccompatObject* slot);
+    // Transfer registration to distinct fresh storage and leave the source nil.
+    void logic_compat_objc_move_weak(MaccompatObject* destination, MaccompatObject* source);
     // Returns +1 or nil (including during dealloc). Disposal clears remaining slots.
     MaccompatObject logic_compat_objc_load_weak_retained(MaccompatObject* slot);
     // Each thread supports 64 live boundaries and 1024 pending releases across its pools.

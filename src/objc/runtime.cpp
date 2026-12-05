@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <limits>
 #include <string_view>
+#include <utility>
 
 namespace
 {
@@ -468,6 +469,21 @@ void logic_compat_objc_destroy_weak(MaccompatObject* slot)
     {
         *entry = {};
     }
+}
+
+void logic_compat_objc_move_weak(MaccompatObject* destination, MaccompatObject* source)
+{
+    if (destination == source)
+    {
+        ownership_error("weak move requires distinct slots");
+    }
+    const auto entry = find_weak_referrer(source);
+    find_weak_referrer(destination, WeakStorage::fresh);
+    if (entry != weak_referrers.end())
+    {
+        entry->slot = destination;
+    }
+    *destination = std::exchange(*source, nullptr);
 }
 
 MaccompatObject logic_compat_objc_load_weak_retained(MaccompatObject* slot)

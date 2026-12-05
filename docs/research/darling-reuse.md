@@ -258,6 +258,13 @@ Both files carry Apple APSL 2.0 notices. MacCompat uses the existing serial
 registry and a bounded table of weak slots; no source, concurrent side-table
 locking, or custom weak-reference hooks were imported.
 
+At the same pin, `objc_copyWeak` takes a temporary retained weak load while
+initializing the destination; `objc_moveWeak` transfers an existing referrer
+and zeroes the source. MacCompat composes its existing ownership operations
+for copy and changes the slot address in the existing registration for move.
+A move therefore works at the table limit and need not retain or resurrect
+a referent during `dealloc`. No upstream implementation was copied.
+
 Darling pins [`darling-objc4`](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e)
 at `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`. The inspected
 `runtime/objc-runtime-new.mm`, `runtime/objc-sel.mm` and

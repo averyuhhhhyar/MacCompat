@@ -8,6 +8,7 @@ struct MaccompatObjcProvider maccompat_fixture_host_objc;
 struct MaccompatObjcPoolProvider maccompat_host_objc_pool;
 struct MaccompatObjcOwnershipProvider maccompat_host_objc_ownership;
 struct MaccompatObjcWeakProvider maccompat_host_objc_weak;
+void (*maccompat_host_move_weak)(MaccompatObject*, MaccompatObject*);
 unsigned long _objc_empty_cache[2];
 
 void* objc_autoreleasePoolPush(void)
@@ -176,4 +177,20 @@ void objc_destroyWeak(MaccompatObject* slot)
 MaccompatObject objc_loadWeakRetained(MaccompatObject* slot)
 {
     return maccompat_host_objc_weak.load_retained(slot);
+}
+
+void objc_copyWeak(MaccompatObject* destination, MaccompatObject* source)
+{
+    if (destination == source)
+    {
+        __builtin_trap();
+    }
+    MaccompatObject held = objc_loadWeakRetained(source);
+    objc_initWeak(destination, held);
+    objc_release(held);
+}
+
+void objc_moveWeak(MaccompatObject* destination, MaccompatObject* source)
+{
+    maccompat_host_move_weak(destination, source);
 }

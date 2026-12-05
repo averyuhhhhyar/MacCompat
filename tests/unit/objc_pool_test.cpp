@@ -234,6 +234,26 @@ TEST_F(ObjcWeak, DestroyDetachesWithoutWritingAndDisposeClearsBeforeReuse)
 MaccompatObject reentrant_slot;
 MaccompatObject reentrant_target;
 
+void move_during_dealloc(MaccompatObject self, MaccompatSelector)
+{
+    logic_compat_objc_move_weak(&reentrant_target, &reentrant_slot);
+    EXPECT_EQ(reentrant_target, self);
+    EXPECT_EQ(logic_compat_objc_load_weak_retained(&reentrant_target), nullptr);
+}
+
+TEST_F(ObjcWeak, MovingAnExistingSlotDuringDeallocDoesNotResurrectItsObject)
+{
+    ASSERT_TRUE(logic_compat_objc_add_method(
+        cls, logic_compat_objc_selector("dealloc"),
+        reinterpret_cast<MaccompatObjcImp>(move_during_dealloc), "v16@0:8"));
+    const auto object = logic_compat_objc_create_instance(cls, 0);
+    ASSERT_NE(object, nullptr);
+    logic_compat_objc_init_weak(&reentrant_slot, object);
+    logic_compat_objc_release(object);
+    EXPECT_EQ(reentrant_slot, nullptr);
+    EXPECT_EQ(reentrant_target, nullptr);
+}
+
 void reassign_during_dealloc(MaccompatObject self, MaccompatSelector)
 {
     EXPECT_EQ(logic_compat_objc_load_weak_retained(&reentrant_slot), nullptr);
@@ -285,6 +305,9 @@ TEST_F(ObjcWeakDeathTest, RejectsInvalidSlotsAndReferents)
     EXPECT_DEATH(logic_compat_objc_load_weak_retained(&slot), "does not match registration");
     logic_compat_objc_init_weak(&slot, object);
     EXPECT_DEATH(logic_compat_objc_init_weak(&slot, nullptr), "already registered");
+    EXPECT_DEATH(logic_compat_objc_move_weak(&slot, &slot), "distinct slots");
+    MaccompatObject empty = nullptr;
+    EXPECT_DEATH(logic_compat_objc_move_weak(&slot, &empty), "already registered");
     logic_compat_objc_dispose_object(object);
     EXPECT_DEATH(logic_compat_objc_store_weak(&slot, object), "invalid or disposed");
 }
@@ -326,6 +349,10 @@ TEST_F(ObjcWeakDeathTest, FullTableAllowsReplacementAndReusesDetachedEntries)
         logic_compat_objc_init_weak(&slot, old);
     }
     MaccompatObject extra;
+    logic_compat_objc_move_weak(&extra, &slots.back());
+    EXPECT_EQ(extra, old);
+    EXPECT_EQ(slots.back(), nullptr);
+    logic_compat_objc_move_weak(&slots.back(), &extra);
     logic_compat_objc_init_weak(&extra, nullptr);
     EXPECT_DEATH(logic_compat_objc_store_weak(&extra, other), "capacity exhausted");
     EXPECT_EQ(logic_compat_objc_store_weak(&slots.front(), other), other);
