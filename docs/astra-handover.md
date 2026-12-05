@@ -74,6 +74,10 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `corefoundation.classes`: binds thirteen Foundation classes through
   CoreFoundation, checks their identity, reads empty array/dictionary slots
   before `main`, and verifies bundle-key and boolean values in both formats.
+* `corefoundation.preferences`: verifies the current-user/any-host
+  named-domain subset in both fixup formats, with separate processes
+  checking writes, deletion, concurrent writer merge and retry after
+  synchronization failure under a scratch guest home.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -237,14 +241,23 @@ median 14.7 ms over 16 fresh Release launches. The five headless
 fixtures (`objc`, `launch`, `foundation.urlsession`, `libsystem.dispatch`,
 and `corefoundation.classes`) passed without AppKit or a display.
 
+At the named-domain CFPreferences checkpoint, Release, TSan and
+ASan+UBSan with leak detection each passed 24/24 under Xvfb. The clean
+network-isolated GCC build took 42.89 s at four jobs without ccache,
+had no work on a no-op rebuild, and passed 24/24 in 29.75 s. The no-GUI build passed
+the six focused runtime fixtures. The ASan incremental build took
+6.49 s. The median of 16 fresh Release launches checking saved
+values was 14.9 ms. An additional probe wrote in one fixup format and
+read and deleted in the other; all five CFPreferences imports bound
+to CoreFoundation in both.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-corefoundation-class-and-data-exports)
-   past binding. Sloth's Sparkle stops at `_kCFPreferencesAnyHost`.
-   The required preference path is a named application domain for the
-   current user and any host. Preserve the guest home boundary and verify
-   read/write, deletion and persistence across launches. Sparkle also
-   imports a CF bundle-info reader and string-encoding conversion functions.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-named-domain-cfpreferences)
+   past binding. Sloth's Sparkle now stops at `_kUTTypeApplication` in
+   CoreServices and also imports `_kUTTypeBundle` and `_kUTTypePNG` there.
+   Sparkle also imports a CF bundle-info reader and string-encoding
+   conversion functions.
    KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to

@@ -4,6 +4,7 @@
 
 #include "../appkit/gnustep_appkit.hpp"
 #include "../objc/gnu/runtime_api.hpp"
+#include "cf_preferences.h"
 #include "dispatch_bridge.h"
 #include "elf_exports.hpp"
 
@@ -410,6 +411,16 @@ struct Tables
                                    reinterpret_cast<std::uintptr_t>(&empty_dictionary),
                                    sizeof(empty_dictionary)});
         core_foundation.insert(core_foundation.end(), cf_bundle_keys.begin(), cf_bundle_keys.end());
+        core_foundation.insert(
+            core_foundation.end(),
+            {{"_kCFPreferencesAnyHost",
+              reinterpret_cast<std::uintptr_t>(&logic_compat_preferences_any_host), sizeof(void*)},
+             {"_kCFPreferencesCurrentUser",
+              reinterpret_cast<std::uintptr_t>(&logic_compat_preferences_current_user),
+              sizeof(void*)},
+             function("_CFPreferencesCopyAppValue", &logic_compat_preferences_copy_app_value),
+             function("_CFPreferencesSetValue", &logic_compat_preferences_set_value),
+             function("_CFPreferencesSynchronize", &logic_compat_preferences_synchronize)});
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
@@ -609,6 +620,15 @@ const Tables& tables()
     static const auto* const instance = []
     {
         contain_user_state();
+        if (const char* const home = std::getenv("GNUSTEP_HOME"); home && *home)
+        {
+            std::error_code error;
+            const auto absolute_home = std::filesystem::absolute(home, error);
+            if (!error)
+            {
+                logic_compat_preferences_set_home(absolute_home.c_str());
+            }
+        }
         return new Tables;
     }();
     return *instance;

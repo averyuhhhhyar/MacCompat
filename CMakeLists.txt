@@ -176,27 +176,29 @@ if(LOGIC_GNUSTEP)
         -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1
         -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
         -isystem "${gnustep_prefix}/include")
-    set(dispatch_bridge_sanitizer "")
+    set(runtime_support_sanitizer "")
     if(LOGIC_SANITIZER)
-        list(APPEND dispatch_bridge_sanitizer "-fsanitize=${LOGIC_SANITIZER}" -fno-omit-frame-pointer)
+        list(APPEND runtime_support_sanitizer "-fsanitize=${LOGIC_SANITIZER}" -fno-omit-frame-pointer)
     endif()
-    set(dispatch_bridge "${CMAKE_BINARY_DIR}/lib/liblogic_dispatch_bridge.so")
-    add_custom_command(OUTPUT "${dispatch_bridge}"
+    set(runtime_support "${CMAKE_BINARY_DIR}/lib/liblogic_runtime_support.so")
+    add_custom_command(OUTPUT "${runtime_support}"
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
-        COMMAND ${LOGIC_OBJC_CLANG} -shared ${gnustep_support_flags} ${dispatch_bridge_sanitizer}
+        COMMAND ${LOGIC_OBJC_CLANG} -shared ${gnustep_support_flags} ${runtime_support_sanitizer}
             -fobjc-arc -isystem "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libdispatch/src/BlocksRuntime"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/cf_preferences.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/dispatch_bridge.m"
             "$<TARGET_FILE:logic_native_dispatch>" -L "${gnustep_prefix}/lib" -lgnustep-base -lobjc
-            "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_dispatch_bridge.so
-            -o "${dispatch_bridge}"
+            "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_runtime_support.so
+            -o "${runtime_support}"
         DEPENDS src/runtime/dispatch_bridge.m src/runtime/dispatch_bridge.h
+            src/runtime/cf_preferences.m src/runtime/cf_preferences.h
             "$<TARGET_FILE:logic_native_dispatch>" vendored_gnustep_base
         VERBATIM)
-    add_custom_target(logic_dispatch_bridge_build DEPENDS "${dispatch_bridge}")
-    add_library(logic_dispatch_bridge SHARED IMPORTED GLOBAL)
-    set_target_properties(logic_dispatch_bridge PROPERTIES
-        IMPORTED_LOCATION "${dispatch_bridge}" IMPORTED_SONAME liblogic_dispatch_bridge.so)
-    add_dependencies(logic_dispatch_bridge logic_dispatch_bridge_build)
+    add_custom_target(logic_runtime_support_build DEPENDS "${runtime_support}")
+    add_library(logic_runtime_support SHARED IMPORTED GLOBAL)
+    set_target_properties(logic_runtime_support PROPERTIES
+        IMPORTED_LOCATION "${runtime_support}" IMPORTED_SONAME liblogic_runtime_support.so)
+    add_dependencies(logic_runtime_support logic_runtime_support_build)
 
     add_library(logic_objc
         src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/gnu/adapter.cpp)
@@ -210,7 +212,7 @@ if(LOGIC_GNUSTEP)
     target_include_directories(logic_runtime PUBLIC include)
     target_link_libraries(logic_runtime PUBLIC logic_macho
         PRIVATE logic_warnings logic_options logic_objc logic_darwin logic_logging
-            logic_dispatch_bridge)
+            logic_runtime_support)
     if(LOGIC_GNUSTEP_GUI)
         # Objective-C glue for GNUstep's AppKit. GCC cannot compile it here, so
         # clang builds it into a shared library with the project's warnings.
@@ -320,8 +322,12 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_core_foundation_classes_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+            add_test(NAME corefoundation.preferences
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_cf_preferences_fixture.sh"
+                    "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
             set_tests_properties(objc.fixture launch.fixture security.fixture service-management.fixture
-                libsystem.dispatch corefoundation.classes
+                libsystem.dispatch corefoundation.classes corefoundation.preferences
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_URLSESSION)

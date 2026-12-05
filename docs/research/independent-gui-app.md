@@ -548,6 +548,24 @@ guest-contained store and tests for named-domain separation,
 deletion, persistence and synchronization failure. The two
 sentinel symbols alone cannot supply that behavior.
 
+### Sloth after named-domain CFPreferences
+
+The [named-domain implementations](host-frameworks.md#named-domain-cfpreferences)
+now bind Sparkle's preferences imports. Unmodified Sloth 3.6 (392)
+under Xvfb exited 1 before `LC_MAIN` in Release and ASan+UBSan:
+
+```text
+Sparkle: missing strong import _kUTTypeApplication from host image /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+```
+
+The Intel Sparkle bind table also names `_kUTTypeBundle` and `_kUTTypePNG`
+in CoreServices. These are the legacy type identifiers; the weak
+UniformTypeIdentifiers framework is a separate provider.
+`SUApplicationInfo.m` uses the application and bundle identifiers
+when requesting file-type icons through `NSWorkspace`. Sloth still
+has not executed guest code; the preference persistence result is
+from the SDK-free fixture.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

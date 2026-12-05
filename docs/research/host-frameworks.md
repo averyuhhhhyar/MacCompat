@@ -116,14 +116,46 @@ containing immutable, initially empty collections. The three
 `kCFBundle*Key` data exports are slots containing the GNUstep strings
 `CFBundleIdentifier`, `CFBundleName` and `CFBundleVersion`.
 `CFBooleanGetValue` retrieves the value of a Foundation-backed boolean.
-The C return is one byte. Native CF runtime objects and preferences
-are outside this subset.
+The C return is one byte. Native CF runtime objects are outside this subset.
 
 `corefoundation.classes` checks both fixup formats without a display.
 Its constructor reads the singleton slots before `main`; the program
 checks all thirteen class identities, builds a collection, mutates a
 separate mutable collection, and checks key strings and both boolean
 values.
+
+### Named-domain CFPreferences
+
+`CFPreferencesCopyAppValue` reads a named application domain and
+returns a retained immutable property-list value, or null. The
+pointer slots for `kCFPreferencesCurrentUser` and
+`kCFPreferencesAnyHost` contain stable Foundation strings. The set and
+synchronize functions accept that sentinel pair. A null value deletes
+a key. Updates are visible in the process immediately and persist on
+successful `CFPreferencesSynchronize`, whose return is a one-byte
+Boolean. Failed synchronization preserves pending updates for retry.
+
+`src/runtime/cf_preferences.m` stores binary plists under
+`$GNUSTEP_HOME/CFPreferences` (the launcher sets `GNUSTEP_HOME` from
+`LOGIC_COMPAT_HOME` or its documented fallback). Domain names use
+ASCII letters, digits, dot, dash or underscore, with a maximum length
+of 200 and no initial dot. The store rejects symlinked directory and
+domain entries and limits files to 4 MiB. A writer locks the directory,
+reloads the latest domain, merges only its pending keys and atomically
+replaces the file. Readers see the old complete file or the new one.
+
+The subset has no global or registration-domain search, user/host
+enumeration, sharing with `NSUserDefaults`, or implicit flush at exit.
+It does not import native macOS preferences. There was no comparison
+with a running macOS system.
+
+`corefoundation.preferences` uses separate `macho-run` processes with
+one scratch home per fixup format. It verifies immediate reads,
+retained values, mutable-input snapshots, domain separation, write
+and delete persistence, merging with another process's commit, and
+failed synchronization followed by retry. Unsupported scope and
+invalid paths, corrupt plists and symlinks are exercised without
+altering the outside target.
 
 ## libSystem stack protection
 

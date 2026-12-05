@@ -489,6 +489,27 @@ hold live GNUstep objects for the life of the process; the boolean
 adapter uses GNUstep `NSNumber`. No Darling source, headers, or
 dependencies were copied for these exports.
 
+### CoreFoundation named-domain preferences
+
+At the same `darling-corefoundation` pin, `CFApplicationPreferences.c`
+resolves `CFPreferencesCopyAppValue` through the application's domain
+search list. `CFPreferences.c` defines the two string sentinels and
+routes set and synchronize to an application/user/host domain.
+`CFXMLPreferencesDomain.c` snapshots changed values and merges dirty
+keys with the latest on-disk dictionary; a failed write leaves keys
+pending. These three files carry Apple APSL 2.0 notices. The backend
+depends on Darling's CF runtime, path and file utilities, domain search,
+and locks. Its path policy can address other users and host-wide
+defaults, neither of which the Sparkle call sites need.
+
+MacCompat uses GNUstep's existing property-list codec for the same
+named-domain data types. It does not use GNUstep `NSUserDefaults` as
+the CFPreferences store: at the pinned Base version its file-backed
+`synchronize` can lose the error from an individual domain write.
+The project-owned storage confines paths to the guest home and
+persists only the current-user/any-host domain. No Darling or Apple
+source, SDK headers, or new dependency were imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation
