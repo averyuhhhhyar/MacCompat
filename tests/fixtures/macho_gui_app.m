@@ -24,6 +24,9 @@ extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
 extern void CGContextSetRGBFillColor(CGContextRef, double, double, double, double);
 extern void CGContextFillRect(CGContextRef, CGRect);
+#ifdef MACCOMPAT_COLOR_LIBSYSTEM
+extern int getpid(void);
+#endif
 
 @interface NSApplication
 + (NSApplication*)sharedApplication;
@@ -104,11 +107,11 @@ static unsigned* const invalid_initializer
 static const unsigned first_color = 0xe02145U;
 #endif
 
-static void fill(CGContextRef context, double x, double y, unsigned rgb)
+static void fill(CGContextRef context, double x, double y, CGSize size, unsigned rgb)
 {
     CGContextSetRGBFillColor(context, ((rgb >> 16) & 255U) / 255.0, ((rgb >> 8) & 255U) / 255.0,
                              (rgb & 255U) / 255.0, 1);
-    CGContextFillRect(context, (CGRect){{x, y}, {160, 100}});
+    CGContextFillRect(context, (CGRect){{x, y}, size});
 }
 
 @interface ColorView : NSView
@@ -132,13 +135,26 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
         [NSApp stop:(id)0];
         return;
     }
+    const CGSize quadrant = {160, 100};
     if (!space_pressed)
     {
-        fill(context, 160, 100, 0x158f32U);
-        fill(context, 0, 0, 0x174ac2U);
-        fill(context, 160, 0, 0xe9b01cU);
+        fill(context, 160, 100, quadrant, 0x158f32U);
+        fill(context, 0, 0, quadrant, 0x174ac2U);
+        fill(context, 160, 0, quadrant, 0xe9b01cU);
     }
-    fill(context, 0, 100, space_pressed ? 0x28cce1U : first_color);
+    fill(context, 0, 100, quadrant, space_pressed ? 0x28cce1U : first_color);
+#ifdef MACCOMPAT_COLOR_LIBSYSTEM
+    const int pid = getpid();
+    if (pid <= 0)
+    {
+        [NSApp stop:(id)0];
+        return;
+    }
+    const unsigned word = (unsigned)pid;
+    const CGSize pixel = {1, 1};
+    fill(context, 0, 0, pixel, word & 0xffffU);
+    fill(context, 1, 0, pixel, word >> 16);
+#endif
     ++draws;
 }
 
