@@ -281,6 +281,27 @@ under Xvfb and ASan+UBSan each exited 1 during dependency discovery:
 
 Neither app reached `LC_MAIN`; their IOKit call sites were not executed.
 
+### Sloth after ImageIO
+
+[Sparkle 2.7.0's installer launcher](https://github.com/sparkle-project/Sparkle/blob/0ca3004e98712ea2b39dd881d28448630cce1c99/InstallerLauncher/SUInstallerLauncher.m)
+looks for an exact 32×32 frame in the bundle icon and writes that frame
+as PNG for the authorization prompt. Sloth's `Contents/Resources/sloth.icns`
+contains PNG records including a 32×32 `icp5` record. The
+[ImageIO fixture](host-frameworks.md#imageio-icon-export) exported a
+32×32 frame from that original icon and reopened the PNG under
+ASan+UBSan with leak detection, in both Mach-O fixup formats. Its synthetic
+case independently verifies the selected frame's output pixels.
+
+Unmodified Sloth 3.6 advanced past ImageIO under Xvfb and exited 1:
+
+```text
+Sparkle: missing dependency /System/Library/Frameworks/Security.framework/Versions/A/Security
+```
+
+That is also KeyCastr's first missing dependency. Neither original app
+reached `LC_MAIN`, and the standalone icon export does not verify the
+full Sparkle installer or its authorization behavior.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

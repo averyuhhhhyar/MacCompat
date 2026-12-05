@@ -68,6 +68,19 @@ extern "C"
                                             double y);
     void logic_compat_CGPathCloseSubpath(void* path);
 
+    extern const void* const logic_compat_imageio_pixel_width;
+    extern const void* const logic_compat_imageio_pixel_height;
+    const void* logic_compat_CGImageSourceCreateWithURL(const void* url, const void* options);
+    size_t logic_compat_CGImageSourceGetCount(const void* source);
+    const void* logic_compat_CGImageSourceCopyPropertiesAtIndex(const void* source, size_t index,
+                                                                const void* options);
+    const void* logic_compat_CGImageDestinationCreateWithURL(const void* url, const void* type,
+                                                             size_t count, const void* options);
+    void logic_compat_CGImageDestinationAddImageFromSource(const void* destination,
+                                                           const void* source, size_t index,
+                                                           const void* properties);
+    bool logic_compat_CGImageDestinationFinalize(const void* destination);
+
     // A parsed NIBArchive file. The types are numbered as in the file.
     enum
     {

@@ -24,6 +24,7 @@ the symbols the launcher provides.
 | `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
 | `/usr/lib/libcompression.dylib` | [Deferred dependency](#deferred-libcompression-load); all symbol imports are rejected |
 | IOKit | `IOPMCopyAssertionsByProcess` with the [missing power service behavior](#iokit-power-assertions) |
+| ImageIO | With AppKit enabled, [PNG-backed icon sources and PNG destinations](#imageio-icon-export) |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -83,6 +84,33 @@ find the power-management service. There is no assertion dictionary returned
 or Linux power-management integration. Sparkle only looks at the dictionary
 on success. `launch.fixture` calls the entry point through both Mach-O fixup
 formats and checks the error bits and output slot.
+
+## ImageIO icon export
+
+The ImageIO host image exports the six source/destination functions and
+two pixel-dimension keys used by Sparkle 2.7. `CreateWithURL` accepts
+local file URLs containing a PNG or an ICNS container with PNG records.
+ICNS records are indexed in file order; other encodings within the
+container are skipped. The bounded scanner checks the container and
+record lengths and PNG dimensions, then GNUstep decodes the frames.
+Sources are limited to 16 MiB of input, 32 frames, dimensions up to
+1024×1024, and 4 Mi pixels across the source.
+
+`CopyPropertiesAtIndex` returns just pixel width and height. A `public.png`
+destination accepts one existing source frame, retains it across source
+release, and writes it atomically on finalization. Invalid indices,
+unsupported formats or options, and I/O failures do not produce a
+successful result. Create/Copy results are retained Foundation-backed
+objects releasable through the existing CoreFoundation adapter.
+
+`appkit.imageio` selects the second of two synthetic icon frames,
+independently verifies the output PNG's dimensions and first pixel, and
+reopens the file. It also checks malformed input, invalid indices,
+nonlocal URLs and repeated finalization in both Mach-O fixup formats.
+The scanner's GoogleTest suite covers bounds and budgets, and the format
+fuzzer completed 300,000 ASan+UBSan iterations. This is not a general
+ImageIO implementation; metadata beyond dimensions, non-PNG formats,
+image conversion options and multiple-image destinations are unavailable.
 
 ## QuartzCore shape overlays
 

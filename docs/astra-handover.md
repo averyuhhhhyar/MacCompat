@@ -59,6 +59,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   and intermediate opacity frame during its fade.
 * `appkit.nib-application`: a bundle with a NIBArchive main nib, outlet
   connection, principal-class selection and `Info.plist` errors.
+* `appkit.imageio`: selects an icon representation by its pixel size and
+  writes a PNG, independently checked by the fixture. The same program
+  also exported a 32×32 frame from Sloth's unmodified icon.
 * `appkit.carbon-layout`: `KCVisualizer`'s five Carbon imports read an XKB
   keyboard-layout snapshot as Intel `uchr` data, then CoreServices
   `UCKeyTranslate` translates the live buffer. Tests cover ownership,
@@ -105,8 +108,8 @@ without ccache took 36.55 s at four jobs; the no-op build took under
 ## Engineering priorities
 
 1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
-   past binding. KeyCastr's bundled Sparkle now needs Security, while
-   Sloth's bundled Sparkle first needs ImageIO.
+   past binding. Both now stop at the Security dependency of their
+   bundled Sparkle.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

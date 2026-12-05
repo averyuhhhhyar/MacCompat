@@ -111,6 +111,12 @@ if(BUILD_TESTING)
     add_test(NAME nib-archive.unit COMMAND nib-archive-unit-tests)
     set_tests_properties(nib-archive.unit PROPERTIES LABELS "fast;unit")
 
+    add_executable(imageio-format-unit-tests tests/unit/imageio_format_test.cpp)
+    target_link_libraries(imageio-format-unit-tests
+        PRIVATE logic_warnings logic_options GTest::gtest_main)
+    add_test(NAME imageio-format.unit COMMAND imageio-format-unit-tests)
+    set_tests_properties(imageio-format.unit PROPERTIES LABELS "fast;unit")
+
     add_executable(macho-inspector-unit-tests
         tests/unit/macho_dependencies_test.cpp tests/unit/macho_dyld_info_test.cpp
         tests/unit/macho_inspector_test.cpp tests/unit/macho_mapping_test.cpp)
@@ -181,6 +187,7 @@ if(LOGIC_GNUSTEP)
         set(appkit_support_sources
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/events.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/imageio.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/keyboard_layout.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/nib.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m"
@@ -198,6 +205,7 @@ if(LOGIC_GNUSTEP)
                 "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
                 -o "${appkit_support}"
             DEPENDS ${appkit_support_sources} src/appkit/gnustep/support.h
+                src/appkit/gnustep/imageio_format.h
                 vendored_gnustep_gui vendored_gnustep_back
             VERBATIM)
         add_custom_target(logic_appkit_support_build DEPENDS "${appkit_support}")
@@ -253,6 +261,12 @@ if(LOGIC_GNUSTEP)
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_GUI)
+                add_test(NAME appkit.imageio
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_imageio_fixture.sh"
+                        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+                set_tests_properties(appkit.imageio PROPERTIES
+                    LABELS "integration" TIMEOUT 60 ENVIRONMENT "${gnustep_test_environment}")
                 add_test(NAME appkit.carbon-layout
                     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_carbon_layout_fixture.sh"
                         "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"

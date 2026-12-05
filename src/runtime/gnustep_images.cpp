@@ -368,6 +368,8 @@ struct Tables
             {"/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", quartz_core});
         images.push_back({"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", carbon});
         images.push_back(
+            {"/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO", imageio});
+        images.push_back(
             {"/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
              core_services});
 #endif
@@ -422,6 +424,20 @@ struct Tables
     };
     const std::array<macho::HostSymbol, 1> core_services{
         function("_UCKeyTranslate", &logic_compat_UCKeyTranslate)};
+    const std::array<macho::HostSymbol, 8> imageio{
+        function("_CGImageSourceCreateWithURL", &logic_compat_CGImageSourceCreateWithURL),
+        function("_CGImageSourceGetCount", &logic_compat_CGImageSourceGetCount),
+        function("_CGImageSourceCopyPropertiesAtIndex",
+                 &logic_compat_CGImageSourceCopyPropertiesAtIndex),
+        function("_CGImageDestinationCreateWithURL", &logic_compat_CGImageDestinationCreateWithURL),
+        function("_CGImageDestinationAddImageFromSource",
+                 &logic_compat_CGImageDestinationAddImageFromSource),
+        function("_CGImageDestinationFinalize", &logic_compat_CGImageDestinationFinalize),
+        {"_kCGImagePropertyPixelWidth",
+         reinterpret_cast<std::uintptr_t>(&logic_compat_imageio_pixel_width), sizeof(void*)},
+        {"_kCGImagePropertyPixelHeight",
+         reinterpret_cast<std::uintptr_t>(&logic_compat_imageio_pixel_height), sizeof(void*)},
+    };
 #endif
     std::vector<macho::HostImage> images;
 };

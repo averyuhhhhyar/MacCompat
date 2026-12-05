@@ -252,6 +252,19 @@ and error bit patterns come from
 (also APSL 2.0). MacCompat implements those two failure outcomes
 independently. No upstream code or Mach transport was imported.
 
+### ImageIO icon reads and writes
+
+Darling's pinned [`src/frameworks/ImageIO`](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/ImageIO)
+implements source/destination operations in `src/CGImageSource.m` and
+`src/CGImageDestination.m`, over Onyx2D image providers, decoders and
+destinations. The files have no individual license header; the parent
+repository is GPL-3.0-or-later. The build also links Darling CoreFoundation,
+Foundation and `darling_texturecodec`. `CGImageProperties.m` confirms
+the `PixelWidth` and `PixelHeight` key strings. None of that code or
+those additional dependencies was imported. MacCompat uses the existing
+GNUstep GUI PNG codec, plus an independent bounds-checked scanner for
+the PNG records in Sloth's ICNS icon.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation
