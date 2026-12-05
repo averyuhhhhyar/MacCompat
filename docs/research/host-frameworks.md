@@ -30,7 +30,7 @@ the symbols the launcher provides.
 | SystemConfiguration | `SCDynamicStoreCopyConsoleUser` with the [no-console-session behavior](#systemconfiguration-console-user) |
 | ApplicationServices | `GetProcessForPID` and `CopyProcessName` from the [Process Manager subset](#applicationservices-process-names) |
 | WebKit | With AppKit enabled, [scrollable text for in-memory release notes](#webkit-release-notes) and the seven classes imported by Sparkle |
-| Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference`, [`NSZeroRect`](#foundation-nszerorect), and [URLSession downloads](#foundation-urlsession-downloads) |
+| Foundation, CoreFoundation | GNUstep Base provides Foundation classes and C exports; CoreFoundation uses an [explicit table of Foundation-backed exports](#corefoundation-foundation-backed-exports) and `___CFConstantStringClassReference`. Foundation also supplies [`NSZeroRect`](#foundation-nszerorect) and [URLSession downloads](#foundation-urlsession-downloads) |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
@@ -102,6 +102,28 @@ rejected an untrusted loopback certificate and downloaded the same response
 when its fixture CA was explicitly configured. This verifies Sparkle's
 download path, not background sessions, a full native ATS policy, or an
 application update.
+
+## CoreFoundation Foundation-backed exports
+
+CoreFoundation binds the thirteen Foundation class names used by
+Sloth's Intel Sparkle to their existing GNUstep classes. This includes
+collections, data, dates, exceptions, invocations, locales, URLs and
+user defaults. The exports do not change class identity or widen the
+provider's Objective-C namespace beyond this set.
+
+`___NSArray0__` and `___NSDictionary0__` are LP64 pointer slots
+containing immutable, initially empty collections. The three
+`kCFBundle*Key` data exports are slots containing the GNUstep strings
+`CFBundleIdentifier`, `CFBundleName` and `CFBundleVersion`.
+`CFBooleanGetValue` retrieves the value of a Foundation-backed boolean.
+The C return is one byte. Native CF runtime objects and preferences
+are outside this subset.
+
+`corefoundation.classes` checks both fixup formats without a display.
+Its constructor reads the singleton slots before `main`; the program
+checks all thirteen class identities, builds a collection, mutates a
+separate mutable collection, and checks key strings and both boolean
+values.
 
 ## libSystem stack protection
 

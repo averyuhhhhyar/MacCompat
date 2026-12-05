@@ -50,6 +50,17 @@ using objc::gnu::message;
     return reinterpret_cast<::id>(objc::gnu::lookup_class(name));
 }
 
+::id retained_string(const char* text)
+{
+    return message<::id>(message<::id>(class_object("NSString"), "alloc"),
+                         "initWithUTF8String:", text);
+}
+
+unsigned char cf_boolean_value(::id value)
+{
+    return message<BOOL>(value, "boolValue") != 0;
+}
+
 [[noreturn]] void dyld_stub_binder()
 {
     std::fputs("dyld_stub_binder reached: a lazy pointer was not bound at load\n", stderr);
@@ -303,7 +314,6 @@ void append_native_exports(const NativeLibrary& library, std::vector<std::string
     }
 }
 
-#ifdef LOGIC_GNUSTEP_GUI
 void append_class(std::vector<macho::HostSymbol>& exports, std::string_view symbol,
                   std::string_view metaclass_symbol)
 {
@@ -318,7 +328,25 @@ void append_class(std::vector<macho::HostSymbol>& exports, std::string_view symb
     exports.push_back({metaclass_symbol, reinterpret_cast<std::uintptr_t>(
                                              object_getClass(objc::gnu::as_object(cls)))});
 }
-#endif
+
+void append_core_foundation_classes(std::vector<macho::HostSymbol>& exports)
+{
+    // Intel guests can bind these Foundation classes through CoreFoundation.
+    append_class(exports, "_OBJC_CLASS_$_NSArray", "_OBJC_METACLASS_$_NSArray");
+    append_class(exports, "_OBJC_CLASS_$_NSData", "_OBJC_METACLASS_$_NSData");
+    append_class(exports, "_OBJC_CLASS_$_NSDate", "_OBJC_METACLASS_$_NSDate");
+    append_class(exports, "_OBJC_CLASS_$_NSDictionary", "_OBJC_METACLASS_$_NSDictionary");
+    append_class(exports, "_OBJC_CLASS_$_NSException", "_OBJC_METACLASS_$_NSException");
+    append_class(exports, "_OBJC_CLASS_$_NSInvocation", "_OBJC_METACLASS_$_NSInvocation");
+    append_class(exports, "_OBJC_CLASS_$_NSLocale", "_OBJC_METACLASS_$_NSLocale");
+    append_class(exports, "_OBJC_CLASS_$_NSMutableArray", "_OBJC_METACLASS_$_NSMutableArray");
+    append_class(exports, "_OBJC_CLASS_$_NSMutableDictionary",
+                 "_OBJC_METACLASS_$_NSMutableDictionary");
+    append_class(exports, "_OBJC_CLASS_$_NSMutableSet", "_OBJC_METACLASS_$_NSMutableSet");
+    append_class(exports, "_OBJC_CLASS_$_NSSet", "_OBJC_METACLASS_$_NSSet");
+    append_class(exports, "_OBJC_CLASS_$_NSURL", "_OBJC_METACLASS_$_NSURL");
+    append_class(exports, "_OBJC_CLASS_$_NSUserDefaults", "_OBJC_METACLASS_$_NSUserDefaults");
+}
 
 struct Tables
 {
@@ -374,6 +402,14 @@ struct Tables
         core_foundation.push_back(function("_CFRelease", &::objc_release));
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));
         core_foundation.push_back(function("_CFErrorGetCode", &cf_error_code));
+        core_foundation.push_back(function("_CFBooleanGetValue", &cf_boolean_value));
+        append_core_foundation_classes(core_foundation);
+        core_foundation.push_back(
+            {"___NSArray0__", reinterpret_cast<std::uintptr_t>(&empty_array), sizeof(empty_array)});
+        core_foundation.push_back({"___NSDictionary0__",
+                                   reinterpret_cast<std::uintptr_t>(&empty_dictionary),
+                                   sizeof(empty_dictionary)});
+        core_foundation.insert(core_foundation.end(), cf_bundle_keys.begin(), cf_bundle_keys.end());
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
@@ -478,6 +514,19 @@ struct Tables
     const std::array<std::uint64_t, 8> stack_guard = make_stack_chk_guard();
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
+    // The exported symbols name pointer slots, owned for the lifetime of the host images.
+    ::id const empty_array = message<::id>(class_object("NSArray"), "new");
+    ::id const empty_dictionary = message<::id>(class_object("NSDictionary"), "new");
+    ::id const bundle_identifier_key = retained_string("CFBundleIdentifier");
+    ::id const bundle_name_key = retained_string("CFBundleName");
+    ::id const bundle_version_key = retained_string("CFBundleVersion");
+    const std::array<macho::HostSymbol, 3> cf_bundle_keys{
+        macho::HostSymbol{"_kCFBundleIdentifierKey",
+                          reinterpret_cast<std::uintptr_t>(&bundle_identifier_key), sizeof(::id)},
+        macho::HostSymbol{"_kCFBundleNameKey", reinterpret_cast<std::uintptr_t>(&bundle_name_key),
+                          sizeof(::id)},
+        macho::HostSymbol{"_kCFBundleVersionKey",
+                          reinterpret_cast<std::uintptr_t>(&bundle_version_key), sizeof(::id)}};
     const std::array<macho::HostSymbol, 1> iokit{
         function("_IOPMCopyAssertionsByProcess", &iopm_copy_assertions_by_process)};
     const std::array<macho::HostSymbol, 1> system_configuration{

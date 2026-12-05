@@ -525,6 +525,29 @@ array class is used for `arrayWithObjects:count:` and class queries.
 The callback evidence is from the SDK-free dispatch fixture; Sloth
 itself did not execute Sparkle or open a window.
 
+### Sloth after CoreFoundation class and data exports
+
+The [Foundation-backed CoreFoundation exports](host-frameworks.md#corefoundation-foundation-backed-exports)
+resolved the class imports, empty collection slots and bundle keys.
+Unmodified Sloth 3.6 (392) under Xvfb still exited 1 before `LC_MAIN`
+in Release and ASan+UBSan:
+
+```text
+Sparkle: missing strong import _kCFPreferencesAnyHost from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+Sparkle 2.7.0's `SUHost.m` uses `NSUserDefaults` for the main bundle
+and CFPreferences for a separately named bundle domain. The latter
+path reads `CFPreferencesCopyAppValue` and pairs
+`CFPreferencesSetValue` with `CFPreferencesSynchronize` for the
+current user and any host. Darling's pinned Apple APSL 2.0
+`CFApplicationPreferences.c`, `CFPreferences.c` and
+`CFXMLPreferencesDomain.c` show the difference between a domain
+search and a persistent domain update. Those semantics need a
+guest-contained store and tests for named-domain separation,
+deletion, persistence and synchronization failure. The two
+sentinel symbols alone cannot supply that behavior.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

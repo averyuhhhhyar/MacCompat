@@ -471,6 +471,24 @@ GNUstep's native dispatch integration and the bridge use the same
 `_dispatch_get_main_queue_handle_4CF` and
 `_dispatch_main_queue_callback_4CF` hooks.
 
+### CoreFoundation class and data exports
+
+At the same [`darling-corefoundation` pin](https://github.com/darlinghq/darling-corefoundation/tree/5e72ecad5758ed2cd78338312e0e88760fb31e27),
+`CMakeLists.txt` builds `NSArray.m`, `NSDictionary.m`, `NSURL.m`, and
+other Foundation classes into the CoreFoundation image. The Apple-origin
+APSL 2.0 `CFRuntime.c` initializes `__NSArray0__` and `__NSDictionary0__`
+as pointers to allocated empty collections. The bundled Intel Sparkle
+dereferences those slots before passing the resulting objects to ARC
+and Objective-C methods. `CFBundle.c` defines the three bundle key
+strings, and `CFNumber.c` implements the Objective-C boolean path by
+calling `-[NSNumber boolValue]`; both carry Apple APSL 2.0 notices.
+
+MacCompat exports the thirteen observed classes through CoreFoundation
+using the same GNUstep class identities as Foundation. The data slots
+hold live GNUstep objects for the life of the process; the boolean
+adapter uses GNUstep `NSNumber`. No Darling source, headers, or
+dependencies were copied for these exports.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

@@ -71,6 +71,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `libsystem.dispatch`: verifies main-thread FIFO, nested run-loop behavior,
   worker-thread submission, delayed work, once and timer delivery and
   cancellation from an SDK-free ARC guest, in both fixup encodings.
+* `corefoundation.classes`: binds thirteen Foundation classes through
+  CoreFoundation, checks their identity, reads empty array/dictionary slots
+  before `main`, and verifies bundle-key and boolean values in both formats.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -225,12 +228,24 @@ The fresh network-isolated GCC build passed all 22 tests under Xvfb:
 38.00 s to build at four jobs without ccache, no work on a no-op
 rebuild, and 27.91 s to test.
 
+At the CoreFoundation checkpoint, ASan+UBSan with leak detection, TSan
+and Release each passed 23/23 under Xvfb. The clean network-isolated build
+took 43.61 s at four jobs without ccache, had no work on a no-op
+rebuild, and passed 23/23 under Xvfb in 28.41 s. The Release
+incremental build took 4.41 s. The CoreFoundation guest ran in a
+median 14.7 ms over 16 fresh Release launches. The five headless
+fixtures (`objc`, `launch`, `foundation.urlsession`, `libsystem.dispatch`,
+and `corefoundation.classes`) passed without AppKit or a display.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-libdispatch)
-   past binding. Sloth's Sparkle stops at `NSArray` from
-   CoreFoundation; KeyCastr's ShortcutRecorder needs
-   `NSAttributeDescription` from CoreData.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-corefoundation-class-and-data-exports)
+   past binding. Sloth's Sparkle stops at `_kCFPreferencesAnyHost`.
+   The required preference path is a named application domain for the
+   current user and any host. Preserve the guest home boundary and verify
+   read/write, deletion and persistence across launches. Sparkle also
+   imports a CF bundle-info reader and string-encoding conversion functions.
+   KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.
