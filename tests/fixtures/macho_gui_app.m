@@ -30,6 +30,8 @@ extern void objc_destroyWeak(id* slot);
 #endif
 extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
+extern void CGContextSaveGState(CGContextRef);
+extern void CGContextRestoreGState(CGContextRef);
 extern void CGContextSetRGBFillColor(CGContextRef, double, double, double, double);
 extern void CGContextFillRect(CGContextRef, CGRect);
 #ifdef MACCOMPAT_COLOR_LIBSYSTEM
@@ -120,10 +122,15 @@ static unsigned* const invalid_initializer
 static const unsigned first_color = 0xe02145U;
 #endif
 
-static void fill(CGContextRef context, double x, double y, CGSize size, unsigned rgb)
+static void set_fill_color(CGContextRef context, unsigned rgb, double alpha)
 {
     CGContextSetRGBFillColor(context, ((rgb >> 16) & 255U) / 255.0, ((rgb >> 8) & 255U) / 255.0,
-                             (rgb & 255U) / 255.0, 1);
+                             (rgb & 255U) / 255.0, alpha);
+}
+
+static void fill(CGContextRef context, double x, double y, CGSize size, unsigned rgb)
+{
+    set_fill_color(context, rgb, 1);
     CGContextFillRect(context, (CGRect){{x, y}, size});
 }
 
@@ -172,13 +179,26 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
         return;
     }
     const CGSize quadrant = {160, 100};
-    if (!space_pressed)
+    if (space_pressed)
     {
-        fill(context, 160, 100, quadrant, 0x158f32U);
+        fill(context, 0, 100, quadrant, 0x28cce1U);
+    }
+    else
+    {
+        fill(context, 160, 100, quadrant, 0x008020U);
+        set_fill_color(context, first_color, 1);
+        CGContextSaveGState(context);
+        set_fill_color(context, 0x299d43U, 0.5);
+        CGContextSaveGState(context);
         fill(context, 0, 0, quadrant, 0x174ac2U);
         fill(context, 160, 0, quadrant, 0xe9b01cU);
+
+        // The clipped half-alpha fill over #008020 rounds to the expected #158f32.
+        CGContextRestoreGState(context);
+        CGContextFillRect(context, (CGRect){{160, 100}, {163, 105}});
+        CGContextRestoreGState(context);
+        CGContextFillRect(context, (CGRect){{0, 100}, quadrant});
     }
-    fill(context, 0, 100, quadrant, space_pressed ? 0x28cce1U : first_color);
 #ifdef MACCOMPAT_COLOR_LIBSYSTEM
     const int pid = getpid();
     if (pid <= 0)
