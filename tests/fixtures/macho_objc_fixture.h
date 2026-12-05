@@ -28,6 +28,19 @@ struct MaccompatStrongSlotResult
     MaccompatObjcWord value_after_self_assignment;
 };
 
+struct MaccompatWeakSlotResult
+{
+    int both_saw_old;
+    int deallocs;
+    int unexpected_deallocs;
+    int deallocs_after_old_release;
+    int witness_cleared;
+    int loaded_replacement;
+    int retained_load_kept_replacement;
+    int replacement_cleared;
+    int disposed_pair_cleared;
+};
+
 struct MaccompatObjcFixtureResult
 {
     MaccompatObjcWord value;
@@ -48,4 +61,5 @@ struct MaccompatObjcFixtureResult
     int dealloc_arguments_matched;
     int counted_class_removed;
     struct MaccompatStrongSlotResult strong_slot;
+    struct MaccompatWeakSlotResult weak_slot;
 };

@@ -13,7 +13,11 @@ extern void objc_disposeClassPair(MaccompatClass);
 extern id objc_autorelease(id);
 extern id objc_retain(id);
 extern void objc_release(id);
+extern id objc_initWeak(id* slot, id value);
+extern void objc_destroyWeak(id* slot);
+extern id objc_loadWeakRetained(id* slot);
 extern void maccompat_assign_strong(id* slot, id value);
+extern void maccompat_assign_weak(id* slot, id replacement);
 extern signed char maccompat_fixture_try_send(MaccompatObject, MaccompatSelector,
                                               MaccompatObjcWord*);
 extern MaccompatObjcWord send_word(id receiver, SEL selector) __asm__("_objc_msgSend");
@@ -199,6 +203,95 @@ static int run_strong_slot_case(void)
     return !strong_slot && !objc_getClass(name);
 }
 
+static id expected_weak_dealloc;
+
+static void weak_dealloc(MaccompatObject self, MaccompatSelector command)
+{
+    struct MaccompatWeakSlotResult* result = &maccompat_fixture_objc_result.weak_slot;
+    ++result->deallocs;
+    if (!self || (id)self != expected_weak_dealloc || command != dealloc_selector)
+    {
+        ++result->unexpected_deallocs;
+    }
+}
+
+static int run_weak_slot_case(void)
+{
+    static const char name[] = "MaccompatFixtureWeakSlot";
+    const MaccompatClass cls = objc_allocateClassPair(NULL, name, 0);
+    if (!cls || !class_addMethod(cls, dealloc_selector, (MaccompatObjcImp)weak_dealloc, "v16@0:8"))
+    {
+        return 0;
+    }
+    objc_registerClassPair(cls);
+    const id old = (id)class_createInstance(cls, 0);
+    const id replacement = (id)class_createInstance(cls, 0);
+    if (!old || !replacement || old == replacement)
+    {
+        return 0;
+    }
+
+    struct MaccompatWeakSlotResult* result = &maccompat_fixture_objc_result.weak_slot;
+    id slot;
+    id witness;
+    objc_initWeak(&slot, (id)0);
+    const id initial_witness = objc_initWeak(&witness, old);
+    maccompat_assign_weak(&slot, old);
+    result->both_saw_old = initial_witness == old && witness == old && slot == old;
+    maccompat_assign_weak(&slot, replacement);
+    if (!result->both_saw_old || witness != old || slot != replacement || result->deallocs)
+    {
+        goto done;
+    }
+
+    expected_weak_dealloc = old;
+    objc_release(old);
+    expected_weak_dealloc = NULL;
+    result->deallocs_after_old_release = result->deallocs;
+    result->witness_cleared = !witness;
+    if (result->deallocs != 1 || result->unexpected_deallocs || slot != replacement)
+    {
+        goto done;
+    }
+
+    const id held = objc_loadWeakRetained(&slot);
+    result->loaded_replacement = held == replacement;
+    if (!result->loaded_replacement)
+    {
+        goto done;
+    }
+    objc_release(replacement);
+    result->retained_load_kept_replacement = result->deallocs == 1 && slot == held;
+    if (!result->retained_load_kept_replacement)
+    {
+        goto done;
+    }
+    expected_weak_dealloc = held;
+    objc_release(held);
+    expected_weak_dealloc = NULL;
+    result->replacement_cleared = !slot && !objc_loadWeakRetained(&slot);
+    if (!result->witness_cleared || !result->replacement_cleared || result->deallocs != 2 ||
+        result->unexpected_deallocs)
+    {
+        goto done;
+    }
+
+    const MaccompatObject disposable = class_createInstance(cls, 0);
+    if (disposable)
+    {
+        maccompat_assign_weak(&slot, (id)disposable);
+        maccompat_assign_weak(&witness, (id)disposable);
+        const int both_saw_disposable = slot == (id)disposable && witness == (id)disposable;
+        object_dispose(disposable);
+        result->disposed_pair_cleared = both_saw_disposable && !slot && !witness;
+    }
+done:
+    objc_destroyWeak(&slot);
+    objc_destroyWeak(&witness);
+    objc_disposeClassPair(cls);
+    return result->disposed_pair_cleared && !objc_getClass(name);
+}
+
 int maccompat_fixture_objc_run(void)
 {
     static const char name[] = "MaccompatFixtureRoot";
@@ -259,5 +352,6 @@ int maccompat_fixture_objc_run(void)
         }
     }
     objc_disposeClassPair(cls);
-    return !objc_getClass(name) && run_counted_case() && run_strong_slot_case();
+    return !objc_getClass(name) && run_counted_case() && run_strong_slot_case() &&
+           run_weak_slot_case();
 }

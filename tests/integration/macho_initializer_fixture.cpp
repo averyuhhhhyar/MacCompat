@@ -6,6 +6,7 @@
 #include <logic_compat/runtime/objc_ownership_provider.h>
 #include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
+#include <logic_compat/runtime/objc_weak_provider.h>
 
 #include "../fixtures/macho_cfstring_fixture.h"
 #include "../fixtures/macho_objc_fixture.h"
@@ -594,11 +595,15 @@ int run_objc_case()
     constexpr auto& pool = logic_compat::objc_pool_provider;
     auto* const pool_slot =
         writable_fixture_slot(*bound, provider_index, "_maccompat_host_objc_pool", sizeof(pool));
-    if (!pool_slot || !result_slot || !install_objc_bridge(*bound))
+    constexpr auto& weak_provider = logic_compat::objc_weak_provider;
+    auto* const weak_slot = writable_fixture_slot(
+        *bound, provider_index, "_maccompat_host_objc_weak", sizeof(weak_provider));
+    if (!pool_slot || !weak_slot || !result_slot || !install_objc_bridge(*bound))
     {
         return EXIT_FAILURE;
     }
     std::memcpy(pool_slot, &pool, sizeof(pool));
+    std::memcpy(weak_slot, &weak_provider, sizeof(weak_provider));
     const auto status = invoke_fixture_main(*bound, sentinels, offsets);
     std::memcpy(&result, result_slot, sizeof(result));
     constexpr std::array order{MaccompatPoolSecond, MaccompatPoolReentrant, MaccompatPoolFirst,
@@ -642,7 +647,7 @@ int run_objc_case()
         return EXIT_FAILURE;
     }
     const auto& strong = result.strong_slot;
-    if (status != 73 || strong.old_deallocs != 1 || strong.replacement_deallocs != 1 ||
+    if (strong.old_deallocs != 1 || strong.replacement_deallocs != 1 ||
         strong.unexpected_deallocs != 0 || strong.old_saw_replacement != 1 ||
         strong.replacement_saw_nil != 1 ||
         strong.value_after_replacement != MACCOMPAT_FIXTURE_OBJC_VALUE ||
@@ -659,12 +664,32 @@ int run_objc_case()
                   << std::dec << '\n';
         return EXIT_FAILURE;
     }
+    const auto& weak = result.weak_slot;
+    if (status != 73 || weak.both_saw_old != 1 || weak.deallocs_after_old_release != 1 ||
+        weak.witness_cleared != 1 || weak.loaded_replacement != 1 ||
+        weak.retained_load_kept_replacement != 1 || weak.replacement_cleared != 1 ||
+        weak.deallocs != 2 || weak.unexpected_deallocs != 0 || weak.disposed_pair_cleared != 1 ||
+        logic_compat_objc_get_class("MaccompatFixtureWeakSlot"))
+    {
+        std::cerr << "weak slot fixture: status=" << status.value_or(-1)
+                  << ", both saw old=" << weak.both_saw_old
+                  << ", deallocs after old/final/unexpected=" << weak.deallocs_after_old_release
+                  << '/' << weak.deallocs << '/' << weak.unexpected_deallocs
+                  << ", old witness nil=" << weak.witness_cleared
+                  << ", loaded/held replacement=" << weak.loaded_replacement << '/'
+                  << weak.retained_load_kept_replacement
+                  << ", slot nil after final release=" << weak.replacement_cleared
+                  << ", both nil after disposal=" << weak.disposed_pair_cleared << '\n';
+        return EXIT_FAILURE;
+    }
     std::cout << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
               << "; inner pool released second, reentrant, first; outer answered before its "
                  "release; retained object answered after pop and deallocated once on final "
                  "release; both classes removed\n"
               << "Mach-O strong slot: replacement survived reentrant release and self-assignment; "
                  "each object deallocated once, final dealloc observed nil\n"
+              << "Mach-O weak slot: final release cleared the old witness, then the reassigned "
+                 "slot; direct disposal cleared both reused slots\n"
               << std::flush;
     std::cerr << "Objective-C fixture dispatch matched\n";
     return EXIT_SUCCESS;
