@@ -388,6 +388,23 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## libSystem extended attributes
+
+Sparkle's Intel calls query and remove `com.apple.quarantine` with
+`XATTR_NOFOLLOW` (`1`). The bridge supports path-based get and remove
+for ordinary Linux `user.*` attributes. It prefixes the guest name
+with `user.` even if the supplied name resembles a host namespace.
+A null buffer queries size, a small buffer reports `ERANGE`, and
+Linux `ENODATA` becomes Darwin `ENOATTR` (93). No-follow operations
+act on the last path component rather than its target. Position must
+be zero; only the no-follow option is supported. Resource-fork
+offset I/O, AppleDouble, system attributes, and host symlink user
+attributes unavailable on a given filesystem remain unsupported.
+
+The launch fixture checks the returned binary contents, size queries,
+missing paths and attributes, removal, and final symlinks in both
+fixup formats.
+
 ## libSystem descriptor ownership
 
 `fchown`, imported as `_fchown`, takes a signed 32-bit descriptor in EDI
@@ -778,6 +795,7 @@ and some contracts:
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `geteuid` | [Host effective UID](#libsystem-effective-user-id) |
+| `getxattr`, `removexattr` | [Path-based user extended attributes](#libsystem-extended-attributes) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

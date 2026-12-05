@@ -846,6 +846,19 @@ KeyCastr still stopped at ShortcutRecorder's missing dependency
 `/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData`.
 Neither app opened a window.
 
+### Sloth after the libSystem extended-attribute exports
+
+With [`getxattr` and `removexattr`](host-frameworks.md#libsystem-extended-attributes)
+exported, unmodified Sloth 3.6 (392) exited 1 before `LC_MAIN` under
+private Xvfb in Release at:
+
+```text
+Sparkle: missing strong import _mach_absolute_time from host image /usr/lib/libSystem.B.dylib
+```
+
+The attribute behavior was verified in SDK-free guests; Sloth's
+quarantine-removal call did not run.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

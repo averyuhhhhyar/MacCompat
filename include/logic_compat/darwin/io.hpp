@@ -19,6 +19,13 @@ namespace logic_compat::darwin
 // An all-ones owner or group leaves that ID unchanged.
 [[nodiscard]] auto change_descriptor_owner(i32 descriptor, u32 owner, u32 group) noexcept -> i32;
 
+// Path-based xattrs map to Linux user.* and support only zero position and XATTR_NOFOLLOW.
+// On failure returns -1 and sets Darwin errno.
+[[nodiscard]] auto get_extended_attribute(const char* path, const char* name, void* value,
+                                          usize size, u32 position, i32 options) noexcept -> i64;
+[[nodiscard]] auto remove_extended_attribute(const char* path, const char* name,
+                                             i32 options) noexcept -> i32;
+
 // Streams are opaque guest handles. Close consumes a live handle even on error.
 [[nodiscard]] auto open_stream(const char* path, const char* mode) noexcept -> void*;
 [[nodiscard]] auto close_stream(void* stream) noexcept -> i32;

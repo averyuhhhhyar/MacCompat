@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/darwin/io.hpp>
 
+#include <array>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <string_view>
 #include <type_traits>
@@ -15,23 +17,33 @@ namespace
 {
 
 constinit thread_local i32 darwin_errno = 0;
+constexpr i32 darwin_eperm = 1;
 constexpr i32 darwin_eio = 5;
 constexpr i32 darwin_ebadf = 9;
 constexpr i32 darwin_efault = 14;
 constexpr i32 darwin_einval = 22;
+constexpr i32 darwin_erange = 34;
+constexpr i32 darwin_enametoolong = 63;
+constexpr i32 darwin_enoattr = 93;
+constexpr i32 darwin_xattr_nofollow = 0x0001;
+constexpr usize darwin_xattr_max_name_length = 127;
+constexpr std::string_view host_xattr_prefix = "user.";
+using HostXattrName = std::array<char, host_xattr_prefix.size() + darwin_xattr_max_name_length + 1>;
 
 constexpr auto translate_io_error(i32 host_error) noexcept -> i32
 {
     switch (host_error)
     {
     case EPERM:
-        return 1;
+        return darwin_eperm;
     case ENOENT:
         return 2;
     case EINTR:
         return 4;
     case ENXIO:
         return 6;
+    case E2BIG:
+        return 7;
     case EBADF:
         return darwin_ebadf;
     case ENOMEM:
@@ -60,6 +72,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return 30;
     case EPIPE:
         return 32;
+    case ERANGE:
+        return darwin_erange;
     case EAGAIN:
         return 35;
     case EDESTADDRREQ:
@@ -69,11 +83,13 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
     case ELOOP:
         return 62;
     case ENAMETOOLONG:
-        return 63;
+        return darwin_enametoolong;
     case EDQUOT:
         return 69;
     case EOVERFLOW:
         return 84;
+    case ENODATA:
+        return darwin_enoattr;
     default:
         return darwin_eio;
     }
@@ -108,8 +124,7 @@ auto valid_stream_transfer(const void* buffer, usize size, usize count, void* st
     return true;
 }
 
-template <typename... Arguments>
-auto descriptor_syscall(i64 number, Arguments... arguments) noexcept -> i64
+template <typename... Arguments> auto io_syscall(i64 number, Arguments... arguments) noexcept -> i64
 {
     static_assert(std::is_same_v<std::remove_reference_t<decltype(errno)>, i32>);
     static_assert(std::is_same_v<decltype(::syscall(number, arguments...)), i64>);
@@ -118,6 +133,32 @@ auto descriptor_syscall(i64 number, Arguments... arguments) noexcept -> i64
     const auto result = ::syscall(number, arguments...);
     finish_io_call(saved_errno, result == -1);
     return result;
+}
+
+auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
+{
+    if (!name)
+    {
+        darwin_errno = darwin_efault;
+        return false;
+    }
+    const auto length = ::strnlen(name, darwin_xattr_max_name_length + 1);
+    if (length == 0 || length > darwin_xattr_max_name_length)
+    {
+        darwin_errno = length == 0 ? darwin_einval : darwin_enametoolong;
+        return false;
+    }
+    // Prefix even names that look like Linux namespaces.
+    std::memcpy(mapped.data(), host_xattr_prefix.data(), host_xattr_prefix.size());
+    auto* const suffix = mapped.data() + host_xattr_prefix.size();
+    std::memcpy(suffix, name, length);
+    suffix[length] = '\0';
+    if (std::string_view(suffix, length).starts_with("com.apple.system."))
+    {
+        darwin_errno = darwin_eperm;
+        return false;
+    }
+    return true;
 }
 
 } // namespace
@@ -129,13 +170,13 @@ auto logic_compat_darwin_error() noexcept -> i32*
 
 auto logic_compat_darwin_write(i32 descriptor, const void* buffer, usize length) noexcept -> i64
 {
-    return descriptor_syscall(SYS_write, descriptor, buffer, length);
+    return io_syscall(SYS_write, descriptor, buffer, length);
 }
 
 auto logic_compat::darwin::close_descriptor(i32 descriptor) noexcept -> i32
 {
     // Linux can release the descriptor before reporting an error.
-    return static_cast<i32>(descriptor_syscall(SYS_close, descriptor));
+    return static_cast<i32>(io_syscall(SYS_close, descriptor));
 }
 
 auto logic_compat::darwin::change_descriptor_owner(i32 descriptor, u32 owner, u32 group) noexcept
@@ -149,8 +190,49 @@ auto logic_compat::darwin::change_descriptor_owner(i32 descriptor, u32 owner, u3
         return -1;
     }
     // Sparkle changes symlink ownership through an O_SYMLINK descriptor.
+    return static_cast<i32>(io_syscall(SYS_fchownat, descriptor, "", owner, group, AT_EMPTY_PATH));
+}
+
+auto logic_compat::darwin::get_extended_attribute(const char* path, const char* name, void* value,
+                                                  usize size, u32 position, i32 options) noexcept
+    -> i64
+{
+    if (position != 0 || (options & ~darwin_xattr_nofollow) != 0)
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+    HostXattrName mapped;
+    if (!map_xattr_name(name, mapped))
+    {
+        return -1;
+    }
+    const auto result = io_syscall(options == 0 ? SYS_getxattr : SYS_lgetxattr, path, mapped.data(),
+                                   value, value ? size : 0);
+    // Linux uses the size for a query; Darwin uses the presence of a buffer.
+    if (value && size == 0 && result > 0)
+    {
+        darwin_errno = darwin_erange;
+        return -1;
+    }
+    return result;
+}
+
+auto logic_compat::darwin::remove_extended_attribute(const char* path, const char* name,
+                                                     i32 options) noexcept -> i32
+{
+    if ((options & ~darwin_xattr_nofollow) != 0)
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+    HostXattrName mapped;
+    if (!map_xattr_name(name, mapped))
+    {
+        return -1;
+    }
     return static_cast<i32>(
-        descriptor_syscall(SYS_fchownat, descriptor, "", owner, group, AT_EMPTY_PATH));
+        io_syscall(options == 0 ? SYS_removexattr : SYS_lremovexattr, path, mapped.data()));
 }
 
 auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexcept -> void*

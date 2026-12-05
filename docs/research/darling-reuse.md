@@ -569,6 +569,18 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### libSystem extended attributes
+
+At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
+the emulation implementations `getxattr.c`, `removexattr.c` and
+`xattr_utils.h` map Darwin path attributes to Linux calls. These files
+have no file-local notices; the parent project carries GPLv3, while
+Apple's `bsd/sys/xattr.h` carries APSL 2.0. The adapter follows the
+host-syscall strategy using the existing MacCompat errno path and
+the Linux `user.` namespace. It rejects offset I/O and unsupported
+options; deliberate exclusions include AppleDouble and system
+attributes. No upstream code or headers were imported.
+
 ### libSystem effective user ID
 
 At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),

@@ -32,6 +32,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_dlsym_app.c" -o "$scratch/dlsym.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_fchown_app.c" -o "$scratch/fchown.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_xattr_app.c" -o "$scratch/xattr.o"
 "$clang" -target x86_64-apple-macos13 -O1 -fno-builtin-fopen -fno-builtin-fwrite -fno-builtin-fread \
     -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_fclose_app.c" -o "$scratch/fclose.o"
@@ -215,6 +217,37 @@ PY
     echo "libSystem ($fchown_fixups): fchown updates file and symlink descriptors, honors ID sentinels and reports EBADF"
 }
 
+check_xattr() {
+    xattr_dir=$1
+    xattr_fixups=$2
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$xattr_fixups" -e _main \
+        -o "$xattr_dir/Xattr" "$scratch/xattr.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    "$python" - "$launcher" "$xattr_dir" <<'PY'
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+launcher, directory = sys.argv[1:]
+root = Path(directory)
+target = root / "attribute-file"
+link = root / "attribute-link"
+target.touch()
+link.symlink_to(target.name)
+os.setxattr(target, "user.com.apple.quarantine", b"x\x00y")
+os.setxattr(target, "user.security.maccompat-control", b"c")
+os.setxattr(target, "user.maccompat-keep", b"keep")
+subprocess.run([launcher, root / "Xattr", target, link, root / "missing"],
+               check=True, timeout=10)
+remaining = set(os.listxattr(target))
+if {"user.com.apple.quarantine", "user.security.maccompat-control"} & remaining:
+    raise SystemExit("guest did not remove the expected user attributes")
+if os.getxattr(target, "user.maccompat-keep") != b"keep" or not link.is_symlink():
+    raise SystemExit("guest changed the control attribute or link")
+PY
+    echo "libSystem ($xattr_fixups): getxattr and removexattr verify binary data, symlinks and Darwin errors"
+}
+
 effective_uid=$(id -u)
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
@@ -243,6 +276,7 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 0 "$launcher" "$scratch/$name/Dlsym"
     echo "libSystem ($fixups): dlsym from initializer and LC_MAIN verifies guest and host exports and misses"
     check_fchown "$scratch/$name" "$fixups"
+    check_xattr "$scratch/$name" "$fixups"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/$name/Fclose" "$scratch/fclose.o" "$scratch/stubs/libSystem.B.dylib.tbd"
     expect 0 "$launcher" "$scratch/$name/Fclose" "$scratch/$name/buffered-output" "$scratch/absent"
