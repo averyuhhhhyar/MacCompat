@@ -678,6 +678,20 @@ reports 73 strong stub misses, one of which is that class binding.
 
 Sloth itself still has not executed guest code or opened a window.
 
+### Sloth after the libSystem assertion export
+
+The [Darwin assertion adapter](host-frameworks.md#libsystem-assertion-failure)
+resolved Sparkle's `___assert_rtn` import. Unmodified Sloth 3.6 under
+Xvfb exited 1 before `LC_MAIN` in Release and ASan+UBSan at:
+
+```text
+Sparkle: missing strong import ___bzero from host image /usr/lib/libSystem.B.dylib
+```
+
+The assertion diagnostic and termination tests ran in the SDK-free
+launcher fixture. Sloth still has not executed guest code or opened a
+window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

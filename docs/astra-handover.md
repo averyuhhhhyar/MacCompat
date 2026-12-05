@@ -312,11 +312,20 @@ incremental build of the idle adapter took 32 ms to compile the file
 and 14 ms to link `macho-run`. The median of 64 native queries on
 private Xvfb, including the display connection, was 0.060 ms.
 
+The libSystem assertion checkpoint verifies the complete `__assert_rtn`
+diagnostic and `SIGABRT` for named, null and legacy function arguments
+in both fixup formats. `launch.fixture` also passed without AppKit.
+The Release incremental build took 1.96 s; Ninja recorded 25 ms to
+compile the assertion adapter and 11 ms to link `macho-run`.
+Release, TSan, ASan+UBSan with leak detection, and the clean
+network-isolated GCC build each passed 28/28. The clean build took
+40.55 s at four jobs without ccache and did no work on a no-op rebuild.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-coregraphics-idle-time-query)
-   past binding. Sparkle now stops at `___assert_rtn`. The stub audit
-   identified 50 libSystem gaps across Sloth and Sparkle (stdio,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-assertion-export)
+   past binding. Sparkle now stops at `___bzero`. The updated stub audit
+   identified 49 libSystem gaps across Sloth and Sparkle (stdio,
    descriptors, `stat`, `sysctl`, `os_log`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.

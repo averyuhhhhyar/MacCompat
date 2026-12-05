@@ -73,7 +73,7 @@ add_library(logic_macho
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 
-add_library(logic_darwin src/darwin/io.cpp src/darwin/process.cpp)
+add_library(logic_darwin src/darwin/assert.cpp src/darwin/io.cpp src/darwin/process.cpp)
 target_include_directories(logic_darwin PUBLIC include)
 target_link_libraries(logic_darwin PRIVATE logic_warnings logic_options)
 

@@ -246,6 +246,19 @@ sequence in a guest in both fixup formats: a charset name is converted
 twice and the result decodes UTF-8, ISO 8859-1, Windows-1252,
 ISO 8859-15 and ASCII bytes through `-[NSString initWithData:encoding:]`.
 
+## libSystem assertion failure
+
+`__assert_rtn`, imported as `___assert_rtn` in Mach-O, takes function
+and file strings, a signed 32-bit line number, and the failed expression.
+It writes to stderr and terminates with `SIGABRT`. A null function omits
+the function field. The Intel all-ones pointer `(const char*)-1` selects
+the legacy ``file:line: failed assertion `expression'`` diagnostic and
+is never dereferenced. The adapter does not set Darwin CrashReporter
+metadata.
+
+`launch.fixture` checks the complete diagnostic line and `SIGABRT`
+for all three forms in both Mach-O fixup formats.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight
@@ -585,6 +598,7 @@ and some contracts:
 | `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
+| `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |
 | Main queue and timer type, `dispatch_async`, `dispatch_after`, `dispatch_once`, `dispatch_once_f`, `dispatch_time`, `dispatch_walltime`, timer source create/handler/schedule/cancel, `dispatch_resume` | [Main-queue dispatch](#libsystem-main-queue-dispatch) |
 | `_Block_copy`, `_Block_release`, `_Block_object_assign`, `_Block_object_dispose`, the `_NSConcrete…Block` classes | libobjc2's block runtime, which uses the Apple block layout |
 | `dyld_stub_binder`, `_Unwind_Resume` | Abort with a message if reached |

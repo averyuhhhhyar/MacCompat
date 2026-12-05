@@ -443,6 +443,23 @@ using a work-thread run loop and libcurl. MacCompat enables and tests
 that implementation with the native system library. It imports no
 Darling session code, headers or test code.
 
+### libSystem assertion failure
+
+At the [`darling-Libc` pin](https://github.com/darlinghq/darling-Libc/blob/c0cd6950468ffbc0b29ef37322badee49da61054/gen/FreeBSD/assert.c),
+`gen/FreeBSD/assert.c` defines `__assert_rtn`. It distinguishes a named
+function, a null function, and the `(const char*)-1` legacy sentinel
+used by `include/assert.h` in place of `__eprintf`. The implementation
+has a three-clause Berkeley notice; the header carries a four-clause
+Berkeley/USL notice. The implementation prints to stderr through
+Darwin's `_simple` helpers, records CrashReporter metadata when
+available, and aborts.
+
+MacCompat implements the three diagnostic forms and terminating
+behavior with the host's stdio and `abort`. It does not import the
+Darling files, the `_simple` library, or CrashReporter support.
+`launch.fixture` checks the text and terminating signal on Linux in
+both Mach-O fixup formats; no macOS runtime comparison was run.
+
 ### libSystem stack protection
 
 The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)

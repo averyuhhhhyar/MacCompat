@@ -10,6 +10,7 @@
 #include "dispatch_bridge.h"
 #include "elf_exports.hpp"
 
+#include <logic_compat/darwin/assert.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/logging.hpp>
@@ -374,6 +375,7 @@ struct Tables
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
+        system.push_back(function("___assert_rtn", &logic_compat_darwin_assert_rtn));
         system.push_back({"___stack_chk_guard",
                           reinterpret_cast<std::uintptr_t>(stack_guard.data()),
                           sizeof(stack_guard)});
