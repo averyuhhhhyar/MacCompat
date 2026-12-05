@@ -859,6 +859,10 @@ Sparkle: missing strong import _mach_absolute_time from host image /usr/lib/libS
 The attribute behavior was verified in SDK-free guests; Sloth's
 quarantine-removal call did not run.
 
+The temporary-path checkpoint added `mkdtemp` and `mkstemps`,
+verified in both fixture encodings. A Release rerun of Sloth
+still stopped at the earlier `_mach_absolute_time` import.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

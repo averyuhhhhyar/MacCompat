@@ -385,6 +385,8 @@ struct Tables
         system.push_back(function("_fchown", &darwin::change_descriptor_owner));
         system.push_back(function("_getxattr", &darwin::get_extended_attribute));
         system.push_back(function("_removexattr", &darwin::remove_extended_attribute));
+        system.push_back(function("_mkdtemp", &darwin::create_temporary_directory));
+        system.push_back(function("_mkstemps", &darwin::create_temporary_file));
         system.push_back(function("_fopen", &darwin::open_stream));
         system.push_back(function("_fclose", &darwin::close_stream));
         system.push_back(function("_fileno", &darwin::stream_descriptor));

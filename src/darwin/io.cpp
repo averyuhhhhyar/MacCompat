@@ -4,6 +4,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string_view>
@@ -52,6 +53,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return 13;
     case EFAULT:
         return darwin_efault;
+    case EEXIST:
+        return 17;
     case ENOTDIR:
         return 20;
     case EISDIR:
@@ -233,6 +236,41 @@ auto logic_compat::darwin::remove_extended_attribute(const char* path, const cha
     }
     return static_cast<i32>(
         io_syscall(options == 0 ? SYS_removexattr : SYS_lremovexattr, path, mapped.data()));
+}
+
+auto logic_compat::darwin::create_temporary_directory(char* path_template) noexcept -> char*
+{
+    if (!path_template)
+    {
+        darwin_errno = darwin_efault;
+        return nullptr;
+    }
+    const i32 saved_errno = errno;
+    auto* const result = ::mkdtemp(path_template);
+    finish_io_call(saved_errno, !result);
+    return result;
+}
+
+auto logic_compat::darwin::create_temporary_file(char* path_template, i32 suffix_length) noexcept
+    -> i32
+{
+    if (!path_template)
+    {
+        darwin_errno = darwin_efault;
+        return -1;
+    }
+    const std::string_view path(path_template);
+    const auto suffix_size = static_cast<usize>(suffix_length);
+    if (suffix_length < 0 || suffix_size >= path.size() ||
+        path.find('/', path.size() - suffix_size) != std::string_view::npos)
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+    const i32 saved_errno = errno;
+    const auto result = ::mkstemps(path_template, suffix_length);
+    finish_io_call(saved_errno, result == -1);
+    return result;
 }
 
 auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexcept -> void*

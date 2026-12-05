@@ -569,6 +569,18 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### libSystem temporary paths
+
+[`darling-Libc@c0cd6950`](https://github.com/darlinghq/darling-Libc/blob/c0cd6950468ffbc0b29ef37322badee49da61054/stdio/FreeBSD/mktemp.c)
+implements `mkdtemp` through `mkdirat(..., 0700)` and `mkstemps`
+through exclusive open at mode `0600`, reusing `find_temp_path`.
+The source has a three-clause Berkeley notice. The Darwin test
+`tests/mktemp.c` exercises path mutation, pointer identity, mode
+and file type. MacCompat follows the local draft and uses the
+host functions for the six-`X` templates Sparkle uses. Darling
+handles other lengths of `X` runs; those are outside this bridge.
+No source was copied and the upstream `darwintest` suite was not run.
+
 ### libSystem extended attributes
 
 At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),

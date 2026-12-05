@@ -388,6 +388,19 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## libSystem temporary paths
+
+`mkdtemp` and `mkstemps` accept writable templates with six `X`
+placeholders at the end or immediately before the preserved suffix.
+They create directories with owner-only access and files with
+owner-only read/write access, subject to the process umask. The
+directory call returns the original template pointer, and the
+file call returns an open host descriptor. Invalid suffix lengths
+or a slash in the suffix fail with Darwin `EINVAL`; native I/O
+failures use the guest errno slot. The fixture verifies mutated names,
+independent files, suffix, modes, file contents and failures in
+both fixup formats.
+
 ## libSystem extended attributes
 
 Sparkle's Intel calls query and remove `com.apple.quarantine` with
@@ -796,6 +809,7 @@ and some contracts:
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `geteuid` | [Host effective UID](#libsystem-effective-user-id) |
 | `getxattr`, `removexattr` | [Path-based user extended attributes](#libsystem-extended-attributes) |
+| `mkdtemp`, `mkstemps` | [Six-placeholder temporary paths and suffixes](#libsystem-temporary-paths) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

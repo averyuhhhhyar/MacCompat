@@ -34,6 +34,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_fchown_app.c" -o "$scratch/fchown.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_xattr_app.c" -o "$scratch/xattr.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_temp_paths_app.c" -o "$scratch/temp_paths.o"
 "$clang" -target x86_64-apple-macos13 -O1 -fno-builtin-fopen -fno-builtin-fwrite -fno-builtin-fread \
     -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_fclose_app.c" -o "$scratch/fclose.o"
@@ -277,6 +279,25 @@ for fixups in -fixup_chains -no_fixup_chains; do
     echo "libSystem ($fixups): dlsym from initializer and LC_MAIN verifies guest and host exports and misses"
     check_fchown "$scratch/$name" "$fixups"
     check_xattr "$scratch/$name" "$fixups"
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/$name/TempPaths" "$scratch/temp_paths.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    (
+        cd "$scratch/$name"
+        umask 077
+        expect 0 "$launcher" "$scratch/$name/TempPaths"
+        set -- dir??????
+        test "$#" -eq 1
+        test -d "$1"
+        test "$(stat -c %a -- "$1")" = 700
+        set -- file??????.png
+        test "$#" -eq 2
+        for file do
+            test -f "$file"
+            test "$(stat -c %a -- "$file")" = 600
+        done
+        test "$(cat -- "$@")" = 'guest temporary file'
+    )
+    echo "libSystem ($fixups): mkdtemp and mkstemps verify names, modes, suffixes and Darwin errors"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/$name/Fclose" "$scratch/fclose.o" "$scratch/stubs/libSystem.B.dylib.tbd"
     expect 0 "$launcher" "$scratch/$name/Fclose" "$scratch/$name/buffered-output" "$scratch/absent"

@@ -26,6 +26,9 @@ namespace logic_compat::darwin
 [[nodiscard]] auto remove_extended_attribute(const char* path, const char* name,
                                              i32 options) noexcept -> i32;
 
+[[nodiscard]] auto create_temporary_directory(char* path_template) noexcept -> char*;
+[[nodiscard]] auto create_temporary_file(char* path_template, i32 suffix_length) noexcept -> i32;
+
 // Streams are opaque guest handles. Close consumes a live handle even on error.
 [[nodiscard]] auto open_stream(const char* path, const char* mode) noexcept -> void*;
 [[nodiscard]] auto close_stream(void* stream) noexcept -> i32;
