@@ -7,12 +7,13 @@
 #include <logic_compat/objc/image.hpp>
 #include <logic_compat/platform.hpp>
 #include <logic_compat/runtime/coregraphics_provider.h>
+#include <logic_compat/runtime/launch.hpp>
 #include <logic_compat/runtime/objc_ownership_provider.h>
 #include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 #include <logic_compat/runtime/objc_weak_provider.h>
 
-#include "bundle.hpp"
+#include <logic_compat/runtime/bundle.hpp>
 
 #include <algorithm>
 #include <array>
@@ -56,12 +57,25 @@ bool install(const BoundGraph& bound, std::size_t index, std::string_view name, 
 int launch(const char* root, int argc, char** argv)
 {
     using namespace logic_compat;
-    const auto bound =
-        macho::bind_graph(argv[0], root, macho::AbsoluteInstallNames::under_provider_root);
+    const auto bound = macho::bind_graph(
+        argv[0], root, macho::AbsoluteInstallNames::under_provider_root, runtime::host_images());
     if (!bound)
     {
         log_error("cannot load {}: {}", argv[0], bound.error().message);
         return EXIT_FAILURE;
+    }
+    // A graph that uses any host-implemented system image runs on the
+    // Darwin-layout runtime. Fixture roots supply every system image as a file.
+    if (std::ranges::any_of(bound->graph().images, &macho::DependencyImage::host_provided))
+    {
+        const auto status = runtime::run_main(*bound, argc, argv);
+        if (!status)
+        {
+            log_error("cannot start {}: {}", argv[0], status.error().message);
+            return EXIT_FAILURE;
+        }
+        log_info("guest main returned {}", *status);
+        return *status;
     }
     const auto& entry = bound->main_entry();
     if (!entry || !*entry || (*entry)->stack_size != 0)

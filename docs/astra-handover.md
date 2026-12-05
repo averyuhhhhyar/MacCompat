@@ -23,7 +23,8 @@ inspector and build-system history.
 |---|---|---|
 | `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded graph discovery, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly) and ordinary exports. Initializers are planned dependency-first; pointers precede offsets within an image. | Stable filesystem assumed. No shared cache, weak-bind coalescing, general re-exports, environment search rules or cycles. Metadata validation is not a sandbox or proof of a function's ABI. |
 | Launcher and providers | Validates the entire initializer plan and entry, installs writable provider exports and registers Objective-C before executing guest code. Propagates `main`'s status. | Three mandatory direct leaf providers and optional libSystem for `getpid`. No Darwin dyld, bootstrap stack, libSystem process globals, initializer `ProgramVars`, general exit handling or `+load`. |
-| `src/objc/` | Bounded serial registry and typed IMPs; validated compiler metadata, default retain counts, a typed final `dealloc` and explicit thread-local pools. The provider supports [strong assignment](research/loader-baseline.md#strong-slot-assignment) and [zeroing weak slots, copy and move](research/loader-baseline.md#zeroing-weak-slots). | Opaque host identities are not Darwin class layouts. No general metaclass object model, forwarding, concurrent ownership operations, full ARC or complete Intel messenger. |
+| `src/objc/darwin/`, `src/runtime/` | [Darwin-layout Objective-C runtime and host images](research/host-frameworks.md): compiled class records are the class objects, system images are tables of host addresses, and `runtime::run_main` starts an executable on them. A clang-compiled ARC program passes under ASan+UBSan in both fixup encodings. | Mutex per send, no weak references, forwarding, exceptions or Swift. libSystem, Foundation and AppKit host images are nearly empty. This is the path for real applications. |
+| `src/objc/` (fixture registry) | Bounded serial registry and typed IMPs; validated compiler metadata, default retain counts, a typed final `dealloc` and explicit thread-local pools. The provider supports [strong assignment](research/loader-baseline.md#strong-slot-assignment) and [zeroing weak slots, copy and move](research/loader-baseline.md#zeroing-weak-slots). | Opaque host identities are not Darwin class layouts. No general metaclass object model, forwarding, concurrent ownership operations, full ARC or complete Intel messenger. |
 | `src/darwin/`, `src/corefoundation/` | Host-backed `getpid`, bounded `write`/errno translation, UTF-8 strings and a same-thread, default-mode run-loop source. | Fixture adapters. No general process/thread bootstrap, Mach ports, IPC, Foundation objects, run-loop modes or GUI run-loop integration. |
 | `src/appkit/`, `src/coregraphics/`, `src/platform/linux/` | Single-window allocation/show/close, application run/stop, Space dispatch, content invalidation, deferred `drawRect:`, scoped graphics context, integral fills and source-over on opaque backing. | Borrowed objects, no general responder/view hierarchy, lifecycle notifications, text/IME, compositing or full graphics state. SDL provides Linux video/input only. |
 
@@ -107,11 +108,17 @@ and its other provider requirements remain outside this tested subset.
 
 5. The [independent application trace](research/independent-gui-app.md)
    gives the next startup target: an unmodified MIT-licensed Intel login-item
-   helper with twelve imports and a ten-message delegate method. It maps
-   and binds today. Work through its seven listed gaps in order (launcher
-   graph policy, Foundation provider, protocol metadata, autoreleased
-   returns, nib loading, `NSWorkspace`, `terminate:`), reviewing the pinned
-   Darling Foundation and Cocotron AppKit sources for each first.
+   helper with twelve imports and a ten-message delegate method. Its `main`
+   runs and stops in `NSApplicationMain`. Remaining gaps: Foundation
+   behavior, nib loading, `NSWorkspace` and `terminate:`.
+6. Decide how Foundation and AppKit get their breadth. The owner allows
+   any open-source licence. The [candidate sources](research/host-frameworks.md#sources-and-licences)
+   are host-written classes (current, slow to widen) or existing
+   Objective-C frameworks (GNUstep, Darling's Foundation and Cocotron)
+   compiled as guest Mach-O libraries. The second needs a libSystem host
+   image with a real C library surface and Darwin headers first.
+7. Port the ColorWindow fixtures and `src/appkit/` to the Darwin-layout
+   runtime, then delete the fixture registry and its Mach-O thunk providers.
 
 The [defect ledger](../DEFECTS.md) is the authoritative inventory of remaining
 limits. No end-to-end Logic or production music workflow has been verified.

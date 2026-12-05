@@ -1,8 +1,8 @@
 # Independent Intel GUI application trace · 2026-12-05
 
-This records the first application MacCompat did not build itself. It was
-inspected, mapped and bound, **not executed**. Nothing from the application
-is stored in the repository.
+This records the first application MacCompat did not build itself. Its
+`main` now runs and stops inside `NSApplicationMain`, before any of its own
+Objective-C code. Nothing from the application is stored in the repository.
 
 ## Artifact
 
@@ -89,23 +89,33 @@ contents were not verified.
   inside the expected provider, all 247 rebases held `host base + target`,
   the initializer plan was empty and valid, and `LC_MAIN` resolved to
   `0xabb`. No guest instruction ran.
-* `macho-run` with the ColorWindow compatibility root stops with
-  `missing dependency /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation`.
+* `macho-run --root EMPTY_DIRECTORY` now binds the file against the
+  launcher's own [host images](host-frameworks.md), registers
+  `KYAAppDelegate` and its two protocols with the Darwin-layout runtime,
+  and calls the program's `main`. Under ASan+UBSan with leak detection:
+
+  ```
+  [info] Objective-C: registered 1 classes, 0 categories and 2 protocols from KeepingYouAwake Launcher
+  [info] starting …/KeepingYouAwake Launcher at LC_MAIN
+  [error] NSApplicationMain: bundle metadata: unsupported Info.plist startup resource: NSMainNibFile
+  [info] guest main returned 1
+  ```
+
+  The delegate method has not run: nothing instantiates the delegate
+  without the nib.
 
 ## Gaps before this program can run
 
-In the order the program would reach them:
+Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
+registration of classes with protocols and properties, and the ARC
+return-value entry points. `NSBundle`, `NSString`, `NSApplication` and
+`NSWorkspace` exist only as declared classes without behavior.
 
-1. **Launcher graph policy.** `macho-run` accepts exactly AppKit,
-   CoreGraphics and libobjc, optionally libSystem. This program has
-   Foundation and no CoreGraphics.
-2. **A Foundation provider** with real `NSBundle`, `NSString` and `NSArray`
-   objects, and `NSObject` exported from libobjc as a bindable class and
-   metaclass that a guest class can inherit from.
-3. **Class registration** for an image with a protocol list and property
-   metadata, which `src/objc/image.cpp` currently rejects.
-4. **`objc_retainAutoreleasedReturnValue`** and autoreleased returns from
-   provider methods.
+Still open, in the order the program reaches them:
+
+2. **Foundation behavior**: `+[NSBundle mainBundle]`, `-bundlePath`,
+   `-pathComponents`, `-[NSArray count]`, `-subarrayWithRange:` and
+   `+[NSString pathWithComponents:]` on real objects.
 5. **Nib loading**: a `NIBArchive` reader, `NSCustomObject` and
    `NSClassSwapper` instantiation, outlet connection, and at least inert
    `NSMenu`/`NSMenuItem` decoding. `macho-run` currently rejects

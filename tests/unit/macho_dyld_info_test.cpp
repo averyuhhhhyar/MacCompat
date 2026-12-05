@@ -688,6 +688,28 @@ TEST_F(MachODyldInfoGraph, BindsToHostImageSymbolsWhenNoFileProvidesTheInstallNa
     EXPECT_EQ(repeated.error().code, ErrorCode::unsupported_binding);
 }
 
+TEST(MachOTextStub, ListsSymbolsAndFoldsClassPairsIntoObjcClasses)
+{
+    using logic_compat::macho::HostSymbol;
+    const std::array symbols{
+        HostSymbol{"_objc_msgSend", 1}, HostSymbol{"_OBJC_CLASS_$_NSObject", 2},
+        HostSymbol{"_OBJC_METACLASS_$_NSObject", 3}, HostSymbol{"_OBJC_CLASS_$_Lonely", 4},
+        HostSymbol{"dyld_stub_binder", 5}};
+    EXPECT_EQ(logic_compat::macho::text_stub({"/usr/lib/libexample.dylib", symbols}),
+              "--- !tapi-tbd\n"
+              "tbd-version: 4\n"
+              "targets: [ x86_64-macos ]\n"
+              "install-name: '/usr/lib/libexample.dylib'\n"
+              "exports:\n"
+              "  - targets: [ x86_64-macos ]\n"
+              "    symbols: [ '_objc_msgSend', '_OBJC_CLASS_$_Lonely', 'dyld_stub_binder' ]\n"
+              "    objc-classes: [ 'NSObject' ]\n"
+              "...\n");
+    EXPECT_EQ(logic_compat::macho::text_stub({"/empty", {}}),
+              "--- !tapi-tbd\ntbd-version: 4\ntargets: [ x86_64-macos ]\n"
+              "install-name: '/empty'\nexports:\n  - targets: [ x86_64-macos ]\n...\n");
+}
+
 TEST_F(MachODyldInfoGraph, AFileUnderTheRootTakesPrecedenceOverAHostImage)
 {
     using logic_compat::macho::HostImage;

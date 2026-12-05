@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "bundle.hpp"
+#include <logic_compat/runtime/bundle.hpp>
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <set>
 #include <string_view>
@@ -49,6 +50,50 @@ std::optional<std::string_view> text(std::string_view& input, std::string_view o
     }
     input.remove_prefix(end);
     return take(input, closing) ? std::optional(value) : std::nullopt;
+}
+
+// Consumes one well-formed value whose contents the launcher does not use.
+bool skip_value(std::string_view& input, unsigned depth = 0)
+{
+    constexpr unsigned max_depth = 16;
+    constexpr std::array<std::string_view, 5> scalars{"string", "integer", "real", "date", "data"};
+    if (take(input, "<true/>") || take(input, "<false/>") || take(input, "<array/>") ||
+        take(input, "<dict/>") || take(input, "<string/>"))
+    {
+        return true;
+    }
+    for (const auto scalar : scalars)
+    {
+        if (take(input, "<" + std::string(scalar) + ">"))
+        {
+            // Unused text may hold UTF-8 and entity references; it is not decoded.
+            input.remove_prefix(std::min(input.find('<'), input.size()));
+            return take(input, "</" + std::string(scalar) + ">");
+        }
+    }
+    const bool dictionary = input.starts_with("<dict>");
+    if (depth == max_depth || (!dictionary && !take(input, "<array>")))
+    {
+        return false;
+    }
+    take(input, "<dict>");
+    const std::string_view closing = dictionary ? "</dict>" : "</array>";
+    for (skip_space(input); !take(input, closing); skip_space(input))
+    {
+        if (dictionary)
+        {
+            if (!text(input, "<key>", "</key>"))
+            {
+                return false;
+            }
+            skip_space(input);
+        }
+        if (!skip_value(input, depth + 1))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::expected<std::string, std::string> parse_plist(std::string_view input,
@@ -105,6 +150,16 @@ std::expected<std::string, std::string> parse_plist(std::string_view input,
                                        std::string(*key));
             }
             skip_space(input);
+            if (*key != "CFBundleExecutable" && *key != "NSPrincipalClass")
+            {
+                if (!skip_value(input))
+                {
+                    return std::unexpected("malformed or unsupported Info.plist value for " +
+                                           std::string(*key));
+                }
+                skip_space(input);
+                continue;
+            }
             const auto value = take(input, "<string/>") ? std::optional(std::string_view{})
                                                         : text(input, "<string>", "</string>");
             if (!value)

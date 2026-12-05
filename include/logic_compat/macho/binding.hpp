@@ -80,6 +80,10 @@ struct HostImage
     std::span<const HostSymbol> symbols;
 };
 
+// A TAPI version 4 text stub (.tbd) naming every symbol of the image, so a
+// Mach-O linker can link an x86_64 macOS image against it.
+[[nodiscard]] std::string text_stub(const HostImage& image);
+
 class BoundGraph
 {
   public:

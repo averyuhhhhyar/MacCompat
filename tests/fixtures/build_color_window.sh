@@ -56,6 +56,14 @@ case ${4:-} in
 <plist version="1.0">
 <dict>
     <key>CFBundleExecutable</key><string>ColorWindow</string>
+    <key>CFBundleSupportedPlatforms</key>
+    <array>
+        <string>MacOSX</string>
+        <dict><key>Nested</key><array/><key>Count</key><integer>3</integer></dict>
+    </array>
+    <key>NSHumanReadableCopyright</key><string>&#169; café &amp; co</string>
+    <key>LSBackgroundOnly</key><false/>
+    <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>ColorApplication</string>
 </dict>
 </plist>

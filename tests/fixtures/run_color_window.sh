@@ -59,7 +59,8 @@ if "$launcher" --root "$scratch/pid-app/root" "$scratch/pid-app/ColorWindow" > "
     echo "Launcher accepted a four-provider GUI app without libSystem" >&2
     exit 1
 fi
-grep -F 'missing dependency /usr/lib/libSystem.B.dylib' "$scratch/error"
+# The launcher's own libSystem then stands in, and does not implement getpid.
+grep -F 'missing strong import _getpid from host image /usr/lib/libSystem.B.dylib' "$scratch/error"
 
 sh "$fixtures/build_color_window.sh" "$scratch/initialized" "$3" "$4" initializers
 run_window "$scratch/initialized"
@@ -102,4 +103,5 @@ reject_bundle 's/ColorApplication/ColorView/' 'principal outside NSApplication h
 reject_bundle 's/>ColorWindow</>OtherExecutable</' 'executable mismatch' 'CFBundleExecutable does not match'
 reject_bundle 's@</dict>@<key>NSMainNibFile</key><string>MainMenu</string></dict>@' 'unsupported nib' 'unsupported Info.plist startup resource'
 reject_bundle 's@</dict>@<key>NSPrincipalClass</key><string>NSApplication</string></dict>@' 'duplicate principal' 'duplicate Info.plist key'
+reject_bundle 's@<array/>@<array><unknown/></array>@' 'malformed nested value' 'malformed or unsupported Info.plist value for CFBundleSupportedPlatforms'
 reject_bundle '/<key>NSPrincipalClass<\/key>/d' 'default principal without a window' 'bundle principal class: NSApplication'

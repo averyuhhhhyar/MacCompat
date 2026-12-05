@@ -159,6 +159,14 @@ release-with-debug-information and release passed 5/5. Rebuilding after touching
 1.06 s in Debug with ccache disabled. The GUI sanitizer rebuild of the
 loader and its dependents took 8.36 s.
 
+### Host images
+
+`bind_graph` can satisfy a load command from a `HostImage`, a table of host
+addresses, when no file for the install name exists under the root. See
+[host-frameworks.md](host-frameworks.md). Unit tests cover binding with
+addends, a missing strong and weak symbol, the size bound on addends,
+duplicate images, file precedence and the generated text stub.
+
 ### Export lookup
 
 `lookup_export` in `include/logic_compat/macho/exports.hpp` looks up exact
@@ -1387,6 +1395,9 @@ requirements across two images, not startup call order or rendering frequency.
   a cyclic superclass link.
 - [x] Decode and apply `LC_DYLD_INFO` rebases, binds and lazy binds, and map
   and bind an independently built Intel application image without running it.
+- [x] Bind system install names to host-implemented images, register an
+  independent application's compiled Objective-C class on a Darwin-layout
+  runtime and run its `main` up to `NSApplicationMain`.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

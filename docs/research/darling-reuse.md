@@ -301,6 +301,23 @@ contracts. MacCompat implements a smaller serial root-class and word
 dispatch subset for an SDK-free fixture. No upstream runtime code was
 copied; this is not the object layout or full messenger of `objc4`.
 
+### Darwin-layout runtime
+
+The [Darwin-layout runtime](host-frameworks.md) installs compiled class
+records as the class objects, which the fixture registry below never did.
+It uses the layouts recorded in this section from the APSL 2.0 `objc4` pin
+(`objc-runtime-new.h`: class, read-only class data, method, ivar, protocol
+and category records; `Messengers.subproj/objc-msg-x86_64.S`: which
+registers a messenger must preserve and the nil-receiver returns) and
+checks them against clang 21's output in a compiled fixture. The lookup,
+side-table ownership, pools and assembly are written independently; no
+upstream code was copied. Reusing `objc4` itself remains possible only as a
+separately loaded guest library on top of a much wider libSystem.
+
+Licence policy changed on 2026-12-05: the owner permits any open-source
+licence whose terms are followed. Candidates and their fit are listed in
+[host-frameworks.md](host-frameworks.md#sources-and-licences).
+
 ## Objective-C image registration
 
 At the same APSL 2.0 `objc4` pin, `runtime/objc-runtime-new.mm`

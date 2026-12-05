@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(LogicCompat LANGUAGES C CXX)
+project(LogicCompat LANGUAGES C CXX ASM)
 
 if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
     message(FATAL_ERROR "Use GCC and G++ (see the dev preset).")
@@ -61,7 +61,8 @@ add_subdirectory(third_party)
 
 add_library(logic_macho
     src/loader/macho_dependencies.cpp src/loader/macho_dyld_info.cpp src/loader/macho_exports.cpp
-    src/loader/macho_initializers.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
+    src/loader/macho_initializers.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp
+    src/loader/macho_text_stub.cpp)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 
@@ -72,6 +73,11 @@ target_link_libraries(logic_darwin PRIVATE logic_warnings logic_options)
 add_library(logic_objc src/objc/image.cpp src/objc/runtime.cpp src/objc/autorelease_pool.cpp)
 target_include_directories(logic_objc PUBLIC include)
 target_link_libraries(logic_objc PUBLIC logic_macho PRIVATE logic_warnings logic_options)
+
+add_library(logic_objc_darwin
+    src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/darwin/runtime.cpp)
+target_include_directories(logic_objc_darwin PUBLIC include)
+target_link_libraries(logic_objc_darwin PUBLIC logic_macho PRIVATE logic_warnings logic_options)
 
 add_library(logic_corefoundation src/corefoundation/run_loop.cpp src/corefoundation/string.cpp)
 target_include_directories(logic_corefoundation PUBLIC include)
@@ -90,6 +96,12 @@ target_link_libraries(logic_logging
     PUBLIC spdlog::spdlog
     PRIVATE logic_warnings logic_options)
 
+add_library(logic_runtime
+    src/runtime/bundle.cpp src/runtime/host_images.cpp src/runtime/launch.cpp)
+target_include_directories(logic_runtime PUBLIC include)
+target_link_libraries(logic_runtime
+    PUBLIC logic_macho PRIVATE logic_warnings logic_options logic_objc_darwin logic_logging)
+
 if(LOGIC_BUILD_SDL)
     add_library(logic_window src/platform/linux/sdl_window.cpp)
     target_include_directories(logic_window PUBLIC include)
@@ -98,8 +110,9 @@ if(LOGIC_BUILD_SDL)
         src/coregraphics/draw_context.cpp)
     target_include_directories(logic_appkit PUBLIC include)
     target_link_libraries(logic_appkit PRIVATE logic_warnings logic_options logic_window logic_objc logic_logging)
-    add_executable(macho-run src/tools/macho_run/main.cpp src/tools/macho_run/bundle.cpp)
-    target_link_libraries(macho-run PRIVATE logic_warnings logic_options logic_appkit logic_objc logic_darwin logic_logging)
+    add_executable(macho-run src/tools/macho_run/main.cpp)
+    target_link_libraries(macho-run PRIVATE logic_warnings logic_options logic_appkit logic_objc
+        logic_darwin logic_logging logic_runtime)
 endif()
 
 add_executable(macho-inspect src/tools/macho_inspect/main.cpp)
@@ -119,6 +132,13 @@ if(BUILD_TESTING)
     target_link_libraries(objc-pool-unit-tests PRIVATE logic_warnings logic_options logic_objc GTest::gtest_main)
     add_test(NAME objc-pool.unit COMMAND objc-pool-unit-tests)
     set_tests_properties(objc-pool.unit PROPERTIES LABELS "fast;unit")
+
+    add_executable(objc-darwin-unit-tests
+        tests/unit/objc_darwin_test.cpp tests/unit/quiet_death_tests.cpp)
+    target_link_libraries(objc-darwin-unit-tests
+        PRIVATE logic_warnings logic_options logic_objc_darwin GTest::gtest_main)
+    add_test(NAME objc-darwin.unit COMMAND objc-darwin-unit-tests)
+    set_tests_properties(objc-darwin.unit PROPERTIES LABELS "fast;unit")
 
     add_executable(macho-inspector-unit-tests
         tests/unit/macho_dependencies_test.cpp tests/unit/macho_dyld_info_test.cpp
@@ -182,6 +202,14 @@ if(BUILD_TESTING)
                 set_tests_properties(macho-run.color-window PROPERTIES LABELS "integration" TIMEOUT 30 SKIP_RETURN_CODE 77)
             endif()
         endif()
+        add_executable(objc-darwin-fixture-test tests/integration/objc_darwin_fixture.cpp)
+        target_link_libraries(objc-darwin-fixture-test
+            PRIVATE logic_warnings logic_options logic_runtime logic_objc_darwin GTest::gtest)
+        add_test(NAME objc-darwin.fixture
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_objc_darwin_fixture.sh"
+                "$<TARGET_FILE:objc-darwin-fixture-test>" "${LOGIC_FIXTURE_CLANG}"
+                "${LOGIC_FIXTURE_LD64}")
+        set_tests_properties(objc-darwin.fixture PROPERTIES LABELS "integration" TIMEOUT 30)
         find_program(LOGIC_FIXTURE_OBJDUMP NAMES llvm-objdump-21 llvm-objdump)
         find_program(LOGIC_FIXTURE_NM NAMES llvm-nm-21 llvm-nm)
         if(LOGIC_FIXTURE_OBJDUMP AND LOGIC_FIXTURE_NM)
