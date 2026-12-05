@@ -32,6 +32,7 @@
 
 #ifdef LOGIC_GNUSTEP_GUI
 #include "../appkit/gnustep/support.h"
+#include "../appkit/x11_input_idle.hpp"
 #endif
 
 namespace logic_compat::runtime
@@ -467,6 +468,7 @@ struct Tables
 #ifdef LOGIC_GNUSTEP_GUI
         appkit.push_back(function("_NSApplicationMain", &appkit::application_main));
         core_graphics = {
+            function("_CGEventSourceSecondsSinceLastEventType", &appkit::seconds_since_last_input),
             function("_CGContextSaveGState", &logic_compat_CGContextSaveGState),
             function("_CGContextRestoreGState", &logic_compat_CGContextRestoreGState),
             function("_CGContextTranslateCTM", &logic_compat_CGContextTranslateCTM),

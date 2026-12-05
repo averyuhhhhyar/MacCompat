@@ -659,6 +659,25 @@ A bound import says nothing about behavior. The count is a lower bound
 on the work before `LC_MAIN`; what the applications then call at run
 time is unknown until they run.
 
+### Sloth after the CoreGraphics idle-time query
+
+Unmodified Sloth 3.6 under Xvfb moved past the CoreGraphics import
+and exited 1 before `LC_MAIN` in Release and ASan+UBSan at:
+
+```text
+Sparkle: missing strong import ___assert_rtn from host image /usr/lib/libSystem.B.dylib
+```
+
+The earlier import audit reported `NSLayoutConstraint` as missing
+from Foundation's text stub. A separate guest linked with that class
+explicitly assigned to the Foundation install name reached `LC_MAIN`
+and matched the class with `objc_getClass` in both fixup formats.
+The existing resolver finds GNUstep GUI's registered class even
+though the stub generator lists it only for AppKit. The updated audit
+reports 73 strong stub misses, one of which is that class binding.
+
+Sloth itself still has not executed guest code or opened a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

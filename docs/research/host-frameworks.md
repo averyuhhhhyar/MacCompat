@@ -31,7 +31,7 @@ the symbols the launcher provides.
 | ApplicationServices | `GetProcessForPID` and `CopyProcessName` from the [Process Manager subset](#applicationservices-process-names) |
 | WebKit | With AppKit enabled, [scrollable text for in-memory release notes](#webkit-release-notes) and the seven classes imported by Sparkle |
 | Foundation, CoreFoundation | GNUstep Base provides Foundation classes and C exports; CoreFoundation uses an [explicit table of Foundation-backed exports](#corefoundation-foundation-backed-exports) and `___CFConstantStringClassReference`. Foundation also supplies [`NSZeroRect`](#foundation-nszerorect) and [URLSession downloads](#foundation-urlsession-downloads) |
-| AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
+| AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, mutable path construction, and [input idle time](#coregraphics-input-idle-time) |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
 | QuartzCore | With AppKit enabled, provides `CAShapeLayer` and `CABasicAnimation` for [path overlays and opacity fades](#quartzcore-shape-overlays) |
@@ -62,6 +62,23 @@ by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
 report the unsupported operation, and `isRendering` reports no rendering.
 Only ordinary view archive keys are honored. Quartz rejects strong imports
 of `PDFView` and AppKit's `NSView` class at bind time.
+
+## CoreGraphics input idle time
+
+`CGEventSourceSecondsSinceLastEventType(1, 0xFFFFFFFF)` reads the
+selected X11 display's Screen Saver idle counter and converts
+milliseconds to a `double` in seconds. It opens a display connection
+for the query and closes it before returning. It cannot see input
+outside that display, including compositor-global activity on
+Xwayland. Private/combined state, specific event types, a missing
+display, a disabled server extension, and a build without the optional
+libXss development files all return zero. Sparkle treats zero as
+recent input.
+
+`appkit.input-idle` checks both Mach-O fixup formats. The guest checks
+the zero result without a display and for unsupported arguments.
+With libXss and Xvfb, it checks that the idle time advances in seconds
+on a private server and returns zero when the extension is disabled.
 
 ## CoreServices legacy type identifiers
 

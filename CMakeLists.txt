@@ -272,10 +272,15 @@ if(LOGIC_GNUSTEP)
         set_target_properties(logic_appkit_support PROPERTIES
             IMPORTED_LOCATION "${appkit_support}" IMPORTED_SONAME liblogic_appkit_support.so)
         add_dependencies(logic_appkit_support logic_appkit_support_build)
-        target_sources(logic_runtime PRIVATE src/appkit/gnustep_appkit.cpp)
+        find_package(X11 REQUIRED)
+        target_sources(logic_runtime PRIVATE src/appkit/gnustep_appkit.cpp src/appkit/x11_input_idle.cpp)
         target_compile_definitions(logic_runtime PRIVATE LOGIC_GNUSTEP_GUI)
         target_link_libraries(logic_runtime
             PRIVATE logic_nib logic_gnustep_gui logic_appkit_support)
+        if(TARGET X11::Xss)
+            target_compile_definitions(logic_runtime PRIVATE LOGIC_HAVE_XSS)
+            target_link_libraries(logic_runtime PRIVATE X11::Xss)
+        endif()
     endif()
     add_executable(macho-run src/tools/macho_run/main.cpp)
     target_link_libraries(macho-run
@@ -385,7 +390,12 @@ if(LOGIC_GNUSTEP)
                 set_tests_properties(appkit.nib-application PROPERTIES
                     LABELS "integration" TIMEOUT 60 SKIP_RETURN_CODE 77
                     ENVIRONMENT "${gnustep_test_environment}")
-                find_package(X11)
+                add_test(NAME appkit.input-idle
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_input_idle_fixture.sh"
+                        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "$<TARGET_EXISTS:X11::Xss>")
+                set_tests_properties(appkit.input-idle PROPERTIES
+                    LABELS "integration" TIMEOUT 60 ENVIRONMENT "${gnustep_test_environment}")
                 if(X11_FOUND)
                     add_executable(x11-window-observer tests/integration/x11_window_observer.cpp)
                     target_link_libraries(x11-window-observer

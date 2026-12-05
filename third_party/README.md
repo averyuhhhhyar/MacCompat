@@ -123,6 +123,17 @@ tag `v2.15.2`. The system package records MIT and ISC terms in
 `/usr/share/doc/libxml2-dev/copyright`. MacCompat does not copy or patch its
 sources or download it at build time.
 
+**System libXss (optional with GNUstep GUI):** the X.Org Screen Saver
+client library supplies the X11 input-idle query. Its X Consortium
+permissive license is in `/usr/share/doc/libxss1/copyright`. Verified
+Ubuntu package: `libxss-dev` `1:1.2.3-1build4` (upstream
+[libXScrnSaver 1.2.3](https://www.x.org/releases/individual/lib/));
+the amd64 development package SHA-256 is
+`e20852c17e33fbca29b004eed0a80eaecce0daeafa32630efd41434be5d45b76`.
+No sources or headers are copied into MacCompat. A build without
+`libxss-dev` keeps the export and returns zero. The build does not
+download the package.
+
 **Build:** with `LOGIC_GNUSTEP=ON` (the default) `third_party/CMakeLists.txt` builds libobjc2,
 libdispatch, gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as
 imported shared libraries. They are Objective-C, which `/usr/bin/gcc` cannot compile on this

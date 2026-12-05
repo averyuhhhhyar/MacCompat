@@ -91,6 +91,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `coreservices.uti`: verifies the three legacy application, bundle and
   PNG string slots and CF ownership in both Mach-O fixup formats,
   including with AppKit disabled.
+* `appkit.input-idle`: queries elapsed X11 input idle time through
+  CoreGraphics and checks the zero result for unsupported inputs, no
+  display, and a disabled extension, in both Mach-O fixup formats.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -301,12 +304,22 @@ images bind that the host images lack, from `macho-inspect --fixups`
 and the generated text stubs. Use it instead of launching once per
 missing symbol.
 
+At the CoreGraphics idle-time checkpoint, Release, TSan and ASan+UBSan
+with leak detection each passed 28/28 using libXss. The clean network-isolated
+GCC build without libXss also passed 28/28; it took 41.58 s at four jobs,
+had no work on a no-op rebuild, and took 31.11 s to test. A Release
+incremental build of the idle adapter took 32 ms to compile the file
+and 14 ms to link `macho-run`. The median of 64 native queries on
+private Xvfb, including the display connection, was 0.060 ms.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#remaining-imports-of-sloth-and-keycastr)
-   past binding. Sloth and its Sparkle lack 74 strong imports, 50 of
-   them in libSystem (stdio, descriptors, `stat`, `sysctl`, `os_log`,
-   Mach time). Sparkle alone needs 30 before Sloth's own are reached.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-coregraphics-idle-time-query)
+   past binding. Sparkle now stops at `___assert_rtn`. The stub audit
+   identified 50 libSystem gaps across Sloth and Sparkle (stdio,
+   descriptors, `stat`, `sysctl`, `os_log`, Mach time). Foundation's
+   `NSLayoutConstraint` already binds to GNUstep's registered class,
+   as verified by a separate guest linked against Foundation only.
    `objc_exception_throw` needs the unwinding work in item 3 to be
    more than a terminating export.
    KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.

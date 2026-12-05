@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gnustep_appkit.hpp"
+#include "x11_input_idle.hpp"
 
 #include "../objc/gnu/runtime_api.hpp"
 #include "gnustep/support.h"
@@ -128,6 +129,7 @@ bool load_main_nib(const BundleInfo& info, Object owner)
 
 void prepare()
 {
+    prepare_x11_input_idle();
     logic_compat_appkit_prepare();
     logic_compat_appkit_set_nib_parser(&parse_nib, &release_nib);
 }

@@ -587,6 +587,22 @@ The vendored GNUstep Base uses the same bit-31 numbering for its
 extended `NSStringEncoding` values, so converted results pass straight
 to `NSString`.
 
+### CoreGraphics input idle time
+
+At the [`darling-cocotron` pin](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/CoreGraphics/CGEventSource.m),
+`CGEventSource.m` (Lubos Dolezel, 2020, GPL-3.0-or-later) obtains
+the last-event timestamp from `_CGEventStateLastEventTime` and converts
+it to seconds. Its private source state can distinguish event types.
+The HID and combined-session paths return zero if no event is tracked;
+the implementation notes that window-system input is not fed into
+the tables. `CGEventTypes.h` declares an `int32_t` source state, a
+`uint32_t` event type, and the all-input sentinel `0xFFFFFFFF`.
+
+Sparkle passes only HID system state (`1`) and the all-input sentinel.
+MacCompat uses X11's own session idle counter through libXss for that
+pair and returns zero where the counter is unavailable. The Darwin
+event tables, Cocotron code, and headers were not imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation
