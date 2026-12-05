@@ -139,6 +139,10 @@ Evidence, all in the default build:
   then sends `WM_DELETE_WINDOW`; the application ends through
   `applicationShouldTerminateAfterLastWindowClosed:` with status 0. The test
   fails if `~/GNUstep` appears.
+  Three scratch faults each failed it: a `CGContextScaleCTM` that does
+  nothing and a wrong key code for Space (first frame verified, repaint
+  missing), and a `CGContextRestoreGState` that does nothing (first frame
+  wrong).
 * `gnustep-appkit.nib-application` and the
   [independent launcher](independent-gui-app.md), which exits 0. Both now
   run GNUstep's `NSApplication` and need an X display.
