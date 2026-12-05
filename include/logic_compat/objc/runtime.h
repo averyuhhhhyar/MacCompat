@@ -28,16 +28,28 @@ extern "C"
     signed char logic_compat_objc_add_class_method(MaccompatClass cls, MaccompatSelector selector,
                                                    MaccompatObjcImp method, const char* types);
     MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes);
+    // Explicit disposal ignores outstanding owners and skips dealloc. During a final
+    // release the runtime reserves the slot until the dealloc callback returns.
     MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object);
+    // Serial registry ownership. Instances start at +1; retain returns its argument.
+    // Nil and registered class handles are unchanged. Default release at zero sends
+    // optional inherited -dealloc (v16@0:8) once, then disposes the instance.
+    // An inherited or local -release (v16@0:8) instead manages its own lifetime.
+    // Custom -retain dispatch is unsupported; retaining a custom-release instance or
+    // switching to custom release with outstanding extra retains aborts. Invalid
+    // callback signatures, overflow, ownership during dealloc and detectable invalid
+    // handles abort. A stale pointer cannot be distinguished after slot reuse.
+    MaccompatObject logic_compat_objc_retain(MaccompatObject object);
+    void logic_compat_objc_release(MaccompatObject object);
     // Each thread supports 64 live boundaries and 1024 pending releases across its pools.
     // Pop drains the selected boundary and all younger ones in LIFO order. Tokens are
     // opaque, thread-affine and single-use. Pop all boundaries before thread exit.
     void* logic_compat_objc_pool_push(void);
     void logic_compat_objc_pool_pop(void* token);
     // Returns object unchanged; nil needs no pool. Every other enqueue requires a live
-    // pool and schedules one v16@0:8 release. Release callbacks may enqueue and use
-    // balanced pools of their own. Invalid tokens, capacity exhaustion, missing typed
-    // release and non-nil enqueue outside a pool abort. Registry access remains serial.
+    // pool and schedules one logic_compat_objc_release. Callbacks may enqueue and use
+    // balanced pools of their own. Invalid tokens, capacity exhaustion and non-nil
+    // enqueue outside a pool abort. Registry access remains serial.
     MaccompatObject logic_compat_objc_autorelease(MaccompatObject object);
     void logic_compat_objc_dispose_class(MaccompatClass cls);
     // Host root teardown after guest execution. Classes with live instances remain protected.
