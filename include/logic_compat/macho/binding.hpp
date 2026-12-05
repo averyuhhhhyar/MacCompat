@@ -1,12 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <logic_compat/macho/dependencies.hpp>
 #include <logic_compat/macho/mapping.hpp>
 
 namespace logic_compat::macho
 {
 
 class BoundImage;
+
+class BoundGraph
+{
+  public:
+    BoundGraph(BoundGraph&&) noexcept = default;
+    BoundGraph& operator=(BoundGraph&&) noexcept = default;
+
+    [[nodiscard]] const DependencyGraph& graph() const noexcept
+    {
+        return graph_;
+    }
+    [[nodiscard]] const std::vector<MappedImage>& mappings() const noexcept
+    {
+        return mappings_;
+    }
+
+  private:
+    friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
+                                                            const std::filesystem::path&);
+    BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings) noexcept;
+
+    DependencyGraph graph_;
+    std::vector<MappedImage> mappings_;
+};
+
+// Discovers and stages the supported acyclic graph. Mapping indices match graph
+// image indices. No guest code runs; an error releases all staged mappings.
+[[nodiscard]] std::expected<BoundGraph, ParseError>
+bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root);
 
 class MappedProvider
 {

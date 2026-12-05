@@ -5,11 +5,15 @@
 #include <logic_compat/macho/fixups.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <initializer_list>
 #include <sstream>
 #include <string_view>
+#include <system_error>
 #include <utility>
 
 #include <gtest/gtest.h>
@@ -42,6 +46,8 @@ constexpr std::size_t dylib_command_size = 32;
 
 thread_local int calls_before_failure = -1;
 thread_local void* failed_address = nullptr;
+thread_local std::array<std::uintptr_t, 16>* tracked_pages = nullptr;
+thread_local std::size_t tracked_count = 0;
 
 void put_le(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t value,
             std::size_t width = 4)
@@ -284,6 +290,10 @@ extern "C" int __real_mprotect(void* address, std::size_t size, int protection);
 
 extern "C" int __wrap_mprotect(void* address, std::size_t size, int protection)
 {
+    if (tracked_pages && tracked_count < tracked_pages->size())
+    {
+        (*tracked_pages)[tracked_count++] = reinterpret_cast<std::uintptr_t>(address);
+    }
     if (calls_before_failure == 0)
     {
         calls_before_failure = -1;
@@ -569,3 +579,134 @@ TEST(MachOBinding, RejectsWrongInstallNameAndOutOfRangeAddend)
     EXPECT_EQ(pointer_at(bound->consumer().host_base() + 3 * page + 4),
               reinterpret_cast<std::uintptr_t>(bound->provider().host_base() + 3 * page + 31));
 }
+
+namespace
+{
+
+constexpr std::size_t graph_exports = fixup_payload + 160;
+
+void graph_dependency_commands(std::vector<std::byte>& bytes,
+                               std::initializer_list<std::string_view> dependencies,
+                               bool has_exports)
+{
+    constexpr std::size_t command_size = 48;
+    std::fill(bytes.begin() + first_library, bytes.begin() + text_file_offset, std::byte{0});
+    auto offset = first_library;
+    for (const auto path : dependencies)
+    {
+        put_le(bytes, offset, 0x0c);
+        put_le(bytes, offset + 4, command_size);
+        put_le(bytes, offset + 8, 24);
+        for (std::size_t index = 0; index < path.size(); ++index)
+        {
+            bytes[offset + 24 + index] = static_cast<std::byte>(path[index]);
+        }
+        offset += command_size;
+    }
+    if (has_exports)
+    {
+        put_le(bytes, offset, 0x80000033);
+        put_le(bytes, offset + 4, 16);
+        put_le(bytes, offset + 8, graph_exports);
+        put_le(bytes, offset + 12, 29);
+        offset += 16;
+    }
+    put_le(bytes, 16, 5 + dependencies.size() + static_cast<unsigned>(has_exports));
+    put_le(bytes, 20, offset - 32);
+    put_le(bytes, text + 48, offset, 8);
+}
+
+class MachOGraph : public ::testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        auto pattern = (std::filesystem::temp_directory_path() / "maccompat-bind-XXXXXX").string();
+        const auto* directory = mkdtemp(pattern.data());
+        ASSERT_NE(directory, nullptr);
+        root_ = directory;
+    }
+
+    void TearDown() override
+    {
+        if (!root_.empty())
+        {
+            std::error_code status;
+            std::filesystem::remove_all(root_, status);
+            EXPECT_FALSE(status);
+        }
+    }
+
+    void write_images(bool missing_strong)
+    {
+        auto entry = binding_image(2);
+        put_le(entry, 12, 6);
+        graph_dependency_commands(entry, {"@loader_path/tail", "@loader_path/middle"}, false);
+        put_le(entry, fixup_payload + 88, 1 | (7U << 9));
+        put_le(entry, fixup_payload + 92, 0);
+        if (missing_strong)
+        {
+            entry[fixup_payload + 96] = std::byte{'x'};
+        }
+        write("entry", entry);
+
+        auto middle = binding_provider(true);
+        const auto consumer = single_dependency_consumer();
+        std::copy_n(consumer.begin() + fixup_payload, 111, middle.begin() + fixup_payload);
+        std::copy_n(consumer.begin() + first_fixup, 20, middle.begin() + first_fixup);
+        put_le(middle, fixups_command + 12, 111);
+        graph_dependency_commands(middle, {"@loader_path/tail"}, true);
+        write("middle", middle);
+        write("tail", binding_provider(true));
+    }
+
+    void write(const char* name, const std::vector<std::byte>& bytes)
+    {
+        std::ofstream stream(root_ / name, std::ios::binary);
+        stream.write(reinterpret_cast<const char*>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
+        ASSERT_TRUE(stream);
+    }
+
+    std::filesystem::path root_;
+};
+
+TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)
+{
+    write_images(false);
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 3);
+    ASSERT_EQ(bound->graph().images[0].dependencies.size(), 2);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* tail = bound->mappings()[1].host_base();
+    const auto* middle = bound->mappings()[2].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(middle + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(entry + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64 + 7));
+    EXPECT_EQ(pointer_at(middle + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(tail + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(middle + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, ReleasesBothStagedProvidersWhenTheRootHasAMissingStrongImport)
+{
+    write_images(true);
+    std::array<std::uintptr_t, 16> pages{};
+    tracked_count = 0;
+    tracked_pages = &pages;
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    tracked_pages = nullptr;
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(bound.error().message.find("missing strong import xfirst"), std::string::npos);
+    ASSERT_EQ(tracked_count, 12);
+    for (std::size_t index = 0; index < tracked_count; ++index)
+    {
+        EXPECT_TRUE(permissions_at(pages[index]).empty());
+    }
+}
+
+} // namespace

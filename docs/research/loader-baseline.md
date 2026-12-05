@@ -161,7 +161,7 @@ containment for a stable on-disk fixture, not hostile concurrent filesystem
 changes. The discovery subset handles regular and weak loads, absolute
 paths, `@loader_path`, and `@rpath`; it does not implement
 `@executable_path`, re-export and upward edges, environment overrides, or
-the shared cache. It neither maps nor binds the discovered images.
+the shared cache. Discovery by itself does not map or bind images.
 
 The SDK-free three-dylib fixture uses `tests/fixtures/macho_probe.c` as the
 object for all three dylibs. Build with the same Clang/LLD target and platform
@@ -181,6 +181,42 @@ middle image. Relinking the middle with the root as its child returned
 `dependency_cycle`. Focused tests also verify requester-first precedence,
 canonical alias deduplication, out-of-root symlink rejection, and the bounds.
 
+### Graph binding
+
+`bind_graph(entry, allowed_root)` snapshots the same file bytes used for
+discovery, then stages providers before consumers. For each image, positive
+library ordinals select its own dependency edges in load-command order.
+The resolver uses the selected provider's export trie; it never falls back
+to another image with the same symbol. Each canonical image is staged once.
+The returned `BoundGraph` owns the mappings, indexed by the discovery graph.
+On failure, all staged mappings are released before returning an error
+containing the failing image path. Input snapshots total at most 128 MiB
+and mapped spans total at most 512 MiB. Graph discovery and explicit
+single-provider binding remain available independently.
+
+The SDK-free fixtures `tests/fixtures/macho_graph_{tail,middle,root}.c` use
+the Intel Clang/LLD commands above. Give the tail the install name
+`@rpath/graph_tail.dylib` and place it under `lib/`. Link the middle against
+the tail with install name `@loader_path/sub/graph_middle.dylib` and place
+it under `sub/`. Link the root against the tail **then** the middle, with
+`-rpath @loader_path/lib`. LLVM reported root ordinals 1 (tail) and 2
+(middle), and middle ordinal 1 (tail). ASan+UBSan verified these slots:
+
+| Consumer slot | Resolved host pointer |
+|---|---|
+| Root `+0x1000` | Tail base `+0x1005` |
+| Root `+0x1008` | Middle base `+0x2007` |
+| Middle `+0x1000` | Tail base `+0x1003` |
+
+Relinking the middle without `_maccompat_graph_middle` kept its import of
+the tail but made the root fail with `unresolved_symbol`. A test probe
+recorded 12 protection transitions during provider staging; every
+recorded address was unmapped on return. The fixture did not run code.
+The scope remains the discovery subset, modern chained fixups, direct
+regular exports and the existing missing-weak-symbol behavior. Initializer
+ordering and execution, special ordinals, missing weak dylibs, re-exports,
+and OS runtime services are outside this stage.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -191,14 +227,15 @@ the fuzzer modifies that directory. The ordinary GCC build remains unchanged.
 ```sh
 clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror -Iinclude \
     -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
-    src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp \
+    src/loader/macho_dependencies.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp \
     src/loader/macho_exports.cpp tests/fuzz/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
 "$scratch/fuzz" -runs=20000 -max_len=16384 -seed=42 \
     -artifact_prefix="$scratch/" "$scratch/corpus"
 ```
 
 Clang 21.1.8 completed 20,000 runs in 35 seconds without a sanitizer finding
-on this corpus. This is a bounded smoke run, not exhaustive coverage.
+on this corpus. A 5,000-run smoke test after graph binding also passed.
+These runs cover metadata, not filesystem graph traversal.
 
 ### Independent fixture
 
@@ -263,7 +300,8 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Resolve regular and weak imports against one explicit provider and apply
   bind slots on the SDK-free fixture.
 - [x] Discover a transitive three-dylib graph using `@loader_path` and `@rpath`.
-- [ ] Bind across the discovered graph and implement additional path policies. System paths
+- [x] Apply ordinal-based binds across a controlled acyclic graph.
+- [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.
 - [ ] Establish Darwin entry, thread and process contracts and initialization

@@ -4,6 +4,7 @@
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
 
+#include "macho_dependencies_internal.hpp"
 #include "macho_exports_internal.hpp"
 
 #include <algorithm>
@@ -29,6 +30,7 @@ constexpr std::uint32_t vm_execute = 4;
 constexpr auto vm_access = vm_read | vm_write | vm_execute;
 constexpr std::uint32_t supported_flags = 0x04 | 0x10; // SG_NORELOC | SG_READ_ONLY
 constexpr std::uint64_t max_image_span = 512 * 1024 * 1024;
+constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
 
 struct Region
 {
@@ -416,7 +418,8 @@ class detail::ImageStager
     static std::expected<MappedImage, ParseError> stage(const std::vector<std::byte>& bytes,
                                                         const Inspection& image,
                                                         std::span<const ChainedRebase> rebases,
-                                                        std::span<const ResolvedBind> binds);
+                                                        std::span<const ResolvedBind> binds,
+                                                        std::uint64_t span_limit = max_image_span);
 };
 
 std::expected<ChainedFixups, ParseError> inspect_chained_fixups(const std::vector<std::byte>& bytes)
@@ -495,7 +498,7 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
 std::expected<MappedImage, ParseError>
 detail::ImageStager::stage(const std::vector<std::byte>& bytes, const Inspection& image,
                            std::span<const ChainedRebase> rebases,
-                           std::span<const ResolvedBind> binds)
+                           std::span<const ResolvedBind> binds, std::uint64_t span_limit)
 {
     const auto reject = [&](std::string message)
     {
@@ -575,9 +578,9 @@ detail::ImageStager::stage(const std::vector<std::byte>& bytes, const Inspection
         }
         guest_end = region.end;
     }
-    if (guest_end - guest_base > max_image_span)
+    if (guest_end - guest_base > span_limit)
     {
-        return reject("virtual image span exceeds the 512 MiB mapping limit");
+        return reject("virtual image span exceeds the available mapping budget");
     }
 
     const auto size = static_cast<std::size_t>(guest_end - guest_base);
@@ -643,7 +646,6 @@ std::expected<MappedProvider, ParseError> map_provider(const std::vector<std::by
     {
         return std::unexpected(std::move(image.error()));
     }
-    constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
     if (image->file_type != "dynamic library" || image->dynamic_libraries.size() != 1 ||
         image->dynamic_libraries.front().kind != "id" ||
         image->dynamic_libraries.front().path.empty() || !image->exports_trie ||
@@ -669,6 +671,124 @@ std::expected<MappedProvider, ParseError> map_provider(const std::vector<std::by
                           std::vector<std::byte>(trie.begin(), trie.end()));
 }
 
+namespace
+{
+
+struct ProviderView
+{
+    const MappedImage& mapping;
+    const Inspection& inspection;
+    Bytes trie;
+    std::size_t dependency_count;
+};
+
+std::expected<std::vector<ResolvedBind>, ParseError>
+resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> providers,
+              std::uint64_t consumer_offset)
+{
+    const auto failure = [&](ErrorCode code, std::string message)
+    {
+        return std::unexpected(ParseError{code, consumer_offset, std::move(message)});
+    };
+    const auto unsupported = [&](std::string message)
+    {
+        return failure(ErrorCode::unsupported_binding, std::move(message));
+    };
+    struct Target
+    {
+        const std::byte* host_base;
+        std::uint64_t offset;
+        std::uint64_t begin;
+        std::uint64_t end;
+    };
+    std::vector<std::optional<Target>> targets;
+    targets.reserve(fixups.imports.size());
+    for (const auto& import : fixups.imports)
+    {
+        if (import.library_ordinal <= 0 ||
+            static_cast<std::size_t>(import.library_ordinal) > providers.size())
+        {
+            return unsupported("unsupported library ordinal for " + import.symbol);
+        }
+        const auto& provider = providers[import.library_ordinal - 1];
+        if (!provider.inspection.exports_trie || provider.trie.size() > max_provider_trie_size)
+        {
+            return unsupported("provider needs a bounded export trie for " + import.symbol);
+        }
+        const auto provider_base = provider.mapping.guest_base();
+        const auto trie_file_offset =
+            provider.inspection.slice_offset + provider.inspection.exports_trie->file_offset;
+        auto exported = detail::lookup_export_in_trie(provider.trie, import.symbol,
+                                                      provider.dependency_count, trie_file_offset);
+        if (!exported)
+        {
+            return std::unexpected(std::move(exported.error()));
+        }
+        if (!*exported)
+        {
+            if (!import.weak_import)
+            {
+                return failure(ErrorCode::unresolved_symbol,
+                               "missing strong import " + import.symbol);
+            }
+            targets.push_back(std::nullopt);
+            continue;
+        }
+        const auto& symbol = **exported;
+        if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
+        {
+            return unsupported("unsupported export kind for " + import.symbol);
+        }
+        const auto segment = std::ranges::find_if(
+            provider.inspection.segments,
+            [&](const Segment& candidate)
+            {
+                if (candidate.virtual_address < provider_base || candidate.initial_protection == 0)
+                {
+                    return false;
+                }
+                const auto begin = candidate.virtual_address - provider_base;
+                return symbol.value >= begin && symbol.value - begin < candidate.virtual_size;
+            });
+        if (segment == provider.inspection.segments.end())
+        {
+            return unsupported("export is outside accessible provider segments: " + import.symbol);
+        }
+        const auto begin = segment->virtual_address - provider_base;
+        targets.push_back(Target{provider.mapping.host_base(), symbol.value, begin,
+                                 begin + segment->virtual_size});
+    }
+
+    std::vector<ResolvedBind> binds;
+    binds.reserve(fixups.binds.size());
+    for (const auto& bind : fixups.binds)
+    {
+        const auto& target = targets[bind.import_index];
+        const auto& import = fixups.imports[bind.import_index];
+        if (!target)
+        {
+            if (import.addend != 0 || bind.inline_addend != 0)
+            {
+                return unsupported("missing weak import has an addend: " + import.symbol);
+            }
+            binds.push_back({bind.location, 0});
+            continue;
+        }
+        // Mapping spans are bounded, so the offsets and differences fit in int64_t.
+        const auto offset = static_cast<std::int64_t>(target->offset + bind.inline_addend);
+        if (import.addend < static_cast<std::int64_t>(target->begin) - offset ||
+            import.addend >= static_cast<std::int64_t>(target->end) - offset)
+        {
+            return unsupported("bind addend leaves provider segment: " + import.symbol);
+        }
+        const auto* address = target->host_base + (offset + import.addend);
+        binds.push_back({bind.location, reinterpret_cast<std::uintptr_t>(address)});
+    }
+    return binds;
+}
+
+} // namespace
+
 std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& bytes,
                                                  MappedProvider&& provider)
 {
@@ -677,13 +797,10 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     {
         return std::unexpected(std::move(image.error()));
     }
-    const auto failure = [&](ErrorCode code, std::string message)
+    const auto unsupported = [&](const char* message)
     {
-        return std::unexpected(ParseError{code, image->slice_offset, std::move(message)});
-    };
-    const auto unsupported = [&](std::string message)
-    {
-        return failure(ErrorCode::unsupported_binding, std::move(message));
+        return std::unexpected(
+            ParseError{ErrorCode::unsupported_binding, image->slice_offset, message});
     };
     if (provider.mapping_.size() == 0)
     {
@@ -713,95 +830,88 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     {
         return std::unexpected(std::move(fixups.error()));
     }
-
-    struct Target
+    const ProviderView view{provider.mapping_, provider.inspection_, provider.trie_, 0};
+    auto binds = resolve_binds(*fixups, std::span(&view, 1), image->slice_offset);
+    if (!binds)
     {
-        std::uint64_t offset;
-        std::uint64_t begin;
-        std::uint64_t end;
-    };
-    std::vector<std::optional<Target>> targets;
-    targets.reserve(fixups->imports.size());
-    const auto provider_base = provider.mapping_.guest_base();
-    const auto trie_file_offset =
-        provider.inspection_.slice_offset + provider.inspection_.exports_trie->file_offset;
-    for (const auto& import : fixups->imports)
-    {
-        if (import.library_ordinal != 1)
-        {
-            return unsupported("unsupported library ordinal for " + import.symbol);
-        }
-        auto exported =
-            detail::lookup_export_in_trie(provider.trie_, import.symbol, 0, trie_file_offset);
-        if (!exported)
-        {
-            return std::unexpected(std::move(exported.error()));
-        }
-        if (!*exported)
-        {
-            if (!import.weak_import)
-            {
-                return failure(ErrorCode::unresolved_symbol,
-                               "missing strong import " + import.symbol);
-            }
-            targets.push_back(std::nullopt);
-            continue;
-        }
-        const auto& symbol = **exported;
-        if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
-        {
-            return unsupported("unsupported export kind for " + import.symbol);
-        }
-        const auto segment = std::ranges::find_if(
-            provider.inspection_.segments,
-            [&](const Segment& candidate)
-            {
-                if (candidate.virtual_address < provider_base || candidate.initial_protection == 0)
-                {
-                    return false;
-                }
-                const auto begin = candidate.virtual_address - provider_base;
-                return symbol.value >= begin && symbol.value - begin < candidate.virtual_size;
-            });
-        if (segment == provider.inspection_.segments.end())
-        {
-            return unsupported("export is outside accessible provider segments: " + import.symbol);
-        }
-        const auto begin = segment->virtual_address - provider_base;
-        targets.push_back(Target{symbol.value, begin, begin + segment->virtual_size});
+        return std::unexpected(std::move(binds.error()));
     }
-
-    std::vector<ResolvedBind> binds;
-    binds.reserve(fixups->binds.size());
-    for (const auto& bind : fixups->binds)
-    {
-        const auto& target = targets[bind.import_index];
-        const auto& import = fixups->imports[bind.import_index];
-        if (!target)
-        {
-            if (import.addend != 0 || bind.inline_addend != 0)
-            {
-                return unsupported("missing weak import has an addend: " + import.symbol);
-            }
-            binds.push_back({bind.location, 0});
-            continue;
-        }
-        // Mapping spans are bounded, so the offsets and differences fit in int64_t.
-        const auto offset = static_cast<std::int64_t>(target->offset + bind.inline_addend);
-        if (import.addend < static_cast<std::int64_t>(target->begin) - offset ||
-            import.addend >= static_cast<std::int64_t>(target->end) - offset)
-        {
-            return unsupported("bind addend leaves provider segment: " + import.symbol);
-        }
-        const auto* address = provider.mapping_.host_base() + (offset + import.addend);
-        binds.push_back({bind.location, reinterpret_cast<std::uintptr_t>(address)});
-    }
-    auto consumer = detail::ImageStager::stage(bytes, *image, fixups->rebases, binds);
+    auto consumer = detail::ImageStager::stage(bytes, *image, fixups->rebases, *binds);
     if (!consumer)
     {
         return std::unexpected(std::move(consumer.error()));
     }
     return BoundImage(std::move(provider.mapping_), std::move(*consumer));
+}
+
+BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings) noexcept
+    : graph_(std::move(graph)), mappings_(std::move(mappings))
+{
+}
+
+std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
+                                                 const std::filesystem::path& allowed_root)
+{
+    detail::DependencySources sources;
+    auto graph = detail::discover_dependency_sources(entry, allowed_root, sources);
+    if (!graph)
+    {
+        return std::unexpected(std::move(graph.error()));
+    }
+    std::vector<std::optional<MappedImage>> staged(graph->images.size());
+    std::uint64_t remaining_span = max_image_span;
+    for (const auto index : sources.staging_order)
+    {
+        const auto& node = graph->images[index];
+        const auto& source = sources.images[index];
+        const auto& image = source.inspection;
+        const auto with_path = [&](ParseError error)
+        {
+            error.message = node.path.string() + ": " + error.message;
+            return std::unexpected(std::move(error));
+        };
+        auto fixups = decode_fixups(
+            Bytes(source.bytes).subspan(image.slice_offset, image.slice_size), image, false);
+        if (!fixups)
+        {
+            return with_path(std::move(fixups.error()));
+        }
+        std::vector<ProviderView> providers;
+        providers.reserve(node.dependencies.size());
+        for (const auto& edge : node.dependencies)
+        {
+            const auto& provider = sources.images[edge.image_index];
+            const auto& info = provider.inspection;
+            Bytes trie;
+            if (info.exports_trie)
+            {
+                const auto [offset, size] = *info.exports_trie;
+                trie = Bytes(provider.bytes).subspan(info.slice_offset + offset, size);
+            }
+            providers.push_back({*staged[edge.image_index], info, trie,
+                                 graph->images[edge.image_index].dependencies.size()});
+        }
+        auto binds = resolve_binds(*fixups, providers, image.slice_offset);
+        if (!binds)
+        {
+            return with_path(std::move(binds.error()));
+        }
+        auto mapping = detail::ImageStager::stage(source.bytes, image, fixups->rebases, *binds,
+                                                  remaining_span);
+        if (!mapping)
+        {
+            return with_path(std::move(mapping.error()));
+        }
+        remaining_span -= mapping->size();
+        staged[index].emplace(std::move(*mapping));
+    }
+    std::vector<MappedImage> mappings;
+    mappings.reserve(staged.size());
+    for (auto& mapping : staged)
+    {
+        mappings.push_back(std::move(*mapping));
+    }
+    return BoundGraph(std::move(*graph), std::move(mappings));
 }
 
 } // namespace logic_compat::macho

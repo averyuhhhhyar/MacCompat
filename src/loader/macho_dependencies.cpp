@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/dependencies.hpp>
 
+#include "macho_dependencies_internal.hpp"
+#include "macho_file_internal.hpp"
+
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -21,6 +24,7 @@ constexpr std::size_t max_run_paths = 64;
 constexpr std::size_t max_candidates = 8192;
 constexpr std::size_t max_path_bytes = 4095;
 constexpr std::uint64_t max_file_bytes = 64 * 1024 * 1024;
+constexpr std::uint64_t max_source_bytes = 128 * 1024 * 1024;
 constexpr std::string_view loader_prefix = "@loader_path/";
 constexpr std::string_view run_path_prefix = "@rpath/";
 
@@ -74,9 +78,19 @@ std::expected<fs::path, ParseError> expand_path(std::string_view path, const fs:
                  "unsupported dependency path: " + std::string(path.substr(0, max_path_bytes)));
 }
 
-std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, bool dependency)
+std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, bool dependency,
+                                                       detail::DependencySources* sources,
+                                                       std::uint64_t& remaining_bytes)
 {
-    auto image = inspect_file(path, {.maximum_file_bytes = max_file_bytes});
+    auto bytes = detail::read_macho_file(
+        path, {.maximum_file_bytes =
+                   sources ? std::min(max_file_bytes, remaining_bytes) : max_file_bytes});
+    if (!bytes)
+    {
+        return std::unexpected(ParseError{bytes.error().code, bytes.error().offset,
+                                          path.string() + ": " + bytes.error().message});
+    }
+    auto image = inspect_bytes(*bytes);
     if (!image)
     {
         return std::unexpected(ParseError{image.error().code, image.error().offset,
@@ -96,13 +110,21 @@ std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, boo
     {
         return error(ErrorCode::unsupported_dependency, path, "invalid run path or dylib name");
     }
-    return ImagePaths{std::move(image->run_paths), std::move(image->dynamic_libraries)};
+    if (!sources)
+    {
+        return ImagePaths{std::move(image->run_paths), std::move(image->dynamic_libraries)};
+    }
+    ImagePaths paths{image->run_paths, image->dynamic_libraries};
+    remaining_bytes -= bytes->size();
+    sources->images.push_back({std::move(*bytes), std::move(*image)});
+    return paths;
 }
 
 class Discovery
 {
   public:
-    explicit Discovery(fs::path root) : root_(std::move(root))
+    Discovery(fs::path root, detail::DependencySources* sources)
+        : root_(std::move(root)), sources_(sources)
     {
     }
 
@@ -232,7 +254,7 @@ class Discovery
             return error(ErrorCode::dependency_limit, path,
                          "dependency graph size or depth exceeds limit");
         }
-        auto image = read_image_paths(path, parent != nullptr);
+        auto image = read_image_paths(path, parent != nullptr, sources_, remaining_bytes_);
         if (!image)
         {
             return std::unexpected(std::move(image.error()));
@@ -269,20 +291,24 @@ class Discovery
                 {library.path, *target, library.kind == "weak load"});
         }
         active_[index] = false;
+        if (sources_)
+        {
+            sources_->staging_order.push_back(index);
+        }
         return index;
     }
 
     fs::path root_;
+    detail::DependencySources* sources_;
     DependencyGraph graph_;
     std::array<bool, max_images> active_{};
     std::size_t edges_ = 0;
     std::size_t candidates_ = 0;
+    std::uint64_t remaining_bytes_ = max_source_bytes;
 };
 
-} // namespace
-
-std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path& entry,
-                                                                 const fs::path& allowed_root)
+std::expected<DependencyGraph, ParseError>
+discover(const fs::path& entry, const fs::path& allowed_root, detail::DependencySources* sources)
 {
     if (!valid_path(entry.native()) || !valid_path(allowed_root.native()))
     {
@@ -295,7 +321,22 @@ std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path&
         return error(ErrorCode::io, allowed_root,
                      status ? status.message() : "dependency root is not a directory");
     }
-    return Discovery(std::move(root)).discover(entry);
+    return Discovery(std::move(root), sources).discover(entry);
+}
+
+} // namespace
+
+std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path& entry,
+                                                                 const fs::path& allowed_root)
+{
+    return discover(entry, allowed_root, nullptr);
+}
+
+std::expected<DependencyGraph, ParseError>
+detail::discover_dependency_sources(const fs::path& entry, const fs::path& allowed_root,
+                                    DependencySources& sources)
+{
+    return discover(entry, allowed_root, &sources);
 }
 
 } // namespace logic_compat::macho

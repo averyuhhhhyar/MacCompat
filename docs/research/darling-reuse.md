@@ -119,3 +119,13 @@ The implementation also handles shared-cache state, environment overrides,
 upward dependencies and closures. MacCompat implements the bounded
 filesystem discovery subset against the existing inspector instead of
 importing the closure builder or its dependencies.
+
+## Bind a discovered graph
+
+The same pinned `ClosureBuilder.cpp` (`recursiveLoadDependents`,
+`addChainedFixupInfo`) records dependencies in load-command order and builds a
+resolved target table per image. `MachOLoaded.cpp` applies that table to
+chained slots. Both are Apple APSL 2.0 sources. MacCompat reuses its own
+path discovery, decoders, export lookup and mapping owner for an acyclic
+subset, without importing closure serialization, shared-cache logic or
+upstream code.

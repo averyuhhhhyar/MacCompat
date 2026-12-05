@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/inspector.hpp>
 
+#include "macho_file_internal.hpp"
+
 #include <algorithm>
 #include <fstream>
 #include <limits>
@@ -878,8 +880,10 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     return inspection;
 }
 
-std::expected<std::vector<std::byte>, ParseError> read_file(const std::filesystem::path& path,
-                                                            const Options& options)
+} // namespace
+
+std::expected<std::vector<std::byte>, ParseError>
+detail::read_macho_file(const std::filesystem::path& path, const Options& options)
 {
     std::error_code error;
     const auto file_size = std::filesystem::file_size(path, error);
@@ -915,8 +919,6 @@ std::expected<std::vector<std::byte>, ParseError> read_file(const std::filesyste
     return bytes;
 }
 
-} // namespace
-
 std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>& bytes,
                                                     Options options)
 {
@@ -935,7 +937,7 @@ std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>
 std::expected<Inspection, ParseError> inspect_file(const std::filesystem::path& path,
                                                    Options options)
 {
-    auto bytes = read_file(path, options);
+    auto bytes = detail::read_macho_file(path, options);
     if (!bytes)
     {
         return std::unexpected(bytes.error());
