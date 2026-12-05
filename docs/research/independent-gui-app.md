@@ -462,9 +462,30 @@ Sparkle: missing strong import _OBJC_CLASS_$_NSURLSession from host image /Syste
 ```
 
 Sparkle's Intel bind table has strong Foundation class imports for
-both `NSURLSession` and `NSURLSessionConfiguration`. The current
-GNUstep Base build disables `NSURLSession`. Sloth did not reach
+both `NSURLSession` and `NSURLSessionConfiguration`. At that checkpoint
+the GNUstep Base build disabled `NSURLSession`. Sloth did not reach
 `LC_MAIN` or create a window.
+
+### Sloth after URLSession
+
+Sparkle 2.7.0's `Downloader/SPUDownloader.m` creates a
+`NSURLSessionConfiguration` and a `NSURLSession` with a delegate
+on the main operation queue. It starts and cancels download tasks,
+reads status and temporary files, and invalidates the session.
+The [SDK-free fixture](host-frameworks.md#foundation-urlsession-downloads)
+verified that path against a loopback server in both fixup formats.
+
+With the native GNUstep classes available, unmodified Sloth 3.6
+bound past Foundation's URLSession imports under Xvfb. In both
+ASan+UBSan with leak detection and Release, it exited 1 before `LC_MAIN`:
+
+```text
+Sparkle: missing strong import ___stack_chk_guard from host image /usr/lib/libSystem.B.dylib
+```
+
+Sparkle uses a GOT bind for `___stack_chk_guard` and a lazy bind for
+`___stack_chk_fail`. Only the fixture executed the URLSession path.
+The app did not open a window or start an update.
 
 ## Gaps as recorded before that run
 

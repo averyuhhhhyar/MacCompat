@@ -838,11 +838,17 @@ setThreadForCurrentThread(NSThread *t)
   gnustep_base_thread_callback();
 }
 
+/* Publish the run-loop object's lock, performer array and wake descriptor
+ * together to threads that may send work immediately. */
+static gs_mutex_t runLoopInfoLock = GS_MUTEX_INIT_STATIC;
+
 static void
 unregisterActiveThread(NSThread *thread)
 {
   if (thread->_active == YES)
     {
+      GSRunLoopThreadInfo *info;
+
       /* Let observers know this thread is exiting.
        */
       ENTER_POOL
@@ -860,7 +866,10 @@ unregisterActiveThread(NSThread *thread)
       thread->_active = NO;
       thread->_finished = YES;
 
-      [(GSRunLoopThreadInfo*)thread->_runLoopInfo invalidate];
+      GS_MUTEX_LOCK(runLoopInfoLock);
+      info = thread->_runLoopInfo;
+      GS_MUTEX_UNLOCK(runLoopInfoLock);
+      [info invalidate];
       LEAVE_POOL
       RELEASE(thread);
       GS_THREAD_KEY_SET(thread_object_key, nil);
@@ -2289,29 +2298,31 @@ GSRunLoopThreadInfo *
 GSRunLoopInfoForThread(NSThread *aThread)
 {
   GSRunLoopThreadInfo   *info;
+  GSRunLoopThreadInfo   *candidate;
 
   if (aThread == nil)
     {
       aThread = GSCurrentThread();
     }
-  if (nil == aThread->_runLoopInfo)
+  GS_MUTEX_LOCK(runLoopInfoLock);
+  info = aThread->_runLoopInfo;
+  GS_MUTEX_UNLOCK(runLoopInfoLock);
+  if (nil == info)
     {
-      static gs_mutex_t	infoLock = GS_MUTEX_INIT_STATIC;
-
       /* Avoid the possibility of deadlock on first use of the class by
        * creating a new instance outside the locked region.
        */
-      info = [GSRunLoopThreadInfo new];
-      GS_MUTEX_LOCK(infoLock);
+      candidate = [GSRunLoopThreadInfo new];
+      GS_MUTEX_LOCK(runLoopInfoLock);
       if (aThread->_runLoopInfo == nil)
         {
-          aThread->_runLoopInfo = info;
-	  info = nil;
+          aThread->_runLoopInfo = candidate;
+	  candidate = nil;
 	}
-      GS_MUTEX_UNLOCK(infoLock);
-      IF_NO_GC(if (info) [info release];)	// allocated instance not used
+      info = aThread->_runLoopInfo;
+      GS_MUTEX_UNLOCK(runLoopInfoLock);
+      IF_NO_GC(if (candidate) [candidate release];)
     }
-  info = aThread->_runLoopInfo;
   return info;
 }
 

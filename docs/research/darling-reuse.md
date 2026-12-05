@@ -406,6 +406,23 @@ are defined in Darling CoreFoundation's pinned
 MacCompat implements the ABI value in its GNUstep host table without
 copying source or bringing over the Foundation or CoreGraphics dependencies.
 
+### Foundation URL sessions
+
+At [`darling-foundation@fda45432`](https://github.com/darlinghq/darling-foundation/tree/fda45432816b6eb92c868c4ac64f169339a38490),
+`include/Foundation/NSURLSession.h` declares the Objective-C API. The
+transport lives in [`darling-cfnetwork@0ae8a66c`](https://github.com/darlinghq/darling-cfnetwork/tree/0ae8a66c5d13ac695bcba7c6b7ffc661ab2e0b7f).
+`src/URL/NSURLSession.m` carries an Apportable copyright notice;
+`NSURLSessionCurl.m` documents its Swift Corelibs-inspired design and
+loads `/usr/lib/libcurl.4.dylib` for the Mach-O runtime; the curl error
+mapping file carries a GPL-3.0-or-later notice. CFNetwork also depends on
+Darling Foundation, CoreFoundation, libdispatch, SystemConfiguration,
+and Security. Its tests cover local transfers and error codes.
+
+The existing GNUstep Base pin supplies the same entry points (LGPL)
+using a work-thread run loop and libcurl. MacCompat enables and tests
+that implementation with the native system library. It imports no
+Darling session code, headers or test code.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

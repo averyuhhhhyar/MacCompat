@@ -526,6 +526,27 @@ static NSURLSession * sharedSession = nil;
   curl_multi_remove_handle(internal->_multiHandle, easy);
 }
 
+- (void) _finishInvalidationIfReady
+{
+  if (internal->_invalidated && [internal->_tasks count] == 0)
+    {
+      if ([internal->_delegate respondsToSelector:
+	@selector(URLSession:didBecomeInvalidWithError:)])
+	{
+	  NSInvocation	*inv;
+	  NSURLSession	*session = self;
+	  NSError	*error = nil;
+
+	  inv = GSURLSessionInvocation(internal->_delegate,
+	    @selector(URLSession:didBecomeInvalidWithError:));
+	  [inv setArgument: &session atIndex: 2];
+	  [inv setArgument: &error atIndex: 3];
+	  [self _enqueueDelegateInvocation: inv];
+	}
+      DESTROY(internal->_delegate);
+    }
+}
+
 /* The single point at which a task's transfer is finished.  Every completion
  * path (normal completion in -_checkForCompletion, a delegate cancellation, or
  * a held completion delivered once a disposition is known) funnels through
@@ -550,32 +571,7 @@ static NSURLSession * sharedSession = nil;
   [task _transferFinishedWithCode: code];
   RELEASE(task);
 
-  /* Finalisation once the last task of an invalidated session has finished.
-   */
-  if (internal->_invalidated && [internal->_tasks count] == 0)
-    {
-      if ([internal->_delegate respondsToSelector:
-	@selector(URLSession:didBecomeInvalidWithError:)])
-	{
-	  /* We only support explicit invalidation for now, so error is nil. */
-	  NSInvocation	*inv;
-	  NSURLSession	*session = self;
-	  NSError	*error = nil;
-
-	  inv = GSURLSessionInvocation(internal->_delegate,
-	    @selector(URLSession:didBecomeInvalidWithError:));
-	  [inv setArgument: &session atIndex: 2];
-	  [inv setArgument: &error atIndex: 3];
-	  [self _enqueueDelegateInvocation: inv];
-	}
-
-      /* The delegate must be released once the session is invalidated (so we
-       * will not send it more messages) in order to avoid retain loops keeping
-       * both session and delegate alive.
-       */
-      DESTROY(internal->_delegate);
-    }
-
+  [self _finishInvalidationIfReady];
   RELEASE(self);
 }
 
@@ -688,18 +684,35 @@ static NSURLSession * sharedSession = nil;
     }
 }
 
-- (void) _enqueueDelegateInvocation: (NSInvocation *)anInvocation
+- (void) _addRetainedDelegateInvocation: (NSInvocation *)anInvocation
 {
   NSInvocationOperation	*op;
 
+  op = [[NSInvocationOperation alloc] initWithInvocation: anInvocation];
+  [internal->_delegateQueue addOperation: op];
+  RELEASE(op);
+}
+
+- (void) _enqueueDelegateInvocation: (NSInvocation *)anInvocation
+{
   if (nil == internal->_delegateQueue)
     {
       return;
     }
   [anInvocation retainArguments];
-  op = [[NSInvocationOperation alloc] initWithInvocation: anInvocation];
-  [internal->_delegateQueue addOperation: op];
-  RELEASE(op);
+  if (internal->_delegateQueue == [NSOperationQueue mainQueue] &&
+      ![NSThread isMainThread])
+    {
+      /* Keep the main operation's allocation and lifetime off the
+       * transport's autorelease pool. The queue still schedules it. */
+      [self performSelectorOnMainThread: @selector(_addRetainedDelegateInvocation:)
+                             withObject: anInvocation
+                          waitUntilDone: NO];
+    }
+  else
+    {
+      [self _addRetainedDelegateInvocation: anInvocation];
+    }
 }
 
 // ########### Socket monitoring
@@ -1058,6 +1071,7 @@ static NSURLSession * sharedSession = nil;
 - (void) _workInvalidate
 {
   internal->_invalidated = YES;
+  [self _finishInvalidationIfReady];
 }
 
 - (void) invalidateAndCancel

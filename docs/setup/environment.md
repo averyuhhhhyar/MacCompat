@@ -36,6 +36,14 @@ with `/usr/bin/clang-21` (Ubuntu 21.1.8) and GNU Make 4.4.1, against the install
 `zlib1g-dev` 1.3.1. `/usr/bin/gcc` has no Objective-C front end here (`cc1obj` is absent).
 Pass `-DLOGIC_GNUSTEP=OFF` to build without them.
 
+`NSURLSession` additionally needs libcurl development files (7.61 or
+newer). Install `libcurl4-openssl-dev`, or unpack it into the
+`LOGIC_GNUSTEP_DEV_PREFIX` described below and point its `libcurl.so`
+link at the installed, matching `libcurl.so.4`. The verified Ubuntu
+package is `8.18.0-1ubuntu2.8`. Configuration and builds do not fetch
+it. `-DLOGIC_GNUSTEP_URLSESSION=OFF` keeps the previous Foundation build
+without these classes.
+
 The GNUstep AppKit libraries additionally need `libtiff-dev`, `libxt-dev`, `libxmu-dev` and
 their dependencies `libsm-dev`, `libice-dev` and `libxmu-headers`, which are not installed and
 could not be installed without root. As with the LLVM tools, the six Ubuntu packages were

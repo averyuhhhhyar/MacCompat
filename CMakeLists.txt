@@ -291,6 +291,14 @@ if(LOGIC_GNUSTEP)
             set_tests_properties(objc.fixture launch.fixture security.fixture service-management.fixture
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
+            if(LOGIC_GNUSTEP_URLSESSION)
+                add_test(NAME foundation.urlsession
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_urlsession_fixture.sh"
+                        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+                set_tests_properties(foundation.urlsession PROPERTIES
+                    LABELS "integration" TIMEOUT 60 ENVIRONMENT "${gnustep_test_environment}")
+            endif()
             if(LOGIC_GNUSTEP_GUI)
                 add_test(NAME appkit.webkit
                     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_webkit_fixture.sh"

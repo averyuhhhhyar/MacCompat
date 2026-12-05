@@ -30,7 +30,7 @@ the symbols the launcher provides.
 | SystemConfiguration | `SCDynamicStoreCopyConsoleUser` with the [no-console-session behavior](#systemconfiguration-console-user) |
 | ApplicationServices | `GetProcessForPID` and `CopyProcessName` from the [Process Manager subset](#applicationservices-process-names) |
 | WebKit | With AppKit enabled, [scrollable text for in-memory release notes](#webkit-release-notes) and the seven classes imported by Sparkle |
-| Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` and [Foundation's `NSZeroRect` data export](#foundation-nszerorect) |
+| Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference`, [`NSZeroRect`](#foundation-nszerorect), and [URLSession downloads](#foundation-urlsession-downloads) |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
@@ -74,6 +74,34 @@ size so the binder can resolve interior offsets as well as the base address.
 `launch.fixture` reads the rectangle and a separately bound pointer to
 its height at byte 24 through both Mach-O fixup formats, including
 with AppKit disabled.
+
+## Foundation URLSession downloads
+
+The normal build enables the vendored `NSURLSession` and
+`NSURLSessionConfiguration` classes on system libcurl. They bind
+through the existing Foundation resolver, without a second
+Foundation implementation or a guest libdispatch dependency.
+`LOGIC_GNUSTEP_URLSESSION=OFF` disables those classes.
+
+`foundation.urlsession` uses the same delegate-based download path as
+Sparkle: default configuration, main operation queue, `downloadTaskWithRequest:`,
+`resume`, progress, `cancel`, temporary file delivery, completion and
+`finishTasksAndInvalidate`. Its private HTTP server binds only to
+`127.0.0.1`. Both fixup encodings check redirects without intermediate
+bodies, 200 and 404 responses, empty files, truncation and cancellation.
+The fixture verifies the main-thread callbacks and reads/removes a
+successful download during its callback. It rejects duplicate or
+misordered completion and checks that failed downloads leave no file.
+
+The local GNUstep fixes keep failed transfers out of the successful file
+callback, finish invalidation on idle sessions, and resume redirects
+outside libcurl's callbacks. Redirects are limited to 20, to HTTP(S)
+targets, with HTTPS-to-HTTP downgrades rejected. The loopback tests
+reject a redirect loop and a `file:` target. An out-of-tree HTTPS probe
+rejected an untrusted loopback certificate and downloaded the same response
+when its fixture CA was explicitly configured. This verifies Sparkle's
+download path, not background sessions, a full native ATS policy, or an
+application update.
 
 ## Deferred libcompression load
 

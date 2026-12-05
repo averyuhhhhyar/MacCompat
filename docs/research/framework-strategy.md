@@ -185,15 +185,15 @@ Evidence, all in the default build:
   that still holds for all project code.
 * The GNUstep configuration file path is compiled in as
   `<build>/gnustep/etc/GNUstep.conf`, so a build tree is not relocatable.
-* gnustep-base is built without TLS, `NSURLSession`, XSLT, zeroconf and
-  libdispatch.
+* GNUstep Base is built without its own GnuTLS transport, XSLT,
+  zeroconf and libdispatch. Its `NSURLSession` transport uses system libcurl.
 * Swift, which Logic uses, is outside every option here.
 
 ## Next steps
 
 1. Trace a windowed independent app past binding. [The next observed
-   blockers](independent-gui-app.md#sloth-after-nszerorect)
-   are Foundation's `NSURLSession` class bind in Sloth's Sparkle and CoreData
+   blockers](independent-gui-app.md#sloth-after-urlsession)
+   are libSystem's stack-protector guard bind in Sloth's Sparkle and CoreData
    discovery in KeyCastr's ShortcutRecorder.
    The full KeepingYouAwake app first needs `libc++.1.dylib`.
 2. A window manager in the test display, so focus, decorations and

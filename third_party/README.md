@@ -32,6 +32,26 @@ in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-
 release tarballs were not checked against their `.sig` files, and their tags were not resolved
 to commits.
 
+In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
+redirects out of libcurl callbacks, bounds the redirect chain and rejects
+unsafe schemes/downgrades. It handles empty successful downloads and
+keeps failed transfers out of the successful-download callback, removing
+partial files. `Source/NSURLSession.m` finishes invalidation even when
+the task list was already empty. Both files retain their upstream LGPL
+notices.
+
+The download delegate queue also exercises two shared Foundation paths:
+`Source/NSKVOSupport.m` keeps observation info alive until the matching
+change finishes when a last observer is removed, and `Source/NSThread.m`
+synchronizes publication of its run-loop state across threads. These
+address the locked-mutex and first-use race paths reported by TSan.
+`NSURLSession.m` creates operations for the main delegate queue on the
+main thread, so the transport thread's autorelease pool cannot tear down
+their synchronization objects.
+The TSan build also instruments libobjc2's `arc.mm` so it can see the
+atomic retain/release ordering when those invocations cross threads.
+This does not change the normal runtime or add suppressions.
+
 Licence notes from a scan of the imported files: in `gnustep-base/Source` and `Headers`, 516 of
 554 C and Objective-C files carry the LGPL notice, none is GPL-only, and the remaining 38 are
 small tables, compatibility shims or files with permissive (MIT, BSD or ISC style) notices.
@@ -80,13 +100,25 @@ imported shared libraries. They are Objective-C, which `/usr/bin/gcc` cannot com
 host (no `cc1obj`), so these three are compiled by clang with the `gnustep-2.0` runtime ABI;
 all project code is still compiled by GCC. Prerequisites: clang and clang++ (18 or later is
 searched for; 21.1.8 used), GNU make, and development files for libffi, ICU, libxml2, GMP and
-zlib. gnustep-base is configured with TLS, zeroconf, XSLT, libdispatch and `NSURLSession`
-off. It builds in its source tree, so the build copies it first; after changing a vendored
-source, use a fresh build directory. libobjc2's robin-map dependency is taken from
+zlib. GNUstep Base is configured with zeroconf, XSLT, libdispatch and
+its own GnuTLS transport off. `NSURLSession` is enabled by default with
+system libcurl (`LOGIC_GNUSTEP_URLSESSION=OFF` disables it). The HTTPS
+session transport uses libcurl's certificate checks. GNUstep Base builds
+from a copied tree; the files patched for URLSession are refreshed on change,
+and other vendored source edits require a fresh build directory.
+libobjc2's robin-map dependency is taken from
 `robin-map/` with `FETCHCONTENT_FULLY_DISCONNECTED`. A clean build of the committed tree under
 `strace -f -e trace=connect` made no `AF_INET` or `AF_INET6` connection and took 38 s with
 ccache disabled; adding the three libraries to an existing build directory took 21 to 31 s.
 The build writes nothing outside the build directory, and the tests did not create `~/GNUstep`.
+
+**System libcurl:** [`curl-8_18_0`](https://github.com/curl/curl/tree/curl-8_18_0)
+(`2eebc58c4b8d68c98c8344381a9f6df4cca838fd`), Ubuntu
+`libcurl4-openssl-dev`/`libcurl4t64` `8.18.0-1ubuntu2.8` verified. The
+extracted amd64 dev package had SHA-256
+`eb12af8113f7fae1f13bd113c85a2d15047b33f9fec8c83ae34b94d7a94f55fe`.
+The MIT-style curl license is in `/usr/share/doc/libcurl4t64/copyright`.
+No libcurl source or binaries were copied into the repo or patched.
 
 GoogleTest is used only with `BUILD_TESTING=ON`; GoogleMock, its samples, self-tests
 and install rules are off. spdlog is a compiled static library with bundled fmt by default;

@@ -1185,15 +1185,10 @@ static void *s_kvoObservationInfoAssociationKey; // has no value; pointer used
              forKeyPath: (NSString*)keyPath
                 context: (void*)context
 {
-  _NSKVOObservationInfo *observationInfo;
-
+  /* A pending willChange can still hold a change lock even after the
+   * last observer is removed. Keep the associated info for its matching
+   * didChange and let object destruction release it. */
   _removeKeypathObserver(self, keyPath, observer, context);
-  observationInfo = (_NSKVOObservationInfo *) [self observationInfo];
-  if ([observationInfo isEmpty])
-    {
-      // TODO: was nullptr prior
-      [self setObservationInfo:nil];
-    }
 }
 
 - (void) removeObserver: (NSObject*)observer forKeyPath: (NSString*)keyPath

@@ -65,6 +65,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `appkit.webkit`: modern and legacy WebKit release-notes entry points
   show in-memory HTML and plain text in an AppKit window under Xvfb;
   tests check deferred callbacks, cancellation and the block-all rule.
+* `foundation.urlsession`: GNUstep's libcurl-backed download delegates
+  deliver loopback response files on the main queue in both fixup formats.
+  Tests also cover redirects, transport errors, cancellation and invalidation.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -183,11 +186,25 @@ build passed `objc.fixture` and `launch.fixture`. The ASan incremental
 build took 3.23 s, and the rectangle fixture took a median 10.9 ms over
 16 fresh Release launches.
 
+At the URLSession checkpoint, ASan+UBSan with leak detection, TSan,
+Release, and the clean network-isolated dev build passed 21/21 tests. The
+network-isolated build took 37.66 s without ccache; its no-op build took
+0.01 s and its tests (including the private loopback server) took
+26.59 s. The Release incremental build took 12.61 s. The loopback
+guest also passed against GNUstep with all four patched files separately
+rebuilt under Clang ASan+UBSan. With AppKit disabled, the URLSession,
+Objective-C and launch fixtures passed; with URLSession also disabled,
+the Objective-C and launch fixtures still passed. The out-of-tree HTTPS
+probe rejected an untrusted certificate and accepted the fixture CA
+when explicitly configured. TSan also passed three consecutive focused
+loopback runs with libobjc2's ARC atomics instrumented and no new
+suppressions.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-nszerorect)
-   past binding. Sloth reaches binding and stops at Sparkle's Foundation
-   class import `NSURLSession`; KeyCastr's ShortcutRecorder needs
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-urlsession)
+   past binding. Sloth's Sparkle stops at `___stack_chk_guard` from
+   libSystem; KeyCastr's ShortcutRecorder needs
    `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to

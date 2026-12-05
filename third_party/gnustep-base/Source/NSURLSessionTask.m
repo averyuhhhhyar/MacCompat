@@ -302,6 +302,9 @@ errorForCURLcode(CURL *handle, CURLcode code, char errorBuffer[CURL_ERROR_SIZE])
       case CURLE_RECV_ERROR:
         urlError = NSURLErrorResourceUnavailable;
         break;
+      case CURLE_PARTIAL_FILE:
+        urlError = NSURLErrorNetworkConnectionLost;
+        break;
 
       /* Callback Errors */
       case CURLE_ABORTED_BY_CALLBACK:
@@ -577,9 +580,6 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
 
       /* URL redirection handling for 3xx status codes, if delegate updates are
        * enabled.
-       *
-       * NOTE: The URLSession API does not provide a way to limit redirection
-       * attempts.
        */
       if ([task _properties] & GSURLSessionUpdatesDelegate && statusCode >= 300
         && statusCode < 400)
@@ -601,9 +601,25 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
             {
               NSURL			*redirectURL;
               NSMutableURLRequest 	*newRequest;
+              NSString			*scheme;
+              BOOL			isHTTPS;
 
               /* baseURL is only used, if location is a relative reference */
               redirectURL = [NSURL URLWithString: location relativeToURL: url];
+              scheme = [[redirectURL scheme] lowercaseString];
+              isHTTPS = [scheme isEqualToString: @"https"];
+              if (numberOfRedirects >= 20 ||
+                  !(isHTTPS || ([scheme isEqualToString: @"http"] &&
+                    ![[[url scheme] lowercaseString] isEqualToString: @"https"])))
+                {
+                  NSInteger code = numberOfRedirects >= 20
+                    ? NSURLErrorHTTPTooManyRedirects : NSURLErrorUnsupportedURL;
+                  [taskData setObject: [NSError errorWithDomain: NSURLErrorDomain
+                                                           code: code
+                                                       userInfo: nil]
+                               forKey: NSUnderlyingErrorKey];
+                  return 0;
+                }
               newRequest = AUTORELEASE([[task originalRequest] mutableCopy]);
               [newRequest setURL: redirectURL];
 
@@ -667,24 +683,12 @@ header_callback(char *ptr, size_t size, size_t nitems, void *userdata)
                     statusCode,
                     redirectURL);
 
-                  /* Remove handle for reconfiguration */
-                  [session _removeHandle: handle];
-
-                  curl_easy_setopt(
-                    handle,
-                    CURLOPT_URL,
-                    [[redirectURL absoluteString] UTF8String]);
-
-                  /* Reset statistics */
-                  [task _setCountOfBytesReceived: 0];
-                  [task _setCountOfBytesSent: 0];
-                  [task _setCountOfBytesExpectedToReceive: 0];
-                  [task _setCountOfBytesExpectedToSend: 0];
-
-                  [task _setCurrentRequest: newRequest];
-
-                  /* Re-add handle to session */
-                  [session _addHandle: handle];
+                  /* Removing or re-adding a multi handle inside its own
+                   * libcurl callback is not permitted. */
+                  [task _setRedirectInProgress: YES];
+                  [task performSelector: @selector(resumeWithRedirectRequest:)
+                             withObject: newRequest
+                             afterDelay: 0];
                 }
 
               [headerFields removeAllObjects];
@@ -851,6 +855,10 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
   NSInteger 		properties;
 
   task = (NSURLSessionTask *)userdata;
+  if ([task _redirectInProgress])
+    {
+      return size * nmemb;
+    }
   session = [task _session];
   taskData = [task _taskData];
   dataFragment = [[NSData alloc] initWithBytes: ptr length: (size * nmemb)];
@@ -1225,7 +1233,11 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 
 - (void) _workResumeWithRedirectRequest: (NSURLRequest *)userRequest
 {
-  if (nil == userRequest)
+  if (nil == internal->_session)
+    {
+      return;
+    }
+  if (nil == userRequest || [self _shouldStopTransfer])
     {
       /* The delegate refused the redirect.  Remove the intercepted transfer
        * (whose completion was held back) and deliver a cancellation for it. */
@@ -1262,6 +1274,7 @@ write_callback(char *ptr, size_t size, size_t nmemb, void *userdata)
 	[newURLString UTF8String]);
       curl_easy_pause(internal->_easyHandle, CURLPAUSE_CONT);
 
+      [self _setRedirectInProgress: NO];
       [internal->_session _addHandle: internal->_easyHandle];
     }
 }
@@ -1467,6 +1480,7 @@ combineFragments(NSArray *fragments)
 - (void) _transferFinishedWithCode: (CURLcode)code
 {
   NSError	*error;
+  NSURL		*tempFile = nil;
 
   /* The delegate cancelled this task from a callback (a redirect refusal or a
    * NSURLSessionResponseCancel disposition).  libcurl can still report the
@@ -1478,38 +1492,49 @@ combineFragments(NSArray *fragments)
       code = CURLE_ABORTED_BY_CALLBACK;
     }
 
-  error = errorForCURLcode(internal->_easyHandle, code,
-    internal->_curlErrorBuffer);
+  error = [internal->_taskData objectForKey: NSUnderlyingErrorKey];
+  if (nil == error)
+    {
+      error = errorForCURLcode(internal->_easyHandle, code,
+        internal->_curlErrorBuffer);
+    }
 
   if (internal->_properties & GSURLSessionWritesDataToFile)
     {
       NSFileHandle	*handle;
 
       handle = [internal->_taskData objectForKey: taskTemporaryFileHandleKey];
+      if (nil == handle && nil == error)
+        {
+          handle = [self _createTemporaryFileHandleWithError: &error];
+        }
       if (handle)
         {
           [handle closeFile];
+          tempFile = [internal->_taskData objectForKey: taskTemporaryFileLocationKey];
+          if (error)
+            {
+              [[NSFileManager defaultManager] removeItemAtURL: tempFile error: NULL];
+              tempFile = nil;
+            }
         }
     }
 
   if (internal->_properties & GSURLSessionUpdatesDelegate)
     {
-      if (internal->_properties & GSURLSessionWritesDataToFile
+      if (nil != tempFile
 	&& [internal->_delegate
 	  respondsToSelector: didFinishDownloadingToURLSel])
         {
-          NSURL			*url;
           NSInvocation		*inv;
           NSURLSession		*session = internal->_session;
           NSURLSessionTask	*task = self;
 
-          url = [internal->_taskData
-	    objectForKey: taskTemporaryFileLocationKey];
           inv = GSURLSessionInvocation(internal->_delegate,
 	    didFinishDownloadingToURLSel);
           [inv setArgument: &session atIndex: 2];
           [inv setArgument: &task atIndex: 3];
-          [inv setArgument: &url atIndex: 4];
+          [inv setArgument: &tempFile atIndex: 4];
           [internal->_session _enqueueDelegateInvocation: inv];
         }
 
@@ -1558,14 +1583,11 @@ combineFragments(NSArray *fragments)
     && [self isKindOfClass: downloadTaskClass])
     {
       NSURLSessionDownloadTask	*downloadTask;
-      NSURL			*tempFile;
 
       NSInvocation	*inv;
       NSURLResponse	*response = internal->_response;
 
       downloadTask = (NSURLSessionDownloadTask *)self;
-      tempFile = [internal->_taskData
-	objectForKey: taskTemporaryFileLocationKey];
 
       inv = GSURLSessionInvocation(downloadTask,
 	@selector(_callDownloadCompletionHandlerWithURL:response:error:));

@@ -44,6 +44,14 @@ if(LOGIC_GNUSTEP)
     set(gnustep_base "${gnustep_prefix}/lib/libgnustep-base.so.1.32")
     file(MAKE_DIRECTORY "${gnustep_prefix}/include")
 
+    set(libobjc_sanitizer_flags "")
+    if(LOGIC_SANITIZER STREQUAL "thread")
+        # arc.mm is libobjc2's Objective-C++ unit. TSan must see its atomic
+        # retain/release handoff when Foundation objects cross threads.
+        list(APPEND libobjc_sanitizer_flags
+            "-DCMAKE_OBJCXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
+            "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--push-state,--no-as-needed -ltsan -Wl,--pop-state")
+    endif()
     ExternalProject_Add(vendored_libobjc2
         SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2"
         CMAKE_ARGS
@@ -52,6 +60,7 @@ if(LOGIC_GNUSTEP)
             -DCMAKE_ASM_COMPILER=${LOGIC_OBJC_CLANG} -DCMAKE_BUILD_TYPE=RelWithDebInfo
             -DCMAKE_INSTALL_PREFIX=${gnustep_prefix} -DCMAKE_INSTALL_LIBDIR=lib
             -DTESTS=OFF -DGNUSTEP_INSTALL_TYPE=NONE
+            ${libobjc_sanitizer_flags}
             # Its hash map dependency comes from the vendored copy, never the network.
             -DCMAKE_DISABLE_FIND_PACKAGE_tsl-robin-map=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON
             -DFETCHCONTENT_SOURCE_DIR_ROBINMAP=${CMAKE_CURRENT_SOURCE_DIR}/robin-map
@@ -70,6 +79,33 @@ if(LOGIC_GNUSTEP)
         BUILD_COMMAND ${LOGIC_GNU_MAKE} -j${gnustep_jobs}
         INSTALL_COMMAND ${LOGIC_GNU_MAKE} install)
 
+    # An extra prefix may hold development files unpacked without system access.
+    if(NOT DEFINED LOGIC_GNUSTEP_DEV_PREFIX AND
+            EXISTS "${CMAKE_SOURCE_DIR}/.local-tools/sysroot/usr/include")
+        set(LOGIC_GNUSTEP_DEV_PREFIX "${CMAKE_SOURCE_DIR}/.local-tools/sysroot/usr")
+    endif()
+    set(LOGIC_GNUSTEP_DEV_PREFIX "${LOGIC_GNUSTEP_DEV_PREFIX}" CACHE PATH
+        "Extra prefix with development files for GNUstep")
+    set(gnustep_dev_includes "")
+    set(gnustep_dev_libraries "")
+    set(gnustep_dev_pkgconfig "$ENV{PKG_CONFIG_PATH}")
+    if(LOGIC_GNUSTEP_DEV_PREFIX)
+        set(dev_lib "${LOGIC_GNUSTEP_DEV_PREFIX}/lib/x86_64-linux-gnu")
+        set(gnustep_dev_includes "-I${LOGIC_GNUSTEP_DEV_PREFIX}/include -I${LOGIC_GNUSTEP_DEV_PREFIX}/include/x86_64-linux-gnu")
+        set(gnustep_dev_libraries "-L${dev_lib}")
+        set(gnustep_dev_pkgconfig "${dev_lib}/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+    endif()
+
+    option(LOGIC_GNUSTEP_URLSESSION "Enable GNUstep Base NSURLSession with system libcurl" ON)
+    set(gnustep_urlsession_flags --disable-nsurlsession)
+    if(LOGIC_GNUSTEP_URLSESSION)
+        set(gnustep_urlsession_flags --enable-nsurlsession)
+        if(LOGIC_GNUSTEP_DEV_PREFIX AND EXISTS "${LOGIC_GNUSTEP_DEV_PREFIX}/bin/curl-config")
+            list(APPEND gnustep_urlsession_flags "--with-curl=${LOGIC_GNUSTEP_DEV_PREFIX}"
+                "CPPFLAGS=${gnustep_dev_includes}" "LDFLAGS=${gnustep_dev_libraries}")
+        endif()
+    endif()
+
     # gnustep-base builds in its source tree, so it is built from a copy.
     set(gnustep_environment ${CMAKE_COMMAND} -E env
         "PATH=${gnustep_prefix}/bin:$ENV{PATH}"
@@ -79,35 +115,31 @@ if(LOGIC_GNUSTEP)
         DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base" <SOURCE_DIR>
         BUILD_IN_SOURCE ON
-        # Optional features whose libraries this project does not require.
         CONFIGURE_COMMAND ${gnustep_environment} ./configure --prefix=${gnustep_prefix}
             --disable-tls --disable-zeroconf --disable-xslt --disable-libdispatch
-            --disable-nsurlsession CC=${LOGIC_OBJC_CLANG}
+            ${gnustep_urlsession_flags} CC=${LOGIC_OBJC_CLANG}
+        # Reconfiguration may have changed the layout selected by generated headers.
+        COMMAND ${gnustep_environment} ${LOGIC_GNU_MAKE} clean messages=no
         BUILD_COMMAND ${gnustep_environment} ${LOGIC_GNU_MAKE} -j${gnustep_jobs} messages=no
+            "CPPFLAGS=-I<SOURCE_DIR>/Headers -I${gnustep_prefix}/include $ENV{CPPFLAGS}"
         INSTALL_COMMAND ${gnustep_environment} ${LOGIC_GNU_MAKE} install messages=no
         BUILD_BYPRODUCTS "${gnustep_base}")
+
+    set(gnustep_base_patched_sources
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSKVOSupport.m"
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSThread.m"
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSURLSession.m"
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSURLSessionTask.m")
+    ExternalProject_Add_Step(vendored_gnustep_base copy_patched_sources
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${gnustep_base_patched_sources} <SOURCE_DIR>/Source
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS ${gnustep_base_patched_sources})
 
     if(LOGIC_GNUSTEP_GUI)
         # AppKit (gnustep-gui) and its X11 and cairo backend (gnustep-back) need
         # development files for libtiff, libpng, cairo, freetype, fontconfig,
         # X11, Xext, Xt, Xmu, Xft, Xrender, Xrandr, Xcursor and Xfixes.
-        # LOGIC_GNUSTEP_DEV_PREFIX names an extra prefix holding some of them,
-        # for hosts where they cannot be installed system-wide.
-        if(NOT DEFINED LOGIC_GNUSTEP_DEV_PREFIX AND
-                EXISTS "${CMAKE_SOURCE_DIR}/.local-tools/sysroot/usr/include")
-            set(LOGIC_GNUSTEP_DEV_PREFIX "${CMAKE_SOURCE_DIR}/.local-tools/sysroot/usr")
-        endif()
-        set(LOGIC_GNUSTEP_DEV_PREFIX "${LOGIC_GNUSTEP_DEV_PREFIX}" CACHE PATH
-            "Extra prefix with development files for the GNUstep GUI libraries")
-        set(gnustep_dev_includes "")
-        set(gnustep_dev_libraries "")
-        set(gnustep_dev_pkgconfig "$ENV{PKG_CONFIG_PATH}")
-        if(LOGIC_GNUSTEP_DEV_PREFIX)
-            set(dev_lib "${LOGIC_GNUSTEP_DEV_PREFIX}/lib/x86_64-linux-gnu")
-            set(gnustep_dev_includes "-I${LOGIC_GNUSTEP_DEV_PREFIX}/include -I${LOGIC_GNUSTEP_DEV_PREFIX}/include/x86_64-linux-gnu")
-            set(gnustep_dev_libraries "-L${dev_lib}")
-            set(gnustep_dev_pkgconfig "${dev_lib}/pkgconfig:$ENV{PKG_CONFIG_PATH}")
-        endif()
         find_file(LOGIC_TIFF_HEADER tiffio.h
             HINTS "${LOGIC_GNUSTEP_DEV_PREFIX}/include" "${LOGIC_GNUSTEP_DEV_PREFIX}/include/x86_64-linux-gnu")
         find_file(LOGIC_XT_HEADER X11/Intrinsic.h HINTS "${LOGIC_GNUSTEP_DEV_PREFIX}/include")
