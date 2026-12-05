@@ -2,6 +2,16 @@
 #include <logic_compat/objc/runtime.h>
 
 MaccompatObject NSApp;
+int (*maccompat_host_application_main)(int, const char**);
+
+int NSApplicationMain(int argc, const char** argv)
+{
+    if (!maccompat_host_application_main)
+    {
+        return 1;
+    }
+    return maccompat_host_application_main(argc, argv);
+}
 
 #ifdef MACCOMPAT_COLOR_INITIALIZERS
 unsigned maccompat_fixture_initial_color;
