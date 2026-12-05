@@ -486,6 +486,13 @@ pass. Both carry Apple APSL 2.0 notices. The project uses its existing
 bounded class tables and an independent Mach-O tail-call shim rather than
 importing objc4's cache layout, miss path, or assembly.
 
+In the same file, `_objc_msgSendSuper2_stret` extracts the lexical class and
+real receiver from **the second argument**, leaving the caller's result
+buffer as the first. MacCompat uses the same observable Intel convention
+without importing the APSL implementation. Cocotron `AppKit/NSView.m`
+(MIT) returns stored geometry from `bounds`; the supported single attached
+view uses its existing zero-origin client bounds.
+
 At the pinned `darling-objc4` revision above, Apple-origin APSL 2.0
 `runtime/objc-runtime-new.mm` enumerates class-reference slots during image
 registration and uses `remapClassRef` to replace a remapped class with its

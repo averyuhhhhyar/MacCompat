@@ -737,7 +737,7 @@ TEST(MachOInitializerFixtureDeathTest, RegistersCompilerEmittedObjectiveCMetadat
                 "compiler-generated Objective-C message matched");
 }
 
-TEST(MachOInitializerFixtureDeathTest, SuperSendsPreserveInstanceAndClassReceiver)
+TEST(MachOInitializerFixtureDeathTest, SuperSendsPreserveReceiverAndReturnWordAndRectangle)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::_Exit(run_static_objc_case("super_objc", true)),
@@ -745,6 +745,8 @@ TEST(MachOInitializerFixtureDeathTest, SuperSendsPreserveInstanceAndClassReceive
                 "compiler-generated Objective-C message matched");
     std::cout << "[super answer] selected the root IMP with the child instance and child class "
                  "receivers\n";
+    std::cout << "[super rectForIndex:scale:] verified origin (-13, 2.75), size (19.5, 47.25), "
+                 "child receiver and selector\n";
 }
 
 TEST(MachOInitializerFixtureDeathTest, RejectsInvalidLexicalSuperReference)

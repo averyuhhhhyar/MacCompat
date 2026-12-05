@@ -440,11 +440,30 @@ An unknown lexical reference is rejected before publication.
 ColorWindow's Space handler calls `[super setNeedsDisplay:1]`. X11 verifies
 that this invalidates the original content view and that the repaint completes
 before shutdown. A missing IMP or invalid/nil receiver is unsupported and
-traps in the shim. `_objc_msgSendSuper2_stret`, forwarding, Darwin metaclass
-layout, and foreign lexical class records remain unsupported. No native
+traps in the shim. Forwarding, Darwin metaclass layout, and foreign
+lexical class records remain unsupported. No native
 macOS comparison was run. The combined GUI ASan+UBSan suite passed 6/6
 with leak detection, and the `BUILD_TESTING=OFF` launcher passed the
 external ColorWindow observer checks independently.
+
+#### Intel structure-return super send
+
+For `[super rectForIndex:-13 scale:2.75]`, Clang 21's Intel Mach-O call
+site passes a 32-byte result buffer in `%rdi`, the `objc_super` pointer in
+`%rsi`, the selector in `%rdx`, the integer in `%ecx`, and the double in
+`%xmm0`. The `_objc_msgSendSuper2_stret` shim shares the lexical lookup and
+argument save/restore path with the normal super messenger. It tail-calls
+the IMP with the result buffer still in `%rdi` and the original receiver
+in `%rsi`; it does not copy or reinterpret the aggregate.
+
+The SDK-free fixture compares all four returned fields against
+`{{-13, 2.75}, {19.5, 47.25}}`. Its root method returns that width and
+height only for the exact child instance and selector; the child method
+would return `{3, 4}`. ColorWindow separately calls `[super bounds]` inside
+`drawRect:` and checks all four fields against the dirty rectangle before
+painting. `llvm-nm-21` confirms both normal and stret super imports from
+libobjc. This verifies the two registered CGRect signatures, not ordinary
+`objc_msgSend_stret`, arbitrary aggregate encodings, or a native macOS run.
 
 ### CoreFoundation string fixture
 

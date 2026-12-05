@@ -47,6 +47,7 @@ class Window
     void key_down(MaccompatObject event);
     static MaccompatObject content_view(MaccompatObject self, MaccompatSelector);
     static void set_content_view(MaccompatObject self, MaccompatSelector, MaccompatObject view);
+    static CGRect view_bounds(MaccompatObject self, MaccompatSelector);
     static void set_needs_display(MaccompatObject self, MaccompatSelector, signed char flag);
     void display_if_needed();
     static void set_delegate(MaccompatObject self, MaccompatSelector, MaccompatObject delegate);

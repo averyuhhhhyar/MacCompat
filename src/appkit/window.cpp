@@ -76,9 +76,13 @@ void Window::register_class()
 bool Window::register_view_class()
 {
     view_class_ = logic_compat_objc_allocate(nullptr, "NSView", 0);
-    if (!view_class_ || !logic_compat_objc_add_method(
-                            view_class_, logic_compat_objc_selector("setNeedsDisplay:"),
-                            reinterpret_cast<MaccompatObjcImp>(set_needs_display), "v20@0:8c16"))
+    if (!view_class_ ||
+        !logic_compat_objc_add_method(view_class_, logic_compat_objc_selector("setNeedsDisplay:"),
+                                      reinterpret_cast<MaccompatObjcImp>(set_needs_display),
+                                      "v20@0:8c16") ||
+        !logic_compat_objc_add_method(view_class_, logic_compat_objc_selector("bounds"),
+                                      reinterpret_cast<MaccompatObjcImp>(view_bounds),
+                                      "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"))
     {
         return false;
     }
@@ -267,6 +271,17 @@ void Window::set_needs_display(MaccompatObject self, MaccompatSelector, signed c
     }
 }
 
+CGRect Window::view_bounds(MaccompatObject self, MaccompatSelector)
+{
+    if (!active_window || !self || self != active_window->content_view_)
+    {
+        return {};
+    }
+    return {
+        {0, 0},
+        {static_cast<double>(active_window->width_), static_cast<double>(active_window->height_)}};
+}
+
 void Window::display_if_needed()
 {
     if (!native_ || !std::exchange(needs_display_, false) || width_ > max_content_dimension ||
@@ -301,8 +316,7 @@ void Window::display_if_needed()
     drawing_ = true;
     {
         const coregraphics::DrawContext context(pixels.get(), width_, height_);
-        draw(content_view_, selector,
-             {{0, 0}, {static_cast<double>(width_), static_cast<double>(height_)}});
+        draw(content_view_, selector, view_bounds(content_view_, nullptr));
     }
     if (std::exchange(drawing_, false))
     {

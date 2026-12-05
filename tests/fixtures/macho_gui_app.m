@@ -54,6 +54,7 @@ extern signed char class_addMethod(Class, SEL, void (*)(void), const char*);
 
 __attribute__((objc_root_class))
 @interface NSView
+- (CGRect)bounds;
 - (void)setNeedsDisplay:(signed char)flag;
 @end
 
@@ -119,7 +120,10 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
 {
     const Class graphics_class = (Class)objc_getClass("NSGraphicsContext");
     CGContextRef context = [[graphics_class currentContext] CGContext];
-    if (!context || rect.size.width != 320 || rect.size.height != 200)
+    const CGRect bounds = [super bounds];
+    if (!context || rect.size.width != 320 || rect.size.height != 200 ||
+        bounds.origin.x != rect.origin.x || bounds.origin.y != rect.origin.y ||
+        bounds.size.width != rect.size.width || bounds.size.height != rect.size.height)
     {
         [NSApp stop:(id)0];
         return;
