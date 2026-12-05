@@ -677,13 +677,15 @@ consecutive reruns.
 SDK-free Mach-O executable with its own `LC_MAIN` and no fixture API calls.
 The binder resolves these absolute install names inside a temporary root:
 
-- `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (`NSApp`)
+- `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (`NSApp`,
+  `_OBJC_CLASS_$_NSApplication`, `_OBJC_CLASS_$_NSWindow`)
 - `/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics`
   (`CGContextSetRGBFillColor`, `CGContextFillRect`)
 - `/usr/lib/libobjc.A.dylib` (runtime calls and compiler-generated messaging)
 
-These are project-built compatibility providers. AppKit classes are looked
-up by their standard names through the Objective-C runtime. The harness
+These are project-built compatibility providers. Clang emits class-reference
+slots for `[NSApplication sharedApplication]` and `[NSWindow alloc]`; `NSView`
+and `NSGraphicsContext` still use runtime lookup. The harness
 populates the provider data, registers the executable's compiler-emitted
 delegate, and calls the validated entry on the host stack. A separate
 observer process finds the viewable 320 × 200 window by `_NET_WM_PID`,
@@ -691,6 +693,14 @@ checks all 64,000 pixels before and after Space, sends `WM_DELETE_WINDOW`,
 and observes `DestroyNotify`. The app releases its window and returns `0`;
 the observer must also exit successfully. The app has no pixel-readback or
 test-input callbacks.
+
+For the two direct class sends, the binder records the consumer slot, provider
+index, export name and target address from the chained bind. Registration
+checks the slot against that snapshot and the supplied provider/name pairs
+before writing the live class handles. Tests reject a missing live class, the
+wrong provider, and a changed slot without publishing `WindowDelegate`.
+Only strong zero-addend imports in `__objc_classrefs` are covered; these
+provider exports are address markers, not Darwin class or metaclass records.
 
 This case requires an X11 display and skips in the dummy-driver run. It
 does not boot system dyld, use Apple's frameworks, or establish that an

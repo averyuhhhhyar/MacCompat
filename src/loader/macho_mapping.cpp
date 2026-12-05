@@ -903,10 +903,11 @@ MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mappin
 
 BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                        std::vector<Inspection> inspections, InitializerPlan initializers,
-                       MainEntryPlan main_entry) noexcept
+                       MainEntryPlan main_entry,
+                       std::vector<BoundClassImport> class_imports) noexcept
     : graph_(std::move(graph)), mappings_(std::move(mappings)),
       inspections_(std::move(inspections)), initializers_(std::move(initializers)),
-      main_entry_(std::move(main_entry))
+      main_entry_(std::move(main_entry)), class_imports_(std::move(class_imports))
 {
 }
 
@@ -929,6 +930,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     InitializerPlan initializers;
     MainEntryPlan main_entry;
+    std::vector<BoundClassImport> class_imports;
     std::uint64_t remaining_span = max_image_span;
     for (const auto index : sources.staging_order)
     {
@@ -972,6 +974,38 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         {
             return with_path(std::move(mapping.error()));
         }
+        for (const auto& segment : image.segments)
+        {
+            for (const auto& section : segment.sections)
+            {
+                if (section.name != "__objc_classrefs" || section.address < mapping->guest_base())
+                {
+                    continue;
+                }
+                // Keep only class-reference slots, not every use of a class symbol
+                // in an image (for example, its GOT or superclass metadata).
+                constexpr std::string_view prefix = "_OBJC_CLASS_$_";
+                const auto begin = section.address - mapping->guest_base();
+                for (auto bind =
+                         std::ranges::lower_bound(fixups->binds, begin, {}, &ChainedBind::location);
+                     bind != fixups->binds.end() &&
+                     fits(section.size, bind->location - begin, sizeof(std::uint64_t));
+                     ++bind)
+                {
+                    const auto& import = fixups->imports[bind->import_index];
+                    const std::string_view symbol = import.symbol;
+                    if (symbol.starts_with(prefix) && symbol.size() > prefix.size() &&
+                        !import.weak_import && import.addend == 0 && bind->inline_addend == 0)
+                    {
+                        const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
+                        class_imports.push_back(
+                            {index, bind->location,
+                             node.dependencies[import.library_ordinal - 1].image_index,
+                             std::string(symbol.substr(prefix.size())), (*binds)[slot].value});
+                    }
+                }
+            }
+        }
         if (initializers)
         {
             auto plan = detail::append_initializers(*initializers, index, image, *mapping, *fixups);
@@ -1004,7 +1038,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         inspections.push_back(std::move(source.inspection));
     }
     return BoundGraph(std::move(*graph), std::move(mappings), std::move(inspections),
-                      std::move(initializers), std::move(main_entry));
+                      std::move(initializers), std::move(main_entry), std::move(class_imports));
 }
 
 } // namespace logic_compat::macho

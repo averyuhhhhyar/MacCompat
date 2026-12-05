@@ -23,6 +23,7 @@ constexpr std::size_t absolute_method_size = 24;
 constexpr std::size_t relative_method_size = 12;
 constexpr std::uint32_t relative_method_flag = 0x80000000;
 constexpr std::size_t max_selrefs = 32;
+constexpr std::size_t max_classrefs = 32;
 constexpr std::uint32_t read = 1;
 constexpr std::uint32_t write = 2;
 constexpr std::uint32_t execute = 4;
@@ -127,6 +128,13 @@ Bytes section_view(const macho::Inspection& image, const macho::MappedImage& map
 
 std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph& bound,
                                                          std::size_t image_index)
+{
+    return register_image(bound, image_index, {});
+}
+
+std::expected<MaccompatClass, ParseError>
+register_image(const macho::BoundGraph& bound, std::size_t image_index,
+               std::span<const ImportedClass> imported_classes)
 {
     if (image_index >= bound.mappings().size())
     {
@@ -398,11 +406,17 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
                                        });
         });
     if (has_classrefs && (classrefs.empty() || classrefs.size() % pointer_size != 0 ||
-                          classrefs.size() / pointer_size > classes.size()))
+                          classrefs.size() / pointer_size > max_classrefs ||
+                          reinterpret_cast<std::uintptr_t>(classrefs.data()) % pointer_size != 0))
     {
         return malformed("invalid writable Objective-C class reference table");
     }
-    std::array<ClassRecord*, max_classes> referenced_classes{};
+    struct ClassReference
+    {
+        const ClassRecord* local = nullptr;
+        MaccompatClass imported = nullptr;
+    };
+    std::array<ClassReference, max_classrefs> referenced_classes{};
     if (has_classrefs)
     {
         const auto class_slot = reinterpret_cast<std::uintptr_t>(classrefs.data());
@@ -415,12 +429,48 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
         for (std::size_t index = 0; index < classrefs.size() / pointer_size; ++index)
         {
             const auto address = field<std::uint64_t>(classrefs, index * pointer_size);
-            const auto record = std::ranges::find(classes, address, &ClassRecord::address);
-            if (record == classes.end())
+            const auto offset = static_cast<std::uint64_t>(classrefs.data() - mapping.host_base()) +
+                                index * pointer_size;
+            const auto& imports = bound.class_imports();
+            const auto binding = std::ranges::find_if(
+                imports,
+                [&](const auto& import)
+                {
+                    return import.image_index == image_index && import.slot_offset == offset;
+                });
+            if (binding == imports.end())
             {
-                return malformed("Objective-C class reference does not name a local class");
+                const auto record = std::ranges::find(classes, address, &ClassRecord::address);
+                if (record == classes.end())
+                {
+                    return malformed(
+                        "Objective-C class reference does not name a local class or bound import");
+                }
+                referenced_classes[index].local = &*record;
+                continue;
             }
-            referenced_classes[index] = &*record;
+            if (binding->target != address)
+            {
+                return malformed("Objective-C class reference differs from its bound target");
+            }
+            if (!std::ranges::any_of(imported_classes,
+                                     [&](const ImportedClass& imported)
+                                     {
+                                         return imported.provider_index ==
+                                                    binding->provider_index &&
+                                                imported.name == binding->class_name;
+                                     }))
+            {
+                return reject(ErrorCode::unsupported_objc_metadata,
+                              "Objective-C class reference lacks an authorized import");
+            }
+            auto& handle = referenced_classes[index].imported;
+            handle = logic_compat_objc_get_class(binding->class_name.c_str());
+            if (!handle)
+            {
+                return reject(ErrorCode::unsupported_objc_metadata,
+                              "imported Objective-C class is not registered");
+            }
         }
     }
     const auto selref_count = selrefs.size() / pointer_size;
@@ -472,8 +522,9 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     }
     for (std::size_t index = 0; index < classrefs.size() / pointer_size; ++index)
     {
-        std::memcpy(classrefs.data() + index * pointer_size, &referenced_classes[index]->handle,
-                    pointer_size);
+        const auto& reference = referenced_classes[index];
+        const auto handle = reference.local ? reference.local->handle : reference.imported;
+        std::memcpy(classrefs.data() + index * pointer_size, &handle, pointer_size);
     }
     for (const auto& record : classes)
     {

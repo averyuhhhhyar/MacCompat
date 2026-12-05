@@ -456,3 +456,13 @@ and assigns it during singleton initialization. The test publishes the
 host-managed singleton into an AppKit-named Mach-O provider before calling
 the guest's `main`. The CoreGraphics and Objective-C providers forward the
 existing subset. No Darling or Apple code was imported.
+
+### Imported AppKit class references
+
+At the pinned `darling-objc4` revision above, Apple-origin APSL 2.0
+`runtime/objc-runtime-new.mm` enumerates class-reference slots during image
+registration and uses `remapClassRef` to replace a remapped class with its
+live identity. MacCompat uses its existing registration pass and a snapshot
+from its own binder to identify authorized `NSApplication` and `NSWindow`
+references. It does not import the upstream runtime's remapping table or
+implement weak class imports, superclass remapping or class realization.

@@ -32,6 +32,15 @@ struct MainEntry
 
 using MainEntryPlan = std::expected<std::optional<MainEntry>, ParseError>;
 
+struct BoundClassImport
+{
+    std::size_t image_index;
+    std::uint64_t slot_offset;
+    std::size_t provider_index;
+    std::string class_name;
+    std::uintptr_t target;
+};
+
 class BoundGraph
 {
   public:
@@ -63,19 +72,25 @@ class BoundGraph
     {
         return main_entry_;
     }
+    // Bind-time snapshot of strong, zero-addend Objective-C class symbol imports.
+    [[nodiscard]] const std::vector<BoundClassImport>& class_imports() const noexcept
+    {
+        return class_imports_;
+    }
 
   private:
     friend std::expected<BoundGraph, ParseError>
     bind_graph(const std::filesystem::path&, const std::filesystem::path&, AbsoluteInstallNames);
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                std::vector<Inspection> inspections, InitializerPlan initializers,
-               MainEntryPlan main_entry) noexcept;
+               MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
     std::vector<Inspection> inspections_;
     InitializerPlan initializers_;
     MainEntryPlan main_entry_;
+    std::vector<BoundClassImport> class_imports_;
 };
 
 // Discovers and stages the supported acyclic graph. Mapping indices match graph

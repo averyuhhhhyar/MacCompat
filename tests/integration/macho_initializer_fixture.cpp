@@ -1120,6 +1120,51 @@ TEST(MachOInitializerFixtureDeathTest, GuestNSViewDrawsAfterSpaceAndHandlesNativ
            "accepted the second and exited with 73\n";
 }
 
+TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePublication)
+{
+    using logic_compat::objc::ImportedClass;
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    const auto root = std::filesystem::path(directory) / "standalone_gui";
+    const auto bound = logic_compat::macho::bind_graph(
+        root / "ColorWindow", root, logic_compat::macho::AbsoluteInstallNames::under_allowed_root);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto& imports = bound->class_imports();
+    ASSERT_EQ(imports.size(), 2U);
+    ASSERT_EQ(imports[0].provider_index, imports[1].provider_index);
+    const auto provider = imports[0].provider_index;
+    const std::array allowed{ImportedClass{provider, "NSApplication"},
+                             ImportedClass{provider, "NSWindow"}};
+
+    logic_compat::appkit::Window window;
+    ASSERT_TRUE(window.registered());
+    const auto missing = logic_compat::objc::register_image(*bound, 0, allowed);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::unsupported_objc_metadata);
+    EXPECT_EQ(logic_compat_objc_get_class("WindowDelegate"), nullptr);
+
+    logic_compat::appkit::Application application(window);
+    ASSERT_TRUE(application.registered());
+    const std::array wrong_provider{ImportedClass{0, "NSApplication"},
+                                    ImportedClass{0, "NSWindow"}};
+    const auto unauthorized = logic_compat::objc::register_image(*bound, 0, wrong_provider);
+    ASSERT_FALSE(unauthorized);
+    EXPECT_EQ(unauthorized.error().code, ErrorCode::unsupported_objc_metadata);
+    EXPECT_EQ(logic_compat_objc_get_class("WindowDelegate"), nullptr);
+
+    auto* const slot = bound->mappings()[0].host_base() + imports[0].slot_offset;
+    std::memcpy(slot, &imports[1].target, sizeof(std::uintptr_t));
+    const auto changed = logic_compat::objc::register_image(*bound, 0, allowed);
+    ASSERT_FALSE(changed);
+    EXPECT_EQ(changed.error().code, ErrorCode::malformed);
+    EXPECT_EQ(logic_compat_objc_get_class("WindowDelegate"), nullptr);
+
+    std::memcpy(slot, &imports[0].target, sizeof(std::uintptr_t));
+    const auto registered = logic_compat::objc::register_image(*bound, 0, allowed);
+    ASSERT_TRUE(registered) << registered.error().message;
+    logic_compat_objc_dispose_class(*registered);
+}
+
 #ifdef LOGIC_TEST_X11_CLOSE
 int run_standalone_gui()
 {
@@ -1165,11 +1210,38 @@ int run_standalone_gui()
         return EXIT_FAILURE;
     }
     std::memcpy(app_slot, app_data.data(), app_data.size());
-    const auto cls = logic_compat::objc::register_image(*bound, 0);
+    using logic_compat::objc::ImportedClass;
+    const std::array imported{ImportedClass{*appkit, "NSApplication"},
+                              ImportedClass{*appkit, "NSWindow"}};
+    const auto cls = logic_compat::objc::register_image(*bound, 0, imported);
     if (!cls)
     {
         std::cerr << cls.error().message << '\n';
         return EXIT_FAILURE;
+    }
+    for (const auto& expected : imported)
+    {
+        const auto& imports = bound->class_imports();
+        const auto slot =
+            std::ranges::find_if(imports,
+                                 [&](const auto& binding)
+                                 {
+                                     return binding.image_index == 0 &&
+                                            binding.provider_index == expected.provider_index &&
+                                            binding.class_name == expected.name;
+                                 });
+        if (slot == imports.end())
+        {
+            return EXIT_FAILURE;
+        }
+        MaccompatClass handle{};
+        std::memcpy(&handle, bound->mappings().front().host_base() + slot->slot_offset,
+                    sizeof(MaccompatClass));
+        if (!handle || handle != logic_compat_objc_get_class(slot->class_name.c_str()))
+        {
+            return EXIT_FAILURE;
+        }
+        std::cout << "ColorWindow class reference resolved: " << slot->class_name << '\n';
     }
     for (const auto& edge : edges)
     {

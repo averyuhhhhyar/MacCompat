@@ -117,10 +117,8 @@ static void draw_rect(id view, SEL command, CGRect rect)
 
 int main(int argc, const char** argv)
 {
-    const Class app_class = (Class)objc_getClass("NSApplication");
-    const Class window_class = (Class)objc_getClass("NSWindow");
     const Class view_base = (Class)objc_getClass("NSView");
-    NSApplication* application = [app_class sharedApplication];
+    NSApplication* application = [NSApplication sharedApplication];
     if (argc != 1 || !argv[0] || !application || NSApp != application || !view_base)
     {
         return 1;
@@ -137,10 +135,10 @@ int main(int argc, const char** argv)
     objc_registerClassPair(view_class);
     id view = class_createInstance(view_class, 0);
     id delegate = class_createInstance((Class)objc_getClass("WindowDelegate"), 0);
-    NSWindow* window = [[window_class alloc] initWithContentRect:(CGRect) { {0, 0}, {320, 200} }
-                                                       styleMask:3
-                                                         backing:2
-                                                           defer:1];
+    NSWindow* window = [[NSWindow alloc] initWithContentRect:(CGRect) { {0, 0}, {320, 200} }
+                                                   styleMask:3
+                                                     backing:2
+                                                       defer:1];
     [window setContentView:view];
     [window setDelegate:delegate];
     int status = 3;
