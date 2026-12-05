@@ -12,4 +12,6 @@ struct MaccompatNSWindowBridge
     void* context;
     int (*wait_for_close)(void* context);
     int (*post_close)(void);
+    int (*present)(void* context, const unsigned char* pixels, size_t byte_count, size_t row_bytes,
+                   int after_space);
 };

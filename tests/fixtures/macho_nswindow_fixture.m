@@ -8,7 +8,10 @@ extern id objc_getClass(const char*);
 extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
 #ifdef MACCOMPAT_FIXTURE_APP_LOOP
+#include "macho_window_pixels.h"
+
 extern int maccompat_fixture_nswindow_post_close(void);
+extern int maccompat_fixture_nswindow_present(const unsigned char*, size_t, size_t, int);
 extern MaccompatClass objc_allocateClassPair(MaccompatClass, const char*, size_t);
 extern void objc_registerClassPair(MaccompatClass);
 extern void objc_disposeClassPair(MaccompatClass);
@@ -38,6 +41,7 @@ typedef struct CGRect
                             backing:(unsigned long)backing
                               defer:(signed char)defer;
 - (void)orderFront:(id)sender;
+- (signed char)makeFirstResponder:(id)responder;
 - (void)setDelegate:(id)delegate;
 - (signed char)isVisible;
 - (void)close;
@@ -51,9 +55,31 @@ typedef struct CGRect
 - (void)stop:(id)sender;
 @end
 
+@interface NSEvent
+- (unsigned long)type;
+- (unsigned short)keyCode;
+@end
+
 static NSApplication* application;
 static NSWindow* expected_window;
 static int close_requests;
+static int key_events;
+static int repainted;
+
+static void key_down(MaccompatObject self, MaccompatSelector command, MaccompatObject event)
+{
+    (void)self;
+    (void)command;
+    ++key_events;
+    NSEvent* key_event = (NSEvent*)event;
+    if ([key_event type] == 10 && [key_event keyCode] == 0x31 && [expected_window isVisible])
+    {
+        draw_frame(MACCOMPAT_FIXTURE_RGB_AFTER_SPACE);
+        repainted = maccompat_fixture_nswindow_present((const unsigned char*)&frame, sizeof(frame),
+                                                       frame_pitch, 1);
+    }
+    [application stop:expected_window];
+}
 
 static signed char should_close(MaccompatObject self, MaccompatSelector command,
                                 MaccompatObject sender)
@@ -69,7 +95,7 @@ static signed char should_close(MaccompatObject self, MaccompatSelector command,
     return ++close_requests == 2;
 }
 
-static int run_application(NSWindow* window)
+static int run_application(NSWindow* window, id incompatible_responder)
 {
     const Class application_class = (Class)objc_getClass("NSApplication");
     application = [application_class sharedApplication];
@@ -78,8 +104,11 @@ static int run_application(NSWindow* window)
         return 0;
     }
     const MaccompatClass delegate_class = objc_allocateClassPair(0, "MaccompatCloseDelegate", 0);
-    if (!delegate_class || !class_addMethod(delegate_class, sel_registerName("windowShouldClose:"),
-                                            (MaccompatObjcImp)should_close, "c24@0:8@16"))
+    if (!delegate_class ||
+        !class_addMethod(delegate_class, sel_registerName("windowShouldClose:"),
+                         (MaccompatObjcImp)should_close, "c24@0:8@16") ||
+        !class_addMethod(delegate_class, sel_registerName("keyDown:"), (MaccompatObjcImp)key_down,
+                         "v24@0:8@16"))
     {
         objc_disposeClassPair(delegate_class);
         return 0;
@@ -88,16 +117,27 @@ static int run_application(NSWindow* window)
     const MaccompatObject delegate = class_createInstance(delegate_class, 0);
     expected_window = window;
     [window setDelegate:(id)delegate];
+    draw_frame(MACCOMPAT_FIXTURE_RGB_TOP_LEFT);
     int completed = 0;
-    if (delegate && maccompat_fixture_nswindow_post_close())
+    if (delegate && [window makeFirstResponder:(id)delegate] &&
+        ![window makeFirstResponder:incompatible_responder] &&
+        maccompat_fixture_nswindow_present((const unsigned char*)&frame, sizeof(frame), frame_pitch,
+                                           0))
     {
         [application run];
-        if (close_requests == 1 && [window isVisible] && maccompat_fixture_nswindow_post_close())
+        if (key_events == 1 && repainted && [window isVisible] &&
+            maccompat_fixture_nswindow_post_close())
         {
             [application run];
-            completed = close_requests == 2 && ![window isVisible];
+            if (close_requests == 1 && [window isVisible] &&
+                maccompat_fixture_nswindow_post_close())
+            {
+                [application run];
+                completed = close_requests == 2 && key_events == 1 && ![window isVisible];
+            }
         }
     }
+    [window makeFirstResponder:(id)0];
     [window setDelegate:(id)0];
     object_dispose(delegate);
     objc_disposeClassPair(delegate_class);
@@ -115,7 +155,11 @@ __attribute__((objc_root_class))
 {
 #ifdef MACCOMPAT_FIXTURE_GUEST_NSWINDOW
     const Class window_class = (Class)objc_getClass("NSWindow");
+#ifdef MACCOMPAT_FIXTURE_APP_LOOP
+    const CGRect rect = {{0, 0}, {MACCOMPAT_FIXTURE_WINDOW_WIDTH, MACCOMPAT_FIXTURE_WINDOW_HEIGHT}};
+#else
     const CGRect rect = {{0, 0}, {MACCOMPAT_GUEST_NSWINDOW_WIDTH, MACCOMPAT_GUEST_NSWINDOW_HEIGHT}};
+#endif
     NSWindow* allocated = [window_class alloc];
     if (!allocated)
     {
@@ -149,7 +193,10 @@ __attribute__((objc_root_class))
     [window orderFront:(id)0];
     [window orderFront:(id)0];
 #ifdef MACCOMPAT_FIXTURE_APP_LOOP
-    const int closed = run_application(window);
+    const MaccompatClass fixture_class = (MaccompatClass)objc_getClass("MaccompatNSWindowFixture");
+    const int closed = class_addMethod(fixture_class, sel_registerName("keyDown:"),
+                                       (MaccompatObjcImp)should_close, "c24@0:8@16") &&
+                       run_application(window, self);
 #else
     if (![window isVisible] ||
         maccompat_fixture_nswindow_wait_for_close() != MACCOMPAT_WINDOW_CLOSE_REQUESTED ||

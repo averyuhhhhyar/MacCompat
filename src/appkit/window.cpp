@@ -42,6 +42,9 @@ void Window::register_class()
                                       "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("isVisible"),
                                       reinterpret_cast<MaccompatObjcImp>(is_visible), "c16@0:8") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("makeFirstResponder:"),
+                                      reinterpret_cast<MaccompatObjcImp>(make_first_responder),
+                                      "c24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("setDelegate:"),
                                       reinterpret_cast<MaccompatObjcImp>(set_delegate),
                                       "v24@0:8@16") ||
@@ -104,6 +107,11 @@ int Window::wait_for_close(int timeout_ms) const
     return logic_compat_window_wait(native_, timeout_ms);
 }
 
+bool Window::present_rgba(const unsigned char* pixels, size_t byte_count, size_t row_bytes) const
+{
+    return logic_compat_window_present_rgba(native_, pixels, byte_count, row_bytes) != 0;
+}
+
 void Window::order_front(MaccompatObject self, MaccompatSelector, MaccompatObject)
 {
     if (active_window && active_window->receiver_ == self && active_window->width_ > 0 &&
@@ -158,6 +166,7 @@ void Window::release(MaccompatObject self, MaccompatSelector)
     {
         close(self, nullptr);
         active_window->delegate_ = nullptr;
+        active_window->first_responder_ = nullptr;
         logic_compat_objc_dispose_object(std::exchange(active_window->receiver_, nullptr));
         active_window->width_ = 0;
         active_window->height_ = 0;
@@ -167,6 +176,31 @@ void Window::release(MaccompatObject self, MaccompatSelector)
 signed char Window::is_visible(MaccompatObject self, MaccompatSelector)
 {
     return active_window && active_window->receiver_ == self && active_window->native_ ? 1 : 0;
+}
+
+signed char Window::make_first_responder(MaccompatObject self, MaccompatSelector,
+                                         MaccompatObject responder)
+{
+    auto* const window = active_window;
+    if (!window || !self || self != window->receiver_ ||
+        (responder && !logic_compat_objc_lookup_typed_imp(
+                          responder, logic_compat_objc_selector("keyDown:"), "v24@0:8@16")))
+    {
+        return 0;
+    }
+    window->first_responder_ = responder;
+    return 1;
+}
+
+void Window::key_down(MaccompatObject event)
+{
+    using KeyDown = void (*)(MaccompatObject, MaccompatSelector, MaccompatObject);
+    const auto selector = logic_compat_objc_selector("keyDown:");
+    if (const auto method = reinterpret_cast<KeyDown>(
+            logic_compat_objc_lookup_typed_imp(first_responder_, selector, "v24@0:8@16")))
+    {
+        method(first_responder_, selector, event);
+    }
 }
 
 void Window::set_delegate(MaccompatObject self, MaccompatSelector, MaccompatObject delegate)
@@ -187,8 +221,8 @@ void Window::perform_close(MaccompatObject self, MaccompatSelector, MaccompatObj
     using ShouldClose = signed char (*)(MaccompatObject, MaccompatSelector, MaccompatObject);
     const auto selector = logic_compat_objc_selector("windowShouldClose:");
     const auto delegate = window->delegate_;
-    const auto should_close =
-        reinterpret_cast<ShouldClose>(logic_compat_objc_lookup_imp(delegate, selector));
+    const auto should_close = reinterpret_cast<ShouldClose>(
+        logic_compat_objc_lookup_typed_imp(delegate, selector, "c24@0:8@16"));
     window->dispatching_close_ = true;
     const bool allowed = !should_close || should_close(delegate, selector, self) != 0;
     // The callback may close and reopen the window, or release the receiver.

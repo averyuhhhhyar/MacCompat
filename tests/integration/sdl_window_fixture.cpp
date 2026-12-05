@@ -175,7 +175,7 @@ bool send_x11_close(Display* sender)
     return true;
 }
 
-bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
+bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space, bool close_after_repaint)
 {
     XWindowAttributes attributes{};
     if (!observe_x11_window(window, frame_width, frame_height, attributes) ||
@@ -183,7 +183,7 @@ bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
     {
         return false;
     }
-    return after_space ? send_x11_close(observer.get())
+    return after_space ? !close_after_repaint || send_x11_close(observer.get())
                        : send_x11_space(observer.get(), attributes.root);
 }
 #endif
@@ -198,12 +198,13 @@ bool queue_sdl_close()
     return SDL_PushEvent(&unrelated) && SDL_PushEvent(&close);
 }
 
-bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bool after_space)
+bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bool after_space,
+                                 bool close_after_repaint)
 {
     if (driver == "x11")
     {
 #ifdef LOGIC_TEST_X11_CLOSE
-        return verify_frame_and_send_x11_event(native, after_space);
+        return verify_frame_and_send_x11_event(native, after_space, close_after_repaint);
 #else
         std::cerr << "Native X11 fixture requires an SDL_X11 build\n";
         return false;
@@ -238,7 +239,7 @@ bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bo
         space.key.down = true;
         return SDL_PushEvent(&space);
     }
-    return queue_sdl_close();
+    return !close_after_repaint || queue_sdl_close();
 }
 
 SDL_Window* observe_fixture_window(int width, int height, const char* title)
@@ -307,6 +308,13 @@ bool request_fixture_window_close(int width, int height, const char* title)
     return queue_sdl_close();
 }
 
+bool verify_app_fixture_frame(bool after_space)
+{
+    auto* const native = observe_fixture_window(frame_width, frame_height, "");
+    return native &&
+           verify_frame_and_send_event(native, SDL_GetCurrentVideoDriver(), after_space, false);
+}
+
 int present_fixture_frame(MaccompatWindow* window, const unsigned char* pixels, size_t byte_count,
                           size_t row_bytes)
 {
@@ -318,7 +326,7 @@ int present_fixture_frame(MaccompatWindow* window, const unsigned char* pixels, 
     auto* const native = SDL_GetWindowFromID(fixture_id);
     return frames_presented <= 2 && native &&
                    verify_frame_and_send_event(native, SDL_GetCurrentVideoDriver(),
-                                               frames_presented == 2)
+                                               frames_presented == 2, true)
                ? 1
                : 0;
 }

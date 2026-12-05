@@ -36,6 +36,10 @@ extern "C"
     // must use the method's actual calling convention.
     MaccompatObjcImp logic_compat_objc_lookup_imp(MaccompatObject object,
                                                   MaccompatSelector selector);
+    // Requires an exact match with the registered method type encoding.
+    MaccompatObjcImp logic_compat_objc_lookup_typed_imp(MaccompatObject object,
+                                                        MaccompatSelector selector,
+                                                        const char* types);
 
 #ifdef __cplusplus
 }

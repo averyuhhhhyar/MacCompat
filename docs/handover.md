@@ -192,6 +192,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   allocates and initializes its own receiver; X11 verifies its requested dimensions.
   The [application loop fixture](research/loader-baseline.md#guest-nsapplication-close-dispatch)
   runs `NSApplication` and verifies that a guest delegate can veto or accept native close.
+  It also [routes Space to the first responder](research/loader-baseline.md#appkit-first-responder-repaint)
+  and verifies the resulting guest repaint through X11 readback.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.

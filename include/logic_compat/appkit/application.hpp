@@ -23,9 +23,12 @@ class Application
     static MaccompatObject shared_application(MaccompatObject self, MaccompatSelector);
     static void run(MaccompatObject self, MaccompatSelector);
     static void stop(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
+    bool register_key_event();
+    void dispatch_space();
 
     Window& window_;
     MaccompatClass class_ = nullptr;
+    MaccompatClass event_class_ = nullptr;
     MaccompatObject receiver_ = nullptr;
     bool running_ = false;
     bool stop_requested_ = false;

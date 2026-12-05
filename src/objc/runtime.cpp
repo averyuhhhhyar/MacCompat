@@ -15,7 +15,7 @@ struct Method
 {
     MaccompatSelector selector = nullptr;
     MaccompatObjcImp implementation = nullptr;
-    bool word_return = false;
+    std::string_view encoding;
 };
 
 using MethodTable = std::array<Method, 16>;
@@ -87,12 +87,12 @@ bool valid_selector(MaccompatSelector selector)
 bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcImp method,
                 const char* types)
 {
-    const auto encoding = bounded_name(types);
-    const bool word_return = encoding == "Q@:" || encoding == "Q16@0:8";
-    if (!valid_selector(selector) || !method ||
-        (!word_return && encoding != "v16@0:8" && encoding != "v24@0:8@16" &&
-         encoding != "c16@0:8" && encoding != "c24@0:8@16" && encoding != "@16@0:8" &&
-         encoding != "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56c64") ||
+    static constexpr std::array<std::string_view, 9> encodings{
+        "Q@:",        "Q16@0:8", "v16@0:8",
+        "v24@0:8@16", "c16@0:8", "c24@0:8@16",
+        "@16@0:8",    "S16@0:8", "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56c64"};
+    const auto encoding = std::ranges::find(encodings, bounded_name(types));
+    if (!valid_selector(selector) || !method || encoding == encodings.end() ||
         std::ranges::find(methods, selector, &Method::selector) != methods.end())
     {
         return false;
@@ -102,7 +102,7 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
     {
         return false;
     }
-    *slot = {selector, method, word_return};
+    *slot = {selector, method, *encoding};
     return true;
 }
 
@@ -254,7 +254,7 @@ signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSel
         return 1;
     }
     const auto* method = find_method(object, selector);
-    if (!method || !method->word_return)
+    if (!method || (method->encoding != "Q@:" && method->encoding != "Q16@0:8"))
     {
         return 0;
     }
@@ -267,4 +267,12 @@ MaccompatObjcImp logic_compat_objc_lookup_imp(MaccompatObject object, MaccompatS
     const auto* method =
         object && valid_selector(selector) ? find_method(object, selector) : nullptr;
     return method ? method->implementation : nullptr;
+}
+
+MaccompatObjcImp logic_compat_objc_lookup_typed_imp(MaccompatObject object,
+                                                    MaccompatSelector selector, const char* types)
+{
+    const auto* method =
+        object && valid_selector(selector) ? find_method(object, selector) : nullptr;
+    return method && method->encoding == bounded_name(types) ? method->implementation : nullptr;
 }

@@ -25,6 +25,8 @@ class Window
     [[nodiscard]] MaccompatObject receiver() const noexcept;
     [[nodiscard]] bool registered() const noexcept;
     [[nodiscard]] int wait_for_close(int timeout_ms) const;
+    [[nodiscard]] bool present_rgba(const unsigned char* pixels, size_t byte_count,
+                                    size_t row_bytes) const;
 
   private:
     friend class Application;
@@ -44,6 +46,9 @@ class Window
     static void release(MaccompatObject self, MaccompatSelector);
     static void order_front(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
     static signed char is_visible(MaccompatObject self, MaccompatSelector);
+    static signed char make_first_responder(MaccompatObject self, MaccompatSelector,
+                                            MaccompatObject responder);
+    void key_down(MaccompatObject event);
     static void set_delegate(MaccompatObject self, MaccompatSelector, MaccompatObject delegate);
     static void perform_close(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
     static void close(MaccompatObject self, MaccompatSelector);
@@ -54,6 +59,7 @@ class Window
     MaccompatClass class_ = nullptr;
     MaccompatObject receiver_ = nullptr;
     MaccompatObject delegate_ = nullptr;
+    MaccompatObject first_responder_ = nullptr;
     MaccompatWindow* native_ = nullptr;
     bool dispatching_close_ = false;
 };

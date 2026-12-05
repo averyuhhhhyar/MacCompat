@@ -8,5 +8,6 @@ int present_fixture_frame(MaccompatWindow* window, const unsigned char* pixels, 
                           size_t row_bytes);
 void destroy_fixture_window(MaccompatWindow* window);
 bool fixture_window_completed();
+bool verify_app_fixture_frame(bool after_space);
 bool request_fixture_window_close(int width, int height, const char* title);
 bool verify_fixture_window_destroyed();

@@ -396,3 +396,18 @@ dispatch and delegate veto independently. Directly porting the loop would
 require Cocotron's Foundation run loop, date and autorelease types, event
 queue, launch and termination handling, and window update machinery.
 No upstream code was imported.
+
+### AppKit first-responder keyboard dispatch
+
+At the Cocotron pin above, MIT-licensed `AppKit/NSApplication.m` forwards
+ordinary key events to the event's window via `sendEvent:`.
+`AppKit/NSWindow.m` dispatches `NSKeyDown` to its first responder's
+`keyDown:`. Its `makeFirstResponder:` also negotiates focus changes and
+updates text input. The MIT-licensed `AppKit/include/AppKit/NSEvent.h`
+declares key-down type 10 and an unsigned-short `keyCode`. Space's virtual
+key code 49 was cross-checked against `third_party/SDL/src/events/scancodes_darwin.h`.
+
+MacCompat reuses its existing backend key translation and implements only
+Space dispatch to a borrowed first responder and two event accessors.
+Direct reuse would require Cocotron's event objects, view hierarchy, focus
+and text-input machinery. No upstream implementation was imported.

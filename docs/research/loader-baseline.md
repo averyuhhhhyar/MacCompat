@@ -580,9 +580,9 @@ sends a second native request and runs again. This time the delegate calls
 The guest verifies that it is hidden, then releases it. The observer records
 `DestroyNotify`, the video subsystem shuts down, and the child exits with `73`.
 
-This main-thread subset dispatches only close requests for one shown window.
-`run` returns when stopped or when the window backend cannot wait, including
-when there is no shown window. General `NSEvent` dispatch, run-loop modes,
+This main-thread subset handles close requests and the Space key-down path
+below for one shown window. `run` returns when stopped or when the backend
+cannot wait, including when there is no shown window. General `NSEvent` dispatch, run-loop modes,
 cross-thread wakeups, launch callbacks, modal and document policy, and
 termination are unsupported. No Intel macOS runtime comparison was run.
 
@@ -590,6 +590,34 @@ The GUI ASan incremental build took 3.94 s including reconfiguration, and a
 no-op build took 0.01 s. Xvfb ran all five CTest targets with ASan+UBSan and
 leak detection; the Mach-O fixture took 1.18 s and passed three consecutive
 reruns.
+
+#### AppKit first-responder repaint
+
+The AppKit fixture installs a borrowed first responder with
+`makeFirstResponder:`. It checks that a method with the wrong `keyDown:`
+encoding is rejected without replacing the responder. After the guest draws
+its first 320 × 200 frame, an independent X11 connection verifies all 64,000
+pixels and sends server-delivered Space `KeyPress` and `KeyRelease`. The
+X11 path does not inject events into the SDL queue.
+
+`NSApplication` receives the translated Space down through the existing
+window boundary and dispatches it through `NSWindow` to the responder's
+`keyDown:`. The guest checks the borrowed event's `type` (10) and `keyCode`
+(49) before changing the upper-left quadrant from `#e02145` to `#28cce1`.
+The observer verifies all 64,000 pixels in the new frame. The guest handles
+exactly one key-down, stops and returns from `run`, then vetoes and accepts
+the two close requests as described above. X11 reports `DestroyNotify`
+and the guest exits with `73`.
+
+This path supports one non-repeating Space down and a callback-scoped
+`NSEvent` with two accessors. The fixture presents guest-drawn pixels through
+the project window backend. Key-up, modifiers, key equivalents, responder
+focus negotiation, event retention, and AppKit/CoreGraphics drawing remain
+unsupported.
+
+The incremental GUI ASan build took 3.80 s; a no-op build took 0.01 s.
+With leak detection enabled, the full Xvfb suite passed all five CTest
+targets. The Mach-O fixture took 1.10 s and passed three consecutive reruns.
 
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.

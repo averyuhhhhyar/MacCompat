@@ -11,6 +11,16 @@ namespace
 
 Application* active_application = nullptr;
 
+MaccompatObjcWord key_down_type(MaccompatObject, MaccompatSelector)
+{
+    return 10; // NSEventTypeKeyDown
+}
+
+unsigned short space_key_code(MaccompatObject, MaccompatSelector)
+{
+    return 0x31; // Darwin virtual key code for Space
+}
+
 } // namespace
 
 Application::Application(Window& window) : window_(window)
@@ -30,7 +40,8 @@ Application::Application(Window& window) : window_(window)
         logic_compat_objc_add_method(class_, logic_compat_objc_selector("run"),
                                      reinterpret_cast<MaccompatObjcImp>(run), "v16@0:8") &&
         logic_compat_objc_add_method(class_, logic_compat_objc_selector("stop:"),
-                                     reinterpret_cast<MaccompatObjcImp>(stop), "v24@0:8@16"))
+                                     reinterpret_cast<MaccompatObjcImp>(stop), "v24@0:8@16") &&
+        register_key_event())
     {
         logic_compat_objc_register(class_);
         receiver_ = logic_compat_objc_create_instance(class_, 0);
@@ -41,6 +52,7 @@ Application::Application(Window& window) : window_(window)
     }
     else
     {
+        logic_compat_objc_dispose_class(std::exchange(event_class_, nullptr));
         logic_compat_objc_dispose_class(std::exchange(class_, nullptr));
     }
 }
@@ -52,6 +64,33 @@ Application::~Application()
         active_application = nullptr;
         logic_compat_objc_dispose_object(receiver_);
         logic_compat_objc_dispose_class(class_);
+        logic_compat_objc_dispose_class(event_class_);
+    }
+}
+
+bool Application::register_key_event()
+{
+    event_class_ = logic_compat_objc_allocate(nullptr, "NSEvent", 0);
+    if (!event_class_ ||
+        !logic_compat_objc_add_method(event_class_, logic_compat_objc_selector("type"),
+                                      reinterpret_cast<MaccompatObjcImp>(key_down_type),
+                                      "Q16@0:8") ||
+        !logic_compat_objc_add_method(event_class_, logic_compat_objc_selector("keyCode"),
+                                      reinterpret_cast<MaccompatObjcImp>(space_key_code),
+                                      "S16@0:8"))
+    {
+        return false;
+    }
+    logic_compat_objc_register(event_class_);
+    return true;
+}
+
+void Application::dispatch_space()
+{
+    if (const auto event = logic_compat_objc_create_instance(event_class_, 0))
+    {
+        window_.key_down(event);
+        logic_compat_objc_dispose_object(event);
     }
 }
 
@@ -79,7 +118,8 @@ void Application::run(MaccompatObject self, MaccompatSelector)
     app->stop_requested_ = false;
     while (!app->stop_requested_)
     {
-        const int event = app->window_.wait_for_close(1000);
+        MaccompatWindowKey key{};
+        const int event = logic_compat_window_wait_event(app->window_.native_, 1000, &key);
         if (event == MACCOMPAT_WINDOW_ERROR)
         {
             break;
@@ -87,6 +127,10 @@ void Application::run(MaccompatObject self, MaccompatSelector)
         if (event == MACCOMPAT_WINDOW_CLOSE_REQUESTED)
         {
             Window::perform_close(app->window_.receiver(), nullptr, nullptr);
+        }
+        else if (event == MACCOMPAT_WINDOW_KEY_DOWN && key == MACCOMPAT_WINDOW_KEY_SPACE)
+        {
+            app->dispatch_space();
         }
     }
     app->running_ = false;

@@ -985,9 +985,9 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
         return EXIT_FAILURE;
     }
     constexpr int width =
-        GuestAllocates ? MACCOMPAT_GUEST_NSWINDOW_WIDTH : MACCOMPAT_FIXTURE_WINDOW_WIDTH;
-    constexpr int height =
-        GuestAllocates ? MACCOMPAT_GUEST_NSWINDOW_HEIGHT : MACCOMPAT_FIXTURE_WINDOW_HEIGHT;
+        GuestAllocates && !RunApp ? MACCOMPAT_GUEST_NSWINDOW_WIDTH : MACCOMPAT_FIXTURE_WINDOW_WIDTH;
+    constexpr int height = GuestAllocates && !RunApp ? MACCOMPAT_GUEST_NSWINDOW_HEIGHT
+                                                     : MACCOMPAT_FIXTURE_WINDOW_HEIGHT;
     constexpr const char* title = GuestAllocates ? "" : MACCOMPAT_FIXTURE_WINDOW_TITLE;
     auto window = []()
     {
@@ -1020,7 +1020,8 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
     MaccompatNSWindowBridge bridge{.receiver = window.receiver(),
                                    .context = &window,
                                    .wait_for_close = nullptr,
-                                   .post_close = nullptr};
+                                   .post_close = nullptr,
+                                   .present = nullptr};
     if constexpr (RunApp)
     {
         if (!application.emplace(window).registered())
@@ -1030,6 +1031,15 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
         bridge.post_close = []()
         {
             return request_fixture_window_close(width, height, title) ? 1 : 0;
+        };
+        bridge.present = [](void* context, const unsigned char* pixels, size_t byte_count,
+                            size_t row_bytes, int after_space)
+        {
+            const auto* const window_owner = static_cast<logic_compat::appkit::Window*>(context);
+            return window_owner->present_rgba(pixels, byte_count, row_bytes) &&
+                           verify_app_fixture_frame(after_space != 0)
+                       ? 1
+                       : 0;
         };
     }
     else
@@ -1062,7 +1072,8 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
     {
         return EXIT_FAILURE;
     }
-    std::cerr << (RunApp ? "Guest NSApplication dispatched and stopped after each close request\n"
+    std::cerr << (RunApp
+                      ? "Guest NSApplication dispatched Space, repainted, and handled both closes\n"
                   : GuestAllocates
                       ? "Guest NSWindow allocation, initialization, close and release matched\n"
                       : "NSWindow orderFront:, isVisible and close matched\n");
@@ -1085,12 +1096,12 @@ TEST(MachOInitializerFixtureDeathTest, GuestNSWindowInitializesContentRectAndRel
     std::cout << "Mach-O guest initialized, showed, closed and released its NSWindow; exit 73\n";
 }
 
-TEST(MachOInitializerFixtureDeathTest, GuestNSApplicationDispatchesNativeClose)
+TEST(MachOInitializerFixtureDeathTest, GuestNSApplicationDispatchesSpaceAndNativeClose)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::exit((run_nswindow_case<true, true>())), ::testing::ExitedWithCode(73),
-                "Guest NSApplication dispatched and stopped after each close request");
-    std::cout << "Mach-O NSApplication dispatched two close requests: guest vetoed the first, "
+                "Guest NSApplication dispatched Space, repainted, and handled both closes");
+    std::cout << "Mach-O first responder repainted after Space; guest vetoed the first close, "
                  "accepted the second and exited with 73\n";
 }
 #endif
