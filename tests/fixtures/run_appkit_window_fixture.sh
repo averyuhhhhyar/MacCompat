@@ -85,9 +85,12 @@ for fixups in -fixup_chains -no_fixup_chains; do
     link "$fixups" -o "$scratch/WindowApp" "$scratch/app.o" \
         "$scratch/stubs/Foundation.tbd" "$scratch/stubs/AppKit.tbd"
     observe "built in code, $fixups" "$scratch/WindowApp"
-    link "$fixups" -o "$contents/MacOS/WindowApp" "$scratch/nib-app.o" "$scratch/stubs/Cocoa.tbd"
-    observe "from a nib via Cocoa, $fixups" "$contents/MacOS/WindowApp"
+    link "$fixups" -o "$contents/MacOS/WindowApp" "$scratch/nib-app.o" \
+        "$scratch/stubs/Cocoa.tbd" "$scratch/stubs/Quartz.tbd"
+    observe "from a nib via Cocoa and Quartz, $fixups" "$contents/MacOS/WindowApp"
     grep -F 'nib MainMenu: loaded' "$scratch/log"
+    grep -F 'QCView: Quartz Composer composition loading is unavailable' "$scratch/log"
+    grep -F 'QCView: Quartz Composer rendering is unavailable' "$scratch/log"
     if [ "$fixups" = -fixup_chains ]; then
         mv "$nib" "$scratch/archive"
         mkdir "$nib"
@@ -97,40 +100,48 @@ for fixups in -fixup_chains -no_fixup_chains; do
     fi
 done
 
-# Link deliberately unsupported strong imports to Cocoa's ordinal. A name
-# exported by libSystem or registered by libobjc is still not a Cocoa export.
-cat > "$scratch/cocoa-missing.c" <<'SOURCE'
-extern const void* const imported __asm__(COCOA_IMPORT);
+# Link deliberately unsupported strong imports to the framework's ordinal.
+cat > "$scratch/missing-import.c" <<'SOURCE'
+extern const void* const imported __asm__(FRAMEWORK_IMPORT);
 
 int main(void)
 {
     return imported ? 2 : 3;
 }
 SOURCE
-for symbol in '_getpid' '_OBJC_CLASS_$_Protocol' '_OBJC_CLASS_$_NSPersistentContainer'; do
-    cat > "$scratch/cocoa-missing.tbd" <<STUB
+expect_missing_import() {
+    framework=$1
+    symbol=$2
+    install_name=/System/Library/Frameworks/$framework.framework/Versions/A/$framework
+    cat > "$scratch/missing-import.tbd" <<STUB
 --- !tapi-tbd
 tbd-version: 4
 targets: [ x86_64-macos ]
-install-name: '/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa'
+install-name: '$install_name'
 exports:
   - targets: [ x86_64-macos ]
     symbols: [ '$symbol' ]
 ...
 STUB
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
-        "-DCOCOA_IMPORT=\"$symbol\"" -c "$scratch/cocoa-missing.c" -o "$scratch/cocoa-missing.o"
+        "-DFRAMEWORK_IMPORT=\"$symbol\"" -c "$scratch/missing-import.c" -o "$scratch/missing-import.o"
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -e _main -fixup_chains \
-        -o "$scratch/CocoaMissing" "$scratch/cocoa-missing.o" "$scratch/cocoa-missing.tbd" \
+        -o "$scratch/MissingImport" "$scratch/missing-import.o" "$scratch/missing-import.tbd" \
         "$scratch/stubs/libSystem.B.dylib.tbd"
     status=0
-    "$launcher" "$scratch/CocoaMissing" > "$scratch/log" 2>&1 || status=$?
-    if [ "$status" -ne 1 ] || ! grep -F "missing strong import $symbol from host image /System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa" "$scratch/log"; then
-        echo "Expected Cocoa to reject $symbol during binding, launcher status $status:" >&2
+    "$launcher" "$scratch/MissingImport" > "$scratch/log" 2>&1 || status=$?
+    if [ "$status" -ne 1 ] ||
+        ! grep -F "missing strong import $symbol from host image $install_name" "$scratch/log"; then
+        echo "Expected $framework to reject $symbol during binding, launcher status $status:" >&2
         cat "$scratch/log" >&2
         exit 1
     fi
-done
+}
+expect_missing_import Cocoa '_getpid'
+expect_missing_import Cocoa '_OBJC_CLASS_$_Protocol'
+expect_missing_import Cocoa '_OBJC_CLASS_$_NSPersistentContainer'
+expect_missing_import Quartz '_OBJC_CLASS_$_NSView'
+expect_missing_import Quartz '_OBJC_CLASS_$_PDFView'
 
 # GNUstep's per-user state must land in the guest home, never the real one.
 if [ "$had_gnustep_directory" = no ] && [ -e "$real_home/GNUstep" ]; then

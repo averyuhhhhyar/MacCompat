@@ -157,6 +157,34 @@ runtime registration or dynamically looked-up symbols.
 The full KeepingYouAwake executable previously stopped at
 `/usr/lib/libc++.1.dylib`; its small login-item helper passes as above.
 
+### KeyCastr's Quartz dependency
+
+The Intel main image has no static binds to the Quartz ordinal, but
+`Contents/Resources/Base.lproj/MainMenu.nib` archives a `QCView` in its
+About window, with an `aboutQCView` outlet and a null `composition` key.
+The [matching `KCAppController.m`](https://github.com/keycastr/keycastr/blob/1e552a150afdf8f73fa4a12ba3cca1bbf09eb6ab/keycastr/KCAppController.m)
+loads `KeyCastrAbout.qtz` during `awakeFromNib` without checking the result;
+opening the About panel calls `isRendering` and `startRendering`.
+[Apple documents `QCView`](https://developer.apple.com/documentation/quartz/qcview)
+as an `NSView` subclass. The fixture exercises an archived empty view and
+the reporting of unavailable composition playback on Linux. The actual
+KeyCastr view was not instantiated.
+
+After adding the Quartz host image, the same unmodified KeyCastr 0.11.1
+under Xvfb advanced to a Carbon load from
+`Contents/Frameworks/KCVisualizer.framework/Versions/A/KCVisualizer`.
+It exited 1 before `LC_MAIN`:
+
+```text
+KCVisualizer: missing dependency /System/Library/Frameworks/Carbon.framework/Versions/A/Carbon
+```
+
+LLVM's Intel bind dumps show `KCVisualizer` imports Carbon keyboard layout
+functions and constants (`LMGetKbdType`, `TISCopyCurrentKeyboardLayoutInputSource`,
+`TISGetInputSourceProperty`, and two TIS constants). `ShortcutRecorder` also
+imports Carbon event and hotkey APIs. Carbon is a real symbol dependency
+for these frameworks.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

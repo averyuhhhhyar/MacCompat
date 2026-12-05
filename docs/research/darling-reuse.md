@@ -176,6 +176,17 @@ This stub does not provide the existing GNUstep AppKit and Foundation symbols
 or MacCompat's AppKit overrides. MacCompat routes the Cocoa install name to
 its existing providers and takes no Darling code for this image.
 
+### Quartz Composer view
+
+At the same Darling pin, [`src/frameworks/Quartz`](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/Quartz)
+builds a Mach-O umbrella and re-exports multiple frameworks. The GPL-3.0-or-later
+`src/Quartz.c` contains stub logging setup. The `QuartzComposer` subframework's
+GPL-3.0-or-later `src/QCView.m` and `include/QuartzComposer/QCView.h` define an
+`NSObject` subclass using `darling-stub-forwarding.h`; they supply no view
+decoding, layout or composition playback to reuse. MacCompat uses GNUstep
+`NSView` for the archived view and independently implements the three explicit
+failure/status methods KeyCastr calls. No Darling source was imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

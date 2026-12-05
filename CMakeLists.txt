@@ -182,7 +182,8 @@ if(LOGIC_GNUSTEP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/events.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/nib.m"
-            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m")
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/quartz_composer.m")
         set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
         add_custom_command(OUTPUT "${appkit_support}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"

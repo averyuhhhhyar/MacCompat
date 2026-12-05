@@ -42,7 +42,9 @@ __attribute__((objc_root_class))
 }
 + (instancetype)alloc;
 + (instancetype)new;
++ (Class)class;
 - (instancetype)init;
+- (Class)class;
 @end
 
 @interface NSNotification : NSObject
@@ -76,12 +78,19 @@ extern NSString* NSHomeDirectory(void);
 @interface NSView : NSResponder
 - (instancetype)initWithFrame:(CGRect)frame;
 - (CGRect)bounds;
+- (CGRect)frame;
 - (void)setNeedsDisplay:(BOOL)flag;
 - (NSView*)superview;
 - (NSArray*)subviews;
 - (NSView*)nextKeyView;
 - (void)didAddSubview:(NSView*)subview;
 - (NSWindow*)window;
+@end
+
+@interface QCView : NSView
+- (BOOL)loadCompositionFromFile:(NSString*)path;
+- (BOOL)startRendering;
+- (BOOL)isRendering;
 @end
 
 @interface NSWindow : NSResponder
@@ -264,6 +273,7 @@ static BOOL same(NSString* text, const char* expected)
 @interface AppDelegate : NSObject
 @property(nonatomic, strong) NSWindow* window;
 @property(nonatomic, strong) ColorView* colorView;
+@property(nonatomic, strong) QCView* compositionView;
 @property(nonatomic) long awakenedWithOutlets;
 - (void)recolor:(id)sender;
 @end
@@ -318,6 +328,20 @@ static BOOL same(NSString* text, const char* expected)
         [[inner objectAtIndex:0] superview] != self.colorView)
     {
         exit(27);
+    }
+    QCView* composition = self.compositionView;
+    if (composition != [inner objectAtIndex:0] || [composition class] != [QCView class] ||
+        [composition window] != self.window)
+    {
+        exit(33);
+    }
+    const CGRect frame = [composition frame];
+    if (frame.origin.x != 8 || frame.origin.y != 8 || frame.size.width != 16 ||
+        frame.size.height != 16 || [composition isRendering] ||
+        [composition loadCompositionFromFile:[NSString stringWithUTF8String:"fixture.qtz"]] ||
+        [composition startRendering] || [composition isRendering])
+    {
+        exit(34);
     }
     NSMenuItem* recolor = [application itemAtIndex:0];
     NSMenuItem* quit = [application itemAtIndex:1];

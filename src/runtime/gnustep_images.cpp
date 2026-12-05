@@ -14,6 +14,7 @@
 #include <logic_compat/runtime/launch.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -313,6 +314,18 @@ struct Tables
         images.push_back(
             {"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
              core_graphics});
+        const auto qc_view = objc::gnu::lookup_class("QCView");
+        if (!qc_view)
+        {
+            std::fputs("Quartz host image: QCView is not registered\n", stderr);
+            std::abort();
+        }
+        quartz = {
+            macho::HostSymbol{"_OBJC_CLASS_$_QCView", reinterpret_cast<std::uintptr_t>(qc_view)},
+            macho::HostSymbol{"_OBJC_METACLASS_$_QCView",
+                              reinterpret_cast<std::uintptr_t>(
+                                  object_getClass(reinterpret_cast<::id>(qc_view)))}};
+        images.push_back({"/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz", quartz});
 #endif
     }
 
@@ -348,6 +361,7 @@ struct Tables
     std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
     std::vector<macho::HostSymbol> appkit;
     std::vector<macho::HostSymbol> core_graphics;
+    std::array<macho::HostSymbol, 2> quartz;
 #endif
     std::vector<macho::HostImage> images;
 };

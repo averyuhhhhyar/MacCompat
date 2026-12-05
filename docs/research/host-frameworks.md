@@ -25,6 +25,7 @@ the symbols the launcher provides.
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus the project's `NSApplicationMain` and seven CoreGraphics functions |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
+| Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
 
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
 calls `runtime::run_main`, which registers each image's Objective-C metadata
@@ -43,6 +44,13 @@ linked specifically to Cocoa: the libSystem function `getpid`, libobjc's
 `Protocol` class and the unsupported Core Data class `NSPersistentContainer`.
 This fixed host image does not implement re-export traversal for Mach-O
 libraries.
+
+The same fixture decodes a `QCView` in the nib, connects its outlet and
+checks its class, frame and window. The three Quartz Composer methods used
+by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
+report the unsupported operation, and `isRendering` reports no rendering.
+Only ordinary view archive keys are honored. Quartz rejects strong imports
+of `PDFView` and AppKit's `NSView` class at bind time.
 
 ## Objective-C
 

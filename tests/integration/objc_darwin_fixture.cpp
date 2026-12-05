@@ -396,7 +396,7 @@ std::vector<std::byte> window_nib()
     const auto window = nib.declare("NSWindowTemplate");
     const auto content = nib.declare("NSView");
     const auto color_view = nib.declare("NSCustomView");
-    const auto inner = nib.declare("NSView");
+    const auto inner = nib.declare("QCView");
     const auto main_menu = nib.declare("NSMenu");
     const auto application_item = nib.declare("NSMenuItem");
     const auto application_menu = nib.declare("NSMenu");
@@ -432,7 +432,9 @@ std::vector<std::byte> window_nib()
                        {"NSvFlags", 256},
                        {"NSFrame", text("{{8, 8}, {16, 16}}")},
                        {"NSSuperview", Reference{color_view}},
-                       {"NSNextKeyView", Reference{color_view}}});
+                       {"NSNextKeyView", Reference{color_view}},
+                       {"composition", NibBuilder::Nil{}},
+                       {"autorun", true}});
     const auto no_key = text("");
     const auto item = [&](std::uint32_t menu, const char* title, Reference key)
     {
@@ -466,6 +468,7 @@ std::vector<std::byte> window_nib()
     const auto to_delegate = outlet(owner, delegate, "delegate");
     const auto to_window = outlet(delegate, window, "window");
     const auto to_view = outlet(delegate, color_view, "colorView");
+    const auto to_composition = outlet(delegate, inner, "compositionView");
     const auto recolor_action =
         nib.add("NSNibControlConnector", {{"NSSource", Reference{recolor}},
                                           {"NSDestination", Reference{delegate}},
@@ -473,24 +476,25 @@ std::vector<std::byte> window_nib()
     // No destination: the action goes to the first responder.
     const auto quit_action = nib.add(
         "NSNibControlConnector", {{"NSSource", Reference{quit}}, {"NSLabel", text("terminate:")}});
-    nib.define(data,
-               {{"NSRoot", Reference{owner}},
-                {"NSVisibleWindows", list("NSMutableSet", {window})},
-                {"NSConnections", list("NSMutableArray", {to_delegate, to_window, to_view,
-                                                          recolor_action, quit_action})},
-                // Each object with its parent, then each object with its identifier.
-                {"NSObjectsKeys",
-                 list("NSArray", {delegate, window, content, color_view, main_menu,
-                                  application_item, application_menu, recolor, quit, inner})},
-                {"NSObjectsValues",
-                 list("NSArray", {owner, owner, window, content, owner, main_menu, application_item,
-                                  application_menu, application_menu, color_view})},
-                {"NSOidsKeys",
-                 list("NSArray", {owner, delegate, window, content, color_view, main_menu,
-                                  application_item, application_menu, recolor, quit, inner})},
-                {"NSOidsValues",
-                 list("NSArray", {number(1), number(2), number(3), number(4), number(5), number(6),
-                                  number(7), number(8), number(9), number(10), number(11)})}});
+    nib.define(
+        data,
+        {{"NSRoot", Reference{owner}},
+         {"NSVisibleWindows", list("NSMutableSet", {window})},
+         {"NSConnections", list("NSMutableArray", {to_delegate, to_window, to_view, to_composition,
+                                                   recolor_action, quit_action})},
+         // Each object with its parent, then each object with its identifier.
+         {"NSObjectsKeys",
+          list("NSArray", {delegate, window, content, color_view, main_menu, application_item,
+                           application_menu, recolor, quit, inner})},
+         {"NSObjectsValues",
+          list("NSArray", {owner, owner, window, content, owner, main_menu, application_item,
+                           application_menu, application_menu, color_view})},
+         {"NSOidsKeys",
+          list("NSArray", {owner, delegate, window, content, color_view, main_menu,
+                           application_item, application_menu, recolor, quit, inner})},
+         {"NSOidsValues",
+          list("NSArray", {number(1), number(2), number(3), number(4), number(5), number(6),
+                           number(7), number(8), number(9), number(10), number(11)})}});
     return nib.build();
 }
 
