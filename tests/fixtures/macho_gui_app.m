@@ -33,6 +33,7 @@ extern id object_dispose(id);
 extern void CGContextSaveGState(CGContextRef);
 extern void CGContextRestoreGState(CGContextRef);
 extern void CGContextTranslateCTM(CGContextRef, double tx, double ty);
+extern void CGContextScaleCTM(CGContextRef, double sx, double sy);
 extern void CGContextClipToRect(CGContextRef, CGRect);
 extern void CGContextSetRGBFillColor(CGContextRef, double, double, double, double);
 extern void CGContextFillRect(CGContextRef, CGRect);
@@ -186,13 +187,14 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
         set_fill_color(context, 0x28cce1U, 1);
         CGContextSaveGState(context);
         CGContextTranslateCTM(context, 20, 60);
-        // The left 80 device columns must stay fixed across the next translation.
+        // The left 80 device columns must stay fixed across the inner CTM changes.
         CGContextClipToRect(context, (CGRect){{-20, -60}, {80, 200}});
         CGContextSaveGState(context);
-        CGContextTranslateCTM(context, -30, -40);
-        // Net translation (-10, 20): intersect the top 50 rows, then fill the whole window.
-        CGContextClipToRect(context, (CGRect){{10, 130}, {320, 50}});
-        CGContextFillRect(context, (CGRect){{10, -20}, bounds.size});
+        CGContextScaleCTM(context, 4, 5);
+        CGContextTranslateCTM(context, -10, -8);
+        // Device (4x - 20, 5y + 20): clip to the top 50 rows, then fill the whole window.
+        CGContextClipToRect(context, (CGRect){{0, 26}, {85, 10}});
+        CGContextFillRect(context, (CGRect){{5, -4}, {80, 40}});
         CGContextRestoreGState(context);
         CGContextFillRect(context, (CGRect){{-20, 40}, {320, 50}});
         CGContextRestoreGState(context);
