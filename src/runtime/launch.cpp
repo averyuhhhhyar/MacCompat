@@ -83,8 +83,8 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
 
 void* guest_dlsym(void* handle, const char* symbol) noexcept
 {
-    constexpr std::intptr_t darwin_rtld_default = -2;
-    if (reinterpret_cast<std::intptr_t>(handle) != darwin_rtld_default || !symbol)
+    constexpr iptr darwin_rtld_default = -2;
+    if (reinterpret_cast<iptr>(handle) != darwin_rtld_default || !symbol)
     {
         return nullptr;
     }

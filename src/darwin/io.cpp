@@ -13,13 +13,16 @@
 namespace
 {
 
-constinit thread_local int darwin_errno = 0;
-constexpr int darwin_eio = 5;
-constexpr int darwin_ebadf = 9;
-constexpr int darwin_efault = 14;
-constexpr int darwin_einval = 22;
+using logic_compat::i32;
+using logic_compat::i64;
 
-constexpr int translate_io_error(int host_error) noexcept
+constinit thread_local i32 darwin_errno = 0;
+constexpr i32 darwin_eio = 5;
+constexpr i32 darwin_ebadf = 9;
+constexpr i32 darwin_efault = 14;
+constexpr i32 darwin_einval = 22;
+
+constexpr auto translate_io_error(i32 host_error) noexcept -> i32
 {
     switch (host_error)
     {
@@ -76,7 +79,7 @@ constexpr int translate_io_error(int host_error) noexcept
     }
 }
 
-void finish_io_call(int saved_errno, bool failed) noexcept
+void finish_io_call(i32 saved_errno, bool failed) noexcept
 {
     if (failed)
     {
@@ -86,9 +89,11 @@ void finish_io_call(int saved_errno, bool failed) noexcept
 }
 
 template <typename... Arguments>
-long descriptor_syscall(long number, Arguments... arguments) noexcept
+auto descriptor_syscall(i64 number, Arguments... arguments) noexcept -> i64
 {
-    const int saved_errno = errno;
+    static_assert(std::is_same_v<std::remove_reference_t<decltype(errno)>, i32>);
+    static_assert(std::is_same_v<decltype(::syscall(number, arguments...)), i64>);
+    const i32 saved_errno = errno;
     // Guest pthread cancellation is not implemented.
     const auto result = ::syscall(number, arguments...);
     finish_io_call(saved_errno, result == -1);
@@ -97,25 +102,25 @@ long descriptor_syscall(long number, Arguments... arguments) noexcept
 
 } // namespace
 
-int* logic_compat_darwin_error() noexcept
+auto logic_compat_darwin_error() noexcept -> i32*
 {
     return &darwin_errno;
 }
 
-auto logic_compat_darwin_write(int descriptor, const void* buffer,
-                               logic_compat::usize length) noexcept -> logic_compat::i64
+auto logic_compat_darwin_write(i32 descriptor, const void* buffer,
+                               logic_compat::usize length) noexcept -> i64
 {
-    static_assert(std::is_same_v<long, logic_compat::i64>);
     return descriptor_syscall(SYS_write, descriptor, buffer, length);
 }
 
-int logic_compat::darwin::close_descriptor(int descriptor) noexcept
+auto logic_compat::darwin::close_descriptor(i32 descriptor) noexcept -> i32
 {
     // Linux can release the descriptor before reporting an error.
-    return static_cast<int>(descriptor_syscall(SYS_close, descriptor));
+    return static_cast<i32>(descriptor_syscall(SYS_close, descriptor));
 }
 
-int logic_compat::darwin::change_descriptor_owner(int descriptor, u32 owner, u32 group) noexcept
+auto logic_compat::darwin::change_descriptor_owner(i32 descriptor, u32 owner, u32 group) noexcept
+    -> i32
 {
     static_assert(std::is_same_v<uid_t, u32> && std::is_same_v<gid_t, u32>);
     if (descriptor < 0)
@@ -125,7 +130,7 @@ int logic_compat::darwin::change_descriptor_owner(int descriptor, u32 owner, u32
         return -1;
     }
     // Sparkle changes symlink ownership through an O_SYMLINK descriptor.
-    return static_cast<int>(
+    return static_cast<i32>(
         descriptor_syscall(SYS_fchownat, descriptor, "", owner, group, AT_EMPTY_PATH));
 }
 
@@ -142,13 +147,13 @@ auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexc
         darwin_errno = darwin_einval;
         return nullptr;
     }
-    const int saved_errno = errno;
+    const i32 saved_errno = errno;
     auto* const stream = std::fopen(path, mode);
     finish_io_call(saved_errno, !stream);
     return stream;
 }
 
-auto logic_compat::darwin::close_stream(std::FILE* stream) noexcept -> int
+auto logic_compat::darwin::close_stream(std::FILE* stream) noexcept -> i32
 {
     static_assert(EOF == -1);
     if (!stream)
@@ -156,21 +161,21 @@ auto logic_compat::darwin::close_stream(std::FILE* stream) noexcept -> int
         darwin_errno = darwin_efault;
         return EOF;
     }
-    const int saved_errno = errno;
-    const int result = std::fclose(stream);
+    const i32 saved_errno = errno;
+    const auto result = std::fclose(stream);
     finish_io_call(saved_errno, result == EOF);
     return result;
 }
 
-auto logic_compat::darwin::stream_descriptor(std::FILE* stream) noexcept -> int
+auto logic_compat::darwin::stream_descriptor(std::FILE* stream) noexcept -> i32
 {
     if (!stream)
     {
         darwin_errno = darwin_efault;
         return -1;
     }
-    const int saved_errno = errno;
-    const int result = ::fileno(stream);
+    const i32 saved_errno = errno;
+    const auto result = ::fileno(stream);
     finish_io_call(saved_errno, result == -1);
     return result;
 }
@@ -192,7 +197,7 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
         darwin_errno = darwin_einval;
         return 0;
     }
-    const int saved_errno = errno;
+    const i32 saved_errno = errno;
     errno = 0;
     const auto written = std::fwrite(data, size, count, stream);
     finish_io_call(saved_errno, written != count);

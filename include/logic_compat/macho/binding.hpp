@@ -3,6 +3,7 @@
 
 #include <logic_compat/macho/dependencies.hpp>
 #include <logic_compat/macho/mapping.hpp>
+#include <logic_compat/types.hpp>
 
 #include <span>
 #include <string_view>
@@ -20,8 +21,8 @@ enum class InitializerKind
 
 struct Initializer
 {
-    std::size_t image_index;
-    std::uint64_t target_offset;
+    usize image_index;
+    u64 target_offset;
     InitializerKind kind;
 };
 
@@ -29,19 +30,19 @@ using InitializerPlan = std::expected<std::vector<Initializer>, ParseError>;
 
 struct MainEntry
 {
-    std::uint64_t target_offset;
-    std::uint64_t stack_size;
+    u64 target_offset;
+    u64 stack_size;
 };
 
 using MainEntryPlan = std::expected<std::optional<MainEntry>, ParseError>;
 
 struct BoundClassImport
 {
-    std::size_t image_index;
-    std::uint64_t slot_offset;
-    std::size_t provider_index;
+    usize image_index;
+    u64 slot_offset;
+    usize provider_index;
     std::string class_name;
-    std::uintptr_t target;
+    uptr target;
 };
 
 enum class ObjcDataBindKind
@@ -52,21 +53,21 @@ enum class ObjcDataBindKind
 
 struct BoundObjcDataImport
 {
-    std::size_t image_index;
-    std::uint64_t slot_offset;
-    std::size_t provider_index;
+    usize image_index;
+    u64 slot_offset;
+    usize provider_index;
     std::string class_name;
     ObjcDataBindKind kind;
-    std::uintptr_t target;
+    uptr target;
 };
 
 struct HostSymbol
 {
     // Mach-O spelling, including the leading underscore of C symbols.
     std::string_view name;
-    std::uintptr_t address;
+    uptr address;
     // Bytes a bind addend may address. Zero permits only a zero addend.
-    std::size_t size = 0;
+    usize size = 0;
 };
 
 // A dependency supplied by the embedding process instead of a Mach-O file.
@@ -81,7 +82,7 @@ struct HostImage
     // Consulted for a name that `symbols` does not list, for images backed by
     // a native library. Returns 0 for an unknown name. A resolved symbol has
     // no known size, so it accepts only a zero addend.
-    std::uintptr_t (*resolve)(std::string_view name, void* context) = nullptr;
+    uptr (*resolve)(std::string_view name, void* context) = nullptr;
     void* context = nullptr;
     // Accept the load command only. A deferred image has no exports or
     // resolver, and imports against it are rejected even when weak.
@@ -137,15 +138,14 @@ class BoundGraph
     }
     // Resolve a regular data export in the mapped image and bound the whole write.
     [[nodiscard]] std::expected<std::byte*, ParseError>
-    writable_export(std::size_t image_index, std::string_view name, std::size_t width) const;
+    writable_export(usize image_index, std::string_view name, usize width) const;
 
     // First export with this Mach-O spelling in graph discovery order. Zero
     // means absent. Includes regular mapped and explicitly supplied host exports.
-    [[nodiscard]] std::expected<std::uintptr_t, ParseError>
-    find_export(std::string_view name) const;
+    [[nodiscard]] auto find_export(std::string_view name) const -> std::expected<uptr, ParseError>;
 
   private:
-    using HostExports = std::vector<std::pair<std::string, std::uintptr_t>>;
+    using HostExports = std::vector<std::pair<std::string, uptr>>;
 
     friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
                                                             const std::filesystem::path&,

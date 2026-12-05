@@ -44,7 +44,7 @@ namespace
 ::id main_bundle;
 
 // Darwin's LP64 NSRect stores x, y, width, and height as consecutive doubles.
-constexpr std::array<double, 4> ns_zero_rect{};
+constexpr std::array<f64, 4> ns_zero_rect{};
 static_assert(sizeof(ns_zero_rect) == 32 && alignof(decltype(ns_zero_rect)) == 8);
 
 using objc::gnu::implementation;
@@ -558,9 +558,8 @@ struct Tables
     }
 
     NativeLibrary foundation_library{"libgnustep-base.so.1.32"};
-    const std::array<macho::HostSymbol, 1> foundation{
-        macho::HostSymbol{"_NSZeroRect", reinterpret_cast<std::uintptr_t>(ns_zero_rect.data()),
-                          sizeof(ns_zero_rect)}};
+    const std::array<macho::HostSymbol, 1> foundation{macho::HostSymbol{
+        "_NSZeroRect", reinterpret_cast<uptr>(ns_zero_rect.data()), sizeof(ns_zero_rect)}};
     const std::array<std::uint64_t, 8> stack_guard = make_stack_chk_guard();
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;

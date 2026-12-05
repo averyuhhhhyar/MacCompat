@@ -57,6 +57,20 @@ C/C++ extension supplies the debugger. Other editors can use the same `.clang-fo
 `--query-driver` is a **clangd process argument**, not a `.clangd` key: use
 `clangd --query-driver='/usr/bin/gcc,/usr/bin/g++'` in other editors for the preset toolchain.
 
+## Numeric types
+
+Use [`logic_compat/types.hpp`](include/logic_compat/types.hpp) in new and updated
+project-owned C++ interfaces. Use `i8`–`i128` and `u8`–`u128` for fixed-width
+integers, `usize` for sizes, `isize` for pointer differences, and `iptr` or `uptr`
+for integer representations of addresses. Keep object pointers as `T*`.
+Use `f32` and `f64` for binary floating point, `fext` for native extended
+precision, and `f128` when the target supports binary128. The 128-bit aliases
+are compiler-gated; `fext` is not an alias for binary128 or exact decimal.
+
+Preserve exact foreign ABI types where required, particularly in external
+declarations and variadic calls. Keep SIMD types in the backend that selects
+their instruction set and lane layout.
+
 ## Logging format benchmarks
 
 Benchmarks are opt-in and use a null sink (no terminal I/O):

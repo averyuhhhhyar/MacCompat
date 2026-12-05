@@ -1047,7 +1047,7 @@ BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
 }
 
 std::expected<std::byte*, ParseError>
-BoundGraph::writable_export(std::size_t image_index, std::string_view name, std::size_t width) const
+BoundGraph::writable_export(usize image_index, std::string_view name, usize width) const
 {
     const auto failure = [&](std::string_view reason)
     {
@@ -1092,9 +1092,9 @@ BoundGraph::writable_export(std::size_t image_index, std::string_view name, std:
     return failure("provider slot does not fit in writable data");
 }
 
-std::expected<std::uintptr_t, ParseError> BoundGraph::find_export(std::string_view name) const
+auto BoundGraph::find_export(std::string_view name) const -> std::expected<uptr, ParseError>
 {
-    for (std::size_t index = 0; index < graph_.images.size(); ++index)
+    for (usize index = 0; index < graph_.images.size(); ++index)
     {
         const auto& node = graph_.images[index];
         if (node.host_provided)
@@ -1128,7 +1128,7 @@ std::expected<std::uintptr_t, ParseError> BoundGraph::find_export(std::string_vi
                     ParseError{ErrorCode::unsupported_binding, image.slice_offset,
                                "unsupported mapped export: " + std::string(name)});
             }
-            return reinterpret_cast<std::uintptr_t>(mapping.host_base() + entry.value);
+            return reinterpret_cast<uptr>(mapping.host_base() + entry.value);
         }
     }
     return 0;

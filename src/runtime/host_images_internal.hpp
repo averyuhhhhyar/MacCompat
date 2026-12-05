@@ -11,7 +11,7 @@ namespace logic_compat::runtime
 
 template <typename Function> macho::HostSymbol function(std::string_view name, Function* target)
 {
-    return {name, reinterpret_cast<std::uintptr_t>(target), 0};
+    return {name, reinterpret_cast<uptr>(target), 0};
 }
 
 [[nodiscard]] macho::HostImage security_image();
