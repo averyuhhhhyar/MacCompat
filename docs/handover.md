@@ -149,6 +149,7 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
 - The [segment mapper](research/loader-baseline.md#segment-mapping) prepares
   owned, protected raw images or applies the supported chained rebases on
   import-free images. It cannot bind imports or transfer control.
+  `inspect_chained_fixups` decodes imports and bind sites without resolving them.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

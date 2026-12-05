@@ -76,3 +76,13 @@ image casts, private dyld diagnostics/types and Clang blocks make direct reuse
 unsuitable for MacCompat's GCC byte parser. No files or code were imported.
 MacCompat implements the documented Intel rebase layout with explicit byte
 reads, a prevalidated write set, and writes during segment staging.
+
+For import and bind inspection, the same pin's APSL 2.0 sources
+`MachOAnalyzer.cpp` (`forEachChainedFixupTarget`) and `MachOLoaded.cpp`
+(`Generic64` and `isBind`) distinguish the library ordinal in an import
+record from the import-table index in a bind slot. The narrow ordinal
+encoding keeps positive values through 240; the wide format keeps values
+through 65520. The on-disk header specifies the unsigned 8-bit bind-slot
+addend, independently of the import-table addend. MacCompat uses those
+layouts with explicit bounds, library-count and NUL-termination checks;
+no Darling or Apple code was imported.

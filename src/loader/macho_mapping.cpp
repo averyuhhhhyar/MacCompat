@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/mapping.hpp>
 
+#include <logic_compat/macho/fixups.hpp>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -31,12 +33,6 @@ struct Region
     std::uint64_t end;
 };
 
-struct Rebase
-{
-    std::uint64_t location;
-    std::uint64_t target;
-};
-
 using Bytes = std::span<const std::byte>;
 
 template <typename Integer> Integer read_little(Bytes bytes, std::size_t offset)
@@ -54,12 +50,102 @@ bool fits(std::uint64_t extent, std::uint64_t offset, std::uint64_t size)
     return offset <= extent && size <= extent - offset;
 }
 
-std::expected<std::vector<Rebase>, ParseError> decode_rebases(Bytes slice, const Inspection& image,
-                                                              const std::vector<Region>& regions)
+std::expected<std::vector<ChainedImport>, ParseError>
+decode_imports(Bytes entries, Bytes symbols, std::uint32_t format, std::uint32_t count,
+               std::size_t dependency_count, std::uint64_t file_offset)
+{
+    const std::size_t entry_size = format == 1 ? 4 : (format == 2 ? 8 : 16);
+    if (count > entries.size() / entry_size)
+    {
+        return std::unexpected(
+            ParseError{ErrorCode::malformed, file_offset, "chained import table overlaps symbols"});
+    }
+    constexpr std::size_t max_imports = 1'048'576;
+    constexpr std::size_t max_name_bytes = 16 * 1024 * 1024;
+    constexpr std::size_t max_symbol_length = 4096;
+    if (count > max_imports)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_fixups, file_offset,
+                                          "chained import count exceeds limit"});
+    }
+    std::vector<ChainedImport> imports;
+    imports.reserve(count);
+    std::size_t name_bytes = 0;
+    for (std::size_t index = 0; index < count; ++index)
+    {
+        const auto entry_offset = index * entry_size;
+        const auto malformed = [&](const char* message)
+        {
+            return std::unexpected(
+                ParseError{ErrorCode::malformed, file_offset + entry_offset, message});
+        };
+        const bool wide = format == 3;
+        const std::uint64_t record = wide ? read_little<std::uint64_t>(entries, entry_offset)
+                                          : read_little<std::uint32_t>(entries, entry_offset);
+        if (wide && ((record >> 17) & 0x7fff) != 0)
+        {
+            return malformed("nonzero reserved chained import bits");
+        }
+        const unsigned ordinal_bits = wide ? 16 : 8;
+        const auto ordinal_limit = 1U << ordinal_bits;
+        const auto encoded_ordinal = static_cast<unsigned>(record) & (ordinal_limit - 1);
+        // dyld reserves the top 15 values for special ordinals. In the narrow
+        // format, regular ordinals 128 through 240 are still positive.
+        const auto ordinal =
+            static_cast<std::int32_t>(encoded_ordinal) -
+            (encoded_ordinal > ordinal_limit - 16 ? static_cast<std::int32_t>(ordinal_limit) : 0);
+        const auto name_offset = record >> (wide ? 32 : 9);
+        const bool weak = ((record >> ordinal_bits) & 1) != 0;
+        if (ordinal < -3 || (ordinal > 0 && static_cast<std::size_t>(ordinal) > dependency_count))
+        {
+            return malformed("chained import library ordinal is outside dependency list");
+        }
+        if (name_offset >= symbols.size())
+        {
+            return malformed("chained import name offset exceeds symbol pool");
+        }
+        const auto tail = symbols.subspan(name_offset);
+        const auto name = tail.first(std::min(tail.size(), max_symbol_length + 1));
+        const auto terminator = std::ranges::find(name, std::byte{0});
+        if (terminator == name.end())
+        {
+            return malformed("chained import name is unterminated or exceeds length limit");
+        }
+        const auto length = static_cast<std::size_t>(terminator - name.begin());
+        if (length == 0)
+        {
+            return malformed("empty chained import name");
+        }
+        if (length > max_name_bytes - name_bytes)
+        {
+            return std::unexpected(ParseError{ErrorCode::unsupported_fixups,
+                                              file_offset + entry_offset,
+                                              "decoded chained import names exceed size limit"});
+        }
+        name_bytes += length;
+        std::int64_t addend = 0;
+        if (wide)
+        {
+            addend =
+                static_cast<std::int64_t>(read_little<std::uint64_t>(entries, entry_offset + 8));
+        }
+        else if (format == 2)
+        {
+            addend =
+                static_cast<std::int32_t>(read_little<std::uint32_t>(entries, entry_offset + 4));
+        }
+        imports.push_back({std::string(reinterpret_cast<const char*>(name.data()), length), ordinal,
+                           weak, addend});
+    }
+    return imports;
+}
+
+std::expected<ChainedFixups, ParseError> decode_fixups(Bytes slice, const Inspection& image,
+                                                       bool rebases_only)
 {
     constexpr std::uint64_t header_size = 28;
     constexpr std::uint64_t segment_header_size = 22;
-    constexpr std::uint64_t max_rebases = 1'048'576;
+    constexpr std::size_t max_fixups = 1'048'576;
     const auto error = [&](ErrorCode code, std::uint64_t offset, const char* message)
     {
         return std::unexpected(ParseError{code, image.slice_offset + offset, message});
@@ -73,13 +159,32 @@ std::expected<std::vector<Rebase>, ParseError> decode_rebases(Bytes slice, const
     {
         return error(ErrorCode::malformed, payload_offset + offset, message);
     };
-    const auto& base_segment = *regions.front().segment;
-    const auto guest_base = base_segment.virtual_address;
-    if (base_segment.name != "__TEXT" || base_segment.file_offset != 0 ||
-        base_segment.file_size < 32)
+    std::vector<const Segment*> segments;
+    for (const auto& segment : image.segments)
+    {
+        if (segment.virtual_size != 0 && segment.name != "__PAGEZERO")
+        {
+            segments.push_back(&segment);
+        }
+    }
+    std::ranges::sort(segments, {}, &Segment::virtual_address);
+    if (segments.empty() || segments.front()->name != "__TEXT" ||
+        segments.front()->file_offset != 0 || segments.front()->file_size < 32)
     {
         return error(ErrorCode::unsupported_fixups, 0,
                      "chained fixups require __TEXT at image base");
+    }
+    const auto guest_base = segments.front()->virtual_address;
+    std::uint64_t previous_end = guest_base;
+    for (const auto* segment : segments)
+    {
+        if (segment->virtual_address < previous_end ||
+            segment->virtual_size >
+                std::numeric_limits<std::uint64_t>::max() - segment->virtual_address)
+        {
+            return malformed(0, "chained fixups have overlapping or overflowing segment ranges");
+        }
+        previous_end = segment->virtual_address + segment->virtual_size;
     }
     const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
     if (linkedit == image.segments.end() || payload_offset < linkedit->file_offset ||
@@ -96,8 +201,8 @@ std::expected<std::vector<Rebase>, ParseError> decode_rebases(Bytes slice, const
     const auto imports_count = read_little<std::uint32_t>(payload, 16);
     const auto imports_format = read_little<std::uint32_t>(payload, 20);
     const auto symbols_format = read_little<std::uint32_t>(payload, 24);
-    if (version != 0 || imports_count != 0 || imports_format < 1 || imports_format > 3 ||
-        symbols_format != 0)
+    if (version != 0 || (rebases_only && imports_count != 0) || imports_format < 1 ||
+        imports_format > 3 || symbols_format != 0)
     {
         return error(ErrorCode::unsupported_fixups, payload_offset,
                      "unsupported chained fixups header or image requires import binding");
@@ -115,7 +220,21 @@ std::expected<std::vector<Rebase>, ParseError> decode_rebases(Bytes slice, const
         return malformed(starts_offset, "chained segment table does not match load commands");
     }
 
-    std::vector<Rebase> rebases;
+    const auto dependency_count = std::ranges::count_if(image.dynamic_libraries,
+                                                        [](const DynamicLibrary& library)
+                                                        {
+                                                            return library.kind != "id";
+                                                        });
+    auto imports =
+        decode_imports(payload.subspan(imports_offset, symbols_offset - imports_offset),
+                       payload.subspan(symbols_offset), imports_format, imports_count,
+                       dependency_count, image.slice_offset + payload_offset + imports_offset);
+    if (!imports)
+    {
+        return std::unexpected(std::move(imports.error()));
+    }
+    ChainedFixups fixups;
+    fixups.imports = std::move(*imports);
     std::vector<std::pair<std::uint64_t, std::uint64_t>> records;
     for (std::size_t index = 0; index < segment_count; ++index)
     {
@@ -173,52 +292,72 @@ std::expected<std::vector<Rebase>, ParseError> decode_rebases(Bytes slice, const
             {
                 const auto segment_location = page_offset + location;
                 if (!fits(chain_page_size, location, 8) ||
-                    !fits(segment.file_size, segment_location, 8))
+                    !fits(segment.file_size, segment_location, 8) ||
+                    !fits(segment.virtual_size, segment_location, 8))
                 {
                     return malformed(record_file_offset + entry_offset,
                                      "chain leaves file-backed page");
                 }
                 const auto file_location = segment.file_offset + segment_location;
                 const auto raw = read_little<std::uint64_t>(slice, file_location);
-                if ((raw >> 63) != 0 || (raw & (std::uint64_t{0xff} << 36)) != 0)
+                if (fixups.rebases.size() + fixups.binds.size() == max_fixups)
                 {
                     return error(ErrorCode::unsupported_fixups, file_location,
-                                 "chained bind or tagged pointer is unsupported");
+                                 "chained fixup count exceeds limit");
                 }
-                if ((raw & (std::uint64_t{0x7f} << 44)) != 0)
+                if ((raw >> 63) != 0)
                 {
-                    return error(ErrorCode::malformed, file_location,
-                                 "nonzero reserved rebase bits");
-                }
-                auto target = raw & ((std::uint64_t{1} << 36) - 1);
-                if (format == 2)
-                {
-                    if (target < guest_base)
+                    if (rebases_only)
+                    {
+                        return error(ErrorCode::unsupported_fixups, file_location,
+                                     "chained bind requires import binding");
+                    }
+                    const auto import_index = static_cast<std::uint32_t>(raw & 0xffffff);
+                    if (import_index >= fixups.imports.size() || ((raw >> 32) & 0x7ffff) != 0)
                     {
                         return error(ErrorCode::malformed, file_location,
-                                     "rebase target below image");
+                                     "invalid chained bind index or reserved bits");
                     }
-                    target -= guest_base;
+                    fixups.binds.push_back({segment_offset + segment_location, import_index,
+                                            static_cast<std::uint8_t>(raw >> 24)});
                 }
-                const auto upper = std::ranges::upper_bound(
-                    regions, target, {},
-                    [&](const Region& region)
+                else
+                {
+                    if ((raw & (std::uint64_t{0xff} << 36)) != 0)
                     {
-                        return region.segment->virtual_address - guest_base;
-                    });
-                if (upper == regions.begin() ||
-                    target - (std::prev(upper)->segment->virtual_address - guest_base) >=
-                        std::prev(upper)->segment->virtual_size)
-                {
-                    return error(ErrorCode::malformed, file_location,
-                                 "rebase target outside segments");
+                        return error(ErrorCode::unsupported_fixups, file_location,
+                                     "tagged chained pointer is unsupported");
+                    }
+                    if ((raw & (std::uint64_t{0x7f} << 44)) != 0)
+                    {
+                        return error(ErrorCode::malformed, file_location,
+                                     "nonzero reserved rebase bits");
+                    }
+                    auto target = raw & ((std::uint64_t{1} << 36) - 1);
+                    if (format == 2)
+                    {
+                        if (target < guest_base)
+                        {
+                            return error(ErrorCode::malformed, file_location,
+                                         "rebase target below image");
+                        }
+                        target -= guest_base;
+                    }
+                    const auto upper = std::ranges::upper_bound(
+                        segments, target, {},
+                        [&](const Segment* target_segment)
+                        {
+                            return target_segment->virtual_address - guest_base;
+                        });
+                    if (upper == segments.begin() ||
+                        target - ((*std::prev(upper))->virtual_address - guest_base) >=
+                            (*std::prev(upper))->virtual_size)
+                    {
+                        return error(ErrorCode::malformed, file_location,
+                                     "rebase target outside segments");
+                    }
+                    fixups.rebases.push_back({segment_offset + segment_location, target});
                 }
-                if (rebases.size() == max_rebases)
-                {
-                    return error(ErrorCode::unsupported_fixups, file_location,
-                                 "rebase count exceeds limit");
-                }
-                rebases.push_back({segment_offset + segment_location, target});
                 const auto stride = ((raw >> 51) & 0xfff) * 4;
                 if (stride == 0)
                 {
@@ -242,8 +381,9 @@ std::expected<std::vector<Rebase>, ParseError> decode_rebases(Bytes slice, const
                              "overlapping chained segment records");
         }
     }
-    std::ranges::sort(rebases, {}, &Rebase::location);
-    return rebases;
+    std::ranges::sort(fixups.rebases, {}, &ChainedRebase::location);
+    std::ranges::sort(fixups.binds, {}, &ChainedBind::location);
+    return fixups;
 }
 
 int native_protection(std::uint32_t protection)
@@ -260,6 +400,17 @@ std::unexpected<ParseError> os_failure(std::uint64_t offset, const char* operati
 }
 
 } // namespace
+
+std::expected<ChainedFixups, ParseError> inspect_chained_fixups(const std::vector<std::byte>& bytes)
+{
+    auto image = inspect_bytes(bytes);
+    if (!image)
+    {
+        return std::unexpected(std::move(image.error()));
+    }
+    return decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size), *image,
+                         false);
+}
 
 MappedImage::MappedImage(std::byte* base, std::uint64_t guest_base, std::size_t size) noexcept
     : base_(base), guest_base_(guest_base), size_(size)
@@ -393,16 +544,16 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
         return reject("virtual image span exceeds the 512 MiB mapping limit");
     }
 
-    std::vector<Rebase> rebases;
+    std::vector<ChainedRebase> rebases;
     if (mode == MappingMode::chained_rebases)
     {
-        auto decoded = decode_rebases(Bytes(bytes).subspan(image->slice_offset, image->slice_size),
-                                      *image, regions);
+        auto decoded = decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size),
+                                     *image, true);
         if (!decoded)
         {
             return std::unexpected(std::move(decoded.error()));
         }
-        rebases = std::move(*decoded);
+        rebases = std::move(decoded->rebases);
     }
 
     const auto size = static_cast<std::size_t>(guest_end - guest_base);

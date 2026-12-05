@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/mapping.hpp>
 
+#include <logic_compat/macho/fixups.hpp>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstring>
@@ -150,6 +152,63 @@ std::vector<std::byte> chained_image(unsigned format, unsigned chain_page_size)
     const auto address_prefix = format == 2 ? image_base : 0;
     put_le(bytes, first_fixup, (address_prefix + 0x100) | (std::uint64_t{3} << 51), 8);
     put_le(bytes, second_fixup, address_prefix + 4 * page, 8);
+    return bytes;
+}
+
+std::vector<std::byte> binding_image(unsigned format)
+{
+    auto bytes = chained_image(6, 4096);
+    constexpr auto linkedit = data + segment_size;
+    constexpr auto fixups_command = linkedit + segment_size;
+    constexpr auto first_library = fixups_command + 16;
+    constexpr auto dylib_command_size = 32;
+    put_le(bytes, 16, 8);
+    put_le(bytes, 20, 4 * segment_size + 16 + 3 * dylib_command_size);
+    put_le(bytes, text + 48, 480, 8);
+    for (unsigned index = 0; index < 3; ++index)
+    {
+        const auto command = first_library + index * dylib_command_size;
+        put_le(bytes, command, index == 0 ? 0x0d : 0x0c);
+        put_le(bytes, command + 4, dylib_command_size);
+        put_le(bytes, command + 8, 24);
+        bytes[command + 24] = static_cast<std::byte>('a' + index);
+    }
+    constexpr unsigned imports_offset = 80;
+    const unsigned entry_size = format == 1 ? 4 : (format == 2 ? 8 : 16);
+    const auto symbols_offset = imports_offset + 2 * entry_size;
+    constexpr std::string_view names{"_first\0_second\0", 15};
+    put_le(bytes, linkedit + 48, symbols_offset + names.size(), 8);
+    put_le(bytes, fixups_command + 12, symbols_offset + names.size());
+    put_le(bytes, fixup_payload + 12, symbols_offset);
+    put_le(bytes, fixup_payload + 16, 2);
+    put_le(bytes, fixup_payload + 20, format);
+    const auto first_import = fixup_payload + imports_offset;
+    const auto second_import = first_import + entry_size;
+    if (format == 3)
+    {
+        put_le(bytes, first_import, 2, 8);
+        put_le(bytes, first_import + 8, std::uint64_t{1} << 34, 8);
+        put_le(bytes, second_import, 0xfffe | (std::uint64_t{1} << 16) | (std::uint64_t{7} << 32),
+               8);
+        put_le(bytes, second_import + 8, static_cast<std::uint64_t>(-12345678901LL), 8);
+    }
+    else
+    {
+        put_le(bytes, first_import, 2);
+        put_le(bytes, second_import, 0xfe | (1U << 8) | (7U << 9));
+        if (format == 2)
+        {
+            put_le(bytes, first_import + 4, 257);
+            put_le(bytes, second_import + 4, static_cast<std::uint32_t>(-99));
+        }
+    }
+    for (std::size_t index = 0; index < names.size(); ++index)
+    {
+        bytes[fixup_payload + symbols_offset + index] = static_cast<std::byte>(names[index]);
+    }
+    put_le(bytes, first_fixup,
+           (std::uint64_t{1} << 63) | (std::uint64_t{255} << 24) | (std::uint64_t{3} << 51), 8);
+    put_le(bytes, second_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{7} << 24) | 1, 8);
     return bytes;
 }
 
@@ -355,4 +414,55 @@ TEST(MachOMapping, RejectsMalformedChainsAndUnsupportedBinding)
     rejects(first_fixup, std::uint64_t{1} << 44, 8);
     rejects(first_fixup, 2 * page, 8);
     rejects(second_fixup, std::uint64_t{1} << 63, 8, ErrorCode::unsupported_fixups);
+}
+
+TEST(MachOFixups, DecodesThreeImportFormatsAndTwoBindSlots)
+{
+    using logic_compat::macho::inspect_chained_fixups;
+    constexpr std::int64_t expected_addends[][2]{{0, 0}, {257, -99}, {1LL << 34, -12345678901LL}};
+    for (unsigned format = 1; format <= 3; ++format)
+    {
+        const auto bytes = binding_image(format);
+        const auto fixups = inspect_chained_fixups(bytes);
+        ASSERT_TRUE(fixups) << fixups.error().message;
+        ASSERT_EQ(fixups->imports.size(), 2);
+        EXPECT_EQ(fixups->imports[0].symbol, "_first");
+        EXPECT_EQ(fixups->imports[0].library_ordinal, 2);
+        EXPECT_FALSE(fixups->imports[0].weak_import);
+        EXPECT_EQ(fixups->imports[0].addend, expected_addends[format - 1][0]);
+        EXPECT_EQ(fixups->imports[1].symbol, "_second");
+        EXPECT_EQ(fixups->imports[1].library_ordinal, -2);
+        EXPECT_TRUE(fixups->imports[1].weak_import);
+        EXPECT_EQ(fixups->imports[1].addend, expected_addends[format - 1][1]);
+        ASSERT_EQ(fixups->binds.size(), 2);
+        EXPECT_EQ(fixups->binds[0].location, 3 * page + 4);
+        EXPECT_EQ(fixups->binds[0].import_index, 0);
+        EXPECT_EQ(fixups->binds[0].inline_addend, 255);
+        EXPECT_EQ(fixups->binds[1].location, 3 * page + 16);
+        EXPECT_EQ(fixups->binds[1].import_index, 1);
+        EXPECT_EQ(fixups->binds[1].inline_addend, 7);
+        EXPECT_TRUE(fixups->rebases.empty());
+    }
+}
+
+TEST(MachOFixups, RejectsMalformedImportTablesAndBindSlots)
+{
+    using logic_compat::macho::inspect_chained_fixups;
+    const auto rejects = [](std::size_t offset, std::uint64_t value, std::size_t width)
+    {
+        auto bytes = binding_image(3);
+        put_le(bytes, offset, value, width);
+        const auto fixups = inspect_chained_fixups(bytes);
+        ASSERT_FALSE(fixups);
+        EXPECT_EQ(fixups.error().code, ErrorCode::malformed) << fixups.error().message;
+    };
+    constexpr auto first_import = fixup_payload + 80;
+    rejects(fixup_payload + 16, 3, 4);
+    rejects(first_import, 3, 8);
+    rejects(first_import, 0xfffc, 8);
+    rejects(first_import, 2 | (1U << 17), 8);
+    rejects(first_import, 2 | (std::uint64_t{15} << 32), 8);
+    rejects(fixup_payload + 112 + 14, 'x', 1);
+    rejects(second_fixup, (std::uint64_t{1} << 63) | 2, 8);
+    rejects(second_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{1} << 32), 8);
 }

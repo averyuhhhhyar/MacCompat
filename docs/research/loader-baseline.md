@@ -41,7 +41,7 @@ and target ranges are checked. Chains cannot run off their own page or enter
 zero-fill storage, and rebase destinations must be within declared segment VM
 ranges. The write set is capped at 1,048,576 entries.
 
-Only import-free images are supported. Bind entries, tagged pointers and
+Only import-free images can be mapped in this mode. Bind entries, tagged pointers and
 other pointer formats return an unsupported-fixups error; malformed locations
 fail before any mapping is created. Writes occur while the destination is
 writable, before applying initial permissions. The one-argument API still
@@ -56,6 +56,40 @@ single slot at `__DATA+8`. A Release probe verified the slot at host base
 The Intel Logic executable instead records
 `DYLD_CHAINED_PTR_64_OFFSET`, 16 KiB pages, and 5,773 imports. Its bind records
 must be implemented before it can use the relocated mapping path.
+
+### Chained import and bind inspection
+
+`inspect_chained_fixups` in `include/logic_compat/macho/fixups.hpp` reports
+all three import-table encodings for uncompressed symbol pools, together
+with decoded Intel 64-bit bind slots and rebases. Bind locations are relative
+to the preferred `__TEXT` address. Import indexes, signed library ordinals,
+weak flags, table addends, and unsigned slot addends are kept separate. The
+decoder checks ordinal and table bounds, reserved bits, NUL termination and
+chain extents. It caps imports at 1,048,576 entries, symbol names at 4096
+bytes each and 16 MiB total, and bind slots plus rebases at 1,048,576 entries.
+Binding, environment-dependent lookup and compressed symbol pools are outside
+this step.
+
+With Clang and LLD 21.1.8, compile `tests/fixtures/macho_bind_provider.c` and
+`tests/fixtures/macho_bind_consumer.c` using `-target x86_64-apple-macos13 -c`.
+Link each using `ld64.lld -arch x86_64 -platform_version macos 13.0 13.0 -dylib`
+and `-install_name @rpath/libprovider.dylib` or
+`-install_name @rpath/libconsumer.dylib` respectively; include the provider
+dylib on the consumer's link line. No Apple SDK is required. LLVM's
+`llvm-otool -L -chained_fixups` identifies the consumer's dependency and
+format-2 import table. An ASan+UBSan API probe verified:
+
+| Image offset | Symbol | Library ordinal | Weak | Table addend | Slot addend |
+|---:|---|---:|---|---:|---:|
+| `0x1000` | `_maccompat_strong_data` | 1 | no | 0 | 7 |
+| `0x1008` | `_maccompat_strong_data` | 1 | no | 300 | 0 |
+| `0x1010` | `_maccompat_weak_data` | 1 | yes | 0 | 0 |
+
+Changing the first bind index to 3 was rejected at file offset `0x1000`.
+Unit fixtures also cover the other import formats, negative table addends,
+special library ordinals and malformed table and string cases. The same
+ASan+UBSan probe decoded the Intel Logic executable to 5,773 imports,
+46,730 binds and 337,391 rebases without resolving or writing any pointers.
 
 ### Independent fixture
 
@@ -115,7 +149,8 @@ the executable and the two named samples were analyzed as Mach-O.
   page-zero guard, host page rounding, zero-fill and initial permissions.
   Controlled fixtures cover partial-failure cleanup.
 - [x] Decode and apply bounded 64-bit chained rebases for import-free images.
-- [ ] Decode chained imports, binds and exports, resolve regular/weak imports,
+- [x] Decode chained imports and Intel 64-bit bind slots.
+- [ ] Decode exports, resolve regular/weak imports, apply binds,
   and test the observed run-path tokens across an image graph. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.
