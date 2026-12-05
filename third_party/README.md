@@ -10,6 +10,7 @@ compressed archives, before extraction.
 | `googletest/` — GoogleTest, smoke and unit tests | `v1.18.0` · `063de7e9578f82b369302001269680b4b1553359` | [googletest-1.18.0.tar.gz](https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz) · `6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5` | [BSD-3-Clause](googletest/LICENSE) |
 | `spdlog/` — CLI and future subsystem diagnostics | `v1.17.0` · `79524ddd08a4ec981b7fea76afd08ee05f83755d` | [v1.17.0.tar.gz](https://github.com/gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz) · `d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744` | [MIT](spdlog/LICENSE); bundled fmt 12.1.0 [MIT with optional binary exception](spdlog/include/spdlog/fmt/bundled/fmt.license.rst) |
 | `libobjc2/` — GNUstep Objective-C runtime: classes, dispatch, ARC, weak references, blocks | `v2.3` · `e877e782fb965c4e870d2ecf6aff58dddc6290ae` | [v2.3.tar.gz](https://github.com/gnustep/libobjc2/archive/refs/tags/v2.3.tar.gz) · `5ead2276b42a534ac40437ce53b2231320b985539dc325453d93874be8d92869` | [MIT](libobjc2/COPYING) |
+| `libdispatch/` — native Linux queues, once and timers for Intel guests | `swift-6.3-RELEASE` · `6cdb083f7f380368e402eee504fb84d9ea0bcd59` | [Pinned source archive](https://codeload.github.com/swiftlang/swift-corelibs-libdispatch/tar.gz/6cdb083f7f380368e402eee504fb84d9ea0bcd59) · `19aa7c91ad742db215a4865010a45f9534944ad30be973e16916d603a03a60fc` | [Apache-2.0; Swift-origin files include the runtime library exception](libdispatch/LICENSE) |
 | `robin-map/` — hash map required by libobjc2 | `v1.4.1` · `bd14e6830a1474fed9d2d03f5c3b0683d818d540` | [v1.4.1.tar.gz](https://github.com/Tessil/robin-map/archive/refs/tags/v1.4.1.tar.gz) · `0e3f53a377fdcdc5f9fed7a4c0d4f99e82bbb64175233bd13427fef9a771f4a1` | [MIT](robin-map/LICENSE) |
 | `gnustep-make/` — build system required to build gnustep-base; nothing from it is linked | `make-2_9_4` | [gnustep-make-2.9.4.tar.gz](https://github.com/gnustep/tools-make/releases/download/make-2_9_4/gnustep-make-2.9.4.tar.gz) · `b956b89d1c1f7aac57da8a20058058b112ed8cf929807ea9f71a47163010e5dd` | [GPL-3.0-or-later](gnustep-make/COPYING) |
 | `gnustep-base/` — Foundation for guest applications | `base-1_32_0` | [gnustep-base-1.32.0.tar.gz](https://github.com/gnustep/libs-base/releases/download/base-1_32_0/gnustep-base-1.32.0.tar.gz) · `65222e80a9f2afec40da2f1080f0c66a65a065706398ad6d87a0f7c127ca629e` | Library: [LGPL-2.1-or-later](gnustep-base/COPYING.LIB); tools and tests: [GPL-3.0-or-later](gnustep-base/COPYINGv3) |
@@ -22,6 +23,25 @@ patches. Two Git metadata files are deliberately omitted: `spdlog/.gitattributes
 with byte-preserving imports (including its PNG), and `SDL/src/render/gpu/shaders/.gitignore`
 hid seven files present in the release archive. GoogleTest and SDL archive hashes matched the
 upstream release-asset digests. For spdlog the hash was measured on the official GitHub tag archive.
+
+**libdispatch import:** unpacked from the pinned Swift corelibs archive.
+The `.gitignore` change allows the archive's `config/config.h` to be
+tracked. `CMakeLists.txt` accepts an external Blocks runtime; MacCompat
+links libobjc2, so async and timer callbacks share the guest's block
+classes, copy and release functions. The Linux library uses libc,
+pthreads and epoll, eventfd and timerfd. There is no Swift compiler
+dependency or separately linked Blocks runtime.
+
+Local patches to `src/inline_internal.h`, `src/queue.c` and
+`src/shims/yield.c` publish queue links with release operations and
+consume them with acquire operations, and make concurrently read queue
+probes atomic. The Linux backend also accepts the anonymous workloop
+handle used by its manager. `dispatch/once.h` uses the native atomic
+path on Linux; `src/shims/lock.c` acquires the initializer's writes when
+a waiting caller observes completion. These changes apply in normal
+and sanitizer builds; the native library and bridge are both
+instrumented in sanitizer builds. See the
+[Darling comparison](../docs/research/darling-reuse.md#libsystem-dispatch).
 
 **GNUstep imports (2026-12-05):** the four archives above were unpacked the same way. Their
 upstream `.gitignore` files (three top-level and `gnustep-base/Tests/base/NSURLSession/.gitignore`)
@@ -95,13 +115,14 @@ tag `v2.15.2`. The system package records MIT and ISC terms in
 sources or download it at build time.
 
 **Build:** with `LOGIC_GNUSTEP=ON` (the default) `third_party/CMakeLists.txt` builds libobjc2,
-gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as
+libdispatch, gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as
 imported shared libraries. They are Objective-C, which `/usr/bin/gcc` cannot compile on this
 host (no `cc1obj`), so these three are compiled by clang with the `gnustep-2.0` runtime ABI;
 all project code is still compiled by GCC. Prerequisites: clang and clang++ (18 or later is
 searched for; 21.1.8 used), GNU make, and development files for libffi, ICU, libxml2, GMP and
-zlib. GNUstep Base is configured with zeroconf, XSLT, libdispatch and
-its own GnuTLS transport off. `NSURLSession` is enabled by default with
+zlib. GNUstep Base is configured with zeroconf, XSLT, its built-in dispatch integration,
+and its own GnuTLS transport off. The guest dispatch bridge registers its own
+GNUstep run-loop watcher. `NSURLSession` is enabled by default with
 system libcurl (`LOGIC_GNUSTEP_URLSESSION=OFF` disables it). The HTTPS
 session transport uses libcurl's certificate checks. GNUstep Base builds
 from a copied tree; the files patched for URLSession are refreshed on change,

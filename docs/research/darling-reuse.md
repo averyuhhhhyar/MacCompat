@@ -441,6 +441,36 @@ keeps the failure diagnostic independent of Darwin crash logging.
 The Intel disassembly and SDK-free guest confirm the relevant binding
 behavior. No Darling source or headers were imported.
 
+### libSystem dispatch
+
+Darling pins [`darling-libdispatch@820e37e0`](https://github.com/darlinghq/darling-libdispatch/tree/820e37e0e7937d8649e384bf5804f34365ae3646).
+Its `src/queue.c` exports the main queue object and run-loop drain and
+handle hooks. `src/source.c` implements timer sources and cancellation,
+`src/once.c` implements once-only initialization, `src/time.c` computes
+deadlines, and `src/event/event_epoll.c` provides the Linux event backend.
+Those Apple-origin files carry Apache-2.0 notices. Darling builds its
+guest dispatch as a Mach-O dylib with Mach-generated interfaces;
+the build links Darwin libc, kernel, pthread, Blocks, dyld and libobjc
+providers.
+
+MacCompat reuses the corresponding queue, event, once and time
+implementations from the standalone [Swift corelibs Linux release](../../third_party/README.md).
+It preserves the Apple Apache-2.0 and Swift Apache-2.0-with-exception
+notices, including those on the Blocks headers. The vendored Swift
+Blocks implementation is not linked; libobjc2 provides its symbols.
+No Darling build files, Darling-specific patches, Mach shims or SDK
+headers were imported.
+
+Darling's `os/object.h` makes dispatch objects Objective-C-capable for
+the guest. The Linux port builds opaque C objects. Sparkle's Intel
+call sites ARC-retain and release the returned source, so MacCompat
+represents timer sources as GNUstep objects owning the native source.
+The main queue import resolves to an immortal Objective-C class
+token. Both wrappers translate arguments at the export boundary.
+GNUstep's native dispatch integration and the bridge use the same
+`_dispatch_get_main_queue_handle_4CF` and
+`_dispatch_main_queue_callback_4CF` hooks.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

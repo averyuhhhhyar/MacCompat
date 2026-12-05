@@ -66,6 +66,40 @@ if(LOGIC_GNUSTEP)
             -DFETCHCONTENT_SOURCE_DIR_ROBINMAP=${CMAKE_CURRENT_SOURCE_DIR}/robin-map
         BUILD_BYPRODUCTS "${gnustep_objc}")
 
+    set(gnustep_dispatch "${gnustep_prefix}/lib/libdispatch.so")
+    set(dispatch_sanitizer "")
+    if(LOGIC_SANITIZER STREQUAL "thread")
+        set(dispatch_sanitizer Thread)
+    elseif(LOGIC_SANITIZER STREQUAL "address,undefined")
+        set(dispatch_sanitizer "Address|Undefined")
+    endif()
+    ExternalProject_Add(vendored_libdispatch
+        DEPENDS vendored_libobjc2
+        SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libdispatch"
+        LIST_SEPARATOR |
+        CMAKE_ARGS
+            -DCMAKE_C_COMPILER=${LOGIC_OBJC_CLANG} -DCMAKE_CXX_COMPILER=${LOGIC_OBJC_CLANGXX}
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            -DCMAKE_INSTALL_PREFIX=${gnustep_prefix} -DCMAKE_INSTALL_LIBDIR=lib
+            -DCMAKE_INSTALL_RPATH=${gnustep_prefix}/lib
+            -DENABLE_SWIFT=OFF -DENABLE_DTRACE=OFF -DBUILD_TESTING=OFF
+            "-DDISPATCH_USE_SANITIZER=${dispatch_sanitizer}"
+            -DBlocksRuntime_INCLUDE_DIR=${CMAKE_CURRENT_SOURCE_DIR}/libdispatch/src/BlocksRuntime
+            -DBlocksRuntime_LIBRARIES=${gnustep_objc}
+        BUILD_BYPRODUCTS "${gnustep_dispatch}")
+    set(dispatch_source "${CMAKE_CURRENT_SOURCE_DIR}/libdispatch")
+    ExternalProject_Add_Step(vendored_libdispatch track_local_patches
+        COMMAND ${CMAKE_COMMAND} -E true
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS "${dispatch_source}/CMakeLists.txt" "${dispatch_source}/dispatch/once.h"
+            "${dispatch_source}/src/inline_internal.h" "${dispatch_source}/src/queue.c"
+            "${dispatch_source}/src/shims/lock.c" "${dispatch_source}/src/shims/yield.c")
+    add_library(logic_native_dispatch SHARED IMPORTED GLOBAL)
+    set_target_properties(logic_native_dispatch PROPERTIES
+        IMPORTED_LOCATION "${gnustep_dispatch}" IMPORTED_SONAME libdispatch.so)
+    add_dependencies(logic_native_dispatch vendored_libdispatch)
+
     set(gnustep_tool_flags
         "CC=${LOGIC_OBJC_CLANG}" "CXX=${LOGIC_OBJC_CLANGXX}" "CPPFLAGS=-I${gnustep_prefix}/include"
         "LDFLAGS=-L${gnustep_prefix}/lib -Wl,-rpath,${gnustep_prefix}/lib")

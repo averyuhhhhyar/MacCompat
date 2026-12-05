@@ -4,6 +4,7 @@
 
 #include "../appkit/gnustep_appkit.hpp"
 #include "../objc/gnu/runtime_api.hpp"
+#include "dispatch_bridge.h"
 #include "elf_exports.hpp"
 
 #include <logic_compat/darwin/io.hpp>
@@ -335,6 +336,24 @@ struct Tables
                           reinterpret_cast<std::uintptr_t>(stack_guard.data()),
                           sizeof(stack_guard)});
         system.push_back(function("___stack_chk_fail", &stack_chk_fail));
+        system.insert(
+            system.end(),
+            {{"__dispatch_main_q",
+              reinterpret_cast<std::uintptr_t>(logic_compat_dispatch_main_queue())},
+             {"__dispatch_source_type_timer",
+              reinterpret_cast<std::uintptr_t>(logic_compat_dispatch_timer_type())},
+             function("_dispatch_async", &logic_compat_dispatch_async),
+             function("_dispatch_after", &logic_compat_dispatch_after),
+             function("_dispatch_once", &logic_compat_dispatch_once),
+             function("_dispatch_once_f", &logic_compat_dispatch_once_f),
+             function("_dispatch_time", &logic_compat_dispatch_time),
+             function("_dispatch_walltime", &logic_compat_dispatch_walltime),
+             function("_dispatch_source_create", &logic_compat_dispatch_source_create),
+             function("_dispatch_source_set_event_handler",
+                      &logic_compat_dispatch_source_set_event_handler),
+             function("_dispatch_source_set_timer", &logic_compat_dispatch_source_set_timer),
+             function("_dispatch_source_cancel", &logic_compat_dispatch_source_cancel),
+             function("_dispatch_resume", &logic_compat_dispatch_resume)});
         append_shared_c_library(system);
         // libobjc2's block runtime and classes follow the Apple block ABI.
         system.push_back(function("__Block_copy", &::_Block_copy));
@@ -580,6 +599,7 @@ void prepare_guest_process(int argc, char** argv)
     char* no_environment[] = {nullptr};
     message<void>(class_object("NSProcessInfo"), "initializeWithArguments:count:environment:", argv,
                   argc, environ ? environ : no_environment);
+    logic_compat_dispatch_prepare();
 #ifdef LOGIC_GNUSTEP_GUI
     appkit::prepare();
 #endif

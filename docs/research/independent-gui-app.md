@@ -507,6 +507,24 @@ The Intel bind table also contains `__dispatch_source_type_timer` and
 dispatch functions for async work, once-only initialization and timers.
 Sloth did not execute any guest code or open a window.
 
+### Sloth after libdispatch
+
+The [main-queue bridge](host-frameworks.md#libsystem-main-queue-dispatch)
+supplies all thirteen dispatch imports in Sloth's bundled Intel
+Sparkle. Unmodified Sloth 3.6 (392) moved past those bindings under Xvfb
+in Release and ASan+UBSan. It exited 1 before `LC_MAIN` at:
+
+```text
+Sparkle: missing strong import _OBJC_CLASS_$_NSArray from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+Sparkle binds thirteen Foundation class names through CoreFoundation,
+including `NSArray`, `NSData` and `NSURL`, and imports the empty-array
+and empty-dictionary objects and several CF functions there. The
+array class is used for `arrayWithObjects:count:` and class queries.
+The callback evidence is from the SDK-free dispatch fixture; Sloth
+itself did not execute Sparkle or open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

@@ -119,6 +119,28 @@ guest constructor and a bind to the last word at byte offset 56. A
 separate invocation calls the failure handler and verifies `SIGABRT`
 with core dumps disabled for the fixture process only.
 
+## libSystem main-queue dispatch
+
+The explicit libSystem image supplies the Intel main-queue and timer
+type data symbols and the dispatch functions imported by Sparkle 2.7.0.
+The vendored Linux libdispatch schedules async blocks, delayed work
+and timer sources. A descriptor watcher drains the queue on GNUstep's
+main thread in the default, modal and event-tracking modes; nested
+run loops leave pending wakeups for the outer drain.
+
+The main queue token survives ARC ownership messages, and each timer
+wrapper owns one native source and cancels it on destruction. libobjc2
+copies escaping blocks; once blocks are borrowed. Times and timer
+intervals are 64-bit values; the Intel Darwin and Linux `timespec`
+layouts used by `dispatch_walltime` are two 64-bit fields.
+
+`libsystem.dispatch` tests both fixup formats without a display:
+FIFO and reentrant submission, worker-to-main wakeup, once predicates,
+delayed and wall-clock timer callbacks, and cancellation and ARC
+release before resume. Queue creation, non-main targets, non-timer
+sources, suspension, general dispatch-object operations and other
+run-loop modes are outside this subset. No native macOS comparison was run.
+
 ## Deferred libcompression load
 
 `macho-run` accepts the libcompression load command when the graph does not
@@ -420,6 +442,7 @@ and some contracts:
 | `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
+| Main queue and timer type, `dispatch_async`, `dispatch_after`, `dispatch_once`, `dispatch_once_f`, `dispatch_time`, `dispatch_walltime`, timer source create/handler/schedule/cancel, `dispatch_resume` | [Main-queue dispatch](#libsystem-main-queue-dispatch) |
 | `_Block_copy`, `_Block_release`, `_Block_object_assign`, `_Block_object_dispose`, the `_NSConcrete…Block` classes | libobjc2's block runtime, which uses the Apple block layout |
 | `dyld_stub_binder`, `_Unwind_Resume` | Abort with a message if reached |
 

@@ -38,8 +38,10 @@ int main(int argc, char** argv)
     if (!status)
     {
         log_error("cannot start {}: {}", argv[1], status.error().message);
-        return EXIT_FAILURE;
+        std::exit(EXIT_FAILURE);
     }
     log_info("guest main returned {}", *status);
-    return *status;
+    // A worker can still release blocks or objects whose cleanup lives in the guest.
+    // Keep its images mapped until the process exits.
+    std::exit(*status);
 }

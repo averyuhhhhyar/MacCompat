@@ -169,6 +169,35 @@ if(BUILD_TESTING)
 endif()
 
 if(LOGIC_GNUSTEP)
+    set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
+    set(gnustep_support_flags
+        -fPIC -g -O1 -Wall -Wextra -Wpedantic -Werror
+        -fobjc-runtime=gnustep-2.0 -fblocks -fexceptions -fobjc-exceptions -pthread
+        -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1
+        -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
+        -isystem "${gnustep_prefix}/include")
+    set(dispatch_bridge_sanitizer "")
+    if(LOGIC_SANITIZER)
+        list(APPEND dispatch_bridge_sanitizer "-fsanitize=${LOGIC_SANITIZER}" -fno-omit-frame-pointer)
+    endif()
+    set(dispatch_bridge "${CMAKE_BINARY_DIR}/lib/liblogic_dispatch_bridge.so")
+    add_custom_command(OUTPUT "${dispatch_bridge}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
+        COMMAND ${LOGIC_OBJC_CLANG} -shared ${gnustep_support_flags} ${dispatch_bridge_sanitizer}
+            -fobjc-arc -isystem "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libdispatch/src/BlocksRuntime"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/dispatch_bridge.m"
+            "$<TARGET_FILE:logic_native_dispatch>" -L "${gnustep_prefix}/lib" -lgnustep-base -lobjc
+            "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_dispatch_bridge.so
+            -o "${dispatch_bridge}"
+        DEPENDS src/runtime/dispatch_bridge.m src/runtime/dispatch_bridge.h
+            "$<TARGET_FILE:logic_native_dispatch>" vendored_gnustep_base
+        VERBATIM)
+    add_custom_target(logic_dispatch_bridge_build DEPENDS "${dispatch_bridge}")
+    add_library(logic_dispatch_bridge SHARED IMPORTED GLOBAL)
+    set_target_properties(logic_dispatch_bridge PROPERTIES
+        IMPORTED_LOCATION "${dispatch_bridge}" IMPORTED_SONAME liblogic_dispatch_bridge.so)
+    add_dependencies(logic_dispatch_bridge logic_dispatch_bridge_build)
+
     add_library(logic_objc
         src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/gnu/adapter.cpp)
     target_include_directories(logic_objc PUBLIC include)
@@ -180,7 +209,8 @@ if(LOGIC_GNUSTEP)
         src/runtime/launch.cpp src/runtime/security_image.cpp src/runtime/service_management_image.cpp)
     target_include_directories(logic_runtime PUBLIC include)
     target_link_libraries(logic_runtime PUBLIC logic_macho
-        PRIVATE logic_warnings logic_options logic_objc logic_darwin logic_logging)
+        PRIVATE logic_warnings logic_options logic_objc logic_darwin logic_logging
+            logic_dispatch_bridge)
     if(LOGIC_GNUSTEP_GUI)
         # Objective-C glue for GNUstep's AppKit. GCC cannot compile it here, so
         # clang builds it into a shared library with the project's warnings.
@@ -197,13 +227,7 @@ if(LOGIC_GNUSTEP)
         endif()
         set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
         set(webkit_object "${CMAKE_CURRENT_BINARY_DIR}/webkit.o")
-        set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
-        set(appkit_support_flags
-            -fPIC -g -O1 -Wall -Wextra -Wpedantic -Werror
-            -fobjc-runtime=gnustep-2.0 -fblocks -fexceptions -fobjc-exceptions -pthread
-            -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1 -DGNU_GUI_LIBRARY=1
-            -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
-            -isystem "${gnustep_prefix}/include")
+        set(appkit_support_flags ${gnustep_support_flags} -DGNU_GUI_LIBRARY=1)
         add_custom_command(OUTPUT "${webkit_object}"
             COMMAND ${LOGIC_OBJC_CLANG} ${appkit_support_flags} -fobjc-arc
                 -c "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/webkit.m" -o "${webkit_object}"
@@ -288,7 +312,12 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_service_management_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+            add_test(NAME libsystem.dispatch
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_dispatch_fixture.sh"
+                    "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
             set_tests_properties(objc.fixture launch.fixture security.fixture service-management.fixture
+                libsystem.dispatch
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_URLSESSION)

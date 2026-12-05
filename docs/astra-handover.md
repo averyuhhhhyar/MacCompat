@@ -27,11 +27,11 @@ Without a display they are skipped.
 | Component | What it does | Boundary |
 |---|---|---|
 | `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded dependency graphs, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly), exports, initializer and entry-point validation, host images | Stable filesystem assumed. No shared cache, weak-bind coalescing, re-exports, environment search rules or cycles |
-| `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation | No dyld API for guests, no threads, empty environment |
+| `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | No dyld API for guests, no guest pthread ABI, empty environment |
 | `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
 | `src/darwin/` | `getpid`, `write` and a Darwin `errno` | Everything else of libSystem is a [short table](research/host-frameworks.md#libsystem) |
 | `src/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
-| `third_party/` | libobjc2, GNUstep make, base, gui and back, built offline by clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
+| `third_party/` | libobjc2, libdispatch, GNUstep make, base, gui and back, built offline by Clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
 Foundation and AppKit are GNUstep's. Do not hand-write Foundation or AppKit
 classes; put behavior differences in categories under `src/appkit/gnustep/`
@@ -68,6 +68,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `foundation.urlsession`: GNUstep's libcurl-backed download delegates
   deliver loopback response files on the main queue in both fixup formats.
   Tests also cover redirects, transport errors, cancellation and invalidation.
+* `libsystem.dispatch`: verifies main-thread FIFO, nested run-loop behavior,
+  worker-thread submission, delayed work, once and timer delivery and
+  cancellation from an SDK-free ARC guest, in both fixup encodings.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -210,17 +213,29 @@ The Release incremental build took 5.51 s. The stack-protected guest
 took a median 13.4 ms over 16 fresh Release launches. The no-GUI build
 passed `objc.fixture`, `launch.fixture` and `foundation.urlsession`.
 
+At the libdispatch checkpoint, ASan+UBSan (including leak detection),
+TSan and Release each passed 22/22 under Xvfb. TSan passed eight
+consecutive focused dispatch runs. Upstream `dispatch_apply`,
+`dispatch_after`, `dispatch_timer`, and `dispatch_timer_set_time`
+passed in a standalone native build. The Mach-O metadata fuzzer ran
+20,000 ASan+UBSan iterations seeded with the linked guest. The no-GUI
+build passed `objc.fixture`, `launch.fixture`, `foundation.urlsession`
+and `libsystem.dispatch`. The Release incremental build took 2.69 s.
+The fresh network-isolated GCC build passed all 22 tests under Xvfb:
+38.00 s to build at four jobs without ccache, no work on a no-op
+rebuild, and 27.91 s to test.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-stack-protection)
-   past binding. Sloth's Sparkle stops at `__dispatch_main_q` from
-   libSystem; KeyCastr's ShortcutRecorder needs
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-libdispatch)
+   past binding. Sloth's Sparkle stops at `NSArray` from
+   CoreFoundation; KeyCastr's ShortcutRecorder needs
    `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.
 3. Unwinding and exceptions through guest frames.
-4. Guest threads, then libdispatch.
+4. Guest pthread ABI and dispatch behavior beyond the main queue.
 5. A dyld API surface for guests (`dlopen`, `dlsym`, image callbacks), and
    loading frameworks from an application's own bundle at run time.
 6. Swift runtime and SwiftUI, Metal, Core Audio and Audio Units are all
