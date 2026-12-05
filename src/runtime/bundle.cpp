@@ -96,8 +96,8 @@ bool skip_value(std::string_view& input, unsigned depth = 0)
     return true;
 }
 
-std::expected<std::string, std::string> parse_plist(std::string_view input,
-                                                    std::string_view executable)
+std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
+                                                   std::string_view executable)
 {
     if (input.starts_with("bplist"))
     {
@@ -119,7 +119,7 @@ std::expected<std::string, std::string> parse_plist(std::string_view input,
     }
     skip_space(input);
     std::set<std::string_view> keys;
-    std::string principal = "NSApplication";
+    BundleInfo info{{}, "NSApplication", std::nullopt};
     if (!take(input, "<dict/>"))
     {
         if (!take(input, "<dict>"))
@@ -139,18 +139,20 @@ std::expected<std::string, std::string> parse_plist(std::string_view input,
                 return std::unexpected("duplicate Info.plist key: " + std::string(*key));
             }
             const auto base = key->substr(0, key->find_first_of("-~"));
-            if (base == "NSMainNibFile" || base == "NSMainStoryboardFile")
+            if (base == "NSMainStoryboardFile")
             {
                 return std::unexpected("unsupported Info.plist startup resource: " +
                                        std::string(*key));
             }
-            if (base != *key && (base == "NSPrincipalClass" || base == "CFBundleExecutable"))
+            if (base != *key && (base == "NSPrincipalClass" || base == "CFBundleExecutable" ||
+                                 base == "NSMainNibFile"))
             {
                 return std::unexpected("unsupported qualified Info.plist key: " +
                                        std::string(*key));
             }
             skip_space(input);
-            if (*key != "CFBundleExecutable" && *key != "NSPrincipalClass")
+            if (*key != "CFBundleExecutable" && *key != "NSPrincipalClass" &&
+                *key != "NSMainNibFile")
             {
                 if (!skip_value(input))
                 {
@@ -177,7 +179,15 @@ std::expected<std::string, std::string> parse_plist(std::string_view input,
                 {
                     return std::unexpected("invalid NSPrincipalClass name in Info.plist");
                 }
-                principal = *value;
+                info.principal_class = *value;
+            }
+            if (*key == "NSMainNibFile")
+            {
+                if (value->empty() || value->contains('/') || value->starts_with('.'))
+                {
+                    return std::unexpected("invalid NSMainNibFile name in Info.plist");
+                }
+                info.main_nib = *value;
             }
             skip_space(input);
         }
@@ -192,12 +202,31 @@ std::expected<std::string, std::string> parse_plist(std::string_view input,
     {
         return std::unexpected("trailing content in Info.plist");
     }
-    return principal;
+    return info;
 }
 } // namespace
 
 std::expected<std::optional<std::string>, std::string>
 bundle_principal_class(const std::filesystem::path& canonical_executable)
+{
+    auto info = bundle_info(canonical_executable);
+    if (!info)
+    {
+        return std::unexpected(std::move(info.error()));
+    }
+    if (!*info)
+    {
+        return std::nullopt;
+    }
+    if ((*info)->main_nib)
+    {
+        return std::unexpected("unsupported Info.plist startup resource: NSMainNibFile");
+    }
+    return std::move((*info)->principal_class);
+}
+
+std::expected<std::optional<BundleInfo>, std::string>
+bundle_info(const std::filesystem::path& canonical_executable)
 {
     const auto macos = canonical_executable.parent_path();
     const auto contents = macos.parent_path();
@@ -226,6 +255,12 @@ bundle_principal_class(const std::filesystem::path& canonical_executable)
         return std::unexpected("cannot read Info.plist or size changed during read");
     }
     bytes.resize(size);
-    return parse_plist(bytes, canonical_executable.filename().string());
+    auto info = parse_plist(bytes, canonical_executable.filename().string());
+    if (!info)
+    {
+        return std::unexpected(std::move(info.error()));
+    }
+    info->bundle_path = contents.parent_path();
+    return std::move(*info);
 }
 } // namespace logic_compat
