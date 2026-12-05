@@ -21,6 +21,11 @@ MACCOMPAT_FIXTURE_INITIALIZER(maccompat_root_init)
 }
 
 #ifdef MACCOMPAT_GRAPH_EXECUTABLE
+#ifdef MACCOMPAT_GRAPH_GETPID
+extern int getpid(void);
+int maccompat_fixture_pid;
+#endif
+
 int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], const char* apple[])
 {
     if (argc != 2 || !argv || !argv[0] || argv[0][0] != 'f' || !argv[1] || argv[1][0] != 'e' ||
@@ -30,6 +35,13 @@ int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], con
     {
         return 1;
     }
+#ifdef MACCOMPAT_GRAPH_GETPID
+    maccompat_fixture_pid = getpid();
+    if (maccompat_fixture_pid <= 0)
+    {
+        return 2;
+    }
+#endif
     maccompat_root_state = 21;
     return 73;
 }

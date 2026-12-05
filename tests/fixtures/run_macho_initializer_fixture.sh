@@ -36,6 +36,21 @@ cp -R -- "$bundle/lib" "$bundle/sub" "$startup/"
     -e _maccompat_fixture_main -rpath @loader_path/lib -o "$startup/graph_main" \
     "$scratch/main.o" "$tail" "$middle"
 
+pid_bundle=$scratch/pid
+mkdir "$pid_bundle"
+cp -R -- "$bundle/lib" "$bundle/sub" "$pid_bundle/"
+"$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_darwin_getpid.c" -o "$scratch/getpid.o"
+pid_shim=$pid_bundle/lib/libmaccompat_pid.dylib
+"$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
+    -install_name @rpath/libmaccompat_pid.dylib -o "$pid_shim" "$scratch/getpid.o"
+"$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+    -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE -DMACCOMPAT_GRAPH_GETPID \
+    -c "$fixtures/macho_graph_root.c" -o "$scratch/pid-main.o"
+"$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
+    -e _maccompat_fixture_main -rpath @loader_path/lib -o "$pid_bundle/graph_main" \
+    "$scratch/pid-main.o" "$tail" "$middle" "$pid_shim"
+
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"
 "$python" - "$scratch/invalid/graph_root.dylib" "$scratch/invalid-entry/graph_main" <<'PY'

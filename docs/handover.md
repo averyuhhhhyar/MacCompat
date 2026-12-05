@@ -163,6 +163,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   invokes the SDK-free graph constructors and
   [executable entry point](research/loader-baseline.md#fixture-lc_main-execution)
   in test children. The library has no general execution entry point.
+  [`logic_darwin`](research/loader-baseline.md#host-backed-darwin-getpid-fixture)
+  supplies a signed 32-bit host-backed `getpid` adapter. The opt-in test binds
+  it through a single project-owned Mach-O fixture dylib.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

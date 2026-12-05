@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <string_view>
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 struct MaccompatFixtureProgramVars;
 
@@ -57,9 +60,10 @@ std::optional<std::uint64_t> symbol_offset(const logic_compat::macho::Inspection
 }
 
 bool locate_fixture_symbols(const BoundGraph& bound, Sentinels& sentinels, Offsets& offsets,
-                            std::string_view root_name = fixtures.back().filename)
+                            std::string_view root_name = fixtures.back().filename,
+                            std::size_t image_count = fixtures.size())
 {
-    if (bound.mappings().size() != fixtures.size())
+    if (bound.mappings().size() != image_count)
     {
         return false;
     }
@@ -285,6 +289,99 @@ TEST(MachOInitializerFixtureDeathTest, RejectsInvalidMainBeforeRunningInitialize
     ASSERT_EXIT(std::_Exit(run_main_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "invalid LC_MAIN rejected; sentinels stayed 42,17,19");
     std::cout << "Child rejected invalid LC_MAIN: 42,17,19 unchanged\n";
+}
+
+std::byte* writable_fixture_slot(const BoundGraph& bound, std::size_t index, std::string_view name,
+                                 std::size_t width)
+{
+    const auto image = logic_compat::macho::inspect_file(bound.graph().images[index].path,
+                                                         {.collect_symbols = true});
+    const auto& mapping = bound.mappings()[index];
+    if (!image)
+    {
+        return nullptr;
+    }
+    const auto offset = symbol_offset(*image, mapping, name);
+    if (!offset || width > mapping.size() - *offset)
+    {
+        return nullptr;
+    }
+    const auto guest_address = mapping.guest_base() + *offset;
+    constexpr auto read_write = 3U;
+    const bool writable = std::ranges::any_of(
+        image->segments,
+        [&](const auto& segment)
+        {
+            return (segment.initial_protection & read_write) == read_write &&
+                   guest_address >= segment.virtual_address && width <= segment.virtual_size &&
+                   guest_address - segment.virtual_address <= segment.virtual_size - width;
+        });
+    return writable ? mapping.host_base() + *offset : nullptr;
+}
+
+int run_getpid_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "pid";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    constexpr std::size_t provider_index = fixtures.size();
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_fixture_symbols(*bound, sentinels, offsets, "graph_main", provider_index + 1) ||
+        sentinel_values(sentinels) != initial_values ||
+        bound->graph().images[provider_index].path.filename() != "libmaccompat_pid.dylib")
+    {
+        return EXIT_FAILURE;
+    }
+
+    using HostGetpid = std::int32_t (*)();
+    const HostGetpid callback = logic_compat_darwin_getpid;
+    auto* const bridge = writable_fixture_slot(*bound, provider_index,
+                                               "_maccompat_fixture_host_getpid", sizeof(callback));
+    auto* const pid_slot =
+        writable_fixture_slot(*bound, 0, "_maccompat_fixture_pid", sizeof(std::int32_t));
+    if (!bridge || !pid_slot)
+    {
+        return EXIT_FAILURE;
+    }
+    // Wire only the callback slot of the freshly cross-linked fixture provider.
+    std::memcpy(bridge, &callback, sizeof(callback));
+    if (invoke_fixture_main(*bound, sentinels, offsets) != 73 ||
+        sentinel_values(sentinels) != Values{43, 18, 21})
+    {
+        return EXIT_FAILURE;
+    }
+    std::int32_t guest_pid = 0;
+    std::memcpy(&guest_pid, pid_slot, sizeof(guest_pid));
+    const auto child_pid = ::getpid();
+    const auto parent_pid = ::getppid();
+    if (guest_pid != child_pid || guest_pid == parent_pid)
+    {
+        std::cerr << "unexpected guest PID " << guest_pid << " for Linux child " << child_pid
+                  << " (parent " << parent_pid << ")\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "Mach-O getpid returned " << guest_pid << "; Linux child PID " << child_pid
+              << ", parent PID " << parent_pid << '\n'
+              << std::flush;
+    std::cerr << "guest PID matched Linux child, not parent\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, DarwinGetpidReportsTheLinuxChild)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_getpid_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "guest PID matched Linux child, not parent");
 }
 
 } // namespace

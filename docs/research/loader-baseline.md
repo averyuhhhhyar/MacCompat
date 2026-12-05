@@ -305,6 +305,25 @@ This is fixture startup inside an existing Linux process. The test does not
 load the declared `/usr/lib/dyld`, create a Darwin stack, run terminators,
 provide Darwin runtime services, or start Logic Pro.
 
+### Host-backed Darwin `getpid` fixture
+
+`logic_darwin` provides the signed 32-bit C ABI adapter
+`logic_compat_darwin_getpid()`, which returns the calling Linux process's
+PID without a project-side cache. In the opt-in test, a separately linked
+Mach-O fixture dylib exports `_getpid`. The ordinary chained binder resolves
+the SDK-free executable's import to that export. Before startup, the test
+child installs the host adapter's function pointer into the fixture
+provider's single writable callback slot. The test verifies the slot size
+and mapped permissions before writing it.
+
+The executable stores the PID after its dependency initializers and
+`LC_MAIN` argument checks. Under ASan+UBSan, the guest result matched
+`getpid()` in the re-executed Linux child and differed from `getppid()`.
+For example, the guest and child both reported `577502`, with `577497` as
+the parent PID. This uses the command in the fixture initializer section
+above. It does not provide a general host-symbol resolver, Darwin syscall
+dispatch, fork semantics, or a guest libSystem.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -394,6 +413,8 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Invoke the SDK-free fixture initializers in a dedicated test child.
 - [x] Reach the SDK-free executable's `LC_MAIN` after its initializers and
   observe its return status.
+- [x] Bind a fixture's Darwin `getpid` import to a host-backed implementation
+  and verify the child's process identity.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

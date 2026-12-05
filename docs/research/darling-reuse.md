@@ -167,3 +167,16 @@ files. The parent `mldr/loader.c` forwards startup to the Mach-O dynamic
 linker and uses the stack-size field; it does not directly invoke `LC_MAIN`.
 MacCompat reuses neither bootstrap nor exit glue. The fixture child makes
 the matching x86-64 C call on its host stack and observes the return value.
+
+## Intel Darwin `getpid`
+
+Darling's XNU pin is `49d79c28140d7621df1ee3926d58a8ea78372c26`.
+[`libsyscall/custom/__getpid.S`](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/libsyscall/custom/__getpid.S)
+is Apple APSL 2.0. Its Intel implementation returns the PID in `%eax`,
+caches the value and invokes the Darwin syscall when the cache is empty.
+[`getpid.c` in Darling's kernel emulation](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/getpid.c)
+dispatches Linux `getpid` through Darling's syscall layer; the file has no
+local license notice. XNU's `bsd/sys/_types.h` defines a signed 32-bit
+Darwin `pid_t`. MacCompat uses that return type and the host libc's
+`getpid()` each call. It imports neither the Apple cache/assembly nor the
+Darling syscall and errno-conversion machinery.
