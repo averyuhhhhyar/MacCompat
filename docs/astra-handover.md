@@ -570,15 +570,36 @@ The final `launch.fixture` and `coredata.descriptors` also passed with
 AppKit disabled. The current Linux window, repaint, input and close
 evidence remains from SDK-free guests.
 
+`appkit.keyboard-observer` verifies KCVisualizer's exact distributed
+observer calls against two real XKB map changes under private Xvfb.
+Both fixture encodings receive callbacks on the main thread and read
+the new Carbon layout. The second observer continues receiving callbacks
+after the first is removed. Unmodified KeyCastr passes the three
+notification binds and stops at `_sscanf` before `LC_MAIN`.
+The initial Release incremental build took 2.76 s and the focused
+two-format test took 0.30 s end-to-end, including both Xvfb startups.
+The watcher object is compiled with the active sanitizer flags in
+ASan+UBSan and TSan builds.
+To repeat just this test, run
+`ctest --test-dir build/release-guest-fixture -V -R '^appkit\.keyboard-observer$'`
+with `xvfb-run` and `setxkbmap` on `PATH`. The fixture creates its own
+displays and does not change the user's keyboard layout.
+Release, ASan+UBSan with leak detection, and TSan each passed 31/31
+before the final X11 registration synchronization change. After
+that change the focused observer fixture passed again in all three
+profiles (0.33 s, 1.34 s, and 2.07 s). The final clean network-isolated
+GCC build took 41.95 s, did no work on a no-op rebuild, and passed
+31/31 in 34.01 s. The launcher and descriptor fixtures still passed
+with AppKit disabled.
+
 ## Engineering priorities
 
 1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
    stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
    in item 3 before treating that symbol as supported.
-   In parallel, [KeyCastr](research/independent-gui-app.md#keycastr-after-coredata-binding-descriptors)
-   stops at `_CFNotificationCenterAddObserver`. Exercise the distributed
-   center getter, a real keyboard-layout change on Xvfb, one callback
-   for the matching name, and silence after removal before rerunning it.
+   In parallel, [KeyCastr](research/independent-gui-app.md#keycastr-after-xkb-layout-observer-delivery)
+   stops at `_sscanf`. Verify its observed formats and the Intel variadic
+   ABI before adding the export.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one

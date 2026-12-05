@@ -388,6 +388,33 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## Distributed keyboard-layout notification
+
+The GUI build exports `CFNotificationCenterGetDistributedCenter`,
+`CFNotificationCenterAddObserver`, and `CFNotificationCenterRemoveObserver`
+for KCVisualizer's keyboard-source observer. The center is an opaque
+process-local handle. Registration supports the
+`kTISNotifySelectedKeyboardInputSourceChanged` name, a null object filter
+and immediate-delivery behavior (`4`, a signed Intel LP64 `CFIndex`).
+Removal matches the observer pointer and accepts that name or a null name.
+
+A private X11 connection selects map, new-keyboard and group-state
+events for the core keyboard. GNUstep polls the connection on the main
+run loop in default, modal and event-tracking modes. It coalesces one
+queued batch into a callback with the original observer pointer, the
+Carbon notification name, and null object and user info. The adapter
+rechecks registrations before calling them so removal during dispatch
+takes effect. Removing the last observer closes the connection.
+
+`appkit.keyboard-observer` verifies real US → German → US map changes on
+private Xvfb in both fixup formats. Each callback reads and translates
+the current layout, and the remaining observer proves the second change
+occurred while the removed observer stayed silent. This does not implement
+cross-process delivery, general CF center APIs, suspension queues, or
+registration/removal off the main thread. There is no separate group-switch
+or native macOS oracle. Without an XKB-capable display the getter still
+returns the process-local handle, but registration cannot start delivery.
+
 ## libSystem descriptor opening
 
 `open` translates the Intel Darwin access mode and the nonblocking,

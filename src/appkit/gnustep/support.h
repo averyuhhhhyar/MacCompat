@@ -26,6 +26,16 @@ extern "C"
     extern const void* const logic_compat_tis_unicode_layout_data;
     extern const void* const logic_compat_tis_keyboard_source_changed;
 
+    typedef void (*LogicCompatNotificationCallback)(const void* center, void* observer,
+                                                    const void* name, const void* object,
+                                                    const void* user_info);
+    const void* logic_compat_cf_distributed_center(void);
+    void logic_compat_cf_add_observer(const void* center, const void* observer,
+                                      LogicCompatNotificationCallback callback, const void* name,
+                                      const void* object, int64_t behavior);
+    void logic_compat_cf_remove_observer(const void* center, const void* observer, const void* name,
+                                         const void* object);
+
     int32_t logic_compat_UCKeyTranslate(const void* layout, uint16_t key, uint16_t action,
                                         uint32_t modifiers, uint32_t keyboard_type,
                                         uint32_t options, uint32_t* dead_key_state,

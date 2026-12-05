@@ -242,11 +242,19 @@ if(LOGIC_GNUSTEP)
         endif()
         set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
         set(webkit_object "${CMAKE_CURRENT_BINARY_DIR}/webkit.o")
+        set(keyboard_observer_object "${CMAKE_CURRENT_BINARY_DIR}/keyboard_observer.o")
         set(appkit_support_flags ${gnustep_support_flags} -DGNU_GUI_LIBRARY=1)
         add_custom_command(OUTPUT "${webkit_object}"
             COMMAND ${LOGIC_OBJC_CLANG} ${appkit_support_flags} -fobjc-arc
                 -c "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/webkit.m" -o "${webkit_object}"
             DEPENDS src/appkit/gnustep/webkit.m src/appkit/gnustep/webkit_notes.h vendored_gnustep_gui
+            VERBATIM)
+        add_custom_command(OUTPUT "${keyboard_observer_object}"
+            COMMAND ${LOGIC_OBJC_CLANG} ${appkit_support_flags} ${runtime_support_sanitizer}
+                -c "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/keyboard_observer.m"
+                -o "${keyboard_observer_object}"
+            DEPENDS src/appkit/gnustep/keyboard_observer.m src/appkit/gnustep/support.h
+                vendored_gnustep_gui
             VERBATIM)
         set(appkit_support_sources
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
@@ -260,14 +268,15 @@ if(LOGIC_GNUSTEP)
         add_custom_command(OUTPUT "${appkit_support}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
             COMMAND ${LOGIC_OBJC_CLANG} -shared ${appkit_support_flags}
-                ${appkit_support_sources} "${webkit_object}" "$<TARGET_FILE:logic_webkit_notes>"
+                ${appkit_support_sources} "${webkit_object}" "${keyboard_observer_object}"
+                "$<TARGET_FILE:logic_webkit_notes>"
                 -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc -lX11
                 "$<TARGET_FILE:LibXml2::LibXml2>"
                 "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
                 -o "${appkit_support}"
             DEPENDS ${appkit_support_sources} src/appkit/gnustep/support.h
                 src/appkit/gnustep/imageio_format.h src/appkit/gnustep/webkit_notes.h
-                "${webkit_object}" logic_webkit_notes LibXml2::LibXml2
+                "${webkit_object}" "${keyboard_observer_object}" logic_webkit_notes LibXml2::LibXml2
                 vendored_gnustep_gui vendored_gnustep_back
             VERBATIM)
         add_custom_target(logic_appkit_support_build DEPENDS "${appkit_support}")
@@ -393,6 +402,13 @@ if(LOGIC_GNUSTEP)
                         "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
                 set_tests_properties(appkit.carbon-layout PROPERTIES
                     LABELS "integration" TIMEOUT 60 ENVIRONMENT "${gnustep_test_environment}")
+                add_test(NAME appkit.keyboard-observer
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_keyboard_observer_fixture.sh"
+                        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+                set_tests_properties(appkit.keyboard-observer PROPERTIES
+                    LABELS "integration" TIMEOUT 60 SKIP_RETURN_CODE 77
+                    ENVIRONMENT "${gnustep_test_environment}")
                 add_test(NAME appkit.nib-application
                     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_nib_app_fixture.sh"
                         "$<TARGET_FILE:macho-run>"

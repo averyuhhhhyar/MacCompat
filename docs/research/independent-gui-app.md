@@ -908,6 +908,22 @@ belong to Sparkle (`sscanf`, `statfs$INODE64`, and `sysctlbyname`).
 The final Release and ASan+UBSan runs reproduced the same binding
 stops for both Sloth and KeyCastr under private Xvfb.
 
+### KeyCastr after XKB layout observer delivery
+
+With the [layout notification exports](host-frameworks.md#distributed-keyboard-layout-notification),
+unmodified KeyCastr 0.11.1 under private Xvfb advanced past the three
+notification imports. Release and ASan+UBSan exited 1 before
+`LC_MAIN` at:
+
+```text
+KCVisualizer: missing strong import _sscanf from host image /usr/lib/libSystem.B.dylib
+```
+
+The actual XKB map changes and callback checks ran in SDK-free guests.
+KeyCastr did not execute its observer code or open a window.
+KCVisualizer's Intel call passes `"%d.%d.%d"` and three integer output
+addresses when parsing a version string.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

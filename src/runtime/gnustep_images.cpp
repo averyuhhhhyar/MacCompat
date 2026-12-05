@@ -447,6 +447,14 @@ struct Tables
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));
         core_foundation.push_back(function("_CFErrorGetCode", &cf_error_code));
         core_foundation.push_back(function("_CFBooleanGetValue", &cf_boolean_value));
+#ifdef LOGIC_GNUSTEP_GUI
+        core_foundation.push_back(function("_CFNotificationCenterGetDistributedCenter",
+                                           &logic_compat_cf_distributed_center));
+        core_foundation.push_back(
+            function("_CFNotificationCenterAddObserver", &logic_compat_cf_add_observer));
+        core_foundation.push_back(
+            function("_CFNotificationCenterRemoveObserver", &logic_compat_cf_remove_observer));
+#endif
         core_foundation.push_back(
             function("_CFStringConvertIANACharSetNameToEncoding", &cf_encoding_from_iana_name));
         core_foundation.push_back(

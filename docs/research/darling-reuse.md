@@ -569,6 +569,23 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### Distributed keyboard-layout notification
+
+At the pinned [`darling-swift-corelibs-foundation` revision](https://github.com/darlinghq/darling-swift-corelibs-foundation/blob/bec43f6507ca3f8373b51e97b1cfb80b58ce8845/CoreFoundation/AppServices.subproj/CFNotificationCenter.h),
+the Apache-2.0-with-runtime-exception header declares the callback and the
+`CFIndex`-sized suspension behavior. There is no notification center
+implementation in that source tree. Darling's pinned
+[`TextInputSources.mm`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/Carbon/HIToolbox/src/TextInputSources.mm)
+has no file-local notice and obtains a snapshot from CoreGraphics.
+The GPL-3.0-or-later [`CGSConnectionX11.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/CoreGraphics/X11.backend/CGSConnectionX11.m)
+invalidates that snapshot on XKB map and group events; posting the
+distributed notification is left as a TODO.
+
+MacCompat reuses its existing Layout/TIS snapshot and the run-loop watcher
+pattern used by its GNUstep dispatch bridge. It registers its own XKB
+event connection and implements only the callback matching KeyCastr's
+call sites. No Darling or Cocotron source was copied.
+
 ### Darwin descriptor opening
 
 At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
