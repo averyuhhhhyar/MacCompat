@@ -114,8 +114,7 @@ exit status 0:
 ```
 [info] Objective-C: registered 1 classes, 0 categories and 2 protocols from KeepingYouAwake Launcher
 [info] starting …/KeepingYouAwake Launcher.app/Contents/MacOS/KeepingYouAwake Launcher at LC_MAIN
-[info] nib MainMenu: instantiated 4 objects, connected 1 outlets
-[warning] nib MainMenu: interface objects are not implemented: skipped 6 connections; not created: 4 NSMenu 14 NSMenuItem
+[info] nib MainMenu: loaded
 -[NSWorkspace launchApplication:]: starting GWorkspace is not supported; reporting failure
 -[NSWorkspace launchApplication:]: starting …/KeepingYouAwake.app is not supported; reporting failure
 ```
@@ -129,10 +128,24 @@ The path passed to `launchApplication:` is the enclosing
 what the disassembly predicts. The computation ran in the application's own
 code against GNUstep's `NSBundle`, `NSString` and `NSArray`.
 
-What this run does not show: the main application is not started (the
-workspace call reports failure), the nib's menu is not built, and no window
-or event loop is involved because the helper is a background-only program.
-Nothing was compared with the same run on macOS.
+GNUstep decodes the helper's menu archive as part of startup. This run
+does not verify menu interaction or display a window: the helper is a
+background-only program. Its workspace call reports failure, so it does
+not start the main application. Nothing was compared with the same run on
+macOS.
+
+## Next application bind attempts
+
+The local unmodified Sloth and KeyCastr executables both stop at the
+`Cocoa.framework/Versions/A/Cocoa` dependency. The main KeepingYouAwake
+executable stops at `/usr/lib/libc++.1.dylib`. Each exited 1 before
+`LC_MAIN`. These are the first reported missing dependencies, not complete
+lists of what the applications need.
+
+Static fixup inspection found no direct binds to Cocoa's load ordinal in
+the Intel slice of either executable. Both link Foundation and AppKit
+directly and also depend on Sparkle and other system frameworks. The Cocoa
+load failure therefore does not identify the first missing GUI API.
 
 ## Gaps as recorded before that run
 

@@ -3,6 +3,9 @@
 
 // Objective-C support for guests running on GNUstep's AppKit, built by clang
 // into its own shared library. Declarations here are plain C.
+#include <stdbool.h>
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -29,6 +32,71 @@ extern "C"
     void logic_compat_CGContextSetRGBFillColor(void* context, double red, double green, double blue,
                                                double alpha);
     void logic_compat_CGContextFillRect(void* context, LogicCompatCGRect rect);
+
+    // A parsed NIBArchive file. The types are numbered as in the file.
+    enum
+    {
+        LogicCompatNibInt8,
+        LogicCompatNibInt16,
+        LogicCompatNibInt32,
+        LogicCompatNibInt64,
+        LogicCompatNibFalse,
+        LogicCompatNibTrue,
+        LogicCompatNibFloat,
+        LogicCompatNibDouble,
+        LogicCompatNibData,
+        LogicCompatNibNull,
+        LogicCompatNibObjectReference
+    };
+
+    typedef struct LogicCompatNibText
+    {
+        const char* bytes;
+        size_t length;
+    } LogicCompatNibText;
+
+    typedef struct LogicCompatNibValue
+    {
+        LogicCompatNibText key;
+        unsigned char type;
+        // The integer, the boolean as 0 or 1, or the referenced object's
+        // index, which is always below object_count.
+        long long integer;
+        double real;
+        const void* data;
+        size_t data_length;
+    } LogicCompatNibValue;
+
+    typedef struct LogicCompatNibObject
+    {
+        LogicCompatNibText class_name;
+        const LogicCompatNibText* fallback_class_names;
+        size_t fallback_count;
+        const LogicCompatNibValue* values;
+        size_t value_count;
+    } LogicCompatNibObject;
+
+    typedef struct LogicCompatNibArchive
+    {
+        void* storage;
+        const LogicCompatNibObject* objects;
+        size_t object_count;
+    } LogicCompatNibArchive;
+
+    // Copies and parses a file. On failure writes a message to error.
+    typedef bool (*LogicCompatNibParse)(const void* bytes, size_t size,
+                                        LogicCompatNibArchive* archive, char* error,
+                                        size_t error_size);
+    typedef void (*LogicCompatNibRelease)(LogicCompatNibArchive* archive);
+
+    // Supplies the NIBArchive parser. With it every AppKit nib-loading path
+    // also reads NIBArchive files.
+    void logic_compat_appkit_set_nib_parser(LogicCompatNibParse parse,
+                                            LogicCompatNibRelease release);
+
+    // Loads a nib file for an owner (an Objective-C object). Its top-level
+    // objects live until the process exits. Failures are logged.
+    bool logic_compat_appkit_load_nib(const char* path, void* owner);
 
 #ifdef __cplusplus
 }

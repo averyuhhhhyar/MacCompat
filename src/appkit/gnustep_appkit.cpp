@@ -2,16 +2,16 @@
 #include "gnustep_appkit.hpp"
 
 #include "../objc/gnu/runtime_api.hpp"
+#include "gnustep/support.h"
 
 #include <logic_compat/appkit/nib_archive.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/runtime/bundle.hpp>
 
+#include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <iterator>
-#include <map>
-#include <optional>
+#include <memory>
+#include <new>
 
 namespace logic_compat::appkit
 {
@@ -22,252 +22,84 @@ using Object = ::id;
 
 std::filesystem::path executable_path;
 
-// A nib owns its top-level objects for the life of the process, including
-// static destruction.
-std::vector<Object>& nib_objects()
-{
-    static auto* const objects = new std::vector<Object>;
-    return *objects;
-}
-
 using objc::gnu::message;
 
-Object class_object(const char* name)
+static_assert(static_cast<int>(NibValue::Type::int8) == LogicCompatNibInt8 &&
+              static_cast<int>(NibValue::Type::boolean_true) == LogicCompatNibTrue &&
+              static_cast<int>(NibValue::Type::data) == LogicCompatNibData &&
+              static_cast<int>(NibValue::Type::object) == LogicCompatNibObjectReference);
+
+// A parsed archive in the plain C shape the Objective-C nib coder reads. The
+// tables point into the archive, which owns a copy of the file.
+struct ParsedNib
 {
-    return reinterpret_cast<Object>(objc::gnu::lookup_class(name));
-}
-
-bool responds(Object object, const char* name)
-{
-    return object && message<BOOL>(object, "respondsToSelector:", sel_registerName(name));
-}
-
-// Instantiates the custom objects of a compiled nib and connects their
-// outlets. Interface objects (menus, windows, views) are not created; outlets
-// and actions that involve one are left unconnected and counted.
-class NibLoader
-{
-  public:
-    NibLoader(const NibArchive& archive, Object owner) : objects_(archive.objects()), owner_(owner)
-    {
-    }
-
-    // On failure the objects created so far are released again.
-    bool load(std::string_view name)
-    {
-        const bool loaded = instantiate_and_connect(name);
-        for (const auto& [index, created] : owned_)
-        {
-            if (loaded)
-            {
-                nib_objects().push_back(created);
-            }
-            else
-            {
-                message<void>(created, "release");
-            }
-        }
-        return loaded;
-    }
-
-  private:
-    bool instantiate_and_connect(std::string_view name)
-    {
-        const auto* const data = objects_.front().find("IB.objectdata");
-        const auto* const root = data ? object(*data).find("NSRoot") : nullptr;
-        const auto* const connections = data ? object(*data).find("NSConnections") : nullptr;
-        if (!root || root->type != NibValue::Type::object)
-        {
-            log_error("nib {}: no NSIBObjectData root", name);
-            return false;
-        }
-        root_ = static_cast<std::size_t>(root->integer);
-        for (std::size_t index = 0; index < objects_.size(); ++index)
-        {
-            const auto class_name = objects_[index].class_name;
-            if (class_name == "NSCustomObject" || class_name == "NSClassSwapper")
-            {
-                instantiate(index);
-            }
-            if (failed_)
-            {
-                return false;
-            }
-        }
-        std::size_t connected = 0;
-        std::size_t skipped = 0;
-        for (const auto& element :
-             connections ? object(*connections).values : std::span<const NibValue>{})
-        {
-            if (element.key != "UINibEncoderEmptyKey" || element.type != NibValue::Type::object)
-            {
-                continue;
-            }
-            const auto& connector = object(element);
-            const auto outcome = connector.class_name == "NSNibOutletConnector"
-                                     ? connect(connector)
-                                     : std::optional<bool>{};
-            if (outcome && !*outcome)
-            {
-                return false;
-            }
-            ++(outcome ? connected : skipped);
-        }
-        for (const auto& [index, created] : created_)
-        {
-            if (index != root_ && responds(created, "awakeFromNib"))
-            {
-                message<void>(created, "awakeFromNib");
-            }
-        }
-        if (responds(owner_, "awakeFromNib"))
-        {
-            message<void>(owner_, "awakeFromNib");
-        }
-        std::map<std::string_view, std::size_t> ignored;
-        for (const auto& candidate : objects_)
-        {
-            if (candidate.class_name.starts_with("NSMenu") ||
-                candidate.class_name.starts_with("NSWindow") ||
-                candidate.class_name.ends_with("View"))
-            {
-                ++ignored[candidate.class_name];
-            }
-        }
-        std::string summary;
-        for (const auto& [class_name, count] : ignored)
-        {
-            summary += " " + std::to_string(count) + " " + std::string(class_name);
-        }
-        log_info("nib {}: instantiated {} objects, connected {} outlets", name, created_.size(),
-                 connected);
-        if (skipped != 0 || !summary.empty())
-        {
-            log_warn("nib {}: interface objects are not implemented: skipped {} connections;"
-                     " not created:{}",
-                     name, skipped, summary);
-        }
-        return true;
-    }
-
-    [[nodiscard]] const NibObject& object(const NibValue& reference) const
-    {
-        return objects_[static_cast<std::size_t>(reference.integer)];
-    }
-
-    [[nodiscard]] std::optional<std::string> text(const NibObject& holder,
-                                                  std::string_view key) const
-    {
-        const auto* const reference = holder.find(key);
-        const auto* const bytes = reference && reference->type == NibValue::Type::object
-                                      ? object(*reference).find("NS.bytes")
-                                      : nullptr;
-        if (!bytes || bytes->type != NibValue::Type::data)
-        {
-            return std::nullopt;
-        }
-        return std::string(reinterpret_cast<const char*>(bytes->data.data()), bytes->data.size());
-    }
-
-    // Nil without an error means the object is one this loader does not create.
-    Object instantiate(std::size_t index)
-    {
-        if (const auto existing = created_.find(index); existing != created_.end())
-        {
-            return existing->second;
-        }
-        const auto& record = objects_[index];
-        const bool swapper = record.class_name == "NSClassSwapper";
-        if (!swapper && record.class_name != "NSCustomObject")
-        {
-            return nullptr;
-        }
-        const auto class_name = text(record, "NSClassName");
-        const auto cls = class_name ? objc::gnu::lookup_class(class_name->c_str()) : nullptr;
-        Object created = nullptr;
-        if (index == root_)
-        {
-            created = owner_;
-        }
-        else if (class_name == "NSApplication")
-        {
-            created = message<Object>(class_object("NSApplication"), "sharedApplication");
-        }
-        else if (!cls)
-        {
-            // Proxies such as the first responder and font manager name
-            // classes that do not exist here; they stay nil.
-            log_warn("nib: class {} is not available; its object is nil",
-                     class_name.value_or("(unnamed)"));
-            return nullptr;
-        }
-        else if (swapper)
-        {
-            const auto* const plain = record.find("NSInitializeWithInit");
-            const auto original = text(record, "NSOriginalClassName");
-            const auto base = original ? objc::gnu::lookup_class(original->c_str()) : nullptr;
-            auto ancestor = cls;
-            while (ancestor && ancestor != base)
-            {
-                ancestor = class_getSuperclass(ancestor);
-            }
-            if (!plain || plain->integer != 1 || !base || !ancestor)
-            {
-                log_error("nib: cannot substitute {} for {}", *class_name,
-                          original.value_or("(unnamed)"));
-                failed_ = true;
-                return nullptr;
-            }
-        }
-        if (!created)
-        {
-            created =
-                message<Object>(message<Object>(reinterpret_cast<Object>(cls), "alloc"), "init");
-            owned_.emplace(index, created);
-        }
-        created_.emplace(index, created);
-        return created;
-    }
-
-    // No value: the connection involves an object that is not created.
-    std::optional<bool> connect(const NibObject& connector)
-    {
-        const auto* const source = connector.find("NSSource");
-        const auto* const destination = connector.find("NSDestination");
-        const auto label = text(connector, "NSLabel");
-        if (!source || !destination || !label || label->empty() ||
-            source->type != NibValue::Type::object || destination->type != NibValue::Type::object)
-        {
-            log_error("nib: malformed outlet connector");
-            return false;
-        }
-        const Object from = instantiate(static_cast<std::size_t>(source->integer));
-        const Object to = instantiate(static_cast<std::size_t>(destination->integer));
-        if (!from || !to)
-        {
-            return std::nullopt;
-        }
-        std::string setter = "set" + *label + ":";
-        setter[3] = static_cast<char>(std::toupper(static_cast<unsigned char>(setter[3])));
-        if (!responds(from, setter.c_str()))
-        {
-            log_error("nib: {} has no {} for outlet {}", object_getClassName(from), setter, *label);
-            return false;
-        }
-        message<void>(from, setter.c_str(), to);
-        return true;
-    }
-
-    std::span<const NibObject> objects_;
-    Object owner_;
-    std::size_t root_ = 0;
-    bool failed_ = false;
-    std::map<std::size_t, Object> created_;
-    // The subset this loader allocated, as opposed to the owner and NSApp.
-    std::map<std::size_t, Object> owned_;
+    NibArchive archive;
+    std::vector<LogicCompatNibText> fallbacks;
+    std::vector<LogicCompatNibValue> values;
+    std::vector<LogicCompatNibObject> objects;
 };
 
-// A NIBArchive file is loaded here; any other nib format is GNUstep's to load.
+LogicCompatNibText text(std::string_view source)
+{
+    return {source.data(), source.size()};
+}
+
+bool parse_nib(const void* bytes, std::size_t size, LogicCompatNibArchive* result, char* error,
+               std::size_t error_size) noexcept
+try
+{
+    const auto* const first = static_cast<const std::byte*>(bytes);
+    auto archive = parse_nib_archive({first, first + size});
+    if (!archive)
+    {
+        std::snprintf(error, error_size, "%s", archive.error().c_str());
+        return false;
+    }
+    auto parsed = std::make_unique<ParsedNib>(std::move(*archive));
+    const auto values = parsed->archive.values();
+    const auto fallbacks = parsed->archive.fallback_class_names();
+    parsed->values.reserve(values.size());
+    for (const auto& value : values)
+    {
+        parsed->values.push_back({text(value.key), static_cast<unsigned char>(value.type),
+                                  value.integer, value.real, value.data.data(), value.data.size()});
+    }
+    parsed->fallbacks.reserve(fallbacks.size());
+    for (const auto name : fallbacks)
+    {
+        parsed->fallbacks.push_back(text(name));
+    }
+    parsed->objects.reserve(parsed->archive.objects().size());
+    for (const auto& object : parsed->archive.objects())
+    {
+        const auto* object_values =
+            object.values.empty() ? nullptr
+                                  : parsed->values.data() + (object.values.data() - values.data());
+        const auto names = object.fallback_class_names;
+        const auto* object_fallbacks =
+            names.empty() ? nullptr : parsed->fallbacks.data() + (names.data() - fallbacks.data());
+        parsed->objects.push_back({text(object.class_name), object_fallbacks, names.size(),
+                                   object_values, object.values.size()});
+    }
+    result->objects = parsed->objects.data();
+    result->object_count = parsed->objects.size();
+    result->storage = parsed.release();
+    return true;
+}
+catch (const std::bad_alloc&)
+{
+    std::snprintf(error, error_size, "could not allocate NIBArchive tables");
+    return false;
+}
+
+void release_nib(LogicCompatNibArchive* archive)
+{
+    delete static_cast<ParsedNib*>(archive->storage);
+    *archive = {};
+}
+
+// The main nib is looked up where ibtool and Xcode place it. GNUstep reads
+// every nib format, including NIBArchive through the parser installed above.
 bool load_main_nib(const BundleInfo& info, Object owner)
 {
     const auto resources = info.bundle_path / "Contents" / "Resources";
@@ -276,36 +108,29 @@ bool load_main_nib(const BundleInfo& info, Object owner)
     {
         const auto path = directory / file;
         std::error_code status;
-        std::ifstream input(path, std::ios::binary);
-        if (std::filesystem::is_directory(path, status) || !input)
+        if (!std::filesystem::exists(path, status))
         {
             continue;
         }
-        const std::vector<char> contents{std::istreambuf_iterator<char>(input), {}};
-        if (!std::string_view(contents.data(), contents.size()).starts_with("NIBArchive"))
+        if (!logic_compat_appkit_load_nib(path.c_str(), owner))
         {
-            break;
-        }
-        const auto* const first = reinterpret_cast<const std::byte*>(contents.data());
-        const auto archive = parse_nib_archive({first, first + contents.size()});
-        if (!archive)
-        {
-            log_error("nib {}: {}", path.string(), archive.error());
+            log_error("nib {}: could not be loaded", path.string());
             return false;
         }
-        return NibLoader(*archive, owner).load(*info.main_nib);
+        log_info("nib {}: loaded", *info.main_nib);
+        return true;
     }
-    const Object name =
-        message<Object>(class_object("NSString"), "stringWithUTF8String:", info.main_nib->c_str());
-    if (!message<BOOL>(class_object("NSBundle"), "loadNibNamed:owner:", name, owner))
-    {
-        log_error("nib {}: not found in the bundle, or not loadable", file);
-        return false;
-    }
-    return true;
+    log_error("nib {}: not found in the bundle", file);
+    return false;
 }
 
 } // namespace
+
+void prepare()
+{
+    logic_compat_appkit_prepare();
+    logic_compat_appkit_set_nib_parser(&parse_nib, &release_nib);
+}
 
 // NSApplicationMain: the principal class's shared application, the main nib,
 // then the event loop. Returns when the application stops.

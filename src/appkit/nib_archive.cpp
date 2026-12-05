@@ -119,15 +119,32 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
     const auto [object_table, key_table, value_table, class_table] = tables;
 
     std::vector<std::string_view> classes;
+    // Per class, the range of its fallback class indexes in fallback_indexes.
+    struct Range
+    {
+        std::size_t first;
+        std::size_t count;
+    };
+    std::vector<Range> fallback_ranges;
+    std::vector<std::uint32_t> fallback_indexes;
     Reader class_reader(file, class_table.offset);
     for (std::uint32_t index = 0; index < class_table.count; ++index)
     {
         const auto length = class_reader.varint();
         const auto fallbacks = length ? class_reader.varint() : std::nullopt;
-        if (!fallbacks || *fallbacks > max_entries ||
-            !class_reader.take(std::size_t{*fallbacks} * sizeof(std::uint32_t)))
+        if (!fallbacks || *fallbacks > max_entries - fallback_indexes.size())
         {
             return std::unexpected("truncated NIBArchive class table");
+        }
+        fallback_ranges.push_back({fallback_indexes.size(), *fallbacks});
+        for (std::uint32_t fallback = 0; fallback < *fallbacks; ++fallback)
+        {
+            const auto class_index = class_reader.little<std::uint32_t>();
+            if (!class_index)
+            {
+                return std::unexpected("truncated NIBArchive class table");
+            }
+            fallback_indexes.push_back(*class_index);
         }
         const auto name = class_reader.take(*length);
         if (!name || name->empty() || name->back() != std::byte{0} ||
@@ -136,6 +153,14 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
             return std::unexpected("invalid NIBArchive class name");
         }
         classes.push_back(text(name->first(name->size() - 1)));
+    }
+    for (const auto class_index : fallback_indexes)
+    {
+        if (class_index >= classes.size())
+        {
+            return std::unexpected("invalid NIBArchive fallback class");
+        }
+        archive.fallback_class_names_.push_back(classes[class_index]);
     }
     std::vector<std::string_view> keys;
     Reader key_reader(file, key_table.offset);
@@ -238,7 +263,11 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
         {
             return std::unexpected("invalid NIBArchive object record");
         }
-        archive.objects_.push_back({classes[*class_index], values.subspan(*first, *count)});
+        const auto [fallback_first, fallback_count] = fallback_ranges[*class_index];
+        archive.objects_.push_back(
+            {classes[*class_index],
+             std::span(archive.fallback_class_names_).subspan(fallback_first, fallback_count),
+             values.subspan(*first, *count)});
     }
     if (archive.objects_.empty())
     {

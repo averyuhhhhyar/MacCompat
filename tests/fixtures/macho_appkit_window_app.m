@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SDK-free AppKit program for the GNUstep-backed runtime: one window whose
-// content view draws four quadrants with CoreGraphics and repaints the
-// upper-left one after Space. Closing the window ends the application. A
-// failed check terminates with status 1 before anything is drawn.
+// SDK-free AppKit program: one window whose content view draws four quadrants
+// with CoreGraphics and repaints the upper-left one after Space. Closing the
+// window ends the application. A failed check terminates with a nonzero
+// status before anything is drawn.
+//
+// With MACCOMPAT_FROM_NIB the window, the view, the menu and the delegate come
+// from the main nib written by the test, and Space reaches the view through a
+// menu item's target and action.
 
 typedef signed char BOOL;
 #define nil ((id)0)
@@ -44,6 +48,15 @@ __attribute__((objc_root_class))
 @interface NSNotification : NSObject
 @end
 
+@interface NSString : NSObject
+- (const char*)UTF8String;
+@end
+
+@interface NSArray : NSObject
+- (unsigned long)count;
+- (id)objectAtIndex:(unsigned long)index;
+@end
+
 @interface NSEvent : NSObject
 - (unsigned short)keyCode;
 @end
@@ -56,10 +69,17 @@ __attribute__((objc_root_class))
 @interface NSResponder : NSObject
 @end
 
+@class NSWindow;
+
 @interface NSView : NSResponder
 - (instancetype)initWithFrame:(CGRect)frame;
 - (CGRect)bounds;
 - (void)setNeedsDisplay:(BOOL)flag;
+- (NSView*)superview;
+- (NSArray*)subviews;
+- (NSView*)nextKeyView;
+- (void)didAddSubview:(NSView*)subview;
+- (NSWindow*)window;
 @end
 
 @interface NSWindow : NSResponder
@@ -71,14 +91,36 @@ __attribute__((objc_root_class))
 - (BOOL)makeFirstResponder:(NSResponder*)responder;
 - (void)makeKeyAndOrderFront:(id)sender;
 - (BOOL)isVisible;
+- (NSString*)title;
+- (NSView*)contentView;
+@end
+
+@class NSMenu;
+
+@interface NSMenuItem : NSObject
+- (NSString*)title;
+- (NSString*)keyEquivalent;
+- (SEL)action;
+- (id)target;
+- (NSMenu*)submenu;
+@end
+
+@interface NSMenu : NSObject
+- (BOOL)autoenablesItems;
+- (long)numberOfItems;
+- (NSMenuItem*)itemAtIndex:(long)index;
 @end
 
 @interface NSApplication : NSResponder
 + (NSApplication*)sharedApplication;
 - (void)setDelegate:(id)delegate;
+- (id)delegate;
+- (NSMenu*)mainMenu;
+- (BOOL)sendAction:(SEL)action to:(id)target from:(id)sender;
 - (void)run;
 @end
 extern NSApplication* NSApp;
+extern int NSApplicationMain(int argc, const char** argv);
 
 static void set_fill_color(CGContextRef context, unsigned rgb, double alpha)
 {
@@ -98,6 +140,9 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
     unsigned long _guard;
     BOOL _spacePressed;
 }
+@property(nonatomic) long awakened;
+@property(nonatomic) BOOL decodedKeyView;
+- (void)showSpacePressed;
 @end
 
 @implementation ColorView
@@ -160,16 +205,137 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
     }
 }
 
+- (void)showSpacePressed
+{
+    _spacePressed = 1;
+    [self setNeedsDisplay:1];
+}
+
+- (void)awakeFromNib
+{
+    self.awakened += 1;
+}
+
+- (void)didAddSubview:(NSView*)subview
+{
+    [super didAddSubview:subview];
+    if ([subview nextKeyView] == self)
+    {
+        self.decodedKeyView = 1;
+    }
+}
+
 - (void)keyDown:(NSEvent*)event
 {
-    if ([event keyCode] == 49)
+    if ([event keyCode] != 49)
     {
-        _spacePressed = 1;
-        [self setNeedsDisplay:1];
+        return;
     }
+#ifdef MACCOMPAT_FROM_NIB
+    NSMenuItem* recolor = [[[[NSApp mainMenu] itemAtIndex:0] submenu] itemAtIndex:0];
+    if (![NSApp sendAction:[recolor action] to:[recolor target] from:recolor])
+    {
+        exit(30);
+    }
+#else
+    [self showSpacePressed];
+#endif
 }
 @end
 
+#ifdef MACCOMPAT_FROM_NIB
+static BOOL same(NSString* text, const char* expected)
+{
+    const char* actual = [text UTF8String];
+    if (!actual)
+    {
+        return 0;
+    }
+    while (*actual && *actual == *expected)
+    {
+        ++actual;
+        ++expected;
+    }
+    return *actual == *expected;
+}
+
+@interface AppDelegate : NSObject
+@property(nonatomic, strong) NSWindow* window;
+@property(nonatomic, strong) ColorView* colorView;
+@property(nonatomic) long awakenedWithOutlets;
+- (void)recolor:(id)sender;
+@end
+
+@implementation AppDelegate
+- (void)awakeFromNib
+{
+    // Outlets are connected before any object is awakened.
+    if (self.window && self.colorView && [NSApp delegate] == self)
+    {
+        self.awakenedWithOutlets += 1;
+    }
+}
+
+- (void)recolor:(id)sender
+{
+    NSMenuItem* recolor = [[[[NSApp mainMenu] itemAtIndex:0] submenu] itemAtIndex:0];
+    if (sender != recolor || _cmd != @selector(recolor:))
+    {
+        exit(31);
+    }
+    [self.colorView showSpacePressed];
+}
+
+- (void)applicationDidFinishLaunching:(NSNotification*)notification
+{
+    (void)notification;
+    if (self.awakenedWithOutlets != 1 || self.colorView.awakened != 1)
+    {
+        exit(20);
+    }
+    if (![self.window isVisible] || !same([self.window title], "Window from a nib") ||
+        [self.colorView window] != self.window ||
+        [self.colorView superview] != [self.window contentView])
+    {
+        exit(21);
+    }
+    NSMenu* bar = [NSApp mainMenu];
+    if ([bar numberOfItems] != 1 || !same([[bar itemAtIndex:0] title], "Fixture"))
+    {
+        exit(22);
+    }
+    NSMenu* application = [[bar itemAtIndex:0] submenu];
+    if ([application numberOfItems] != 2 || [application autoenablesItems] ||
+        ![bar autoenablesItems])
+    {
+        exit(26);
+    }
+    // The inner view was decoded while its superview was, and names it.
+    NSArray* inner = [self.colorView subviews];
+    if ([inner count] != 1 || !self.colorView.decodedKeyView ||
+        [[inner objectAtIndex:0] superview] != self.colorView)
+    {
+        exit(27);
+    }
+    NSMenuItem* recolor = [application itemAtIndex:0];
+    NSMenuItem* quit = [application itemAtIndex:1];
+    if (!same([recolor title], "Recolor") || !same([recolor keyEquivalent], "r") ||
+        [recolor target] != self || [recolor action] != @selector(recolor:))
+    {
+        exit(23);
+    }
+    if (!same([quit title], "Quit Fixture") || !same([quit keyEquivalent], "q") ||
+        [quit target] != nil || [quit action] != @selector(terminate:))
+    {
+        exit(24);
+    }
+    if (![self.window makeFirstResponder:self.colorView])
+    {
+        exit(25);
+    }
+}
+
+#else
 @interface AppDelegate : NSObject
 @property(nonatomic, strong) NSWindow* window;
 @end
@@ -190,12 +356,19 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
     }
 }
 
+#endif
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication*)application
 {
     return application == NSApp;
 }
 @end
 
+#ifdef MACCOMPAT_FROM_NIB
+int main(int argc, const char** argv)
+{
+    return NSApplicationMain(argc, argv);
+}
+#else
 int main(void)
 {
     @autoreleasepool
@@ -207,3 +380,4 @@ int main(void)
     }
     return 0;
 }
+#endif

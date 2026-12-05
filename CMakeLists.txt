@@ -181,6 +181,7 @@ if(LOGIC_GNUSTEP)
         set(appkit_support_sources
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/events.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/nib.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m")
         set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
         add_custom_command(OUTPUT "${appkit_support}"

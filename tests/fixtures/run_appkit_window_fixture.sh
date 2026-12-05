@@ -31,14 +31,22 @@ if [ -e "$real_home/GNUstep" ]; then
 fi
 mkdir "$scratch/stubs"
 "$stub_writer" --stubs "$scratch/stubs"
-"$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 -fno-stack-protector \
-    -Wall -Wextra -Wpedantic -Werror -c "$fixtures/macho_appkit_window_app.m" -o "$scratch/app.o"
-for fixups in -fixup_chains -no_fixup_chains; do
-    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
-        -o "$scratch/WindowApp" "$scratch/app.o" "$scratch/stubs/libobjc.A.dylib.tbd" \
-        "$scratch/stubs/libSystem.B.dylib.tbd" "$scratch/stubs/Foundation.tbd" \
-        "$scratch/stubs/AppKit.tbd" "$scratch/stubs/CoreGraphics.tbd"
-    "$launcher" "$scratch/WindowApp" > "$scratch/log" 2>&1 &
+compile() {
+    "$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 -fno-stack-protector \
+        -Wall -Wextra -Wpedantic -Werror "$@" -c "$fixtures/macho_appkit_window_app.m"
+}
+link() {
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "$@" \
+        "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd" \
+        "$scratch/stubs/Foundation.tbd" "$scratch/stubs/AppKit.tbd" \
+        "$scratch/stubs/CoreGraphics.tbd"
+}
+# Starts the program, lets the observer check and close its window, and
+# expects both to exit 0.
+observe() {
+    label=$1
+    program=$2
+    "$launcher" "$program" > "$scratch/log" 2>&1 &
     pid=$!
     status=0
     # GNUstep publishes _NET_WM_PID only under an EWMH window manager, and the
@@ -51,11 +59,42 @@ for fixups in -fixup_chains -no_fixup_chains; do
     wait "$pid" || guest=$?
     pid=
     if [ "$status" -ne 0 ] || [ "$guest" -ne 0 ]; then
-        echo "observer status $status, guest status $guest ($fixups):" >&2
+        echo "observer status $status, guest status $guest ($label):" >&2
         cat "$scratch/log" >&2
         exit 1
     fi
-    echo "AppKit window ($fixups): observer and guest both exited with status 0"
+    echo "AppKit window ($label): observer and guest both exited with status 0"
+}
+
+compile -o "$scratch/app.o"
+compile -DMACCOMPAT_FROM_NIB -o "$scratch/nib-app.o"
+contents=$scratch/WindowApp.app/Contents
+mkdir -p "$contents/MacOS" "$contents/Resources/Base.lproj"
+cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>WindowApp</string>
+    <key>NSMainNibFile</key><string>MainMenu</string>
+    <key>NSPrincipalClass</key><string>NSApplication</string>
+</dict>
+</plist>
+PLIST
+nib=$contents/Resources/Base.lproj/MainMenu.nib
+"$stub_writer" --write-nib "$nib" window
+for fixups in -fixup_chains -no_fixup_chains; do
+    link "$fixups" -o "$scratch/WindowApp" "$scratch/app.o"
+    observe "built in code, $fixups" "$scratch/WindowApp"
+    link "$fixups" -o "$contents/MacOS/WindowApp" "$scratch/nib-app.o"
+    observe "from a nib, $fixups" "$contents/MacOS/WindowApp"
+    grep -F 'nib MainMenu: loaded' "$scratch/log"
+    if [ "$fixups" = -fixup_chains ]; then
+        mv "$nib" "$scratch/archive"
+        mkdir "$nib"
+        mv "$scratch/archive" "$nib/keyedobjects-110000.nib"
+        # A versioned .nib directory picks the highest numbered archive.
+        head -c 10 "$nib/keyedobjects-110000.nib" > "$nib/keyedobjects-101300.nib"
+    fi
 done
 # GNUstep's per-user state must land in the guest home, never the real one.
 if [ "$had_gnustep_directory" = no ] && [ -e "$real_home/GNUstep" ]; then

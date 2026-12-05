@@ -131,6 +131,15 @@ if(LOGIC_GNUSTEP)
             BUILD_COMMAND ${gnustep_gui_environment} ${LOGIC_GNU_MAKE} -j${gnustep_jobs} messages=no
             INSTALL_COMMAND ${gnustep_gui_environment} ${LOGIC_GNU_MAKE} install messages=no
             BUILD_BYPRODUCTS "${gnustep_gui}")
+        # Refresh local fixes in already configured builds as well as fresh ones.
+        set(gnustep_gui_fixes
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSNibLoading.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSLayoutConstraint.m")
+        ExternalProject_Add_Step(vendored_gnustep_gui sync_local_fixes
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different ${gnustep_gui_fixes} <SOURCE_DIR>/Source
+            DEPENDS ${gnustep_gui_fixes}
+            DEPENDEES configure
+            DEPENDERS build)
         # The backend is a bundle that gnustep-gui loads when the application starts.
         ExternalProject_Add(vendored_gnustep_back
             DEPENDS vendored_gnustep_gui

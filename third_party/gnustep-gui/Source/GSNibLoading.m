@@ -1089,6 +1089,13 @@ static BOOL _isInInterfaceBuilder = NO;
   return _extension;
 }
 
+- (void) dealloc
+{
+  RELEASE(_className);
+  RELEASE(_extension);
+  [super dealloc];
+}
+
 - (id) nibInstantiate
 {
   if ([NSClassSwapper isInInterfaceBuilder])
@@ -1275,6 +1282,13 @@ static BOOL _isInInterfaceBuilder = NO;
 - (NSString *)resourceName
 {
   return _resourceName;
+}
+
+- (void) dealloc
+{
+  RELEASE(_className);
+  RELEASE(_resourceName);
+  [super dealloc];
 }
 
 - (id) initWithCoder: (NSCoder *)coder

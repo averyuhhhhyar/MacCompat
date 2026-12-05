@@ -171,6 +171,34 @@ TEST(NibArchive, RejectsMalformedHeadersTablesAndReferences)
     }
 }
 
+TEST(NibArchive, ReportsTheFallbackClassesOfAnObjectsClass)
+{
+    auto builder = sample();
+    builder.add("NSNibAuxiliaryActionConnector", {});
+    builder.add_fallback("NSNibAuxiliaryActionConnector", "NSNibConnector");
+    builder.add_fallback("NSNibAuxiliaryActionConnector", "NSObject");
+    auto bytes = builder.build();
+    const auto archive = parse_nib_archive(bytes);
+    ASSERT_TRUE(archive) << archive.error();
+    const auto objects = archive->objects();
+    ASSERT_EQ(objects.size(), 5);
+    EXPECT_TRUE(objects[0].fallback_class_names.empty());
+    ASSERT_EQ(objects[4].fallback_class_names.size(), 2);
+    EXPECT_EQ(objects[4].fallback_class_names[0], "NSNibConnector");
+    EXPECT_EQ(objects[4].fallback_class_names[1], "NSObject");
+
+    // The class table ends with the fallback-only class NSNibConnector, and
+    // the record before it holds two 4-byte class indexes after two varints.
+    constexpr std::string_view name = "NSNibAuxiliaryActionConnector";
+    const auto* const text = reinterpret_cast<const char*>(bytes.data());
+    const auto record = std::string_view(text, bytes.size()).rfind(name);
+    ASSERT_NE(record, std::string_view::npos);
+    put(bytes, record - 8, 99);
+    const auto invalid = parse_nib_archive(std::move(bytes));
+    ASSERT_FALSE(invalid);
+    EXPECT_NE(invalid.error().find("fallback class"), std::string::npos) << invalid.error();
+}
+
 TEST(NibArchive, RejectsAnArchiveWithoutARootObject)
 {
     const auto archive = parse_nib_archive(NibBuilder().build());

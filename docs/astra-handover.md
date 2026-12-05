@@ -30,7 +30,7 @@ Without a display they are skipped.
 | `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation | No dyld API for guests, no threads, empty environment |
 | `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
 | `src/darwin/` | `getpid`, `write` and a Darwin `errno` | Everything else of libSystem is a [short table](research/host-frameworks.md#libsystem) |
-| `src/appkit/` | `NSApplicationMain`, the NIBArchive parser and loader, and Objective-C glue in `gnustep/` (compiled by clang) that contains GNUstep's daemons and state, maps key codes and implements CoreGraphics calls on GNUstep's drawing operators | Seven CoreGraphics functions; nib menus, windows and views are not created |
+| `src/appkit/` | `NSApplicationMain`, NIBArchive decoding into GNUstep's menu, window and view classes, and Objective-C glue in `gnustep/` (compiled by clang) for containment, key codes and CoreGraphics | Seven CoreGraphics functions; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
 | `third_party/` | libobjc2, GNUstep make, base, gui and back, built offline by clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
 Foundation and AppKit are GNUstep's. Do not hand-write Foundation or AppKit
@@ -49,7 +49,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `appkit.window`: a compiled AppKit program opens a window, draws with
   CoreGraphics, repaints after a key press and terminates on close. A
   separate X11 client checks all 64,000 pixels before and after and the
-  window's destruction.
+  window's destruction. The window can be constructed by guest code or
+  loaded from a nib, where the repaint goes through a decoded menu action.
 * `appkit.nib-application`: a bundle with a NIBArchive main nib, outlet
   connection, principal-class selection and `Info.plist` errors.
 * `objc.fixture`: a compiled ARC program covering dispatch of every Intel
@@ -78,12 +79,18 @@ Guest-program tests need `LOGIC_TEST_GUEST_INITIALIZERS=ON`, `clang-21`,
 `ld64.lld-21` and, for AppKit, an X display. Two upstream findings are
 suppressed by name: fontconfig patterns held by gnustep-back at exit
 (`tests/lsan-gnustep-back.supp`) and lock-order reports inside libobjc2
-(`tests/tsan-gnustep.supp`). There is no known failing test.
+(`tests/tsan-gnustep.supp`). The archive parser completed 250,000
+ASan+UBSan fuzz iterations seeded with the helper's actual nib. The two
+AppKit tests also passed with the Objective-C glue rebuilt separately
+with Clang ASan+UBSan instrumentation. A network-isolated dev build
+without ccache took 36.55 s at four jobs; the no-op build took under
+0.01 s and all 13 tests passed under Xvfb in 17.42 s.
 
 ## Engineering priorities
 
-1. Create menus, windows and views from NIBArchive nibs through GNUstep's
-   unarchiving, then run an independent application that shows a window.
+1. Resolve Sloth's or KeyCastr's Cocoa umbrella imports to the appropriate
+   framework, then trace the next import failure. Follow that path to an
+   independent application that shows a window.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

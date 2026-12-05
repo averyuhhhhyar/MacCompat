@@ -672,3 +672,20 @@ reader; it does not copy Foundation or Cocotron code or load UI resources.
 Cocotron returns zero after `run`; the configured Mach-O provider instead
 terminates the launcher process, matching Apple's documented non-return
 contract.
+
+### NIBArchive decoding
+
+At [Cocotron commit `5ef6d3ba`](https://github.com/darlinghq/darling-cocotron/tree/5ef6d3ba4e6b67933c315d70d0f7c2788ac8caa0),
+`AppKit/nib.subproj/NSNib.m` carries Christopher J. W. Lloyd's MIT notice.
+It reads `IB.objectdata` with the separate UIFoundation `UINibDecoder`
+and passes the resulting graph to Cocotron's own `NSIBObjectData`. Its
+versioned-directory selector uses the highest deployment target that
+does not exceed the emulated macOS version. The accompanying fixture
+README documents hand-written sources compiled with `ibtool`.
+
+MacCompat already uses the GNUstep object model and has a tested archive
+parser. It provides parsed records to a GNUstep `NSKeyedUnarchiver`
+subclass and lets GNUstep's `NSIBObjectData` instantiate objects, wire
+connections and show visible windows. No Darling source or fixture was
+imported for this change. GNUstep's versions and local fixes are in
+[the dependency record](../../third_party/README.md).

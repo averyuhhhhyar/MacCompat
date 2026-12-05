@@ -125,12 +125,33 @@ decision, the containment measures and the tests. The project supplies only:
 | Piece | Where | Behavior |
 |---|---|---|
 | `NSApplicationMain` | `src/appkit/gnustep_appkit.cpp` | Reads the bundle metadata, takes the principal class's shared application, loads the main nib, runs the event loop and returns 0 when it stops |
-| NIBArchive loading | same file, `parse_nib_archive` | Instantiates `NSCustomObject` and `NSClassSwapper` entries, connects outlets through `set<Label>:`, sends `awakeFromNib`. Menus, windows and views in the archive are not created; connections involving them are skipped and counted in a warning. Other nib formats go to GNUstep's loader |
+| NIBArchive loading | `src/appkit/nib_archive.cpp`, `src/appkit/gnustep/nib.m` | Adapts the archive's object and value tables to `NSKeyedUnarchiver`. GNUstep decodes menus, views and window templates, connects outlets and actions, sends `awakeFromNib` and shows visible windows. Other nib formats still go to GNUstep's original loader |
 | CoreGraphics | `src/appkit/gnustep/coregraphics.m` | `CGContextSaveGState`, `RestoreGState`, `TranslateCTM`, `ScaleCTM`, `ClipToRect`, `SetRGBFillColor`, `FillRect`, as GNUstep graphics-context operators. Nothing else of CoreGraphics exists on this path |
 | Containment and key codes | `src/appkit/gnustep/policy.m`, `events.m` | Process-local distributed notifications, refused workspace launches, `-[NSGraphicsContext CGContext]`, macOS virtual key codes |
 
-The NIBArchive parser has unit tests and a libFuzzer target seeded with the
-independent launcher's nib (1,000,000 runs, no finding).
+The archive loader is registered with GNUstep, so `NSApplicationMain` and
+`NSBundle` take the same path. The startup search checks `Resources`, then
+`Base.lproj` and `en.lproj`; versioned nib directories use the highest
+numbered `keyedobjects-*.nib`. The parser preserves and validates references
+to fallback classes. The coder retains decoded objects by archive index so
+back-references resolve to the same object, including when GNUstep replaces
+an `NSCustomView` placeholder while decoding its children.
+
+`appkit.window` exercises a generated menu, window, custom view and nested
+view, including a back-reference, outlets, `awakeFromNib` and menu-item
+target/action. An X11 client checks every pixel before and after Space
+dispatches the decoded item action, and verifies window destruction on
+close. It runs in both Mach-O fixup encodings, with a flat and a versioned
+directory nib. `appkit.nib-application` also checks malformed archive
+rejection, class substitution and principal-class selection.
+
+Secure coding and localized strings-table lookups are unavailable. The
+coder takes development-language text from the archive. Unknown coded
+classes can resolve through an archive fallback; missing collection members
+fail decoding to keep parallel object tables aligned. Richer applications
+may encounter unsupported AppKit classes or GNUstep layout and binding
+differences. Fuzzing covers the structural parser; it does not instantiate
+arbitrary object graphs or establish that executing a guest is safe.
 
 ## Sources and licences
 

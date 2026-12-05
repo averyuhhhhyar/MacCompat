@@ -162,9 +162,14 @@ void logic_compat_appkit_prepare(void)
 {
     @autoreleasepool
     {
-        // GNUstep otherwise maps an icon window for every application.
+        // GNUstep otherwise maps an icon window for every application, and
+        // in its default NeXT menu style rewrites a main menu when it is
+        // installed: the first item is renamed and Quit moves to the top level.
+        // The Macintosh style keeps the menu as the application built it.
         [[NSUserDefaults standardUserDefaults]
-            registerDefaults:[NSDictionary dictionaryWithObject:@"YES"
-                                                         forKey:@"GSSuppressAppIcon"]];
+            registerDefaults:[NSDictionary
+                                 dictionaryWithObjectsAndKeys:@"YES", @"GSSuppressAppIcon",
+                                                              @"NSMacintoshInterfaceStyle",
+                                                              @"NSMenuInterfaceStyle", nil]];
     }
 }

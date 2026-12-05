@@ -446,7 +446,7 @@ static NSMapTable *installedContainers = nil;
 {
   BOOL result = [super isEqual: constraint];
 
-  if (result == NO)
+  if (result == NO && [constraint isKindOfClass: [NSLayoutConstraint class]])
     {
       result =  (_firstItem == [constraint firstItem] &&
                  _secondItem == [constraint secondItem] &&

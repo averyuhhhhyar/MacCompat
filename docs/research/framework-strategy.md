@@ -110,9 +110,9 @@ What exists:
   this a framework's typed send kept reaching the framework's own method.
   A remaining mismatch (a delegate method the framework calls) is accepted
   silently.
-* `NSApplicationMain` is the project's: it loads a NIBArchive main nib with
-  the project's loader, since GNUstep cannot read that format, and otherwise
-  defers to GNUstep.
+* `NSApplicationMain` selects the principal class and hands its main nib to
+  GNUstep. The [NIBArchive adapter](host-frameworks.md#appkit) feeds parsed
+  records to GNUstep's existing keyed decoders and object-data container.
 * `___objc_personality_v0` and `__Unwind_Resume` are exported as hard
   errors: nothing can unwind through guest frames.
 
@@ -191,8 +191,9 @@ Evidence, all in the default build:
 
 ## Next steps
 
-1. Build menus, windows and views from NIBArchive nibs by feeding the parsed
-   archive to GNUstep's unarchiving.
+1. Trace a windowed independent app past binding. Sloth and KeyCastr first
+   need the Cocoa umbrella framework; the full KeepingYouAwake app first
+   needs `libc++.1.dylib`.
 2. A window manager in the test display, so focus, decorations and
    `_NET_WM_PID` are exercised; contain `gpbs`.
 3. Try Opal for CoreGraphics breadth.

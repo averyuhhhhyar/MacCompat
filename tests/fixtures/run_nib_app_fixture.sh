@@ -48,22 +48,27 @@ run() {
     fi
 }
 
+# The delegate terminates the application only when its outlets were
+# connected and its helper was awakened exactly once.
 "$test_binary" --write-nib "$nib" complete
-run 0 'nib MainMenu: instantiated 3 objects, connected 2 outlets'
-grep -F 'skipped 1 connections; not created: 1 NSMenuItem' "$scratch/log"
+run 0 'nib MainMenu: loaded'
 grep -F 'launchApplication:]: starting' "$scratch/log"
-grep -F 'class MCMissingProxy is not available' "$scratch/log"
+grep -F 'unknown class MCMissingProxy in the nib; using NSObject' "$scratch/log"
 
 # Without the delegate outlet nothing terminates the application: it keeps
-# running its event loop until the time limit kills it.
+# running its event loop until the time limit ends it.
 "$test_binary" --write-nib "$nib" unconnected
-run 124 'nib MainMenu: instantiated 3 objects, connected 1 outlets'
+run 124 'nib MainMenu: loaded'
 
+# An outlet nothing can receive is skipped, so the helper stays unset.
 "$test_binary" --write-nib "$nib" unknown-outlet
-run 1 'FixtureDelegate has no setMissing: for outlet missing'
+run 124 'nib MainMenu: loaded'
 
 "$test_binary" --write-nib "$nib" wrong-substitution
 run 1 'cannot substitute FixtureHelper for NSString'
+
+"$test_binary" --write-nib "$nib" missing-collection-member
+run 1 'missing collection member'
 
 "$test_binary" --write-nib "$scratch/complete.nib" complete
 head -c 70 "$scratch/complete.nib" > "$nib"
@@ -78,7 +83,7 @@ principal() {
     sed "s/<string>NSApplication</<string>$1</" "$scratch/original.plist" > "$plist"
 }
 principal FixtureApplication
-run 7 'nib MainMenu: instantiated 3 objects, connected 2 outlets'
+run 7 'nib MainMenu: loaded'
 principal MissingApplication
 run 1 'MissingApplication is not an NSApplication class'
 principal FixtureHelper
@@ -94,7 +99,7 @@ edit_plist 's@<array/>@<array><unknown/></array>@'
 run 1 'malformed or unsupported Info.plist value for CFBundleSupportedPlatforms'
 # Without the key the application class is NSApplication.
 edit_plist '/<key>NSPrincipalClass<\/key>/d'
-run 0 'nib MainMenu: instantiated 3 objects, connected 2 outlets'
+run 0 'nib MainMenu: loaded'
 cp "$scratch/original.plist" "$plist"
 
 rm "$nib"

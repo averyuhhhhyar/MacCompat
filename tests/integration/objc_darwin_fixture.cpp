@@ -295,50 +295,202 @@ std::vector<std::byte> fixture_nib(std::string_view variant)
 {
     using logic_compat::test::NibBuilder;
     using Reference = NibBuilder::Reference;
-    constexpr std::uint32_t data = 1, owner = 2, connections = 3, delegate = 4, helper = 5,
-                            item = 7, to_delegate = 8, to_helper = 9, action = 10,
-                            first_string = 11;
-    // Strings follow the eleven fixed objects.
-    std::vector<std::string> strings;
+    using Field = NibBuilder::Field;
+    NibBuilder nib;
     const auto text = [&](std::string value)
     {
-        strings.push_back(std::move(value));
-        return Reference{first_string + static_cast<std::uint32_t>(strings.size() - 1)};
+        return Reference{nib.add("NSString", {{"NS.bytes", std::move(value)}})};
+    };
+    const auto list = [&](const char* kind, const std::vector<std::uint32_t>& members)
+    {
+        std::vector<Field> fields{{"NSInlinedValue", true}};
+        for (const auto member : members)
+        {
+            fields.push_back({"UINibEncoderEmptyKey", Reference{member}});
+        }
+        return Reference{nib.add(kind, std::move(fields))};
     };
     const bool wrong = variant == "wrong-substitution";
-    std::vector<NibBuilder::Field> listed{{"NSInlinedValue", true}};
+    const auto root = nib.declare("NSObject");
+    const auto data = nib.declare("NSIBObjectData");
+    const auto owner = nib.add("NSCustomObject", {{"NSClassName", text("NSApplication")}});
+    const auto delegate = nib.add(
+        "NSClassSwapper", {{"NSClassName", text(wrong ? "FixtureHelper" : "FixtureDelegate")},
+                           {"NSOriginalClassName", text(wrong ? "NSString" : "NSObject")},
+                           {"NSInitializeWithInit", true}});
+    const auto helper = nib.add("NSCustomObject", {{"NSClassName", text("FixtureHelper")}});
+    // Interface Builder's first responder names a class that never exists.
+    const bool unknown_coded_class = variant == "missing-collection-member";
+    const auto missing =
+        nib.declare(unknown_coded_class ? "MCUnknownCodedClass" : "NSCustomObject");
+    if (!unknown_coded_class)
+    {
+        nib.define(missing, {{"NSClassName", text("MCMissingProxy")}});
+    }
+    const auto item = nib.add("NSMenuItem", {{"NSTitle", text("Quit")}, {"NSKeyEquiv", text("q")}});
+    const auto to_delegate =
+        nib.add("NSNibOutletConnector", {{"NSSource", Reference{owner}},
+                                         {"NSDestination", Reference{delegate}},
+                                         {"NSLabel", text("delegate")}});
+    const auto to_helper =
+        nib.add("NSNibOutletConnector",
+                {{"NSSource", Reference{delegate}},
+                 {"NSDestination", Reference{helper}},
+                 {"NSLabel", text(variant == "unknown-outlet" ? "missing" : "helper")}});
+    const auto action = nib.add("NSNibControlConnector",
+                                {{"NSSource", Reference{item}}, {"NSLabel", text("terminate:")}});
+    std::vector<std::uint32_t> connections;
     if (variant != "unconnected")
     {
-        listed.push_back({"UINibEncoderEmptyKey", Reference{to_delegate}});
+        connections.push_back(to_delegate);
     }
-    listed.push_back({"UINibEncoderEmptyKey", Reference{to_helper}});
-    listed.push_back({"UINibEncoderEmptyKey", Reference{action}});
-
-    NibBuilder nib;
-    nib.add("NSObject", {{"IB.objectdata", Reference{data}}});
-    nib.add("NSIBObjectData",
-            {{"NSRoot", Reference{owner}}, {"NSConnections", Reference{connections}}});
-    nib.add("NSCustomObject", {{"NSClassName", text("NSApplication")}});
-    nib.add("NSMutableArray", listed);
-    nib.add("NSClassSwapper", {{"NSClassName", text(wrong ? "FixtureHelper" : "FixtureDelegate")},
-                               {"NSOriginalClassName", text(wrong ? "NSString" : "NSObject")},
-                               {"NSInitializeWithInit", true}});
-    nib.add("NSCustomObject", {{"NSClassName", text("FixtureHelper")}});
-    nib.add("NSCustomObject", {{"NSClassName", text("MCMissingProxy")}});
-    nib.add("NSMenuItem", {});
-    nib.add("NSNibOutletConnector", {{"NSSource", Reference{owner}},
-                                     {"NSDestination", Reference{delegate}},
-                                     {"NSLabel", text("delegate")}});
-    nib.add("NSNibOutletConnector",
-            {{"NSSource", Reference{delegate}},
-             {"NSDestination", Reference{helper}},
-             {"NSLabel", text(variant == "unknown-outlet" ? "missing" : "helper")}});
-    nib.add("NSNibControlConnector",
-            {{"NSSource", Reference{item}}, {"NSLabel", text("terminate:")}});
-    for (const auto& value : strings)
+    connections.push_back(to_helper);
+    connections.push_back(action);
+    std::vector<std::uint32_t> identifiers;
+    for (std::int32_t identifier = 1; identifier <= 5; ++identifier)
     {
-        nib.add("NSString", {{"NS.bytes", value}});
+        identifiers.push_back(nib.add("NSNumber", {{"NS.intval", identifier}}));
     }
+    nib.define(root, {{"IB.objectdata", Reference{data}}});
+    nib.define(data, {{"NSRoot", Reference{owner}},
+                      {"NSConnections", list("NSMutableArray", connections)},
+                      {"NSObjectsKeys", list("NSArray", {delegate, helper, missing, item})},
+                      {"NSObjectsValues", list("NSArray", {owner, owner, owner, owner})},
+                      {"NSOidsKeys", list("NSArray", {owner, delegate, helper, missing, item})},
+                      {"NSOidsValues", list("NSArray", identifiers)}});
+    return nib.build();
+}
+
+// A main nib as ibtool lays one out: a main menu with an application submenu,
+// a window with a custom view, and outlets and actions between them and the
+// application delegate.
+std::vector<std::byte> window_nib()
+{
+    using logic_compat::test::NibBuilder;
+    using Reference = NibBuilder::Reference;
+    using Field = NibBuilder::Field;
+    NibBuilder nib;
+    const auto text = [&](std::string value)
+    {
+        return Reference{nib.add("NSString", {{"NS.bytes", std::move(value)}})};
+    };
+    const auto list = [&](const char* kind, std::initializer_list<std::uint32_t> members)
+    {
+        std::vector<Field> fields{{"NSInlinedValue", true}};
+        for (const auto member : members)
+        {
+            fields.push_back({"UINibEncoderEmptyKey", Reference{member}});
+        }
+        return Reference{nib.add(kind, std::move(fields))};
+    };
+    const auto number = [&](std::int32_t value)
+    {
+        return nib.add("NSNumber", {{"NS.intval", value}});
+    };
+    const auto root = nib.declare("NSObject");
+    const auto data = nib.declare("NSIBObjectData");
+    const auto owner = nib.add("NSCustomObject", {{"NSClassName", text("NSApplication")}});
+    const auto delegate = nib.add("NSClassSwapper", {{"NSClassName", text("AppDelegate")},
+                                                     {"NSOriginalClassName", text("NSObject")},
+                                                     {"NSInitializeWithInit", true}});
+    const auto window = nib.declare("NSWindowTemplate");
+    const auto content = nib.declare("NSView");
+    const auto color_view = nib.declare("NSCustomView");
+    const auto inner = nib.declare("NSView");
+    const auto main_menu = nib.declare("NSMenu");
+    const auto application_item = nib.declare("NSMenuItem");
+    const auto application_menu = nib.declare("NSMenu");
+    const auto recolor = nib.declare("NSMenuItem");
+    const auto quit = nib.declare("NSMenuItem");
+
+    nib.define(root, {{"IB.objectdata", Reference{data}}, {"IB.systemFontUpdateVersion", 1}});
+    // Titled and closable, buffered, at a fixed place on a 1024 x 768 screen;
+    // the flags are those of real archives: deferred, kept when closed.
+    nib.define(window, {{"NSWindowStyleMask", 3},
+                        {"NSWindowBacking", 2},
+                        {"NSWindowRect", text("{{40, 60}, {320, 200}}")},
+                        {"NSWTFlags", 0x60780000},
+                        {"NSWindowTitle", text("Window from a nib")},
+                        {"NSWindowClass", text("NSWindow")},
+                        {"NSViewClass", NibBuilder::Nil{}},
+                        {"NSWindowView", Reference{content}},
+                        {"NSScreenRect", text("{{0, 0}, {1024, 768}}")},
+                        {"NSMaxSize", text("{10000000000000, 10000000000000}")},
+                        {"NSWindowIsRestorable", true}});
+    nib.define(content, {{"NSNextResponder", NibBuilder::Nil{}},
+                         {"NSvFlags", 256},
+                         {"NSSubviews", list("NSMutableArray", {color_view})},
+                         {"NSFrameSize", text("{320, 200}")}});
+    nib.define(color_view, {{"NSNextResponder", Reference{content}},
+                            {"NSvFlags", 256},
+                            {"NSFrameSize", text("{320, 200}")},
+                            {"NSSubviews", list("NSMutableArray", {inner})},
+                            {"NSSuperview", Reference{content}},
+                            {"NSClassName", text("ColorView")}});
+    // Refers back to the custom view while that view is still being decoded.
+    nib.define(inner, {{"NSNextResponder", Reference{color_view}},
+                       {"NSvFlags", 256},
+                       {"NSFrame", text("{{8, 8}, {16, 16}}")},
+                       {"NSSuperview", Reference{color_view}},
+                       {"NSNextKeyView", Reference{color_view}}});
+    const auto no_key = text("");
+    const auto item = [&](std::uint32_t menu, const char* title, Reference key)
+    {
+        return std::vector<Field>{{"NSMenu", Reference{menu}},
+                                  {"NSTitle", text(title)},
+                                  {"NSKeyEquiv", key},
+                                  {"NSKeyEquivModMask", 1048576},
+                                  {"NSMnemonicLoc", 2147483647}};
+    };
+    nib.define(main_menu, {{"NSTitle", text("Main Menu")},
+                           {"NSMenuItems", list("NSMutableArray", {application_item})},
+                           {"NSName", text("_NSMainMenu")}});
+    auto application_fields = item(main_menu, "Fixture", no_key);
+    application_fields.push_back({"NSAction", text("submenuAction:")});
+    application_fields.push_back({"NSTarget", Reference{application_menu}});
+    application_fields.push_back({"NSSubmenu", Reference{application_menu}});
+    nib.define(application_item, std::move(application_fields));
+    nib.define(application_menu, {{"NSTitle", text("Fixture")},
+                                  {"NSMenuItems", list("NSMutableArray", {recolor, quit})},
+                                  {"NSNoAutoenable", true},
+                                  {"NSName", text("_NSAppleMenu")}});
+    nib.define(recolor, item(application_menu, "Recolor", text("r")));
+    nib.define(quit, item(application_menu, "Quit Fixture", text("q")));
+
+    const auto outlet = [&](std::uint32_t source, std::uint32_t destination, const char* label)
+    {
+        return nib.add("NSNibOutletConnector", {{"NSSource", Reference{source}},
+                                                {"NSDestination", Reference{destination}},
+                                                {"NSLabel", text(label)}});
+    };
+    const auto to_delegate = outlet(owner, delegate, "delegate");
+    const auto to_window = outlet(delegate, window, "window");
+    const auto to_view = outlet(delegate, color_view, "colorView");
+    const auto recolor_action =
+        nib.add("NSNibControlConnector", {{"NSSource", Reference{recolor}},
+                                          {"NSDestination", Reference{delegate}},
+                                          {"NSLabel", text("recolor:")}});
+    // No destination: the action goes to the first responder.
+    const auto quit_action = nib.add(
+        "NSNibControlConnector", {{"NSSource", Reference{quit}}, {"NSLabel", text("terminate:")}});
+    nib.define(data,
+               {{"NSRoot", Reference{owner}},
+                {"NSVisibleWindows", list("NSMutableSet", {window})},
+                {"NSConnections", list("NSMutableArray", {to_delegate, to_window, to_view,
+                                                          recolor_action, quit_action})},
+                // Each object with its parent, then each object with its identifier.
+                {"NSObjectsKeys",
+                 list("NSArray", {delegate, window, content, color_view, main_menu,
+                                  application_item, application_menu, recolor, quit, inner})},
+                {"NSObjectsValues",
+                 list("NSArray", {owner, owner, window, content, owner, main_menu, application_item,
+                                  application_menu, application_menu, color_view})},
+                {"NSOidsKeys",
+                 list("NSArray", {owner, delegate, window, content, color_view, main_menu,
+                                  application_item, application_menu, recolor, quit, inner})},
+                {"NSOidsValues",
+                 list("NSArray", {number(1), number(2), number(3), number(4), number(5), number(6),
+                                  number(7), number(8), number(9), number(10), number(11)})}});
     return nib.build();
 }
 
@@ -346,7 +498,8 @@ int main(int argc, char** argv)
 {
     if (argc == 4 && std::strcmp(argv[1], "--write-nib") == 0)
     {
-        const auto bytes = fixture_nib(argv[3]);
+        const auto bytes =
+            std::string_view(argv[3]) == "window" ? window_nib() : fixture_nib(argv[3]);
         std::ofstream nib(argv[2], std::ios::binary);
         nib.write(reinterpret_cast<const char*>(bytes.data()),
                   static_cast<std::streamsize>(bytes.size()));

@@ -6,6 +6,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -35,6 +36,23 @@ class NibBuilder
     {
         objects_.push_back({std::move(class_name), std::move(fields)});
         return static_cast<std::uint32_t>(objects_.size() - 1);
+    }
+
+    // For graphs with cycles: an object whose fields are supplied later.
+    std::uint32_t declare(std::string class_name)
+    {
+        return add(std::move(class_name), {});
+    }
+
+    void define(std::uint32_t object, std::vector<Field> fields)
+    {
+        objects_.at(object).fields = std::move(fields);
+    }
+
+    // Records that objects of class_name may be decoded as fallback instead.
+    void add_fallback(std::string class_name, std::string fallback)
+    {
+        fallbacks_.push_back({std::move(class_name), std::move(fallback)});
     }
 
     [[nodiscard]] std::vector<std::byte> build() const
@@ -102,11 +120,23 @@ class NibBuilder
             varint(key_bytes, static_cast<std::uint32_t>(key.size()));
             key_bytes += key;
         }
-        std::string class_bytes;
-        for (const auto& name : classes)
+        std::vector<std::vector<std::uint32_t>> class_fallbacks(classes.size());
+        for (const auto& [name, fallback] : fallbacks_)
         {
+            const auto fallback_index = index_of(classes, fallback);
+            class_fallbacks.resize(classes.size());
+            class_fallbacks[index_of(classes, name)].push_back(fallback_index);
+        }
+        std::string class_bytes;
+        for (std::size_t index = 0; index < classes.size(); ++index)
+        {
+            const auto& name = classes[index];
             varint(class_bytes, static_cast<std::uint32_t>(name.size() + 1));
-            varint(class_bytes, 0);
+            varint(class_bytes, static_cast<std::uint32_t>(class_fallbacks[index].size()));
+            for (const auto fallback : class_fallbacks[index])
+            {
+                raw(class_bytes, fallback);
+            }
             class_bytes += name;
             class_bytes += '\0';
         }
@@ -156,6 +186,7 @@ class NibBuilder
         std::vector<Field> fields;
     };
     std::vector<Object> objects_;
+    std::vector<std::pair<std::string, std::string>> fallbacks_;
 };
 
 } // namespace logic_compat::test

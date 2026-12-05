@@ -380,7 +380,7 @@ void prepare_guest_process(int argc, char** argv)
     message<void>(class_object("NSProcessInfo"), "initializeWithArguments:count:environment:", argv,
                   argc, environ ? environ : no_environment);
 #ifdef LOGIC_GNUSTEP_GUI
-    logic_compat_appkit_prepare();
+    appkit::prepare();
 #endif
 }
 

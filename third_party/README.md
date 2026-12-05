@@ -41,7 +41,16 @@ code can be combined in a GPL-3.0-or-later project; the libraries are linked dyn
 their notices and licence texts are kept in place.
 
 `gnustep-gui` and `gnustep-back` were imported the same way on the same day, each without its
-top-level `.gitignore` and with no patches. In `gnustep-gui/Source` and `Headers`, 679 of 684
+top-level `.gitignore`. The gui copy has two local fixes:
+
+* `Source/GSNibLoading.m` releases the retained class, extension and resource names in
+  `NSCustomView` and `NSCustomResource`. LeakSanitizer traced these to discarded nib placeholders.
+* `Source/NSLayoutConstraint.m` checks the other object's class before comparing constraint
+  fields in `isEqual:`. The nib loader's object map can compare a constraint with a view
+  when their hashes land in the same bucket.
+
+Both files carry GNUstep's LGPL notice, retained in place. `gnustep-back` has no patches.
+In `gnustep-gui/Source` and `Headers`, 679 of 684
 files carry the LGPL notice; `NSSegmentedControl.m`, `GSIconManager.m` and `GSIconManager.h`
 carry a GPL notice instead (version 2 or later for the first, 3 or later for the other two),
 so the built `libgnustep-gui` must be treated as GPL-3.0-or-later.
