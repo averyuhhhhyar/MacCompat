@@ -1,0 +1,466 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/macho/inspector.hpp>
+#include <logic_compat/platform.hpp>
+
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+namespace
+{
+
+using logic_compat::macho::ErrorCode;
+using logic_compat::macho::inspect_bytes;
+using logic_compat::macho::Options;
+
+constexpr std::uint32_t cpu_x86_64 = 0x01000007;
+constexpr std::uint32_t cpu_arm64 = 0x0100000c;
+constexpr std::size_t header_size = 32;
+constexpr std::size_t segment_command_offset = header_size;
+constexpr std::size_t segment_command_size = 152;
+constexpr std::size_t dylib_command_offset = segment_command_offset + segment_command_size;
+constexpr std::size_t dylib_command_size = 56;
+constexpr std::size_t symtab_command_offset = dylib_command_offset + dylib_command_size;
+constexpr std::size_t build_version_command_offset = symtab_command_offset + 24;
+constexpr std::size_t signature_command_offset = build_version_command_offset + 24;
+constexpr std::size_t payload_offset = signature_command_offset + 16;
+constexpr std::size_t dylib_name_offset = 24;
+constexpr std::uint32_t lc_segment_64 = 0x19;
+constexpr std::uint32_t lc_symtab = 0x02;
+constexpr std::uint32_t lc_load_dylib = 0x0c;
+constexpr std::uint32_t lc_build_version = 0x32;
+constexpr std::uint32_t lc_code_signature = 0x1d;
+constexpr std::uint32_t section_zero_fill = 0x01;
+
+struct Fixture
+{
+    std::vector<std::byte> bytes;
+    std::uint32_t symbol_offset;
+    std::uint32_t string_offset;
+    std::uint32_t signature_offset;
+};
+
+std::size_t aligned_size(std::size_t value, std::size_t alignment)
+{
+    return (value + alignment - 1) & ~(alignment - 1);
+}
+
+void put_u32(std::vector<std::byte>& bytes, std::size_t offset, std::uint32_t value)
+{
+    for (std::size_t index = 0; index < 4; ++index)
+    {
+        bytes[offset + index] = static_cast<std::byte>((value >> (index * 8)) & 0xff);
+    }
+}
+
+void put_u64(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t value)
+{
+    put_u32(bytes, offset, static_cast<std::uint32_t>(value));
+    put_u32(bytes, offset + 4, static_cast<std::uint32_t>(value >> 32));
+}
+
+void put_be32(std::vector<std::byte>& bytes, std::size_t offset, std::uint32_t value)
+{
+    for (std::size_t index = 0; index < 4; ++index)
+    {
+        bytes[offset + index] = static_cast<std::byte>((value >> ((3 - index) * 8)) & 0xff);
+    }
+}
+
+void put_be64(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t value)
+{
+    put_be32(bytes, offset, static_cast<std::uint32_t>(value >> 32));
+    put_be32(bytes, offset + 4, static_cast<std::uint32_t>(value));
+}
+
+void put_text(std::vector<std::byte>& bytes, std::size_t offset, const std::string& value)
+{
+    for (std::size_t index = 0; index < value.size(); ++index)
+    {
+        bytes[offset + index] = static_cast<std::byte>(static_cast<unsigned char>(value[index]));
+    }
+}
+
+Fixture make_thin(std::uint32_t cpu_type = cpu_x86_64, std::uint32_t cpu_subtype = 3)
+{
+    constexpr std::string_view library_path = "/usr/lib/libSystem.B.dylib";
+    constexpr std::string_view symbol_names{"\0_main\0_undefined\0", 18};
+    const auto dylib_command_size = aligned_size(dylib_name_offset + library_path.size() + 1, 8);
+    const auto commands_size = segment_command_size + dylib_command_size + 24 + 24 + 16;
+    const auto data_offset = header_size + commands_size;
+    const auto symbol_offset = data_offset + 4;
+    const auto string_offset = symbol_offset + 32;
+    const auto signature_offset = string_offset + symbol_names.size();
+    const auto file_size = signature_offset + 12;
+    std::vector<std::byte> bytes(file_size);
+
+    put_u32(bytes, 0, 0xfeedfacf);
+    put_u32(bytes, 4, cpu_type);
+    put_u32(bytes, 8, cpu_subtype);
+    put_u32(bytes, 12, 2);
+    put_u32(bytes, 16, 5);
+    put_u32(bytes, 20, static_cast<std::uint32_t>(commands_size));
+    put_u32(bytes, 24, 0x200000);
+    put_u32(bytes, 28, 0);
+
+    put_u32(bytes, segment_command_offset, lc_segment_64);
+    put_u32(bytes, segment_command_offset + 4, segment_command_size);
+    put_text(bytes, segment_command_offset + 8, "__TEXT");
+    put_u64(bytes, segment_command_offset + 24, 0x100000000);
+    put_u64(bytes, segment_command_offset + 32, file_size);
+    put_u64(bytes, segment_command_offset + 40, 0);
+    put_u64(bytes, segment_command_offset + 48, file_size);
+    put_u32(bytes, segment_command_offset + 56, 5);
+    put_u32(bytes, segment_command_offset + 60, 5);
+    put_u32(bytes, segment_command_offset + 64, 1);
+    put_u32(bytes, segment_command_offset + 68, 0);
+
+    const auto section_offset = segment_command_offset + 72;
+    put_text(bytes, section_offset, "__text");
+    put_text(bytes, section_offset + 16, "__TEXT");
+    put_u64(bytes, section_offset + 32, 0x100000000 + data_offset);
+    put_u64(bytes, section_offset + 40, 4);
+    put_u32(bytes, section_offset + 48, static_cast<std::uint32_t>(data_offset));
+    put_u32(bytes, section_offset + 52, 2);
+    put_u32(bytes, section_offset + 64, 0x80000400);
+
+    put_u32(bytes, dylib_command_offset, lc_load_dylib);
+    put_u32(bytes, dylib_command_offset + 4, static_cast<std::uint32_t>(dylib_command_size));
+    put_u32(bytes, dylib_command_offset + 8, dylib_name_offset);
+    put_u32(bytes, dylib_command_offset + 12, 1);
+    put_u32(bytes, dylib_command_offset + 16, 0x10000);
+    put_u32(bytes, dylib_command_offset + 20, 0x10000);
+    put_text(bytes, dylib_command_offset + dylib_name_offset, std::string(library_path));
+
+    put_u32(bytes, symtab_command_offset, lc_symtab);
+    put_u32(bytes, symtab_command_offset + 4, 24);
+    put_u32(bytes, symtab_command_offset + 8, static_cast<std::uint32_t>(symbol_offset));
+    put_u32(bytes, symtab_command_offset + 12, 2);
+    put_u32(bytes, symtab_command_offset + 16, static_cast<std::uint32_t>(string_offset));
+    put_u32(bytes, symtab_command_offset + 20, static_cast<std::uint32_t>(symbol_names.size()));
+
+    put_u32(bytes, build_version_command_offset, lc_build_version);
+    put_u32(bytes, build_version_command_offset + 4, 24);
+    put_u32(bytes, build_version_command_offset + 8, 1);
+    put_u32(bytes, build_version_command_offset + 12, 0x000d0000);
+    put_u32(bytes, build_version_command_offset + 16, 0x000e0000);
+    put_u32(bytes, build_version_command_offset + 20, 0);
+
+    put_u32(bytes, signature_command_offset, lc_code_signature);
+    put_u32(bytes, signature_command_offset + 4, 16);
+    put_u32(bytes, signature_command_offset + 8, static_cast<std::uint32_t>(signature_offset));
+    put_u32(bytes, signature_command_offset + 12, 12);
+
+    put_text(bytes, data_offset, "TEXT");
+    put_u32(bytes, symbol_offset, 1);
+    bytes[symbol_offset + 4] = std::byte{0x0f};
+    bytes[symbol_offset + 5] = std::byte{1};
+    put_u64(bytes, symbol_offset + 8, 0x100000000 + data_offset);
+    put_u32(bytes, symbol_offset + 16, 7);
+    bytes[symbol_offset + 20] = std::byte{0x01};
+    put_text(bytes, string_offset, std::string(symbol_names));
+    put_text(bytes, signature_offset, "SIGNATURE123");
+
+    return {std::move(bytes), static_cast<std::uint32_t>(symbol_offset),
+            static_cast<std::uint32_t>(string_offset),
+            static_cast<std::uint32_t>(signature_offset)};
+}
+
+std::vector<std::byte> make_fat32(const Fixture& x86, const Fixture& arm)
+{
+    constexpr std::uint32_t x86_offset = 4096;
+    constexpr std::uint32_t arm_offset = 8192;
+    std::vector<std::byte> bytes(arm_offset + arm.bytes.size());
+    put_be32(bytes, 0, 0xcafebabe);
+    put_be32(bytes, 4, 2);
+    put_be32(bytes, 8, cpu_x86_64);
+    put_be32(bytes, 12, 3);
+    put_be32(bytes, 16, x86_offset);
+    put_be32(bytes, 20, static_cast<std::uint32_t>(x86.bytes.size()));
+    put_be32(bytes, 24, 12);
+    put_be32(bytes, 28, cpu_arm64);
+    put_be32(bytes, 32, 0);
+    put_be32(bytes, 36, arm_offset);
+    put_be32(bytes, 40, static_cast<std::uint32_t>(arm.bytes.size()));
+    put_be32(bytes, 44, 12);
+    std::copy(x86.bytes.begin(), x86.bytes.end(), bytes.begin() + x86_offset);
+    std::copy(arm.bytes.begin(), arm.bytes.end(), bytes.begin() + arm_offset);
+    return bytes;
+}
+
+std::vector<std::byte> make_fat64(const Fixture& x86)
+{
+    constexpr std::uint64_t slice_offset = 4096;
+    std::vector<std::byte> bytes(slice_offset + x86.bytes.size());
+    put_be32(bytes, 0, 0xcafebabf);
+    put_be32(bytes, 4, 1);
+    put_be32(bytes, 8, cpu_x86_64);
+    put_be32(bytes, 12, 3);
+    put_be64(bytes, 16, slice_offset);
+    put_be64(bytes, 24, x86.bytes.size());
+    put_be32(bytes, 32, 12);
+    put_be32(bytes, 36, 0);
+    std::copy(x86.bytes.begin(), x86.bytes.end(), bytes.begin() + slice_offset);
+    return bytes;
+}
+
+void expect_error(const std::vector<std::byte>& bytes, ErrorCode code)
+{
+    const auto result = inspect_bytes(bytes);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code, code);
+}
+
+TEST(MachOInspector, ParsesThinX86_64HeaderCommandsSegmentsSectionsAndSymbols)
+{
+    const auto fixture = make_thin();
+    const auto result = inspect_bytes(fixture.bytes, {.collect_symbols = true});
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_EQ(result->container_kind, "thin Mach-O");
+    EXPECT_EQ(result->architecture.name, "x86_64");
+    EXPECT_EQ(result->file_type, "executable");
+    EXPECT_EQ(result->slice_offset, 0);
+    EXPECT_EQ(result->load_command_count, 5);
+    ASSERT_EQ(result->segments.size(), 1);
+    EXPECT_EQ(result->segments[0].name, "__TEXT");
+    ASSERT_EQ(result->segments[0].sections.size(), 1);
+    EXPECT_EQ(result->segments[0].sections[0].name, "__text");
+    ASSERT_EQ(result->dynamic_libraries.size(), 1);
+    EXPECT_EQ(result->dynamic_libraries[0].path, "/usr/lib/libSystem.B.dylib");
+    EXPECT_EQ(result->dynamic_libraries[0].kind, "load");
+    ASSERT_EQ(result->build_versions.size(), 1);
+    EXPECT_EQ(result->build_versions[0].minimum_os, 0x000d0000);
+    EXPECT_EQ(result->symbol_count, 2);
+    ASSERT_EQ(result->symbols.size(), 2);
+    EXPECT_EQ(result->symbols[0].name, "_main");
+    EXPECT_EQ(result->symbols[1].name, "_undefined");
+    EXPECT_TRUE(result->has_code_signature);
+    EXPECT_EQ(result->code_signature.file_offset, fixture.signature_offset);
+    EXPECT_EQ(result->code_signature.size, 12);
+}
+
+TEST(MachOInspector, InspectsUniversal32And64BitFatContainers)
+{
+    const auto x86 = make_thin();
+    const auto arm = make_thin(cpu_arm64, 0);
+    const auto fat = make_fat32(x86, arm);
+    const auto result = inspect_bytes(fat);
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_EQ(result->container_kind, "universal Mach-O");
+    EXPECT_EQ(result->architecture.name, "x86_64");
+    EXPECT_EQ(result->slice_offset, 4096);
+    ASSERT_EQ(result->slices.size(), 2);
+    EXPECT_EQ(result->slices[1].architecture.name, "arm64");
+
+    const auto fat64 = make_fat64(x86);
+    const auto result64 = inspect_bytes(fat64);
+    ASSERT_TRUE(result64) << result64.error().message;
+    EXPECT_EQ(result64->container_kind, "64-bit universal Mach-O");
+    EXPECT_EQ(result64->slice_offset, 4096);
+}
+
+TEST(MachOInspector, ReportsSymbolCollectionLimit)
+{
+    const auto fixture = make_thin();
+    const auto result =
+        inspect_bytes(fixture.bytes, {.collect_symbols = true, .maximum_symbols = 1});
+    ASSERT_TRUE(result);
+    EXPECT_EQ(result->symbol_count, 2);
+    ASSERT_EQ(result->symbols.size(), 1);
+    EXPECT_TRUE(result->symbols_truncated);
+}
+
+TEST(MachOInspector, AllowsZeroFillSectionsWithoutFileBacking)
+{
+    auto fixture = make_thin();
+    const auto section_offset = segment_command_offset + 72;
+    put_u32(fixture.bytes, section_offset + 48, 0xffffffff);
+    put_u32(fixture.bytes, section_offset + 64, section_zero_fill);
+    const auto result = inspect_bytes(fixture.bytes);
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_FALSE(result->segments[0].sections[0].has_file_contents);
+}
+
+TEST(MachOInspector, RejectsTruncatedAndNonMachOInputs)
+{
+    auto fixture = make_thin();
+    fixture.bytes.resize(31);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+    expect_error({}, ErrorCode::not_mach_o);
+    std::vector<std::byte> text(128, std::byte{'A'});
+    expect_error(text, ErrorCode::not_mach_o);
+
+    fixture = make_thin();
+    fixture.bytes.resize(27);
+    put_u32(fixture.bytes, 0, 0xfeedface);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, RejectsUnsupportedByteOrderAndArchitecture)
+{
+    std::vector<std::byte> swapped{std::byte{0xfe}, std::byte{0xed}, std::byte{0xfa},
+                                   std::byte{0xcf}};
+    expect_error(swapped, ErrorCode::unsupported_byte_order);
+    auto arm = make_thin(cpu_arm64, 0);
+    expect_error(arm.bytes, ErrorCode::unsupported_architecture);
+}
+
+TEST(MachOInspector, RejectsMalformedLoadCommandSizesAndCounts)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, dylib_command_offset + 4, 0);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, dylib_command_offset + 4, 25);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, 16, 1000);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, 20, 8);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, ReportsUnknownRequiredLoadCommandsWithoutExecutingThem)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, segment_command_offset, 0x80001234);
+    const auto result = inspect_bytes(fixture.bytes);
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_TRUE(result->segments.empty());
+    ASSERT_EQ(result->unknown_required_commands.size(), 1);
+    EXPECT_EQ(result->unknown_required_commands[0], 0x80001234);
+}
+
+TEST(MachOInspector, ParsesMainEntryPointCommand)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, segment_command_offset, 0x80000028);
+    put_u64(fixture.bytes, segment_command_offset + 8, 0x120);
+    put_u64(fixture.bytes, segment_command_offset + 16, 0);
+    const auto result = inspect_bytes(fixture.bytes);
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_TRUE(result->has_main_entry_point);
+    EXPECT_EQ(result->main_entry_point, 0x120);
+}
+
+TEST(MachOInspector, RejectsInvalidSegmentAndSectionExtents)
+{
+    auto fixture = make_thin();
+    put_u64(fixture.bytes, segment_command_offset + 48, fixture.bytes.size() + 1);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    const auto section_offset = segment_command_offset + 72;
+    put_u64(fixture.bytes, section_offset + 40, fixture.bytes.size() + 1);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, segment_command_offset + 64, 100);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, RejectsMalformedDynamicLibraryStrings)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, dylib_command_offset + 8, 0xffffffff);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, dylib_command_offset + 8, dylib_command_size - 1);
+    fixture.bytes[dylib_command_offset + dylib_command_size - 1] = std::byte{'x'};
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, RejectsInvalidSymbolAndCodeSignatureTables)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, symtab_command_offset + 8, 0xffffffff);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, fixture.symbol_offset, 0xffffffff);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    fixture = make_thin();
+    put_u32(fixture.bytes, signature_command_offset + 8, 0xffffffff);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, RejectsInvalidUniversalTablesSlicesAndArchitectures)
+{
+    const auto x86 = make_thin();
+    const auto arm = make_thin(cpu_arm64, 0);
+    auto fat = make_fat32(x86, arm);
+    put_be32(fat, 4, 0xffffffff);
+    expect_error(fat, ErrorCode::malformed);
+
+    fat = make_fat32(x86, arm);
+    put_be32(fat, 36, 4096);
+    expect_error(fat, ErrorCode::malformed);
+
+    fat = make_fat32(x86, arm);
+    put_be32(fat, 24, 13);
+    expect_error(fat, ErrorCode::malformed);
+
+    fat = make_fat32(x86, arm);
+    put_be32(fat, 16, 4097);
+    expect_error(fat, ErrorCode::malformed);
+
+    fat = make_fat32(x86, arm);
+    constexpr std::uint32_t overlapping_arm_offset = 4100;
+    put_be32(fat, 36, overlapping_arm_offset);
+    put_be32(fat, 44, 2);
+    std::copy(arm.bytes.begin(), arm.bytes.end(), fat.begin() + overlapping_arm_offset);
+    expect_error(fat, ErrorCode::malformed);
+
+    std::vector<std::byte> arm_only(8 + 20 + arm.bytes.size());
+    put_be32(arm_only, 0, 0xcafebabe);
+    put_be32(arm_only, 4, 1);
+    put_be32(arm_only, 8, cpu_arm64);
+    put_be32(arm_only, 12, 0);
+    put_be32(arm_only, 16, 28);
+    put_be32(arm_only, 20, static_cast<std::uint32_t>(arm.bytes.size()));
+    put_be32(arm_only, 24, 2);
+    std::copy(arm.bytes.begin(), arm.bytes.end(), arm_only.begin() + 28);
+    expect_error(arm_only, ErrorCode::unsupported_architecture);
+}
+
+TEST(MachOInspector, OpensFilesAndReportsIoErrors)
+{
+    const auto fixture = make_thin();
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("logic-compat-" + std::to_string(getpid()) + ".macho");
+    {
+        std::ofstream output(path, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(fixture.bytes.data()),
+                     static_cast<std::streamsize>(fixture.bytes.size()));
+    }
+    const auto result = logic_compat::macho::inspect_file(path);
+    std::filesystem::remove(path);
+    ASSERT_TRUE(result) << result.error().message;
+
+    const auto missing = logic_compat::macho::inspect_file(path);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::io);
+}
+
+TEST(PlatformDetection, ReportsCurrentBuildHost)
+{
+    EXPECT_EQ(logic_compat::host_os_name(), "Linux");
+    EXPECT_EQ(logic_compat::host_architecture_name(), "x86_64");
+}
+
+} // namespace

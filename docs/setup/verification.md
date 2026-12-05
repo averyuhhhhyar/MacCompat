@@ -1,0 +1,236 @@
+# Bootstrap verification · 2026-12-05
+
+**Initial setup result:** dev, ASan+UBSan, TSan, release-debug and release each built and passed
+the original `inspector.placeholder` smoke test (1/1). The first Mach-O implementation and its
+expanded verification are recorded in [the handover](../handover.md).
+Host: x86_64 Ubuntu 26.04.1, GCC/G++ 15.2.0, CMake 4.2.3, Ninja 1.13.2. Other versions
+and constraints are in [environment.md](environment.md). Commands below are run from the
+repository root unless otherwise noted; `T` denotes a fresh scratch directory.
+
+## Compiler and editor tools
+
+```sh
+T=$(mktemp -d)
+cat > "$T/probe.cpp" <<'EOF'
+#include <expected>
+constexpr int value() { if consteval { return 23; } else { return 0; } }
+static_assert(value() == 23);
+int main() { return std::expected<int, int>{0}.value(); }
+EOF
+for cxx in g++ /usr/bin/g++; do
+    "$cxx" -std=c++23 -Wall -Wextra -Wpedantic -Werror "$T/probe.cpp" -o "$T/probe" &&
+        "$T/probe" || exit 1
+done
+ccache /usr/bin/g++ -std=c++23 -c "$T/probe.cpp" -o "$T/probe.o"
+/usr/bin/g++ -fuse-ld=mold "$T/probe.o" -o "$T/probe"
+"$T/probe"
+readelf -p .comment "$T/probe"
+```
+
+**Pass:** both `PATH` GCC 17 experimental and Ubuntu GCC 15 compiled and ran the C++23 probe.
+ccache 4.12.3 compiled the object; the resulting ELF identified mold 2.40.4.
+
+```sh
+scripts/llvm-tool clang-format --version
+echo 'int main(){if(true){return 0;}return 1;}' |
+    scripts/llvm-tool clang-format --style=file --assume-filename=sample.cpp
+scripts/format --check
+scripts/llvm-tool clang-tidy -p build/dev src/tools/macho_inspect/main.cpp tests/unit/inspector_smoke.cpp
+clangd --query-driver='/usr/bin/g++,/usr/bin/gcc' --check=src/tools/macho_inspect/main.cpp
+```
+
+**Pass:** clang-format 21.1.8 output matched the following before formatting project files.
+This version rejected the literal `Standard: c++23`; the checked-in style uses `Latest`.
+
+```cpp
+int main()
+{
+    if (true)
+    {
+        return 0;
+    }
+    return 1;
+}
+```
+
+clang-tidy 21.1.8 reported no project diagnostics. clangd 21.1.8 loaded
+`build/dev/compile_commands.json`, queried `/usr/bin/g++` and reported zero errors.
+The VS Code JSON files parsed with `python3 -m json.tool`; the GUI editor was not launched.
+
+## Builds and execution
+
+```sh
+cmake --list-presets=all
+for p in dev asan tsan release-debug release; do
+    cmake --preset "$p" && cmake --build --preset "$p" && ctest --preset "$p" || exit 1
+done
+ctest --preset dev -L fast
+scripts/check
+ninja -C build/dev -t commands macho-inspect
+readelf -p .comment build/dev/bin/macho-inspect
+readelf -d build/asan/bin/macho-inspect
+readelf -d build/tsan/bin/macho-inspect
+```
+
+Both project entries in each compilation database had `-std=c++23 -Wall -Wextra -Wpedantic
+-Werror`. Ninja invoked `/usr/bin/ccache /usr/bin/g++`; the default-preset executables linked
+with mold. Release-debug had `-O2 -g`, release had `-O3`, dev had `-Og -ggdb3
+-fno-omit-frame-pointer` and `_GLIBCXX_ASSERTIONS`. Both sanitizer builds had `-O1 -g` and
+frame pointers. The ASan executable depends on `libasan.so.8` and `libubsan.so.1`; the separate
+TSan executable depends on `libtsan.so.2`. The ASan test preset uses a distinct sanitizer
+exit code so a sanitizer failure cannot masquerade as the CLI's expected failure.
+
+**Fallback pass:** `cmake --preset dev -B "$T/fallback" -DMOLD_PROGRAM:FILEPATH=OFF
+-DCCACHE_PROGRAM:FILEPATH=OFF`, `cmake --build "$T/fallback" -j4`,
+`ctest --test-dir "$T/fallback" --output-on-failure`: 1/1, with neither launcher nor mold in
+the generated commands.
+
+**Optional SDL build pass:**
+
+```sh
+cmake --preset dev -B build/wayland -DLOGIC_BUILD_SDL=ON
+cmake --build build/wayland --target SDL3-shared -j3
+grep -E 'SDL_(AUDIO_DISABLED|VIDEO_DRIVER_WAYLAND) ' \
+    build/wayland/third_party/SDL/include-config-debug/build_config/SDL_build_config.h
+```
+
+Produced `libSDL3.so.0.4.22`, with `SDL_AUDIO_DISABLED` and `SDL_VIDEO_DRIVER_WAYLAND` both 1.
+No application window was opened. SDL was absent from the core dev build.
+
+**Debugger pass:** `DEBUGINFOD_URLS='' gdb -nx -q -batch -ex start -ex bt
+build/dev/bin/macho-inspect` stopped in `main`. `-ex "generate-core-file $T/probe.core"` at
+that breakpoint produced a core; `gdb -nx -q -batch -ex bt build/dev/bin/macho-inspect
+"$T/probe.core"` resolved the frame. `strace -e trace=write build/dev/bin/macho-inspect`
+showed a write to fd 2 followed by exit 1.
+
+## Clean offline rebuild
+
+A separate Git index exported only distributable files (no commit, previous build, local
+tool binaries or disk image). The three exported vendor trees compared byte-for-byte equal
+to the working copies. The build ran inside Bubblewrap with a fresh writable `/tmp`, ccache
+disabled and a separate network namespace with no routes.
+
+```sh
+mkdir -p "$T/proof/source"
+(
+    export GIT_INDEX_FILE="$T/export-index"
+    git add -A
+    git diff --cached --check
+    git checkout-index -a --prefix="$T/proof/source/"
+)
+for dep in googletest spdlog SDL; do
+    diff -qr "third_party/$dep" "$T/proof/source/third_party/$dep" || exit 1
+done
+bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp \
+    --bind "$T/proof" /tmp/work --setenv TMPDIR /tmp --setenv CCACHE_DISABLE 1 \
+    --setenv CCACHE_TEMPDIR /tmp --chdir /tmp/work/source -- sh -ec \
+    'cat /proc/net/route; cmake --preset dev; cmake --build --preset dev; ctest --preset dev'
+```
+
+**Initial setup pass:** empty routing table, fresh compiler/configure checks, all 16 build steps and 1/1
+smoke test passed. An earlier sandbox with read-only `/tmp` compiled successfully but GoogleTest
+could not capture stderr there; the writable tmpfs above resolved that without enabling network.
+
+## Hooks, provenance and final state
+
+`git config --local --get core.hooksPath` returned `.githooks`. `git hook run pre-commit` and
+`git hook run pre-push` both passed with dev and asan configured. Additional pre-commit
+checks used a disposable index and an Objective-C++ path containing spaces and brackets:
+
+```sh
+(
+    set -eu
+    export GIT_INDEX_FILE="$T/hook-index"
+    d=$(mktemp -d .hook-test.XXXXXX)
+    f="$d/spaced [fixture].mm"
+    trap 'rm -f -- "$f" "$d/test.txt"; rmdir "$d"' EXIT
+    printf 'int fixture(){return 1;}\n' > "$f"
+    git add -- "$f"
+    staged=$(git rev-parse ":$f")
+    echo '// unstaged' >> "$f"
+    if git hook run pre-commit; then exit 1; fi
+    test "$staged" = "$(git rev-parse ":$f")"
+    grep -Fx '// unstaged' "$f"
+    git add -- "$f"
+    git hook run pre-commit
+    test "$(git rev-parse ":$f")" = "$(git hash-object "$f")"
+    grep -Fx '{' "$f"
+    printf 'trailing space \n' > "$d/test.txt"
+    git add -- "$d/test.txt"
+    if git hook run pre-commit; then exit 1; fi
+)
+```
+
+**Pass:** partial staging was rejected before edits; the fully staged source was formatted
+and re-staged; staged non-source trailing whitespace failed. Dev fast tests and both pre-push
+suites passed. No commit or push was made.
+
+`sha256sum` on the archives, license inspection and `diff -qr` against the extracted releases
+confirmed the [dependency records](../../third_party/README.md) and the two documented Git
+metadata omissions. `git ls-files --others --ignored --exclude-standard -- third_party`
+returned no missing vendored files. A temporary index was used to check/export the project
+without making a commit. The added files passed `git diff --cached --check` when excluding
+`AGENTS.md`; that pre-existing instruction file has an externally-added blank line at EOF and
+is intentionally unchanged. In the real index `git ls-files --cached` returned no files;
+`git status --short --branch` showed the setup files as new with no commits. Initial and current
+`AGENTS.md` hashes and the concurrent blank-line change are recorded in
+[environment.md](environment.md).
+
+**Host limits:** interactive sudo unavailable, Valgrind absent, hardware perf counters denied,
+rr untested. GitHub Actions was configured but not run remotely; the repository has no remote.
+See [remaining system setup](remaining-system-setup.md) for optional installation commands.
+
+## Mach-O inspector foundation · final run
+
+The placeholder was replaced by a read-only 64-bit Intel Mach-O inspector. GCC 15.2
+feature-test probe confirmed `__cpp_lib_expected == 202211L`; the parser uses
+`std::expected` with project-owned bounds-checked byte decoding.
+
+```sh
+scripts/format
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev --output-on-failure
+build/dev/bin/macho-inspector-unit-tests --gtest_brief=1
+(cd build/dev/bin && ./macho-inspector-cli-smoke --gtest_brief=1)
+scripts/format --check
+scripts/llvm-tool clang-tidy -p build/dev \
+    src/loader/macho_inspector.cpp src/logging/logging.cpp src/tools/macho_inspect/main.cpp \
+    tests/unit/macho_inspector_test.cpp tests/integration/cli_smoke.cpp
+```
+
+**Pass:** both CTest entries passed (unit and CLI integration). GoogleTest reports
+15/15 unit/platform cases and 3/3 CLI process tests. clang-format check passed.
+clang-tidy completed without project-source findings; third-party header warnings
+were suppressed by its header filter.
+
+```sh
+scripts/check
+cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan --output-on-failure
+for p in release-debug release; do
+    cmake --preset "$p" && cmake --build --preset "$p" &&
+        ctest --preset "$p" --output-on-failure
+done
+```
+
+**Pass:** `scripts/check` passed formatting plus dev and ASan+UBSan (2/2 CTest entries in
+each); TSan passed 2/2; release-debug passed 2/2; release passed 2/2.
+The commit and push hooks were then run: pre-commit formatting/whitespace/dev-fast
+passed and pre-push dev plus ASan+UBSan passed.
+
+**CMake 4.4.2:** Kitware's official x86_64 Linux tarball in `/tmp` matched the
+official SHA-256 in the host inventory. A clean separate `dev` configure/build and
+CTest passed 2/2 with the same GCC 15.2 and Ninja toolchain. No system install was
+performed.
+
+**Final offline export:** a fresh temporary Git index exported all tracked-as-added
+project files, excluding the ignored DMG/build output. Bubblewrap isolated networking
+(empty `/proc/net/route`), ccache was disabled, and a fresh `/tmp` was provided. The
+clean CMake configure, all 22 build steps and CTest passed 2/2. Normal configure and
+build have no network-fetch mechanism.
+
+The valid Mach-O and universal fixtures are generated as small in-memory byte vectors.
+No legally redistributable real x86_64 Mach-O fixture or macOS `otool` comparison was
+available. The local 1.2 GiB disk image was not opened or used. See the
+[Darling reuse assessment](../research/darling-reuse.md) and
+[handover](../handover.md) for explicit behavior boundaries and next steps.

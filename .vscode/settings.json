@@ -1,0 +1,16 @@
+{
+  "cmake.useCMakePresets": "always",
+  "cmake.configureOnOpen": false,
+  "clangd.arguments": [
+    "--query-driver=/usr/bin/gcc,/usr/bin/g++,/usr/bin/x86_64-linux-gnu-gcc-*,/usr/bin/x86_64-linux-gnu-g++-*"
+  ],
+  "C_Cpp.intelliSenseEngine": "disabled",
+  "[c][cpp][objective-c][objective-cpp]": {
+    "editor.defaultFormatter": "llvm-vs-code-extensions.vscode-clangd",
+    "editor.formatOnSave": true
+  },
+  "files.watcherExclude": {
+    "**/build/**": true,
+    "**/.local-tools/**": true
+  }
+}

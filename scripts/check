@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")/.."
+scripts/format --check
+for profile in dev asan; do
+    cmake --preset "$profile"
+    cmake --build --preset "$profile"
+    ctest --preset "$profile"
+done

@@ -1,0 +1,56 @@
+# Bootstrap host · 2026-12-05
+
+Ubuntu 26.04.1 LTS (Resolute), kernel `7.0.0-44-generic`, glibc 2.43, x86_64. AMD Ryzen 5
+9600X (family 26, model 68), 6 cores / 12 logical CPUs. Before vendoring: 32 GiB available on
+the project filesystem; 29 GiB RAM, 20 GiB available, 8 GiB swap. The preset build parallelism
+is four jobs. Inventory commands: `uname -a`, `cat /etc/os-release`, `lscpu`, `id`,
+`df -h . /tmp`, `free -h`, `nproc`, `sudo -n -l`.
+
+The bootstrap user was unprivileged; sudo requires interactive authentication. No system
+packages, kernel settings, shell profiles or user-wide Git settings were changed. There was no
+repository. `AGENTS.md` and a local disk image predated setup; `*.dmg` is ignored. Initial
+SHA-256 of `AGENTS.md`: `84640bb8c9241763e63a9e4e2686052a03d4990eed829719969f2015289782d5`.
+OpenCode reported that this instruction file changed during the later implementation session.
+It now has one additional blank line at EOF (SHA-256
+`9d534f3a1f19f206fc5e993454180b7354a29f652597b15e1170537593634848`); this agent did not
+edit it and preserved that concurrent change.
+
+| Tool(s) run | Version or result |
+| --- | --- |
+| `gcc --version`, `g++ --version` on `PATH` | 17.0.0 20261204 experimental, from `~/.local/gcc-trunk-bin` |
+| `/usr/bin/gcc --version`, `/usr/bin/g++ --version` | Ubuntu 15.2.0-16ubuntu1; **used for every preset** |
+| `cmake --version`, `ninja --version` | 4.2.3 / 1.13.2; preset schema 6 (CMake ≥3.25) |
+| `git --version`, `python3 --version` | 2.53.0 / 3.14.4 |
+| `ccache --version`, `mold --version` | 4.12.3 / 2.40.4; compile and link verified |
+| `gdb --version`, `strace --version` | 17.1 / 6.19 |
+| `pkg-config --version`, `ld/objdump/readelf --version` | 2.5.1 / GNU binutils 2.46 |
+| `file --version`, `xxd --version`, `hexdump --version` | 5.46 / 2025-11-26 / util-linux 2.41.3 |
+| `clangd --version` | Ubuntu 21.1.8; `/usr/bin/clangd` |
+| `scripts/llvm-tool clang-format --version`, `scripts/llvm-tool clang-tidy --version` | Ubuntu LLVM 21.1.8; extracted locally from authenticated Ubuntu APT packages |
+| `perf --version` | 7.0.14; `linux-tools-7.0.0-44-generic` 7.0.0-44.44 matches running kernel |
+| `valgrind`, `rr` | Neither on `PATH`; Valgrind available from Ubuntu |
+
+The installed CMake 4.2.3 supports all five checked-in presets. Kitware's official
+CMake 4.4.2 Linux x86_64 release was separately unpacked under `/tmp` and passed a
+clean dev configure/build/test; its archive matched SHA-256
+`3ada9a3f5d8a85413579bdd0ea6aa8e8da86efdd6d15c91a1afa517f2021956c`. It was not
+installed system-wide; `/usr/bin/cmake` remains unchanged.
+
+`perf stat -e cycles:u -- true` was denied (`perf_event_paranoid=4`). This user lacks the
+hardware-counter access needed for `rr` recording. AMD vendor/family alone does not establish
+working PMU support; no `rr` install, recording or kernel reconfiguration was attempted.
+
+## Display stack
+
+Wayland desktop with XWayland (`WAYLAND_DISPLAY=wayland-0`, `DISPLAY=:1`). SDL's
+`cmake/sdlchecks.cmake` uses `pkg-config` plus `wayland-scanner`: wayland-client and cursor
+1.24.0, wayland-egl 18.1.0, EGL 1.5, xkbcommon 1.13.1 were present. Ubuntu packages
+`libwayland-dev`, `libwayland-bin`, `libegl-dev`, `libxkbcommon-dev` supplied the necessary
+development tools/headers; no GUI packages had to be installed. SDL ships protocol XML.
+
+SDL's optional Wayland shared library built with these dependencies. It warned about absent
+`libdecor-0-dev` (client-side decorations on GNOME/Weston), which is not needed to compile
+the library. An initial X11 configuration stopped at missing XScreenSaver development files;
+XTest development files were also absent. The project defaults to Wayland for this milestone.
+X11 is an opt-in `-DSDL_X11=ON`; on this host the two optional extensions can be disabled with
+`-DSDL_X11_XSCRNSAVER=OFF -DSDL_X11_XTEST=OFF`. No X11 runtime or window behavior is claimed.

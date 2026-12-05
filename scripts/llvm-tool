@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+tool=$1
+shift
+case "$tool" in
+    clang-format|clang-tidy) ;;
+    *) echo "Expected clang-format or clang-tidy." >&2; exit 2 ;;
+esac
+local_bin="$(dirname "$0")/../.local-tools/usr/bin"
+for candidate in "$tool-21" "$local_bin/$tool-21" "$tool"; do
+    if command -v "$candidate" >/dev/null 2>&1; then
+        exec "$candidate" "$@"
+    fi
+done
+echo "Missing $tool. See docs/setup/remaining-system-setup.md." >&2
+exit 1

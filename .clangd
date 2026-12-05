@@ -1,0 +1,9 @@
+CompileFlags:
+  CompilationDatabase: build/dev
+---
+If:
+  PathMatch: third_party/.*
+Diagnostics:
+  Suppress: '*'
+Index:
+  Background: Skip

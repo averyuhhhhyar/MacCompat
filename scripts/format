@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Format changed project sources, or check formatting without editing."""
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+
+def git_paths(*args):
+    output = subprocess.check_output(["git", *args, "-z"])
+    return {os.fsdecode(path) for path in output.split(b"\0") if path}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--check", action="store_true", help="check all project sources")
+    modes.add_argument("--staged", action="store_true", help="format and re-stage for pre-commit")
+    args = parser.parse_args()
+
+    os.chdir(Path(__file__).resolve().parents[1])
+    diff = ["diff", "--name-only", "--diff-filter=ACMRT"]
+    paths = git_paths(*diff, "--cached")
+    if not args.staged:
+        paths |= git_paths("ls-files", "--others", "--exclude-standard")
+        paths |= git_paths("ls-files", "--cached") if args.check else git_paths(*diff)
+
+    extensions = {".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inc",
+                  ".inl", ".ipp", ".m", ".mm"}
+    sources = sorted(p for p in paths if not p.startswith("third_party/")
+                     and Path(p).suffix.lower() in extensions)
+    if args.staged and sources:
+        result = subprocess.run(["git", "--literal-pathspecs", "diff", "--quiet", "--", *sources])
+        if result.returncode == 1:
+            sys.exit("Partially staged source: stage or stash unstaged changes before committing.")
+        result.check_returncode()
+
+    # Never follow a tracked source symlink to a file outside the repository.
+    files = [p for p in sources if Path(p).is_file() and not Path(p).is_symlink()]
+    if files:
+        flags = ["--dry-run", "--Werror"] if args.check else ["-i"]
+        subprocess.run(["scripts/llvm-tool", "clang-format", *flags, "--", *files], check=True)
+        if args.staged:
+            subprocess.run(["git", "--literal-pathspecs", "add", "--", *files], check=True)
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        sys.exit(error.returncode)

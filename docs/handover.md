@@ -1,0 +1,150 @@
+# Foundation engineering handover · 2026-12-05
+
+This handover is for GPT-6.2 Sol and the next implementation phase. Read
+[`AGENTS.md`](../AGENTS.md) first; its priorities and code/build contracts remain
+authoritative. This change starts useful file inspection, **not** executable
+loading or macOS compatibility behavior.
+
+## Working functionality
+
+- `logic_macho` reads a file into owned bytes, identifies little-endian 64-bit
+  Mach-O and big-endian 32/64-bit universal containers, validates table/slice
+  arithmetic, extents, alignment, overlap, CPU/subtype consistency, and selects
+  Intel x86_64 (preferring generic x86_64 over x86_64h in a fat file).
+- Parses the 64-bit x86_64 header, bounded/aligned load commands, 64-bit
+  segments/sections, dylib load paths, `LC_SYMTAB`/64-bit nlist names,
+  `LC_BUILD_VERSION`, legacy minimum macOS version, `LC_MAIN`, code-signature
+  blob extent, and reports unknown required load command IDs. It validates
+  relocations, section contents, symbol indices/string termination and
+  signature extents. Code signatures are **not authenticated**.
+- CLI `build/dev/bin/macho-inspect FILE` reports host platform, architecture,
+  file type, universal slices, segment/section ranges, linked dylibs, deployment
+  metadata, entry point, symbols count and code-signature metadata.
+  `--symbols` collects/displays up to 1000 symbol names; `--help` prints usage.
+  Invalid input returns failure and a diagnostic. Nothing is executed.
+- Compile-time platform detection reports the build host OS/architecture.
+- `logic_logging` configures the spdlog default logger on stderr and supports
+  `LOGIC_COMPAT_LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `critical`,
+  `off`); the default is `info`.
+- GPL-3.0-or-later is in the root [`LICENSE`](../LICENSE). Existing vendor
+  licenses and exact pins remain in [`third_party/README.md`](../third_party/README.md).
+- Setup also provides GCC/CMake/Ninja presets, ccache/mold detection, warnings as
+  errors, CTest, compile commands, formatter, hooks, CI and nine OpenCode
+  engineering skills.
+
+## Layout and architecture
+
+- Public parser model/API: `include/logic_compat/macho/inspector.hpp`.
+- Host detector: `include/logic_compat/platform.hpp`.
+- Project logging setup: `include/logic_compat/logging.hpp`,
+  `src/logging/logging.cpp`.
+- Byte-level parser and file reader: `src/loader/macho_inspector.cpp`.
+- CLI/report: `src/tools/macho_inspect/main.cpp`.
+- Synthetic fixture builder and unit/boundary tests:
+  `tests/unit/macho_inspector_test.cpp`.
+- CLI help, valid-image and stderr-error tests: `tests/integration/cli_smoke.cpp`.
+- `std::expected<Inspection, ParseError>` separates expected malformed/unsupported
+  inputs and file errors from a report. On current GCC/libstdc++, the
+  `__cpp_lib_expected` probe returned `202211L`.
+- Parser uses project-owned byte readers, not packed host structs, so guest
+  layout, host endianness and unaligned fat-table offsets don't become C++ UB.
+- `--symbols` is opt-in and bounded to prevent an enormous stdout dump. Parsing
+  still validates every nlist/string name, including symbols not collected.
+- Full Darling investigation: [`docs/research/darling-reuse.md`](research/darling-reuse.md).
+  Darling's mmap loader is the wrong abstraction; its GPL-3-or-later universal
+  slice utility depends on private dyld types, Apple headers and Clang blocks.
+  The source/test were inspected; no upstream code was copied.
+
+## Files changed for the inspector phase
+
+- Modified: `CMakeLists.txt`, `.clang-format`, `.clang-tidy`, `README.md`,
+  `docs/setup/environment.md`, `docs/setup/verification.md`.
+- Added: `LICENSE`, `include/logic_compat/platform.hpp`,
+  `include/logic_compat/logging.hpp`, `src/logging/logging.cpp`,
+  `include/logic_compat/macho/inspector.hpp`,
+  `src/loader/macho_inspector.cpp`,
+  `tests/unit/macho_inspector_test.cpp`,
+  `tests/integration/cli_smoke.cpp`,
+  `docs/research/darling-reuse.md`, `docs/handover.md`.
+- Removed: the obsolete `tests/unit/inspector_smoke.cpp` placeholder test, replaced
+  by parser tests and an end-to-end CLI smoke test.
+- The local DMG is untouched and ignored. This agent did not edit `AGENTS.md`; OpenCode
+  reported a concurrent external addition of a blank line at EOF. Initial/current hashes
+  are recorded in `docs/setup/environment.md`.
+- The setup and MCP/skill files were already untracked from the previous setup
+  task; no secrets are embedded. Git currently has **no commits**. No Git identity
+  is configured, so no author identity or commit was invented.
+
+## Build and test
+
+```sh
+cmake --preset dev
+cmake --build --preset dev
+ctest --preset dev --output-on-failure
+
+cmake --preset asan
+cmake --build --preset asan
+ctest --preset asan --output-on-failure
+
+cmake --preset tsan
+cmake --build --preset tsan
+ctest --preset tsan --output-on-failure
+
+scripts/format --check
+scripts/check
+```
+
+Each preset remains a separate Ninja build using `/usr/bin/g++` (GCC 15.2).
+GCC C++23 `std::expected` was compiled against the feature macro. Run
+`build/dev/bin/macho-inspect --help`, then pass a lawfully obtained Intel macOS
+Mach-O file. Add `--symbols` only when a symbol listing is needed.
+
+Tests added: 14 parser unit cases, 1 platform unit case, and 3 CLI process tests. The
+final dev, ASan+UBSan, TSan, release-debug and release runs each passed **2/2 CTest
+tests**. The unit executable ran **15/15 GoogleTests**, and the CLI smoke executable
+ran **3/3**. `scripts/check`, formatting check, clang-tidy, and both configured Git
+hooks also passed. A fresh exported checkout built and passed CTest with the network
+namespace isolated and ccache disabled. Kitware CMake 4.4.2 also configured, built
+and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4.2.3.
+
+## Known limits and technical debt
+
+- No real binary fixture was available without using the proprietary local DMG.
+  Current valid fixtures are programmatically synthesized; no claims against
+  macOS `otool` or actual Logic metadata have been verified.
+- Little-endian 64-bit Intel x86_64 and x86_64h thin slices are accepted. 32-bit,
+  big-endian and non-Intel slices are not parsed. Universal container entries for
+  other CPU types are listed/validated structurally but only the Intel slice is
+  inspected.
+- No chained fixups, export trie, dynamic bind opcodes, relocations listing,
+  disassembly, fat nested containers, code-signature verification or byte-swapped
+  universal support. Relocation ranges are bounds-checked only.
+- The whole file is read into RAM. There is no configurable size ceiling other
+  than container/host vector and stream limits; very large files can exhaust RAM.
+- Unknown non-required load commands are skipped by size. Unknown required
+  commands are reported, not interpreted; this is inspection, not a dyld validator.
+- Strict 8-byte command alignment and exact `sizeofcmds` consumption should be
+  checked against real supported binaries before relaxing or expanding policy.
+- C++23 errors do not model Mach/Darwin errno yet. No loader, Objective-C runtime,
+  Foundation, AppKit, graphics or audio compatibility code has been started.
+- The synthetic test builder is purposely local to tests; don't promote it into
+  a production serializer without a requirement.
+
+## Next implementation steps
+
+1. Obtain a legally sourced, redistributable small Intel x86_64 Mach-O fixture;
+   compare command/segment/symbol output with `otool -l` on macOS or a pinned
+   upstream reader. Record OS/tool provenance and expected offsets.
+2. Compare a real fixture against an independent Mach-O reader; consider fuzzing
+   the byte parser after that differential check and the deterministic boundary
+   suite are stable.
+3. Decide whether the next small milestone is Mach-O reporting features
+   (UUID, dylib versions, old platform commands, more sections) or the minimal
+   loading/runtime skeleton. Keep real window lifecycle/event processing ahead
+   of audio per `AGENTS.md`.
+4. When a need overlaps Darling, pin and inspect its implementation/tests first.
+   Don't port `macho_best_slice` policy based on macOS 26 observations to the
+   Logic 10.8 compatibility target without target-specific evidence.
+5. Set a real Git author identity locally with the user, review the entire
+   untracked setup and MCP config, then commit only the intended foundation.
+   No commit was made here because identity/configuration belongs to the user.

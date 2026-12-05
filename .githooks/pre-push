@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+cd "$(git rev-parse --show-toplevel)"
+for profile in dev asan; do
+    if [ -f "build/$profile/CMakeCache.txt" ]; then
+        echo "pre-push: building and testing $profile"
+        cmake --build --preset "$profile"
+        ctest --preset "$profile"
+    else
+        echo "pre-push: $profile is not configured (cmake --preset $profile)"
+    fi
+done

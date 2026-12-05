@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <expected>
+#include <filesystem>
+#include <string>
+#include <vector>
+
+namespace logic_compat::macho
+{
+
+enum class ErrorCode
+{
+    io,
+    not_mach_o,
+    malformed,
+    unsupported_architecture,
+    unsupported_byte_order
+};
+
+struct ParseError
+{
+    ErrorCode code;
+    std::uint64_t offset;
+    std::string message;
+};
+
+struct Architecture
+{
+    std::uint32_t cpu_type;
+    std::uint32_t cpu_subtype;
+    std::string name;
+};
+
+struct SliceInfo
+{
+    Architecture architecture;
+    std::uint64_t offset;
+    std::uint64_t size;
+};
+
+struct Section
+{
+    std::string name;
+    std::string segment_name;
+    std::uint64_t address;
+    std::uint64_t size;
+    std::uint32_t file_offset;
+    std::uint32_t alignment;
+    std::uint32_t relocation_offset;
+    std::uint32_t relocation_count;
+    std::uint32_t flags;
+    bool has_file_contents;
+};
+
+struct Segment
+{
+    std::string name;
+    std::uint64_t virtual_address;
+    std::uint64_t virtual_size;
+    std::uint64_t file_offset;
+    std::uint64_t file_size;
+    std::uint32_t maximum_protection;
+    std::uint32_t initial_protection;
+    std::vector<Section> sections;
+};
+
+struct DynamicLibrary
+{
+    std::string path;
+    std::string kind;
+};
+
+struct Symbol
+{
+    std::string name;
+    std::uint8_t type;
+    std::uint8_t section;
+    std::uint16_t description;
+    std::uint64_t value;
+};
+
+struct BuildVersion
+{
+    std::uint32_t platform;
+    std::uint32_t minimum_os;
+    std::uint32_t sdk;
+};
+
+struct CodeSignature
+{
+    std::uint32_t file_offset;
+    std::uint32_t size;
+};
+
+struct Inspection
+{
+    std::string container_kind;
+    std::string file_type;
+    Architecture architecture;
+    std::uint64_t slice_offset;
+    std::uint64_t slice_size;
+    std::uint32_t flags;
+    std::uint32_t load_command_count;
+    std::vector<std::uint32_t> unknown_required_commands;
+    std::vector<SliceInfo> slices;
+    std::vector<Segment> segments;
+    std::vector<DynamicLibrary> dynamic_libraries;
+    std::vector<Symbol> symbols;
+    std::uint32_t symbol_count;
+    bool symbols_truncated;
+    std::vector<BuildVersion> build_versions;
+    bool has_main_entry_point;
+    std::uint64_t main_entry_point;
+    bool has_code_signature;
+    CodeSignature code_signature;
+};
+
+struct Options
+{
+    bool collect_symbols = false;
+    std::size_t maximum_symbols = 1000;
+};
+
+[[nodiscard]] std::expected<Inspection, ParseError>
+inspect_bytes(const std::vector<std::byte>& bytes, Options options = {});
+
+[[nodiscard]] std::expected<Inspection, ParseError> inspect_file(const std::filesystem::path& path,
+                                                                 Options options = {});
+
+} // namespace logic_compat::macho

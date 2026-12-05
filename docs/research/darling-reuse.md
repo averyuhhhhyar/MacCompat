@@ -1,0 +1,36 @@
+# Darling reuse assessment · 2026-12-05
+
+Research target: public `darlinghq/darling` default branch commit
+`57ba2a9be62e15e241233c1b78aac842edc3ea5c`; its `src/external/dyld` submodule
+is pinned in the parent tree to `d3b7b84eeaa87c5ff666e454996ab7601a369649`.
+
+## Relevant implementations
+
+| Source at inspected revision | What it does | License / test evidence | Reuse decision |
+|---|---|---|---|
+| [`src/startup/mldr/loader.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/startup/mldr/loader.c) (parent blob `a63782cccc2444a1317958798e74288c1b188c68`) | Maps Mach-O segments, uses `LC_SEGMENT_64`, sections, thread state and dylib commands. This is a process loader, not a validating inspector. | Darling parent root [`LICENSE`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/LICENSE), GPL-3.0-or-later. | Do not transplant into the parser: its responsibilities include address-space mapping, page protections and process startup; parser use would couple to loader behavior. Revisit its segment semantics when implementing a loader. |
+| [`darling/src/macho_utils_slices.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/darling/src/macho_utils_slices.cpp) (blob `5181ff8a625c64d169e6a20824b1edca222e53b4`) | Fat-slice enumeration/selection; contains real range, alignment, duplicate-architecture and inner-header consistency checks. | File header explicitly says GPL version 3 or later. Darling's [`tests/macho-utils-slices.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/tests/macho-utils-slices.c) (blob `934299dfa0b6057506e057ed453e7a202930785e`) exercises generated thin/fat files. Its comments say some “best slice” platform rules were observed on macOS 26.7.3 (x86_64), not documented behavior. | Useful design and regression-test reference, but not a drop-in parser: depends on Apple Mach-O headers, memory mapping, Clang blocks, dyld's private `MachOFile.h`/`GradedArchs`, and executes macOS slice-ranking policy. We implemented a project-owned, bounds-checked subset instead and did not copy Darling code. Do not import its undocumented platform policy into the inspector. |
+| [`tests/macho_arch_names.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/tests/macho_arch_names.c) | Integration tests for Darling's public architecture-name functions. | Same parent GPL-3.0-or-later; tests exercise macOS 26 observations. | Useful future reference if implementing the `mach-o/utils.h` API; not needed by this CLI. |
+| [`src/external/xnu`](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/external/xnu) submodule, commit `49d79c28140d7621df1ee3926d58a8ea78372c26` | Mach kernel sources and Mach-O declarations consumed by Darling. | Apple-originated source carries Apple Public Source License headers; do not assume Darling's top-level GPL covers vendored Apple text. | Use as a reference only after per-file license review. This project does not copy SDK headers. |
+
+Darling's top-level build intentionally selects Clang and compiles Mach-O slices;
+that large runtime cannot be adopted as this GCC-only inspector's implementation.
+Its cctools submodule points at revision `3580428d4ccc2bf791831da8381d21dabffe69d5`;
+porting an entire toolchain dependency solely to parse one file would exceed the
+current need.
+
+## Current project's scope and confidence
+
+The C++ parser defines the needed on-disk field widths and reads by byte order;
+it does not include Apple or Darling Mach-O headers. The tests synthesize minimal
+well-formed images and mutate fields to create boundary failures. There was no
+redistributable real Mach-O file or cross-linker in the repository/toolchain.
+The pre-existing local `.dmg` is proprietary user data, was not opened, and is
+not used as a fixture. Therefore the parser has deterministic structural tests,
+but not yet a differential test against `otool` or a real Intel macOS binary.
+
+Darling is GPL-3.0-or-later; this project is now marked GPL-3.0-or-later. No
+Darling file was imported, so no Darling notice was copied into project source.
+If later reuse occurs, pin the file-level commit and transitive dependencies,
+retain the original headers, add exact license/patch records, and run the upstream
+behavioral test through the project's boundary.
