@@ -956,11 +956,11 @@ consecutive reruns.
 translation. Fills and new clips use that translation at call time; an
 installed clip remains in device coordinates. Each `drawRect:` starts at
 identity. Fractional or non-finite offsets and additions that overflow
-`double` leave both components unchanged. Scaling, rotation, and general
-matrix concatenation are unsupported. This behavior has not been compared
+`double` leave both components unchanged. Rotation and general matrix
+concatenation are unsupported. This behavior has not been compared
 against a native Intel macOS runtime.
 
-After Space, ColorWindow translates by `(20, 60)` and installs a clip on
+At `1ee6201`, after Space, ColorWindow translated by `(20, 60)` and installs a clip on
 the left 80 device columns. Adding `(-30, -40)` moves the origin to
 `(-10, 20)`; a new clip covers the top 50 rows and intersects those same
 80 columns. The first restore recovers `(20, 60)` and the wider clip,
@@ -980,6 +980,50 @@ The integrated GUI ASan+UBSan suite passed 8/8 with leak detection. The
 user coordinates matched 32,000 fill, clip, translate, save and restore
 operations under the sanitizers (seed 82357). The incremental GCC GUI build
 took 5.26 s; the no-op build took 0.01 s.
+
+##### Integral CTM scaling
+
+`CGContextScaleCTM` multiplies the current X and Y scale factors and leaves
+the device-space origin where it is. The renderer maps a user point as
+`device = scale * user + translation`. A later `CGContextTranslateCTM`
+therefore adds `scale * offset`; a translation made before the scale is not
+rescaled. Fills and new clips use the transform at call time, and an
+installed clip stays in device coordinates. Negative factors reflect new
+geometry about the current origin. A zero factor collapses new geometry on
+that axis until the state is restored. Save and restore cover the scale
+with the translation, clip and fill color.
+
+Fractional or non-finite factors, and products that overflow `double`, leave
+both factors unchanged. Device edges are computed in x87 extended precision
+and clamped to the clip, so finite inputs cannot produce a non-finite edge.
+Coordinates whose scaled magnitude exceeds 64 bits of precision can round.
+Fractional scale, rotation and general matrix concatenation are unsupported.
+None of this has been compared against a native Intel macOS runtime.
+
+After Space, ColorWindow now translates by `(20, 60)`, clips to the left 80
+device columns, then scales by `(4, 5)` and translates by `(-10, -8)`, giving
+`device = (4x - 20, 5y + 20)`. A clip of `{{0, 26}, {85, 10}}` selects the
+top 50 rows and a fill of `{{5, -4}, {80, 40}}` covers the window, so only
+the fixed 80 columns of those rows change. The two restores and following
+fills complete the cyan quadrant as before. The linked executable imports
+`_CGContextScaleCTM` from CoreGraphics (`llvm-nm-21 -um`, chained import 8);
+the provider exports it and forwards through the separate writable
+`_maccompat_host_scale_ctm` slot, leaving earlier callback tables unchanged.
+
+Six scratch renderers each changed one behavior: adding a later translation
+unscaled, rescaling the earlier translation, ignoring the scale, moving the
+installed clip with the scale, keeping the scale across restore, and
+ignoring the scale when installing a clip. Each passed the initial X11
+frame and the guest exited zero after native close; the observer reported
+the repaint missing and exited 1 for every one, with no sanitizer report.
+
+Unit tests cover composition with an earlier and a later translation,
+reflection into a fixed clip, clipping under a scale, restore, zero scale,
+rejected factors, and an inactive context. The GUI ASan+UBSan suite passed
+8/8 with leak detection (5.82 s), and the `BUILD_TESTING=OFF` launcher passed
+both full pixel readbacks and the `DestroyNotify`/exit checks for all
+ColorWindow variants. The incremental GCC GUI sanitizer build took 5.01 s;
+the standalone launcher relinked in 2.10 s.
 
 #### Separately linked Intel GUI application
 

@@ -1078,7 +1078,10 @@ bool install_coregraphics_bridge(const BoundGraph& bound, std::size_t index)
     const auto translate = &CGContextTranslateCTM;
     auto* const translation_slot = writable_fixture_slot(
         bound, index, "_maccompat_host_translate_ctm", sizeof(decltype(translate)));
-    if (!slot || !state_slot || !clip_slot || !translation_slot)
+    const auto scale = &CGContextScaleCTM;
+    auto* const scale_slot =
+        writable_fixture_slot(bound, index, "_maccompat_host_scale_ctm", sizeof(decltype(scale)));
+    if (!slot || !state_slot || !clip_slot || !translation_slot || !scale_slot)
     {
         return false;
     }
@@ -1086,6 +1089,7 @@ bool install_coregraphics_bridge(const BoundGraph& bound, std::size_t index)
     std::memcpy(state_slot, &state, sizeof(state));
     std::memcpy(clip_slot, &clip, sizeof(decltype(clip)));
     std::memcpy(translation_slot, &translate, sizeof(decltype(translate)));
+    std::memcpy(scale_slot, &scale, sizeof(decltype(scale)));
     return true;
 }
 

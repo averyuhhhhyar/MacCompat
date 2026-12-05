@@ -530,6 +530,17 @@ two accumulated offsets for this subset. Subsequent operations transform
 their own geometry without moving the installed clip. No Onyx2D matrix
 or path implementation was imported.
 
+For `CGContextScaleCTM`, `CGContext.m` forwards to `O2ContextScaleCTM`, which
+passes `O2AffineTransformMakeScale` to `O2ContextConcatCTM`. In
+`Onyx2D/O2GraphicsState.m`, `O2GStateConcatCTM` computes
+`O2AffineTransformConcat(transform, current)`, so the new transform applies
+to user points before the existing one (`Onyx2D/O2AffineTransform.m`). All
+three files carry MIT notices at the same pin. MacCompat keeps two scale
+factors beside the two offsets, which gives the same result for integral
+scale and translation: a scale leaves the offset alone and a later
+translation is multiplied by the scale. The six-component matrix,
+rotation and inversion were not imported.
+
 For normal source-over, the same Onyx2D pin's `O2Paint_color.m` premultiplies
 the source; `O2Context_builtin.m` selects the blend path. These files have
 Khronos permissive notices. `O2argb8u.m` and `include/Onyx2D/O2argb8u.h`

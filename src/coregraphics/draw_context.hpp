@@ -20,6 +20,7 @@ struct CGContext
         Clip clip;
         FillColor color{0, 0, 0, 255};
         CGPoint translation{};
+        CGPoint scale{1, 1};
     };
 
     unsigned char* pixels;

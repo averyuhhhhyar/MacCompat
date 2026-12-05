@@ -30,6 +30,7 @@ TEST(GraphicsState, RestoresOnlyTheActiveContext)
         CGContextRestoreGState(outer);
         CGContextClipToRect(outer, {{1, 1}, {1, 1}});
         CGContextTranslateCTM(outer, 1, 1);
+        CGContextScaleCTM(outer, 0, 0);
         CGContextFillRect(inner, unit_rect);
     }
     EXPECT_EQ(inner_pixel, (Pixel{0, 0, 255, 255}));
@@ -142,6 +143,81 @@ TEST(GraphicsState, InvalidTranslationLeavesBothCoordinatesUnchanged)
     CGContextTranslateCTM(context, -std::numeric_limits<double>::infinity(), 1);
     CGContextSetRGBFillColor(context, 1, 0, 0, 1);
     CGContextFillRect(context, {{-large, 0}, {1, 1}});
+    EXPECT_EQ(pixel, (Pixel{255, 0, 0, 255}));
+}
+
+TEST(GraphicsState, ScalesLaterTranslationsAndGeometryButNotTheInstalledClip)
+{
+    using Row = std::array<Pixel, 6>;
+    std::array<Row, 4> pixels{};
+    DrawContext draw(reinterpret_cast<unsigned char*>(&pixels), 6, 4);
+    const auto context = DrawContext::current();
+    CGContextSetRGBFillColor(context, 0, 0, 1, 1);
+    CGContextFillRect(context, {{0, 0}, {6, 4}});
+
+    CGContextTranslateCTM(context, 1, 0);
+    CGContextClipToRect(context, {{0, 0}, {4, 4}});
+    CGContextSaveGState(context);
+    // Device (2x + 3, 3 - y): the earlier offset is kept and the later one doubled.
+    CGContextScaleCTM(context, 2, -1);
+    CGContextTranslateCTM(context, 1, -3);
+    CGContextSetRGBFillColor(context, 0, 1, 0, 1);
+    CGContextFillRect(context, {{-1, 0}, {1, 2}});
+    // Device (3 - 2x, 3 - y): the reflected fill reaches column -1.
+    CGContextScaleCTM(context, -1, 1);
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextFillRect(context, {{0, 2}, {2, 1}});
+    CGContextClipToRect(context, {{-1, 0}, {1, 3}});
+    CGContextSetRGBFillColor(context, 1, 1, 0, 1);
+    CGContextFillRect(context, {{-10, -10}, {20, 20}});
+
+    CGContextRestoreGState(context);
+    CGContextSetRGBFillColor(context, 1, 1, 1, 1);
+    CGContextFillRect(context, {{-1, 3}, {6, 1}});
+
+    constexpr Pixel blue{0, 0, 255, 255}, red{255, 0, 0, 255}, green{0, 255, 0, 255},
+        yellow{255, 255, 0, 255}, white{255, 255, 255, 255};
+    const std::array expected{
+        Row{blue, white, white, white, white, blue}, Row{blue, green, green, yellow, yellow, blue},
+        Row{blue, green, green, yellow, yellow, blue}, Row{blue, red, red, yellow, yellow, blue}};
+    EXPECT_EQ(pixels, expected);
+}
+
+TEST(GraphicsState, ZeroScaleCollapsesNewGeometryUntilRestore)
+{
+    Pixel pixel{0, 0, 0, 255};
+    DrawContext draw(pixel.data(), 1, 1);
+    const auto context = DrawContext::current();
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextSaveGState(context);
+    CGContextScaleCTM(context, 1, 0);
+    CGContextScaleCTM(context, 1, 7);
+    CGContextTranslateCTM(context, 0, -1);
+    CGContextFillRect(context, {{0, -5}, {1, 10}});
+    EXPECT_EQ(pixel, (Pixel{0, 0, 0, 255}));
+    CGContextRestoreGState(context);
+    CGContextFillRect(context, unit_rect);
+    EXPECT_EQ(pixel, (Pixel{255, 0, 0, 255}));
+}
+
+TEST(GraphicsState, InvalidScaleLeavesBothFactorsUnchanged)
+{
+    Pixel pixel{0, 0, 0, 255};
+    DrawContext draw(pixel.data(), 1, 1);
+    const auto context = DrawContext::current();
+    constexpr double large = std::numeric_limits<double>::max();
+    CGContextScaleCTM(context, 0.5, 0);
+    CGContextScaleCTM(context, 0, std::numeric_limits<double>::quiet_NaN());
+    CGContextScaleCTM(context, std::numeric_limits<double>::infinity(), 0);
+    CGContextScaleCTM(context, large, 1);
+    CGContextScaleCTM(context, 2, 0);
+    CGContextTranslateCTM(context, 1, 0);
+    CGContextTranslateCTM(context, 1, 1);
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    // Device x is large * (user x + 1), so only user column -1 reaches the pixel.
+    CGContextFillRect(context, {{-3, 0}, {2, 1}});
+    EXPECT_EQ(pixel, (Pixel{0, 0, 0, 255}));
+    CGContextFillRect(context, {{-1, 0}, {large, 1}});
     EXPECT_EQ(pixel, (Pixel{255, 0, 0, 255}));
 }
 

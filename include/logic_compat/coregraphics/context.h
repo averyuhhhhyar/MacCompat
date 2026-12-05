@@ -32,9 +32,13 @@ extern "C"
     // Intersects the current clip with an integral rectangle. Negative extents
     // are standardized; a non-finite or fractional component gives an empty clip.
     void CGContextClipToRect(CGContextRef context, CGRect rect);
-    // Adds an integral user-to-device offset to future rectangles; an existing
-    // clip stays in device coordinates. Invalid offsets or non-finite sums are ignored.
+    // Moves the user origin by an integral offset measured in the current,
+    // possibly scaled, user axes.
     void CGContextTranslateCTM(CGContextRef context, double tx, double ty);
+    // Multiplies the user axes by integral factors about the current origin.
+    // Neither call moves an installed clip, which stays in device coordinates.
+    // Fractional or non-finite arguments and non-finite results are ignored.
+    void CGContextScaleCTM(CGContextRef context, double sx, double sy);
     // Saves the supported paint state, not backing pixels. Up to 64 saves
     // per draw; overflow aborts. Restoring an empty stack leaves the state alone.
     void CGContextSaveGState(CGContextRef context);

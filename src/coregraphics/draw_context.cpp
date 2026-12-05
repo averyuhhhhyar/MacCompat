@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <utility>
 
 namespace
@@ -25,15 +26,21 @@ CGContext::Clip intersect_rect(const CGContext::State& state, CGRect rect)
     {
         return {};
     }
-    const auto edge = [](double value, int lower, int upper)
+    const auto edge = [](long double value, int lower, int upper)
     {
         return static_cast<int>(
-            std::clamp(value, static_cast<double>(lower), static_cast<double>(upper)));
+            std::clamp(value, static_cast<long double>(lower), static_cast<long double>(upper)));
     };
-    const double x1 = rect.origin.x + state.translation.x;
-    const double y1 = rect.origin.y + state.translation.y;
-    const double x2 = x1 + rect.size.width;
-    const double y2 = y1 + rect.size.height;
+    // The x87 extended exponent range keeps offscreen scaled extents finite
+    // until the edges are clamped to the device clip.
+    static_assert(std::numeric_limits<long double>::max_exponent >
+                  2 * std::numeric_limits<double>::max_exponent + 2);
+    const long double sx = state.scale.x;
+    const long double sy = state.scale.y;
+    const auto x1 = sx * rect.origin.x + state.translation.x;
+    const auto y1 = sy * rect.origin.y + state.translation.y;
+    const auto x2 = x1 + sx * rect.size.width;
+    const auto y2 = y1 + sy * rect.size.height;
     const auto& clip = state.clip;
     return {edge(std::min(x1, x2), clip.left, clip.right),
             edge(std::min(y1, y2), clip.bottom, clip.top),
@@ -100,10 +107,25 @@ void CGContextTranslateCTM(CGContextRef context, double tx, double ty)
     {
         return;
     }
-    const CGPoint next{context->state.translation.x + tx, context->state.translation.y + ty};
+    const auto& state = context->state;
+    const CGPoint next{state.translation.x + state.scale.x * tx,
+                       state.translation.y + state.scale.y * ty};
     if (std::isfinite(next.x) && std::isfinite(next.y))
     {
         context->state.translation = next;
+    }
+}
+
+void CGContextScaleCTM(CGContextRef context, double sx, double sy)
+{
+    if (!context || context != current_context || !integral(sx) || !integral(sy))
+    {
+        return;
+    }
+    const CGPoint next{context->state.scale.x * sx, context->state.scale.y * sy};
+    if (std::isfinite(next.x) && std::isfinite(next.y))
+    {
+        context->state.scale = next;
     }
 }
 

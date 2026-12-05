@@ -5,6 +5,12 @@ struct MaccompatCoreGraphicsBridge maccompat_host_coregraphics;
 struct MaccompatGraphicsStateBridge maccompat_host_graphics_state;
 void (*maccompat_host_clip_to_rect)(CGContextRef, CGRect);
 void (*maccompat_host_translate_ctm)(CGContextRef, double, double);
+void (*maccompat_host_scale_ctm)(CGContextRef, double, double);
+
+void CGContextScaleCTM(CGContextRef context, double sx, double sy)
+{
+    maccompat_host_scale_ctm(context, sx, sy);
+}
 
 void CGContextTranslateCTM(CGContextRef context, double tx, double ty)
 {
