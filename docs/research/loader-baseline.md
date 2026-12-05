@@ -1329,6 +1329,14 @@ fixture harness (0.91 s total). Both subsequent Ninja builds reported no work.
 Guest fixture cross-linking runs only in the opt-in CTest test and does not
 participate in the normal GCC rebuild.
 
+In the Debug profile `objc-pool.unit` had grown to 34.21 s, almost all of it
+in death tests: the host's piped core handler (apport) took about 1.07 s per
+expected `abort`, and `RLIMIT_CORE=0` does not bypass a piped handler. The
+two unit-test executables with death tests now clear the dumpable flag at
+startup (`tests/unit/quiet_death_tests.cpp`), which their children inherit.
+The same test takes 0.01 s and the Debug suite 3.41 s. These executables no
+longer leave a core file on an unexpected crash; run them under GDB instead.
+
 Single wall-clock samples on the development host (GCC 15.2, Ninja, mold, four
 build jobs): fresh Debug configure 0.21 s; build with ccache disabled 4.95 s;
 tests 3.56 s; CLI-only relink 0.02 s; no-op build below 0.01 s timer resolution.

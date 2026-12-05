@@ -108,12 +108,14 @@ target_link_libraries(macho-inspect
 
 if(BUILD_TESTING)
     if(LOGIC_BUILD_SDL)
-        add_executable(graphics-state-unit-tests tests/unit/graphics_state_test.cpp)
+        add_executable(graphics-state-unit-tests
+            tests/unit/graphics_state_test.cpp tests/unit/quiet_death_tests.cpp)
         target_link_libraries(graphics-state-unit-tests PRIVATE logic_warnings logic_options logic_appkit GTest::gtest_main)
         add_test(NAME graphics-state.unit COMMAND graphics-state-unit-tests)
         set_tests_properties(graphics-state.unit PROPERTIES LABELS "fast;unit")
     endif()
-    add_executable(objc-pool-unit-tests tests/unit/objc_pool_test.cpp)
+    add_executable(objc-pool-unit-tests
+        tests/unit/objc_pool_test.cpp tests/unit/quiet_death_tests.cpp)
     target_link_libraries(objc-pool-unit-tests PRIVATE logic_warnings logic_options logic_objc GTest::gtest_main)
     add_test(NAME objc-pool.unit COMMAND objc-pool-unit-tests)
     set_tests_properties(objc-pool.unit PROPERTIES LABELS "fast;unit")
