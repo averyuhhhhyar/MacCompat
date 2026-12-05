@@ -3,6 +3,7 @@
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/objc/image.hpp>
+#include <logic_compat/runtime/objc_ownership_provider.h>
 #include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 
@@ -555,11 +556,15 @@ bool install_objc_bridge(const BoundGraph& bound)
     const auto& objc_bridge = logic_compat::objc_provider;
     auto* const slot = writable_fixture_slot(bound, provider_index, "_maccompat_fixture_host_objc",
                                              sizeof(objc_bridge));
-    if (!slot)
+    constexpr auto& ownership = logic_compat::objc_ownership_provider;
+    auto* const ownership_slot = writable_fixture_slot(
+        bound, provider_index, "_maccompat_host_objc_ownership", sizeof(ownership));
+    if (!slot || !ownership_slot)
     {
         return false;
     }
     std::memcpy(slot, &objc_bridge, sizeof(objc_bridge));
+    std::memcpy(ownership_slot, &ownership, sizeof(ownership));
     return true;
 }
 
@@ -598,10 +603,10 @@ int run_objc_case()
     std::memcpy(&result, result_slot, sizeof(result));
     constexpr std::array order{MaccompatPoolSecond, MaccompatPoolReentrant, MaccompatPoolFirst,
                                MaccompatPoolOuter};
-    if (status != 73 || result.value != MACCOMPAT_FIXTURE_OBJC_VALUE ||
-        result.signature_rejected != 1 || result.missing_rejected != 1 ||
-        result.autorelease_identity != 1 || result.releases_before_pop != 0 ||
-        result.inner_release_count != 3 || result.outer_value != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+    if (result.value != MACCOMPAT_FIXTURE_OBJC_VALUE || result.signature_rejected != 1 ||
+        result.missing_rejected != 1 || result.autorelease_identity != 1 ||
+        result.releases_before_pop != 0 || result.inner_release_count != 3 ||
+        result.outer_value != MACCOMPAT_FIXTURE_OBJC_VALUE ||
         result.release_count != MaccompatPoolObjectCount ||
         !std::ranges::equal(result.release_order, order) ||
         logic_compat_objc_get_class("MaccompatFixtureRoot"))
@@ -619,9 +624,27 @@ int run_objc_case()
         std::cerr << '\n';
         return EXIT_FAILURE;
     }
+    if (status != 73 || result.retain_identity != 1 || result.counted_autorelease_identity != 1 ||
+        result.deallocs_after_pop != 0 || result.counted_class_survived != 1 ||
+        result.retained_value != MACCOMPAT_FIXTURE_OBJC_VALUE || result.dealloc_count != 1 ||
+        result.dealloc_arguments_matched != 1 || result.counted_class_removed != 1 ||
+        logic_compat_objc_get_class("MaccompatFixtureCounted"))
+    {
+        std::cerr << "counted fixture: status=" << status.value_or(-1)
+                  << ", retain/autorelease identities=" << result.retain_identity << '/'
+                  << result.counted_autorelease_identity
+                  << ", deallocs after pop/final release=" << result.deallocs_after_pop << '/'
+                  << result.dealloc_count
+                  << ", dealloc arguments=" << result.dealloc_arguments_matched
+                  << ", post-pop answer=0x" << std::hex << result.retained_value << std::dec
+                  << ", class survived/removed=" << result.counted_class_survived << '/'
+                  << result.counted_class_removed << '\n';
+        return EXIT_FAILURE;
+    }
     std::cout << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
               << "; inner pool released second, reentrant, first; outer answered before its "
-                 "release; class removed\n"
+                 "release; retained object answered after pop and deallocated once on final "
+                 "release; both classes removed\n"
               << std::flush;
     std::cerr << "Objective-C fixture dispatch matched\n";
     return EXIT_SUCCESS;

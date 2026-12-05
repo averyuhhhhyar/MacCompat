@@ -11,6 +11,8 @@ extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
 extern void objc_disposeClassPair(MaccompatClass);
 extern id objc_autorelease(id);
+extern id objc_retain(id);
+extern void objc_release(id);
 extern signed char maccompat_fixture_try_send(MaccompatObject, MaccompatSelector,
                                               MaccompatObjcWord*);
 extern MaccompatObjcWord send_word(id receiver, SEL selector) __asm__("_objc_msgSend");
@@ -19,6 +21,8 @@ struct MaccompatObjcFixtureResult maccompat_fixture_objc_result;
 static MaccompatSelector expected_cmd;
 static MaccompatSelector release_selector;
 static MaccompatObject live[MaccompatPoolObjectCount];
+static MaccompatObject counted_object;
+static MaccompatSelector dealloc_selector;
 
 static MaccompatObjcWord fixture_answer(MaccompatObject self, MaccompatSelector command)
 {
@@ -57,6 +61,58 @@ static void fixture_release(MaccompatObject self, MaccompatSelector command)
             return;
         }
     }
+}
+
+static void counted_dealloc(MaccompatObject self, MaccompatSelector command)
+{
+    ++maccompat_fixture_objc_result.dealloc_count;
+    maccompat_fixture_objc_result.dealloc_arguments_matched =
+        self == counted_object && command == dealloc_selector;
+}
+
+static MaccompatObjcWord counted_answer(MaccompatObject self, MaccompatSelector command)
+{
+    return self == counted_object && command == expected_cmd ? MACCOMPAT_FIXTURE_OBJC_VALUE : 0;
+}
+
+static int run_counted_case(void)
+{
+    static const char name[] = "MaccompatFixtureCounted";
+    const MaccompatClass cls = objc_allocateClassPair(NULL, name, 0);
+    dealloc_selector = sel_registerName("dealloc");
+    if (!cls ||
+        !class_addMethod(cls, dealloc_selector, (MaccompatObjcImp)counted_dealloc, "v16@0:8") ||
+        !class_addMethod(cls, expected_cmd, (MaccompatObjcImp)counted_answer, "Q16@0:8"))
+    {
+        return 0;
+    }
+    objc_registerClassPair(cls);
+    counted_object = class_createInstance(cls, 0);
+    if (!counted_object)
+    {
+        return 0;
+    }
+    @autoreleasepool
+    {
+        maccompat_fixture_objc_result.retain_identity =
+            objc_retain((id)counted_object) == (id)counted_object;
+        maccompat_fixture_objc_result.counted_autorelease_identity =
+            objc_autorelease((id)counted_object) == (id)counted_object;
+    }
+    maccompat_fixture_objc_result.deallocs_after_pop = maccompat_fixture_objc_result.dealloc_count;
+    objc_disposeClassPair(cls);
+    maccompat_fixture_objc_result.counted_class_survived = objc_getClass(name) == (id)cls;
+    if (maccompat_fixture_objc_result.deallocs_after_pop ||
+        !maccompat_fixture_objc_result.counted_class_survived)
+    {
+        return 0;
+    }
+    maccompat_fixture_objc_result.retained_value = send_word((id)counted_object, (SEL)expected_cmd);
+    objc_release((id)counted_object);
+    counted_object = NULL;
+    objc_disposeClassPair(cls);
+    maccompat_fixture_objc_result.counted_class_removed = !objc_getClass(name);
+    return maccompat_fixture_objc_result.counted_class_removed;
 }
 
 int maccompat_fixture_objc_run(void)
@@ -119,5 +175,5 @@ int maccompat_fixture_objc_run(void)
         }
     }
     objc_disposeClassPair(cls);
-    return !objc_getClass(name);
+    return !objc_getClass(name) && run_counted_case();
 }
