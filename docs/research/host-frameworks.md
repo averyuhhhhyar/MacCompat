@@ -388,6 +388,21 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## CoreData binding descriptors
+
+The CoreData host image provides `NSAttributeDescription`, a subclass
+of `NSPropertyDescription` backed by GNUstep Foundation. It supports a
+copied `name`, retained `defaultValue` and a native unsigned 64-bit
+`attributeType` in the Intel guest ABI. ShortcutRecorder imports the
+attribute class to describe the two transformer binding options,
+using type `700` and empty-string defaults.
+
+`coredata.descriptors` binds the class and metaclass through the CoreData
+install name and verifies class identity, property independence,
+copying, retention and full-width type values in both Mach-O fixup
+formats without a display. Managed objects, models, stores, coding,
+and any CoreData integration with AppKit bindings are unsupported.
+
 ## libSystem temporary paths
 
 `mkdtemp` and `mkstemps` accept writable templates with six `X`

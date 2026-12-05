@@ -863,6 +863,20 @@ The temporary-path checkpoint added `mkdtemp` and `mkstemps`,
 verified in both fixture encodings. A Release rerun of Sloth
 still stopped at the earlier `_mach_absolute_time` import.
 
+### KeyCastr after CoreData binding descriptors
+
+Unmodified KeyCastr 0.11.1 under private Xvfb passed discovery of
+CoreData with [`NSAttributeDescription`](host-frameworks.md#coredata-binding-descriptors)
+exported. The Release run exited 1 during binding, before `LC_MAIN`:
+
+```text
+KCVisualizer: missing strong import _CFNotificationCenterAddObserver from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+The SDK-free descriptor fixture exercises the behavior observed in
+ShortcutRecorder's binding-option metadata. KeyCastr's corresponding
+code did not run and no window opened.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

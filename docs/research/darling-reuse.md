@@ -569,6 +569,22 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### CoreData binding descriptors
+
+At Darling's [parent pin](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/dev-stubs/CoreData/src/classes.m),
+the GPL-3.0-or-later dev stub forwards descriptor methods without
+implementing state. The GUI build uses Cocotron's MIT-licensed
+[`NSAttributeDescription`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/CoreData/NSAttributeDescription.m)
+and [`NSPropertyDescription`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/CoreData/NSPropertyDescription.m).
+Both sources carry Dan Knapp's notice and depend on entity, model and
+coding internals; Cocotron's attribute enum is also a different
+ABI type.
+
+MacCompat uses GNUstep Foundation for a standalone pair of descriptor
+classes. It implements the properties used by ShortcutRecorder and
+binds their explicit CoreData class and metaclass imports. No Darling,
+Cocotron or ShortcutRecorder source was copied.
+
 ### libSystem temporary paths
 
 [`darling-Libc@c0cd6950`](https://github.com/darlinghq/darling-Libc/blob/c0cd6950468ffbc0b29ef37322badee49da61054/stdio/FreeBSD/mktemp.c)

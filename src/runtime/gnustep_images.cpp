@@ -452,6 +452,10 @@ struct Tables
             function("_CFBundleCopyInfoDictionaryInDirectory",
                      &logic_compat_cf_bundle_copy_info_dictionary_in_directory));
         append_core_foundation_classes(core_foundation);
+        append_class(core_data, "_OBJC_CLASS_$_NSPropertyDescription",
+                     "_OBJC_METACLASS_$_NSPropertyDescription");
+        append_class(core_data, "_OBJC_CLASS_$_NSAttributeDescription",
+                     "_OBJC_METACLASS_$_NSAttributeDescription");
         core_foundation.push_back(
             {"___NSArray0__", reinterpret_cast<std::uintptr_t>(&empty_array), sizeof(empty_array)});
         core_foundation.push_back({"___NSDictionary0__",
@@ -488,6 +492,8 @@ struct Tables
             macho::HostImage{
                 "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                 core_foundation},
+            macho::HostImage{"/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData",
+                             core_data},
             macho::HostImage{
                 "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
                 core_services},
@@ -572,6 +578,7 @@ struct Tables
     const std::array<std::uint64_t, 8> stack_guard = make_stack_chk_guard();
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
+    std::vector<macho::HostSymbol> core_data;
     // The exported symbols name pointer slots, owned for the lifetime of the host images.
     ::id const empty_array = message<::id>(class_object("NSArray"), "new");
     ::id const empty_dictionary = message<::id>(class_object("NSDictionary"), "new");
