@@ -569,6 +569,20 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### libSystem stream reads and positioning
+
+The same [`darling-Libc` pin](https://github.com/darlinghq/darling-Libc/tree/c0cd6950468ffbc0b29ef37322badee49da61054)
+contains `stdio/FreeBSD/{fread,fseek,ftell,rewind}.c`. They carry
+Berkeley notices and Chris Torek attribution. `fread` returns whole
+items, `fseek` clears EOF on success, `ftell` accounts for unread
+buffered input, and `rewind` clears stream indicators even when
+seeking fails. These sources depend on Darwin's `FILE` fields,
+callbacks, and locks. The local draft delegates to host stdio.
+MacCompat follows that approach through the opaque stream bridge,
+keeping host and Darwin errno separate and inspecting read errors
+under the stream lock. No upstream code or headers were imported,
+and no native macOS comparison was run.
+
 ### libSystem descriptor ownership
 
 At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),

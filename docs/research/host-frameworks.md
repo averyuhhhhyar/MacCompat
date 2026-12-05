@@ -344,9 +344,9 @@ checks one attempt and translation for `EINTR`, `EDQUOT`, `ENOSPC` and
 The Intel Sparkle path opens `SystemVersion.plist` with `fopen("r")`
 and passes the resulting pointer to stdio calls, including
 `fseek`, `ftell`, `rewind`, `fread`, and `fclose`.
-MacCompat exposes its host-backed streams as opaque handles for
-`fopen`, `fclose`, `fwrite` and `fileno`. `fopen` supports `r`, `rb`,
-`w` and `wb`. `fclose` takes the stream pointer in RDI and returns
+MacCompat exposes its host-backed streams as opaque handles.
+`fopen` supports `r`, `rb`, `w` and `wb`.
+`fclose` takes the stream pointer in RDI and returns
 zero or Darwin EOF (`-1`) in EAX. It flushes buffered output and
 consumes the handle even if flushing fails. Null returns EOF with
 Darwin `EFAULT`. Failures translate errno; success preserves the
@@ -354,12 +354,30 @@ guest errno, and both preserve host errno.
 
 This subset does not support Darwin's `FILE` layout, inlined stdio
 macros, guest cancellation, or foreign or already-consumed handles.
-It does not yet complete Sparkle's read path. The launcher fixture
-checks buffered bytes written on close, descriptor invalidation on
-success and `/dev/full` failure, `ENOSPC`, a read-only open and close,
+The launcher fixture checks buffered bytes written on close, descriptor
+invalidation on success and `/dev/full` failure, `ENOSPC`, a read-only open and close,
 and null, missing-path and invalid-mode errors in both fixup formats.
 A full nonblocking pipe in `darwin-io.unit` verifies Linux `EAGAIN`
 translates to Darwin 35 and the descriptor still closes.
+
+## libSystem stream reads and positioning
+
+Intel `fread` uses 64-bit item sizes, counts and results. `fseek`
+takes a signed 64-bit offset, and `ftell` returns one. The bridge
+accepts the three Darwin seek origins (`0`, `1`, `2`) and delegates
+buffer and position accounting to host stdio. `fread` returns
+whole items, keeps guest errno on EOF, and translates I/O errors.
+Zero-sized transfers do nothing; size/count multiplication
+overflow returns zero with Darwin `EINVAL`. `rewind` clears the
+host stream's indicators even when the seek fails.
+
+Both Mach-O fixup formats test a position beyond 4 GiB, all three
+seek origins, partial items, EOF, and reading again after rewind.
+The I/O unit test checks a nonblocking pipe (`EAGAIN` and `ESPIPE`)
+and confirms failed rewind clears the error indicator. The supported
+use is reading regular files and exposing host failure behavior
+for non-seekable streams. `ftell` on output follows host buffering
+behavior; Darwin libc can flush before calculating the position.
 
 ## libSystem descriptor ownership
 
@@ -747,6 +765,7 @@ and some contracts:
 | `dlsym` | [`RTLD_DEFAULT` over active mapped and declared host exports](#libsystem-dynamic-symbol-lookup) |
 | `fchown` | [Ownership changes on host file and symlink descriptors](#libsystem-descriptor-ownership) |
 | `fopen`, `fclose`, `fwrite`, `fileno` | [Opaque host-backed streams with Darwin errno](#libsystem-stream-closure) |
+| `fread`, `fseek`, `ftell`, `rewind` | [Opaque stream reads and 64-bit positioning](#libsystem-stream-reads-and-positioning) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `exit`, `abort` | The host's |

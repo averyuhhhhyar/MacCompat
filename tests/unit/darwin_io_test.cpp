@@ -144,6 +144,39 @@ TEST(DarwinStreamClose, TranslatesFlushErrorAndStillClosesDescriptor)
     EXPECT_EQ(errno, EBADF);
 }
 
+TEST(DarwinStreamRead, TranslatesPipeErrorsAndRewindClearsTheStreamError)
+{
+    Pipe pipe;
+    const auto fd = ::dup(pipe.reader());
+    ASSERT_GE(fd, 0);
+    auto* const stream = ::fdopen(fd, "r");
+    if (!stream)
+    {
+        ::close(fd);
+    }
+    ASSERT_NE(stream, nullptr);
+
+    errno = ERANGE;
+    char byte{};
+    EXPECT_EQ(logic_compat::darwin::read_stream(&byte, 1, 1, stream), 0U);
+    EXPECT_EQ(errno, ERANGE);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_eagain);
+    EXPECT_NE(std::ferror(stream), 0);
+
+    errno = ERANGE;
+    logic_compat::darwin::rewind_stream(stream);
+    EXPECT_EQ(errno, ERANGE);
+    EXPECT_EQ(*logic_compat_darwin_error(), 29);
+    EXPECT_EQ(std::ferror(stream), 0);
+
+    EXPECT_EQ(logic_compat::darwin::tell_stream(stream), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), 29);
+    EXPECT_EQ(logic_compat::darwin::seek_stream(stream, 0, SEEK_SET), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), 29);
+    EXPECT_EQ(logic_compat::darwin::close_stream(stream), 0);
+    *logic_compat_darwin_error() = 0;
+}
+
 TEST(DarwinProcess, GetpidIsTheHostProcess)
 {
     EXPECT_EQ(logic_compat_darwin_getpid(), ::getpid());

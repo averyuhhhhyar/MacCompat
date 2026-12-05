@@ -385,7 +385,11 @@ struct Tables
         system.push_back(function("_fopen", &darwin::open_stream));
         system.push_back(function("_fclose", &darwin::close_stream));
         system.push_back(function("_fileno", &darwin::stream_descriptor));
+        system.push_back(function("_fread", &darwin::read_stream));
         system.push_back(function("_fwrite", &darwin::write_stream));
+        system.push_back(function("_fseek", &darwin::seek_stream));
+        system.push_back(function("_ftell", &darwin::tell_stream));
+        system.push_back(function("_rewind", &darwin::rewind_stream));
         system.push_back(function("_dlsym", &guest_dlsym));
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));

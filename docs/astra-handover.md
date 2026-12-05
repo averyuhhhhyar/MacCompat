@@ -423,12 +423,30 @@ Release, ASan+UBSan with leak detection, TSan, and the clean
 network-isolated GCC build each passed 29/29. The offline build
 took 41.87 s, did no work on a no-op rebuild, and tested in 40.49 s.
 
+The stream-read checkpoint adds `fread`, `fseek`, `ftell` and `rewind`
+to the existing opaque stdio bridge. The launcher fixture verifies
+64-bit positioning, short reads at EOF and rewind in both fixup
+formats. The nonblocking-pipe unit test distinguishes `EAGAIN`
+and `ESPIPE` from EOF and checks errno preservation. The Release
+incremental build took 1.86 s, including 127 ms for `io.cpp` and
+13 ms to link `macho-run`. The focused tests also passed without
+AppKit. The unmodified KeepingYouAwake Launcher still reached
+`LC_MAIN` and exited 0 under Xvfb. Buffered one-byte reads from
+`/dev/zero` took 3.6 ns through libc and 7.3 ns through the adapter
+(nine paired runs of one million reads, median paired difference
+3.7 ns).
+Release, ASan+UBSan with leak detection, TSan, and the clean
+network-isolated GCC build each passed 29/29. The offline build took
+52.85 s, did no work on a no-op rebuild, and tested in 34.37 s.
+Two Release GUI tests initially failed to bind GNUstep sockets under
+a long `TMPDIR`; the full suite passed with a short scratch path.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-stream-closure-export)
-   past binding. Sparkle now stops at `_fread`. The stub audit lists
-   35 libSystem misses, including stream reads and positioning, paths
-   and descriptors, `stat`, `sysctl`, and Mach time. Foundation's
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-stream-read-exports)
+   past binding. Sparkle now stops at `_geteuid`. The stub audit lists
+   31 libSystem misses, including paths, descriptors, `stat`, `sysctl`,
+   and Mach time. Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.
    `objc_exception_throw` needs the unwinding work in item 3 to be

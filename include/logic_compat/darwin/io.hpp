@@ -23,7 +23,12 @@ namespace logic_compat::darwin
 [[nodiscard]] auto open_stream(const char* path, const char* mode) noexcept -> void*;
 [[nodiscard]] auto close_stream(void* stream) noexcept -> i32;
 [[nodiscard]] auto stream_descriptor(void* stream) noexcept -> i32;
+[[nodiscard]] auto read_stream(void* buffer, usize size, usize count, void* stream) noexcept
+    -> usize;
 [[nodiscard]] auto write_stream(const void* data, usize size, usize count, void* stream) noexcept
     -> usize;
+[[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;
+[[nodiscard]] auto tell_stream(void* stream) noexcept -> i64;
+void rewind_stream(void* stream) noexcept;
 
 } // namespace logic_compat::darwin

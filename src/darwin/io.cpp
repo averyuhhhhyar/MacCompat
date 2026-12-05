@@ -54,6 +54,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return 27;
     case ENOSPC:
         return 28;
+    case ESPIPE:
+        return 29;
     case EROFS:
         return 30;
     case EPIPE:
@@ -84,6 +86,26 @@ void finish_io_call(i32 saved_errno, bool failed) noexcept
         darwin_errno = translate_io_error(errno);
     }
     errno = saved_errno;
+}
+
+auto valid_stream_transfer(const void* buffer, usize size, usize count, void* stream) noexcept
+    -> bool
+{
+    if (size == 0 || count == 0)
+    {
+        return false;
+    }
+    if (!buffer || !stream)
+    {
+        darwin_errno = darwin_efault;
+        return false;
+    }
+    if (count > std::numeric_limits<usize>::max() / size)
+    {
+        darwin_errno = darwin_einval;
+        return false;
+    }
+    return true;
 }
 
 template <typename... Arguments>
@@ -177,21 +199,30 @@ auto logic_compat::darwin::stream_descriptor(void* stream) noexcept -> i32
     return result;
 }
 
+auto logic_compat::darwin::read_stream(void* buffer, usize size, usize count, void* stream) noexcept
+    -> usize
+{
+    if (!valid_stream_transfer(buffer, size, count, stream))
+    {
+        return 0;
+    }
+    auto* const file = static_cast<std::FILE*>(stream);
+    const i32 saved_errno = errno;
+    ::flockfile(file);
+    errno = 0;
+    const auto received = ::fread_unlocked(buffer, size, count, file);
+    // Inspect the error indicator under the same lock as the read.
+    const bool failed = received != count && errno != 0 && ::ferror_unlocked(file) != 0;
+    finish_io_call(saved_errno, failed);
+    ::funlockfile(file);
+    return received;
+}
+
 auto logic_compat::darwin::write_stream(const void* data, usize size, usize count,
                                         void* stream) noexcept -> usize
 {
-    if (size == 0 || count == 0)
+    if (!valid_stream_transfer(data, size, count, stream))
     {
-        return 0;
-    }
-    if (!stream || !data)
-    {
-        darwin_errno = darwin_efault;
-        return 0;
-    }
-    if (count > std::numeric_limits<usize>::max() / size)
-    {
-        darwin_errno = darwin_einval;
         return 0;
     }
     const i32 saved_errno = errno;
@@ -199,4 +230,53 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
     const auto written = std::fwrite(data, size, count, static_cast<std::FILE*>(stream));
     finish_io_call(saved_errno, written != count);
     return written;
+}
+
+auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32
+{
+    static_assert(SEEK_SET == 0 && SEEK_CUR == 1 && SEEK_END == 2);
+    static_assert(std::is_same_v<decltype(std::ftell(nullptr)), i64>);
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return -1;
+    }
+    if (origin < SEEK_SET || origin > SEEK_END)
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+    const i32 saved_errno = errno;
+    const auto status = std::fseek(static_cast<std::FILE*>(stream), offset, origin);
+    finish_io_call(saved_errno, status != 0);
+    return status == 0 ? 0 : -1;
+}
+
+auto logic_compat::darwin::tell_stream(void* stream) noexcept -> i64
+{
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return -1;
+    }
+    const i32 saved_errno = errno;
+    const auto offset = std::ftell(static_cast<std::FILE*>(stream));
+    finish_io_call(saved_errno, offset == -1);
+    return offset;
+}
+
+void logic_compat::darwin::rewind_stream(void* stream) noexcept
+{
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return;
+    }
+    auto* const file = static_cast<std::FILE*>(stream);
+    ::flockfile(file);
+    const auto status = seek_stream(stream, 0, SEEK_SET);
+    // Darwin clears the indicators even if the seek failed.
+    ::clearerr_unlocked(file);
+    ::funlockfile(file);
+    (void)status;
 }

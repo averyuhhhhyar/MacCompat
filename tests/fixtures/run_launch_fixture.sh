@@ -32,7 +32,7 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_dlsym_app.c" -o "$scratch/dlsym.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_fchown_app.c" -o "$scratch/fchown.o"
-"$clang" -target x86_64-apple-macos13 -O1 -fno-builtin-fopen -fno-builtin-fwrite \
+"$clang" -target x86_64-apple-macos13 -O1 -fno-builtin-fopen -fno-builtin-fwrite -fno-builtin-fread \
     -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_fclose_app.c" -o "$scratch/fclose.o"
 
@@ -245,6 +245,7 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 0 "$launcher" "$scratch/$name/Fclose" "$scratch/$name/buffered-output" "$scratch/absent"
     test "$(cat "$scratch/$name/buffered-output")" = 'buffered guest output'
     echo "libSystem ($fixups): fclose flushes output and consumes streams on success and ENOSPC"
+    echo "libSystem ($fixups): fread distinguishes EOF from errors; fseek, ftell and rewind preserve 64-bit positions"
 
     # An initializer pointer outside code is refused before any guest code
     # runs: the dependency's initializer would trap.

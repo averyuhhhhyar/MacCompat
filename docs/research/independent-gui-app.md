@@ -813,6 +813,22 @@ It lists 35 libSystem misses: 20 in Sloth and 15 in Sparkle. Stream
 closure and errors were verified by SDK-free guests. Sloth did not
 open a window.
 
+### Sloth after the libSystem stream-read exports
+
+The [stream read and positioning exports](host-frameworks.md#libsystem-stream-reads-and-positioning)
+resolved Sparkle's `_fread`, `_fseek`, `_ftell`, and `_rewind`. Unmodified
+Sloth 3.6 (392) under private Xvfb exited 1 before `LC_MAIN` in Release,
+ASan+UBSan, and the network-isolated GCC build at:
+
+```text
+Sparkle: missing strong import _geteuid from host image /usr/lib/libSystem.B.dylib
+```
+
+The stub audit reports 54 strong misses across both images, including
+the known `NSLayoutConstraint` false positive. There are 31 libSystem
+misses: 20 in Sloth and 11 in Sparkle. The stdio operations ran in
+SDK-free guests; Sloth did not open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
