@@ -30,6 +30,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_assert_app.c" -o "$scratch/assert.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_dlsym_app.c" -o "$scratch/dlsym.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_fchown_app.c" -o "$scratch/fchown.o"
 
 build() {
     directory=$scratch/$1
@@ -170,6 +172,46 @@ PLIST
     echo "ApplicationServices ($process_fixups): guest and host process names, ownership and error paths verified"
 }
 
+check_fchown() {
+    fchown_dir=$1
+    fchown_fixups=$2
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fchown_fixups" -e _main \
+        -o "$fchown_dir/Fchown" "$scratch/fchown.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    "$python" - "$launcher" "$fchown_dir" <<'PY'
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+
+launcher, directory = sys.argv[1:]
+root = Path(directory)
+file = root / "ownership-file"
+link = root / "ownership-link"
+link.symlink_to("missing-target")
+owner = os.geteuid()
+group = os.getegid()
+with file.open("wb") as stream:
+    os.fchmod(stream.fileno(), 0o4600)
+    if not os.fstat(stream.fileno()).st_mode & stat.S_ISUID:
+        raise SystemExit("could not set the ownership fixture's mode")
+    link_fd = os.open(link, os.O_PATH | os.O_NOFOLLOW)
+    try:
+        descriptors = (stream.fileno(), link_fd)
+        subprocess.run([launcher, root / "Fchown", *map(str, (*descriptors, owner, group))],
+                       pass_fds=descriptors, check=True, timeout=10)
+    finally:
+        os.close(link_fd)
+regular = file.stat()
+symlink = link.lstat()
+if regular.st_mode & stat.S_ISUID or (regular.st_uid, regular.st_gid) != (owner, group):
+    raise SystemExit("guest did not apply the expected regular-file ownership")
+if not stat.S_ISLNK(symlink.st_mode) or (symlink.st_uid, symlink.st_gid) != (owner, group):
+    raise SystemExit("guest did not apply the expected symlink ownership")
+PY
+    echo "libSystem ($fchown_fixups): fchown updates file and symlink descriptors, honors ID sentinels and reports EBADF"
+}
+
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
     build "$name" "$fixups" standalone
@@ -194,6 +236,7 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/libSystem.B.dylib.tbd" "$scratch/stubs/CoreFoundation.tbd"
     expect 0 "$launcher" "$scratch/$name/Dlsym"
     echo "libSystem ($fixups): dlsym from initializer and LC_MAIN verifies guest and host exports and misses"
+    check_fchown "$scratch/$name" "$fixups"
 
     # An initializer pointer outside code is refused before any guest code
     # runs: the dependency's initializer would trap.

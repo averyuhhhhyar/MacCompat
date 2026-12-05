@@ -17,4 +17,8 @@ namespace logic_compat::darwin
 // Closes a host descriptor once. On failure returns -1 and sets Darwin errno.
 [[nodiscard]] int close_descriptor(int descriptor) noexcept;
 
+// An all-ones owner or group leaves that ID unchanged.
+[[nodiscard]] int change_descriptor_owner(int descriptor, std::uint32_t owner,
+                                          std::uint32_t group) noexcept;
+
 } // namespace logic_compat::darwin

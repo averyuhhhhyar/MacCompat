@@ -781,6 +781,21 @@ images, including the known `NSLayoutConstraint` false positive. It
 lists 40 libSystem misses by image: 22 for Sloth and 18 for Sparkle.
 Runtime lookups were exercised by SDK-free guests, not by Sloth.
 
+### Sloth after the libSystem descriptor-ownership export
+
+The [`fchown` adapter](host-frameworks.md#libsystem-descriptor-ownership)
+resolved Sparkle's `_fchown` import. Unmodified Sloth 3.6 (392) exited
+1 before `LC_MAIN` under private Xvfb in Release and ASan+UBSan at:
+
+```text
+Sparkle: missing strong import _fclose from host image /usr/lib/libSystem.B.dylib
+```
+
+The generated-stub audit reports 62 strong misses, including the known
+`NSLayoutConstraint` false positive. There are 39 libSystem misses by
+image: 22 in Sloth and 17 in Sparkle. The descriptor tests ran in SDK-free
+guests; Sloth did not open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

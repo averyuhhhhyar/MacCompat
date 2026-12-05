@@ -389,11 +389,27 @@ linked guests and dylibs. The clean network-isolated GCC build took
 and passed 29/29 in 33.15 s. Release, ASan+UBSan with leak detection,
 and TSan also passed 29/29 each.
 
+The `fchown` checkpoint checks real regular-file and symlink metadata,
+unchanged-ID sentinels, and Darwin errno in both fixup formats. The
+fixture uses its effective UID and GID and verifies that the host
+clears the scratch file's set-user-ID bit. An injected syscall probe
+verified full-width IDs, host errno preservation, and translations for
+`EPERM`, `EROFS`, `EOPNOTSUPP` and `EOVERFLOW`.
+The Release incremental build took 1.90 s, including 49 ms to compile
+`io.cpp` and 11 ms to link `macho-run`. A native invalid-descriptor
+probe measured 79.9 ns per raw call and 81.5 ns per adapter call
+(nine paired 250,000-call runs). Release, ASan+UBSan with leak
+detection, and TSan each passed 29/29 before the fixture switched
+from a supplementary group to the effective group; the revised
+launcher fixture passed in all three profiles. The network-isolated
+GCC build took 41.09 s with ccache disabled, had no work on a no-op
+rebuild, and passed 29/29 with the revised fixture in 46.15 s.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-dynamic-symbol-lookup-export)
-   past binding. Sparkle now stops at `_fchown`. The updated stub
-   audit identified 40 libSystem gaps across Sloth and Sparkle (stdio,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-descriptor-ownership-export)
+   past binding. Sparkle now stops at `_fclose`. The updated stub
+   audit identified 39 libSystem gaps across Sloth and Sparkle (stdio,
    descriptors, `stat`, `sysctl`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.

@@ -339,6 +339,26 @@ descriptor preserves the host errno. An out-of-tree syscall injection
 checks one attempt and translation for `EINTR`, `EDQUOT`, `ENOSPC` and
 `EIO`; it does not simulate a filesystem.
 
+## libSystem descriptor ownership
+
+`fchown`, imported as `_fchown`, takes a signed 32-bit descriptor in EDI
+and unsigned 32-bit owner and group IDs in ESI and EDX. It returns 0
+or −1 in EAX. An all-ones ID leaves that field unchanged. Sparkle
+calls it with a descriptor obtained using Darwin `O_SYMLINK`. The
+adapter uses the host's `fchownat` with `AT_EMPTY_PATH`, so a host
+`O_PATH | O_NOFOLLOW` descriptor names the link itself.
+Linux enforces permissions using the launcher's credentials.
+
+Failures set Darwin errno and leave host errno alone. Successful calls
+preserve the guest errno. Negative descriptors return `EBADF`; none
+can select the Linux current directory. This subset covers files and
+links. It does not emulate Darwin's non-vnode checks for sockets and
+other special descriptors, or provide guest `open(O_SYMLINK)`.
+
+`launch.fixture` inherits a regular file and dangling-link descriptor
+and checks their metadata, independent unchanged-ID sentinels,
+preserved guest errno and invalid descriptors in both fixup formats.
+
 ## libSystem dynamic symbol lookup
 
 `dlsym`, imported as `_dlsym`, takes the Darwin handle and a C symbol name
@@ -703,6 +723,7 @@ and some contracts:
 | `os_log_create`, `os_log_type_enabled`, `_os_log_impl`, `_os_log_error_impl` | [Sparkle's unified-logging subset](#libsystem-unified-logging) |
 | `arc4random_uniform` | [Unsigned 32-bit bounded randomness from the host](#libsystem-bounded-random-numbers) |
 | `dlsym` | [`RTLD_DEFAULT` over active mapped and declared host exports](#libsystem-dynamic-symbol-lookup) |
+| `fchown` | [Ownership changes on host file and symlink descriptors](#libsystem-descriptor-ownership) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `exit`, `abort` | The host's |

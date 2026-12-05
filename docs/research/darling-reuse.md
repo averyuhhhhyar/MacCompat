@@ -549,6 +549,26 @@ existing I/O boundary while guest cancellation is unavailable. No
 Darling code was imported. The project fixture does not exercise
 kqueue, guarded descriptors, or native macOS behavior.
 
+### libSystem descriptor ownership
+
+At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
+`gen/bsdsyscalls/_fchown.S` emits the Intel stub for syscall 123
+with `cerror_nocancel`. Darling's `impl/unistd/fchown.c` beneath
+`darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/` returns
+success with the Linux syscall disabled; its `fchownat.c` is also a
+success stub. These files and the generated stub have no local notices.
+XNU's `bsd/vfs/vfs_syscalls.c` and `bsd/sys/_types.h` carry Apple APSL
+2.0 notices. The former updates the referenced vnode and skips each
+ID whose value is all ones; the latter declares both IDs as unsigned
+32-bit values. `bsd/man/man2/chown.2` carries a Berkeley notice.
+
+MacCompat takes the local draft's Linux `fchownat` / `AT_EMPTY_PATH`
+approach for ordinary files and symlinks, through the existing
+descriptor syscall and errno path. It rejects negative descriptors
+before the host call, including Linux's special current-directory
+value. No Darling code was imported. The SDK-free launch fixture
+checks actual host metadata; no native macOS comparison was run.
+
 ### Guest `dlsym(RTLD_DEFAULT)`
 
 At the [`darling-dyld` pin](https://github.com/darlinghq/darling-dyld/tree/d3b7b84eeaa87c5ff666e454996ab7601a369649),
