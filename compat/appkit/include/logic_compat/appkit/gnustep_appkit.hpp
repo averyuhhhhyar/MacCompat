@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 
 namespace logic_compat::appkit
@@ -15,5 +16,7 @@ void prepare();
 int application_main(int argc, const char** argv);
 
 void set_application_executable(const std::filesystem::path& executable);
+
+[[nodiscard]] double seconds_since_last_input(std::int32_t state, std::uint32_t event) noexcept;
 
 } // namespace logic_compat::appkit

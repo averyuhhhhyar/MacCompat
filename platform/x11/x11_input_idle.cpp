@@ -6,12 +6,10 @@
 #include <X11/extensions/scrnsaver.h>
 #endif
 
-namespace logic_compat::appkit
+namespace logic_compat::platform
 {
 namespace
 {
-constexpr std::int32_t hid_system_state = 1;
-constexpr std::uint32_t any_input_event = 0xFFFFFFFFU;
 #ifdef LOGIC_HAVE_XSS
 bool xlib_ready() noexcept
 {
@@ -28,12 +26,8 @@ void prepare_x11_input_idle() noexcept
 #endif
 }
 
-double seconds_since_last_input(std::int32_t state, std::uint32_t event) noexcept
+double x11_input_idle_seconds() noexcept
 {
-    if (state != hid_system_state || event != any_input_event)
-    {
-        return 0;
-    }
 #ifdef LOGIC_HAVE_XSS
     if (!xlib_ready())
     {
@@ -56,4 +50,4 @@ double seconds_since_last_input(std::int32_t state, std::uint32_t event) noexcep
 #endif
 }
 
-} // namespace logic_compat::appkit
+} // namespace logic_compat::platform

@@ -33,7 +33,6 @@
 #ifdef LOGIC_GNUSTEP_GUI
 #include <logic_compat/appkit/gnustep_appkit.hpp>
 #include <logic_compat/appkit/gnustep_support.h>
-#include <logic_compat/platform/x11_input_idle.hpp>
 #endif
 
 namespace logic_compat::runtime

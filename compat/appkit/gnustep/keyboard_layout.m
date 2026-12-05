@@ -3,8 +3,8 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <logic_compat/appkit/gnustep_support.h>
+#include <logic_compat/platform/x11_keyboard.h>
 
-#include <X11/XKBlib.h>
 #include <pthread.h>
 #include <stdlib.h>
 
@@ -20,7 +20,7 @@ enum
     caps_lock = 0x04,
     right_shift = 0x20,
     command = 0x01,
-    printable_table_count = 4,
+    printable_table_count = LOGIC_X11_KEYBOARD_LEVEL_COUNT,
     unsupported_table = printable_table_count,
     table_count = printable_table_count + 1,
     no_character = 0xfffe
@@ -95,7 +95,7 @@ static void free_snapshot(void* bytes, NSUInteger length)
     free(snapshot);
 }
 
-static uint16_t layout_character(KeySym symbol)
+static uint16_t layout_character(unsigned long symbol)
 {
     if ((symbol >= 0x20 && symbol <= 0x7e) || (symbol >= 0xa0 && symbol <= 0xff))
     {
@@ -114,7 +114,8 @@ static uint16_t layout_character(KeySym symbol)
     return no_character;
 }
 
-static NSData* copy_layout_data(XkbDescPtr keyboard, unsigned group)
+static NSData*
+copy_layout_data(unsigned long symbols[LOGIC_X11_KEYCODE_COUNT][LOGIC_X11_KEYBOARD_LEVEL_COUNT])
 {
     KeyboardLayout layout = {
         .header_format = 0x1002,
@@ -142,8 +143,7 @@ static NSData* copy_layout_data(XkbDescPtr keyboard, unsigned group)
             layout.characters[table][key] = no_character;
         }
     }
-    const unsigned masks[] = {0, ShiftMask, LockMask, ShiftMask | LockMask};
-    for (unsigned code = keyboard->min_key_code; code <= keyboard->max_key_code; ++code)
+    for (unsigned code = 0; code < LOGIC_X11_KEYCODE_COUNT; ++code)
     {
         const uint16_t key = logic_compat_macos_key_code(code);
         if (key >= key_count)
@@ -152,13 +152,7 @@ static NSData* copy_layout_data(XkbDescPtr keyboard, unsigned group)
         }
         for (unsigned table = 0; table < printable_table_count; ++table)
         {
-            unsigned consumed = 0;
-            KeySym symbol = NoSymbol;
-            if (XkbTranslateKeyCode(keyboard, (KeyCode)code, XkbBuildCoreState(masks[table], group),
-                                    &consumed, &symbol))
-            {
-                layout.characters[table][key] = layout_character(symbol);
-            }
+            layout.characters[table][key] = layout_character(symbols[code][table]);
         }
     }
     LayoutSnapshot* snapshot = malloc(sizeof(*snapshot));
@@ -191,23 +185,12 @@ uint8_t logic_compat_LMGetKbdType(void)
 
 const void* logic_compat_TISCopyCurrentKeyboardLayoutInputSource(void)
 {
-    Display* display = XOpenDisplay(NULL);
-    if (display == NULL)
+    unsigned long symbols[LOGIC_X11_KEYCODE_COUNT][LOGIC_X11_KEYBOARD_LEVEL_COUNT];
+    if (!logic_x11_read_keyboard(symbols))
     {
         return NULL;
     }
-    XkbDescPtr keyboard = XkbGetMap(display, XkbAllClientInfoMask, XkbUseCoreKbd);
-    XkbStateRec state;
-    NSData* data = nil;
-    if (keyboard != NULL)
-    {
-        if (XkbGetState(display, XkbUseCoreKbd, &state) == Success)
-        {
-            data = copy_layout_data(keyboard, state.group);
-        }
-        XkbFreeKeyboard(keyboard, 0, True);
-    }
-    XCloseDisplay(display);
+    NSData* data = copy_layout_data(symbols);
     if (data == nil)
     {
         return NULL;

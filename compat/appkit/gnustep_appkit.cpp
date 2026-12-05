@@ -127,7 +127,7 @@ bool load_main_nib(const BundleInfo& info, Object owner)
 
 void prepare()
 {
-    prepare_x11_input_idle();
+    platform::prepare_x11_input_idle();
     logic_compat_appkit_prepare();
     logic_compat_appkit_set_nib_parser(&parse_nib, &release_nib);
 }
@@ -167,6 +167,17 @@ int application_main(int, const char**)
 void set_application_executable(const std::filesystem::path& executable)
 {
     executable_path = executable;
+}
+
+double seconds_since_last_input(std::int32_t state, std::uint32_t event) noexcept
+{
+    constexpr std::int32_t hid_system_state = 1;
+    constexpr std::uint32_t any_input_event = 0xFFFFFFFFU;
+    if (state != hid_system_state || event != any_input_event)
+    {
+        return 0;
+    }
+    return platform::x11_input_idle_seconds();
 }
 
 } // namespace logic_compat::appkit

@@ -31,8 +31,11 @@ set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
 set(webkit_object "${CMAKE_CURRENT_BINARY_DIR}/webkit.o")
 set(keyboard_observer_object "${CMAKE_CURRENT_BINARY_DIR}/keyboard_observer.o")
 set(appkit_support_flags ${gnustep_support_flags} -DGNU_GUI_LIBRARY=1
-    "-I${CMAKE_CURRENT_SOURCE_DIR}/include")
+    "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
+    "-I$<TARGET_PROPERTY:MacCompat::x11_keyboard,INTERFACE_INCLUDE_DIRECTORIES>")
 set(support_header include/logic_compat/appkit/gnustep_support.h)
+set(keyboard_header
+    "$<TARGET_PROPERTY:MacCompat::x11_keyboard,INTERFACE_INCLUDE_DIRECTORIES>/logic_compat/platform/x11_keyboard.h")
 add_custom_command(OUTPUT "${webkit_object}"
     COMMAND ${LOGIC_OBJC_CLANG} ${appkit_support_flags} -fobjc-arc
         -c "${CMAKE_CURRENT_SOURCE_DIR}/gnustep/webkit.m" -o "${webkit_object}"
@@ -42,7 +45,7 @@ add_custom_command(OUTPUT "${keyboard_observer_object}"
     COMMAND ${LOGIC_OBJC_CLANG} ${appkit_support_flags} ${gnustep_support_sanitizer}
         -c "${CMAKE_CURRENT_SOURCE_DIR}/gnustep/keyboard_observer.m"
         -o "${keyboard_observer_object}"
-    DEPENDS gnustep/keyboard_observer.m "${support_header}" vendored_gnustep_gui
+    DEPENDS gnustep/keyboard_observer.m "${support_header}" "${keyboard_header}" vendored_gnustep_gui
     VERBATIM)
 set(appkit_support_sources
     gnustep/coregraphics.m gnustep/events.m gnustep/imageio.m gnustep/keyboard_layout.m
@@ -52,13 +55,14 @@ add_custom_command(OUTPUT "${appkit_support}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
     COMMAND ${LOGIC_OBJC_CLANG} -shared ${appkit_support_flags}
         ${appkit_support_sources} "${webkit_object}" "${keyboard_observer_object}"
-        "$<TARGET_FILE:logic_webkit_notes>"
-        -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc -lX11
+        "$<TARGET_FILE:logic_webkit_notes>" "$<TARGET_FILE:MacCompat::x11_keyboard>"
+        -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc
         "$<TARGET_FILE:LibXml2::LibXml2>"
+        "-Wl,-rpath,$<TARGET_FILE_DIR:MacCompat::x11_keyboard>"
         "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
         -o "${appkit_support}"
     DEPENDS ${appkit_support_sources} "${support_header}"
-        gnustep/imageio_format.h gnustep/webkit_notes.h
+        gnustep/imageio_format.h gnustep/webkit_notes.h "${keyboard_header}" logic_x11_keyboard
         "${webkit_object}" "${keyboard_observer_object}" logic_webkit_notes LibXml2::LibXml2
         vendored_gnustep_gui vendored_gnustep_back
     VERBATIM)

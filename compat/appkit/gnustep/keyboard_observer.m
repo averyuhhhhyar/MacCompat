@@ -3,7 +3,7 @@
 
 #import <AppKit/AppKit.h>
 
-#include <X11/XKBlib.h>
+#include <logic_compat/platform/x11_keyboard.h>
 
 @interface LogicCompatLayoutObserver : NSObject
 {
@@ -25,8 +25,7 @@ static NSArray<NSString*>* observation_modes(void)
 
 @interface LogicCompatKeyboardObserver : NSObject <RunLoopEvents>
 {
-    Display* _display;
-    int _xkbEvent;
+    void* _watch;
     BOOL _delivering;
     NSMutableArray<LogicCompatLayoutObserver*>* _observers;
 }
@@ -38,36 +37,20 @@ static NSArray<NSString*>* observation_modes(void)
 @implementation LogicCompatKeyboardObserver
 - (BOOL)startListening
 {
-    if (_display)
+    if (_watch)
     {
         return YES;
     }
-    _display = XOpenDisplay(NULL);
-    if (!_display)
+    _watch = logic_x11_open_keyboard_watch();
+    if (!_watch)
     {
         return NO;
     }
-    int major = XkbMajorVersion;
-    int minor = XkbMinorVersion;
-    const unsigned events = XkbMapNotifyMask | XkbNewKeyboardNotifyMask;
-    if (!XkbQueryExtension(_display, NULL, &_xkbEvent, NULL, &major, &minor) ||
-        !XkbSelectEvents(_display, XkbUseCoreKbd, events, events) ||
-        !XkbSelectEventDetails(_display, XkbUseCoreKbd, XkbStateNotify, XkbAllStateComponentsMask,
-                               XkbGroupStateMask))
-    {
-        XCloseDisplay(_display);
-        _display = NULL;
-        return NO;
-    }
-    // Confirm event selection before the caller can signal another X client.
-    XSync(_display, False);
+    void* descriptor = (void*)(intptr_t)logic_x11_keyboard_watch_fd(_watch);
     NSRunLoop* loop = [NSRunLoop mainRunLoop];
     for (NSString* mode in observation_modes())
     {
-        [loop addEvent:(void*)(intptr_t)ConnectionNumber(_display)
-                  type:ET_RDESC
-               watcher:self
-               forMode:mode];
+        [loop addEvent:descriptor type:ET_RDESC watcher:self forMode:mode];
     }
     return YES;
 }
@@ -98,25 +81,23 @@ static NSArray<NSString*>* observation_modes(void)
             [_observers removeObjectAtIndex:i - 1];
         }
     }
-    if ([_observers count] == 0 && _display)
+    if ([_observers count] == 0 && _watch)
     {
+        void* descriptor = (void*)(intptr_t)logic_x11_keyboard_watch_fd(_watch);
         NSRunLoop* loop = [NSRunLoop mainRunLoop];
         for (NSString* mode in observation_modes())
         {
-            [loop removeEvent:(void*)(intptr_t)ConnectionNumber(_display)
-                         type:ET_RDESC
-                      forMode:mode
-                          all:YES];
+            [loop removeEvent:descriptor type:ET_RDESC forMode:mode all:YES];
         }
-        XCloseDisplay(_display);
-        _display = NULL;
+        logic_x11_close_keyboard_watch(_watch);
+        _watch = NULL;
     }
 }
 
 - (BOOL)runLoopShouldBlock:(BOOL*)shouldTrigger
 {
-    *shouldTrigger = !_delivering && _display && XEventsQueued(_display, QueuedAlready) != 0;
-    return _display && !_delivering && !*shouldTrigger;
+    *shouldTrigger = !_delivering && _watch && logic_x11_keyboard_watch_has_buffered_events(_watch);
+    return _watch && !_delivering && !*shouldTrigger;
 }
 
 - (void)receivedEvent:(void*)data
@@ -128,25 +109,12 @@ static NSArray<NSString*>* observation_modes(void)
     (void)type;
     (void)extra;
     (void)mode;
-    if (_delivering || !_display)
+    if (_delivering || !_watch)
     {
         return;
     }
 
-    BOOL changed = NO;
-    for (int pending = XEventsQueued(_display, QueuedAfterReading); pending > 0; --pending)
-    {
-        XkbEvent event;
-        XNextEvent(_display, &event.core);
-        if (event.type == _xkbEvent &&
-            (event.any.xkb_type == XkbMapNotify || event.any.xkb_type == XkbNewKeyboardNotify ||
-             (event.any.xkb_type == XkbStateNotify &&
-              (event.state.changed & XkbGroupStateMask) != 0)))
-        {
-            changed = YES;
-        }
-    }
-    if (changed)
+    if (logic_x11_keyboard_watch_drain_changes(_watch))
     {
         _delivering = YES;
         NSArray* snapshot = [_observers copy];

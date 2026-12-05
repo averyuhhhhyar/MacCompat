@@ -31,6 +31,5 @@ target_link_libraries(logic_runtime
         logic_runtime_support)
 if(LOGIC_GNUSTEP_GUI)
     target_compile_definitions(logic_runtime PRIVATE LOGIC_GNUSTEP_GUI)
-    target_link_libraries(logic_runtime PRIVATE
-        MacCompat::appkit MacCompat::x11_input_idle logic_gnustep_gui)
+    target_link_libraries(logic_runtime PRIVATE MacCompat::appkit logic_gnustep_gui)
 endif()

@@ -10,7 +10,7 @@ does not require building its reverse dependencies.
 | `libs/macho` | `logic_macho` | Mach-O inspection, dependency graph, mapping, exports, fixups, and initializer metadata |
 | `libs/logging` | `logic_logging` | Project logging interface and compile-time format checks; depends on spdlog |
 | `platform/host` | `logic_host` (headers) | Compile-time host identification for the inspector |
-| `platform/x11` | `logic_x11_input_idle` | X11 input-idle query; optional XScreenSaver support |
+| `platform/x11` | `logic_x11_input_idle`, `logic_x11_keyboard` | X11 keyboard snapshots and change events; input-idle query with optional XScreenSaver support |
 | `compat/darwin` | `logic_darwin` | Host-backed Darwin process, descriptor, and stream adapters with guest errno |
 | `compat/bundle` | `logic_bundle` | Bounded executable-bundle metadata shared by the launcher and AppKit |
 | `compat/corefoundation` | `logic_cf_encoding` | Standalone CoreFoundation string-encoding conversions |
@@ -36,10 +36,10 @@ in the table on the command line.
 - Objective-C registration uses the Mach-O graph and libobjc2. Its
   native runtime headers are exposed only by the `objc_host` interface.
 - AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
-  interface, and the X11 input-idle target with optional XScreenSaver
-  support. It does not depend on the launcher. X11 keyboard and run-loop
-  wiring stays private to the current GNUstep glue; the compatibility
-  headers expose no X11 handle types.
+  interface, and the X11 keyboard and input-idle backends. Xlib and XKB
+  calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
+  checks, keyboard layout encoding, and GNUstep run-loop integration. The
+  guest runtime reaches those APIs through AppKit.
 - The guest runtime combines these components into explicit host
   images. A build with `LOGIC_GNUSTEP_GUI=OFF` has no AppKit or X11
   adapter, and `LOGIC_GNUSTEP=OFF` also omits Objective-C registration
@@ -50,6 +50,7 @@ in the table on the command line.
 
 Module unit tests and fuzz harnesses live with their libraries.
 `bundle-metadata.unit` verifies the bundle parser without the launcher,
+`x11-backend.no-display` verifies the X11 fallback without GNUstep,
 and the native Foundation probe belongs to the Objective-C module.
 `tests/` owns the cross-module launcher, Objective-C, and GUI tests
 and the SDK-free guest source files they share. The root CMake file
@@ -77,3 +78,11 @@ The core targets neither require nor configure GNUstep when
 use `LOGIC_GNUSTEP_GUI=OFF`. There is no standalone install/export
 package per module; target builds share the root toolchain and the
 vendored dependency configuration.
+
+To build and test the X11 backends without building AppKit or the launcher:
+
+```sh
+cmake --preset dev -B build/x11
+cmake --build build/x11 --target x11-backend-unit-tests
+ctest --test-dir build/x11 --output-on-failure -R '^x11-backend\.'
+```
