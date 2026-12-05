@@ -172,6 +172,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   The [Objective-C fixture](research/loader-baseline.md#objective-c-fixture-dispatch)
   registers a root class and selector, dispatches a word-returning instance
   method, and verifies that unsupported signatures and missing methods fail.
+  [Static registration](research/loader-baseline.md#compiler-emitted-objective-c-metadata)
+  also validates one compiler-emitted root class, interns its selector
+  references, and supports a compiler-generated instance message.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

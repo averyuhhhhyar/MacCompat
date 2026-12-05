@@ -2,6 +2,7 @@
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
+#include <logic_compat/objc/image.hpp>
 
 #include "../fixtures/macho_objc_fixture.h"
 #include "../fixtures/macho_write_fixture.h"
@@ -534,6 +535,25 @@ TEST(DarwinWriteAdapter, DoesNotOverwriteHostErrno)
     EXPECT_EQ(guest_error, 9);
 }
 
+constexpr MaccompatObjcFixtureBridge objc_bridge{
+    logic_compat_objc_allocate,       logic_compat_objc_register,
+    logic_compat_objc_get_class,      logic_compat_objc_selector,
+    logic_compat_objc_add_method,     logic_compat_objc_create_instance,
+    logic_compat_objc_dispose_object, logic_compat_objc_dispose_class,
+    logic_compat_objc_try_send_word};
+
+bool install_objc_bridge(const BoundGraph& bound)
+{
+    auto* const slot = writable_fixture_slot(bound, provider_index, "_maccompat_fixture_host_objc",
+                                             sizeof(objc_bridge));
+    if (!slot)
+    {
+        return false;
+    }
+    std::memcpy(slot, &objc_bridge, sizeof(objc_bridge));
+    return true;
+}
+
 int run_objc_case()
 {
     const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
@@ -554,22 +574,13 @@ int run_objc_case()
     {
         return EXIT_FAILURE;
     }
-    const MaccompatObjcFixtureBridge bridge{
-        logic_compat_objc_allocate,       logic_compat_objc_register,
-        logic_compat_objc_get_class,      logic_compat_objc_selector,
-        logic_compat_objc_add_method,     logic_compat_objc_create_instance,
-        logic_compat_objc_dispose_object, logic_compat_objc_dispose_class,
-        logic_compat_objc_try_send_word};
-    auto* const bridge_slot = writable_fixture_slot(*bound, provider_index,
-                                                    "_maccompat_fixture_host_objc", sizeof(bridge));
     MaccompatObjcFixtureResult result{};
     auto* const result_slot =
         writable_fixture_slot(*bound, 0, "_maccompat_fixture_objc_result", sizeof(result));
-    if (!bridge_slot || !result_slot)
+    if (!result_slot || !install_objc_bridge(*bound))
     {
         return EXIT_FAILURE;
     }
-    std::memcpy(bridge_slot, &bridge, sizeof(bridge));
     if (invoke_fixture_main(*bound, sentinels, offsets) != 73)
     {
         return EXIT_FAILURE;
@@ -593,6 +604,83 @@ TEST(MachOInitializerFixtureDeathTest, ObjectiveCRegistersAndDispatchesAWordMeth
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::_Exit(run_objc_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "Objective-C fixture dispatch matched");
+}
+
+int run_static_objc_case(bool invalid)
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / (invalid ? "invalid-objc" : "static_objc");
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_static_objc.dylib", sentinels, offsets) ||
+        logic_compat_objc_get_class("MaccompatStaticRoot"))
+    {
+        return EXIT_FAILURE;
+    }
+    const auto cls = logic_compat::objc::register_image(*bound, 0);
+    if (invalid)
+    {
+        if (cls || cls.error().code != ErrorCode::malformed ||
+            cls.error().message.find("traditional Objective-C method entry") == std::string::npos ||
+            logic_compat_objc_get_class("MaccompatStaticRoot") ||
+            sentinel_values(sentinels) != initial_values)
+        {
+            return EXIT_FAILURE;
+        }
+        std::cerr << "malformed Objective-C method list rejected before registration\n";
+        return EXIT_SUCCESS;
+    }
+    if (!cls)
+    {
+        std::cerr << cls.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    MaccompatObjcWord result = 0;
+    const auto* const slot =
+        writable_fixture_slot(*bound, 0, "_maccompat_fixture_static_result", sizeof(result));
+    const bool ready = slot && install_objc_bridge(*bound);
+    const auto status = ready ? invoke_fixture_main(*bound, sentinels, offsets) : std::nullopt;
+    logic_compat_objc_dispose_class(*cls);
+    if (status != 73)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(&result, slot, sizeof(result));
+    if (result != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+        logic_compat_objc_get_class("MaccompatStaticRoot"))
+    {
+        return EXIT_FAILURE;
+    }
+    std::cout << "Compiler-emitted class and selector refs dispatched [receiver answer]: 0x"
+              << std::hex << result << std::dec << '\n'
+              << std::flush;
+    std::cerr << "compiler-generated Objective-C message matched\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, RegistersCompilerEmittedObjectiveCMetadata)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case(false)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "compiler-generated Objective-C message matched");
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsMalformedObjectiveCMetadataBeforeRegistration)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "malformed Objective-C method list rejected before registration");
+    std::cout << "Child rejected malformed Objective-C metadata before registration\n";
 }
 
 } // namespace

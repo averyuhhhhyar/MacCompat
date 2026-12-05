@@ -51,7 +51,7 @@ build_bridge_fixture() {
     if [ "$#" -eq 4 ]; then
         "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
             -I "$fixtures/../../include" -c "$fixtures/$4" -o "$scratch/$1-extra.o"
-        set -- "$scratch/$1-main.o" "$scratch/$1-extra.o"
+        set -- -no_objc_relative_method_lists "$scratch/$1-main.o" "$scratch/$1-extra.o"
     else
         set -- "$scratch/$1-main.o"
     fi
@@ -63,10 +63,13 @@ build_bridge_fixture() {
 build_bridge_fixture pid macho_darwin_getpid.c MACCOMPAT_GRAPH_GETPID
 build_bridge_fixture write macho_darwin_write.c MACCOMPAT_GRAPH_WRITE
 build_bridge_fixture objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_fixture.m
+build_bridge_fixture static_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"
-"$python" - "$scratch/invalid/graph_root.dylib" "$scratch/invalid-entry/graph_main" <<'PY'
+cp -R -- "$scratch/static_objc" "$scratch/invalid-objc"
+"$python" - "$scratch/invalid/graph_root.dylib" "$scratch/invalid-entry/graph_main" \
+    "$scratch/invalid-objc/graph_main" <<'PY'
 import pathlib
 import struct
 import sys
@@ -103,6 +106,23 @@ entries = [offset for kind, offset in commands(image) if kind == 0x80000028]
 assert len(entries) == 1
 # Offset 1 is mapped by __TEXT, but lies in the Mach-O header, not in code.
 struct.pack_into("<Q", image, entries[0] + 8, 1)
+file.write_bytes(image)
+
+file = pathlib.Path(sys.argv[3])
+image = bytearray(file.read_bytes())
+lists = []
+for kind, command in commands(image):
+    if kind == 0x19:
+        sections, = struct.unpack_from("<I", image, command + 64)
+        for index in range(sections):
+            section = command + 72 + 80 * index
+            if image[section:section + 16].rstrip(b"\0") == b"__objc_const":
+                size, offset = struct.unpack_from("<QI", image, section + 40)
+                for candidate in range(offset, offset + size - 7, 8):
+                    if struct.unpack_from("<II", image, candidate) == (24, 1):
+                        lists.append(candidate)
+assert len(lists) == 1
+struct.pack_into("<I", image, lists[0] + 4, 0xffffffff)
 file.write_bytes(image)
 PY
 

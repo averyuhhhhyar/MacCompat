@@ -902,9 +902,11 @@ MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mappin
 } // namespace
 
 BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
-                       InitializerPlan initializers, MainEntryPlan main_entry) noexcept
+                       std::vector<Inspection> inspections, InitializerPlan initializers,
+                       MainEntryPlan main_entry) noexcept
     : graph_(std::move(graph)), mappings_(std::move(mappings)),
-      initializers_(std::move(initializers)), main_entry_(std::move(main_entry))
+      inspections_(std::move(inspections)), initializers_(std::move(initializers)),
+      main_entry_(std::move(main_entry))
 {
 }
 
@@ -988,8 +990,14 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     {
         mappings.push_back(std::move(*mapping));
     }
-    return BoundGraph(std::move(*graph), std::move(mappings), std::move(initializers),
-                      std::move(main_entry));
+    std::vector<Inspection> inspections;
+    inspections.reserve(sources.images.size());
+    for (auto& source : sources.images)
+    {
+        inspections.push_back(std::move(source.inspection));
+    }
+    return BoundGraph(std::move(*graph), std::move(mappings), std::move(inspections),
+                      std::move(initializers), std::move(main_entry));
 }
 
 } // namespace logic_compat::macho

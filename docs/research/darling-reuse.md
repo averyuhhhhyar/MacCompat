@@ -216,3 +216,16 @@ directly would require those dependencies and its image-notification
 contracts. MacCompat implements a smaller serial root-class and word
 dispatch subset for an SDK-free fixture. No upstream runtime code was
 copied; this is not the object layout or full messenger of `objc4`.
+
+## Objective-C image registration
+
+At the same APSL 2.0 `objc4` pin, `runtime/objc-runtime-new.mm`
+(`map_images`, `_read_images`, `readClass`) interns and rewrites
+selector references, discovers class-list entries, and realizes classes
+as needed. `runtime/objc-runtime-new.h` specifies the 64-bit class,
+read-only class data and traditional three-pointer method record.
+MacCompat reads those bounded layouts after chained binding, then
+registers an opaque project-owned class and rewrites selector references
+for the existing word messenger. It does not install Darwin class objects
+or run `objc4`'s realization, cache, or dyld notification machinery.
+No upstream code was copied.

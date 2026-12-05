@@ -69,9 +69,9 @@ add_library(logic_darwin src/darwin/io.cpp src/darwin/process.cpp)
 target_include_directories(logic_darwin PUBLIC include)
 target_link_libraries(logic_darwin PRIVATE logic_warnings logic_options)
 
-add_library(logic_objc src/objc/runtime.cpp)
+add_library(logic_objc src/objc/image.cpp src/objc/runtime.cpp)
 target_include_directories(logic_objc PUBLIC include)
-target_link_libraries(logic_objc PRIVATE logic_warnings logic_options)
+target_link_libraries(logic_objc PUBLIC logic_macho PRIVATE logic_warnings logic_options)
 
 add_library(logic_logging src/logging/logging.cpp)
 target_include_directories(logic_logging PUBLIC include)

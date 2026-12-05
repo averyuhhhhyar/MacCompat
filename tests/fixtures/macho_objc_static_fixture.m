@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "macho_objc_fixture.h"
+
+extern id objc_getClass(const char*);
+extern MaccompatSelector sel_registerName(const char*);
+extern MaccompatObject class_createInstance(MaccompatClass, size_t);
+extern MaccompatObject object_dispose(MaccompatObject);
+
+__attribute__((objc_root_class))
+@interface MaccompatStaticRoot
+- (MaccompatObjcWord)answer;
+@end
+
+@implementation MaccompatStaticRoot
+- (MaccompatObjcWord)answer
+{
+    return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OBJC_VALUE : 0;
+}
+@end
+
+MaccompatObjcWord maccompat_fixture_static_result;
+
+int maccompat_fixture_objc_run(void)
+{
+    const MaccompatClass cls = (MaccompatClass)objc_getClass("MaccompatStaticRoot");
+    if (!cls)
+    {
+        return 0;
+    }
+    MaccompatStaticRoot* receiver = (MaccompatStaticRoot*)class_createInstance(cls, 0);
+    if (!receiver)
+    {
+        return 0;
+    }
+    maccompat_fixture_static_result = [receiver answer];
+    return !object_dispose((MaccompatObject)receiver);
+}

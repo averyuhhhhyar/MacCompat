@@ -366,8 +366,33 @@ bridge, an unchecked unsupported send traps rather than silently returning
 a value.
 
 The subset relies on opaque handles and serialized use. Metaclasses,
-subclasses, static class and selector metadata, variadic dispatch,
-autorelease, ARC, forwarding, and Foundation remain unsupported.
+subclasses, variadic dispatch, autorelease, ARC, forwarding, and Foundation
+remain unsupported. The static image subset below reuses this messenger.
+
+### Compiler-emitted Objective-C metadata
+
+`objc::register_image` uses the bound graph's retained inspection and
+mapped bytes to validate `__objc_classlist`, root and metaclass records,
+one traditional method entry, and writable `__objc_selrefs`. It bounds
+pointer fields by the appropriate mapped sections, including linker-merged
+class names and encodings in `__cstring`, and verifies that the implementation
+lies in executable `__text`. It checks all records before publishing the
+class or writing any selector slots. The class handle borrows code from
+the graph; release all instances and dispose the class before unmapping.
+
+The fixture uses Clang's actual `@implementation` output and
+`[receiver answer]` expression. The opt-in script selects LLD's traditional
+method-list format with `-no_objc_relative_method_lists`. Under ASan+UBSan
+the compiler-generated message returned `0x0123456789abcdef`, and the
+method confirmed `_cmd` was the interned selector. A fixture copy with
+its method count set to `0xffffffff` was rejected before class publication
+or guest execution.
+
+The supported input is one ivar-free root class, one word-returning instance
+method and up to 32 selector references. Root metaclass records are validated
+but not registered for class-method dispatch. Relative method lists, class
+references, protocols, categories, `+load`, and read-only selector slots
+are outside the subset.
 
 ### Metadata fuzzing
 
@@ -464,6 +489,8 @@ the executable and the two named samples were analyzed as Mach-O.
   output and error translation.
 - [x] Dynamically register a fixture Objective-C root class and selector and
   dispatch a word-returning method.
+- [x] Register compiler-emitted root-class metadata, fix selector references,
+  and dispatch a compiler-generated instance message.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

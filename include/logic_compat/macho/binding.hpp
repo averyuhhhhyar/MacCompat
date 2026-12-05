@@ -46,6 +46,10 @@ class BoundGraph
     {
         return mappings_;
     }
+    [[nodiscard]] const std::vector<Inspection>& inspections() const noexcept
+    {
+        return inspections_;
+    }
     // Snapshot of validated metadata at bind time, in dependency-first order.
     // Each target is relative to its mapping. A plan error does not invalidate
     // the mappings; no initializer is called by this API.
@@ -64,10 +68,12 @@ class BoundGraph
     friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
                                                             const std::filesystem::path&);
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
-               InitializerPlan initializers, MainEntryPlan main_entry) noexcept;
+               std::vector<Inspection> inspections, InitializerPlan initializers,
+               MainEntryPlan main_entry) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
+    std::vector<Inspection> inspections_;
     InitializerPlan initializers_;
     MainEntryPlan main_entry_;
 };
