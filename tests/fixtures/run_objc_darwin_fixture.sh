@@ -17,6 +17,7 @@ set --
 if [ "$flavor" = foundation ]; then
     set -- -DMACCOMPAT_FOUNDATION
     foundation=$scratch/stubs/Foundation.tbd
+    core_foundation=$scratch/stubs/CoreFoundation.tbd
 fi
 "$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 -fno-stack-protector \
     -Wall -Wextra -Wpedantic -Werror "$@" -c "$fixtures/macho_objc_darwin_app.m" -o "$scratch/app.o"
@@ -26,7 +27,7 @@ link() {
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "$@" \
         -o "$scratch/$directory/app" "$scratch/app.o" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd" \
-        ${foundation:+"$foundation"}
+        ${foundation:+"$foundation" "$core_foundation"}
 }
 link chained -fixup_chains -objc_relative_method_lists
 link legacy -no_fixup_chains -no_objc_relative_method_lists

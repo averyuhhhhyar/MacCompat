@@ -270,9 +270,20 @@ typedef struct
 
 @interface NSString : NSObject
 + (NSString*)pathWithComponents:(NSArray*)components;
++ (NSString*)stringWithUTF8String:(const char*)text;
 - (NSArray*)pathComponents;
 - (const char*)UTF8String;
 - (unsigned long)length;
+- (unsigned long)hash;
+- (unsigned short)characterAtIndex:(unsigned long)index;
+- (BOOL)isEqualToString:(NSString*)other;
+- (BOOL)hasSuffix:(NSString*)suffix;
+- (NSString*)stringByAppendingString:(NSString*)other;
+@end
+
+@interface NSMutableDictionary : NSObject
+- (void)setObject:(id)object forKey:(id)key;
+- (id)objectForKey:(id)key;
 @end
 
 @interface NSBundle : NSObject
@@ -320,6 +331,80 @@ static int foundation(void)
         CHECK([[owners objectAtIndex:1] score] == 1021);
         owners = nil;
         CHECK(deallocated == before + 1 && last_deallocated_seed == 21);
+    }
+    return 0;
+}
+
+// String literals are static storage with the Apple layout.
+static int literals(void)
+{
+    @autoreleasepool
+    {
+        NSString* literal = @"chained";
+        NSString* built = [NSString stringWithUTF8String:"chained"];
+        CHECK([literal length] == 7 && [literal characterAtIndex:6] == 'd');
+        CHECK(same([literal UTF8String], "chained"));
+        CHECK([literal isEqualToString:built] && [built isEqualToString:literal]);
+        CHECK([literal hash] == [built hash]);
+        CHECK([[literal stringByAppendingString:@"!"] length] == 8);
+        NSString* accented = @"caf\u00e9";
+        CHECK([accented length] == 4 && [accented characterAtIndex:3] == 0xe9);
+        CHECK([accented hasSuffix:[NSString stringWithUTF8String:"f\xc3\xa9"]]);
+
+        NSMutableDictionary* table = [NSMutableDictionary new];
+        NSString* value = @"value";
+        [table setObject:value forKey:literal];
+        CHECK([table objectForKey:built] == value);
+        CHECK([table objectForKey:@"legacy"] == nil);
+    }
+    return 0;
+}
+
+typedef long (^Adder)(long);
+
+static Adder make_adder(Base* object, long step)
+{
+    return ^(long value) {
+      return value + step + [object score];
+    };
+}
+
+// Blocks: static, copied to the heap with a captured object, and sharing a
+// __block variable. A weak reference is cleared when its object goes away.
+static int blocks_and_weak(void)
+{
+    long before = deallocated;
+    @autoreleasepool
+    {
+        long (^twice)(long) = ^(long value) {
+          return 2 * value;
+        };
+        CHECK(twice(21) == 42);
+
+        Base* captured = [[Base alloc] initWithSeed:100];
+        Adder adder = make_adder(captured, 5);
+        captured = nil;
+        CHECK(deallocated == before);
+        CHECK(adder(1) == 106);
+        adder = nil;
+        CHECK(deallocated == before + 1);
+
+        __block long total = 0;
+        void (^accumulate)(long) = ^(long value) {
+          total += value;
+        };
+        void (^copy)(long) = accumulate;
+        accumulate(3);
+        copy(4);
+        CHECK(total == 7);
+
+        Base* strong = [[Base alloc] initWithSeed:7];
+        __weak Base* weak = strong;
+        __weak Base* second = weak;
+        CHECK(weak == strong && second == strong);
+        strong = nil;
+        CHECK(weak == nil && second == nil);
+        CHECK(deallocated == before + 2);
     }
     return 0;
 }
@@ -377,6 +462,14 @@ int main(void)
     if (status == 0)
     {
         status = foundation();
+    }
+    if (status == 0)
+    {
+        status = literals();
+    }
+    if (status == 0)
+    {
+        status = blocks_and_weak();
     }
 #endif
     return status;

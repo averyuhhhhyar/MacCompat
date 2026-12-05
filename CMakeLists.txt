@@ -249,7 +249,8 @@ if(LOGIC_GNUSTEP)
         "LINKER:--no-as-needed" "${LOGIC_GNUSTEP_BASE}" objc "LINKER:--as-needed")
 
     add_library(logic_objc_gnustep
-        src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/gnu/adapter.cpp)
+        src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/gnu/adapter.cpp
+        src/objc/gnu/blocks.cpp)
     target_include_directories(logic_objc_gnustep PUBLIC include)
     target_link_libraries(logic_objc_gnustep
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)

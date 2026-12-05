@@ -3,6 +3,7 @@
 #include "host_images_internal.hpp"
 
 #include "../appkit/gnustep_appkit.hpp"
+#include "../objc/gnu/blocks.hpp"
 
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
@@ -48,10 +49,100 @@ Result message(::id receiver, const char* name, Arguments... arguments)
     return main_bundle;
 }
 
+// Called only from a landing pad, which only an unwinder can enter.
+[[noreturn]] void unwind_resume(void*)
+{
+    std::fputs("_Unwind_Resume reached: unwinding through Mach-O code is not implemented\n",
+               stderr);
+    std::abort();
+}
+
 template <typename Function> macho::HostSymbol function(std::string_view name, Function* target)
 {
     return {name, reinterpret_cast<std::uintptr_t>(target), 0};
 }
+
+template <typename Function> IMP implementation(Function* target)
+{
+    return reinterpret_cast<IMP>(reinterpret_cast<void (*)()>(target));
+}
+
+// What clang emits for an @"…" literal: static storage whose isa is bound to
+// ___CFConstantStringClassReference. GNUstep keeps its retain count in front
+// of an object, where a literal has none, so ownership messages are inert.
+namespace constant_string
+{
+
+struct Literal
+{
+    ::Class isa;
+    std::uint64_t flags;
+    const void* characters;
+    unsigned long length;
+};
+
+constexpr std::uint64_t utf16_flag = 0x10;
+
+unsigned long length(::id self, ::SEL)
+{
+    return reinterpret_cast<const Literal*>(self)->length;
+}
+
+unsigned short character_at_index(::id self, ::SEL, unsigned long index)
+{
+    const auto* const literal = reinterpret_cast<const Literal*>(self);
+    if (index >= literal->length)
+    {
+        std::fprintf(stderr,
+                     "-[__NSCFConstantString characterAtIndex:]: index %lu beyond length %lu\n",
+                     index, literal->length);
+        std::abort();
+    }
+    return (literal->flags & utf16_flag) != 0
+               ? static_cast<const std::uint16_t*>(literal->characters)[index]
+               : static_cast<const unsigned char*>(literal->characters)[index];
+}
+
+::id self_only(::id self, ::SEL)
+{
+    return self;
+}
+
+::id copy_with_zone(::id self, ::SEL, void*)
+{
+    return self;
+}
+
+void nothing(::id, ::SEL)
+{
+}
+
+unsigned long unlimited(::id, ::SEL)
+{
+    return ~0UL;
+}
+
+::Class define()
+{
+    const auto cls =
+        objc_allocateClassPair(objc_lookUpClass("NSString"), "__NSCFConstantString", 0);
+    const auto add = [&](const char* name, IMP method, const char* types)
+    {
+        class_addMethod(cls, sel_registerName(name), method, types);
+    };
+    add("length", implementation(&length), "Q16@0:8");
+    add("characterAtIndex:", implementation(&character_at_index), "S24@0:8Q16");
+    add("retain", implementation(&self_only), "@16@0:8");
+    add("autorelease", implementation(&self_only), "@16@0:8");
+    add("release", implementation(&nothing), "v16@0:8");
+    add("dealloc", implementation(&nothing), "v16@0:8");
+    add("retainCount", implementation(&unlimited), "Q16@0:8");
+    add("copyWithZone:", implementation(&copy_with_zone), "@24@0:8^v16");
+    objc_registerClassPair(cls);
+    return cls;
+}
+
+} // namespace constant_string
 
 struct Tables
 {
@@ -66,6 +157,12 @@ struct Tables
         }
         appkit::append_gnustep_appkit(appkit, names);
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
+        system.push_back(function("__Unwind_Resume", &unwind_resume));
+        const auto blocks = objc::gnu::block_symbols();
+        system.insert(system.end(), blocks.begin(), blocks.end());
+        core_foundation.push_back({"___CFConstantStringClassReference",
+                                   reinterpret_cast<std::uintptr_t>(constant_string::define()),
+                                   sizeof(void*)});
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
@@ -74,6 +171,9 @@ struct Tables
                 foundation},
             macho::HostImage{"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
                              appkit},
+            macho::HostImage{
+                "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
+                core_foundation},
         };
     }
 
@@ -94,7 +194,8 @@ struct Tables
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> foundation;
     std::vector<macho::HostSymbol> appkit;
-    std::array<macho::HostImage, 4> images;
+    std::vector<macho::HostSymbol> core_foundation;
+    std::array<macho::HostImage, 5> images;
 };
 
 } // namespace

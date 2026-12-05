@@ -4,6 +4,7 @@
 // converted into runtime classes; the records themselves are not class
 // objects, so every guest reference to one is rewritten.
 #include "../darwin/runtime_internal.hpp"
+#include "blocks.hpp"
 
 #include <objc/message.h>
 #include <objc/runtime.h>
@@ -24,6 +25,15 @@ extern "C"
                           BOOL should_copy);
     void objc_copyStruct(void* destination, const void* source, std::ptrdiff_t size, BOOL atomic,
                          BOOL has_strong);
+    // GNUstep base supplies zeroing weak references for this runtime; its
+    // NSObject clears weak slots when it deallocates.
+    id objc_initWeak(id* slot, id value);
+    id objc_storeWeak(id* slot, id value);
+    id objc_loadWeak(id* slot);
+    id objc_loadWeakRetained(id* slot);
+    void objc_destroyWeak(id* slot);
+    void objc_copyWeak(id* destination, id* source);
+    void objc_moveWeak(id* destination, id* source);
 }
 
 namespace logic_compat::objc::darwin
@@ -574,6 +584,13 @@ GnuClass get_meta_class(const char* name)
     return cls ? object_getClass(reinterpret_cast<GnuId>(cls)) : nullptr;
 }
 
+// Named by the unwind tables of any guest function with cleanups. Nothing can
+// unwind through guest frames yet, so reaching it is a hard error.
+[[noreturn]] void personality()
+{
+    fatal("an exception reached a guest frame: unwinding through Mach-O code is not implemented");
+}
+
 void set_property_atomic(GnuId self, GnuSel name, GnuId value, std::ptrdiff_t offset)
 {
     objc_setProperty(self, name, offset, value, YES, NO);
@@ -671,6 +688,15 @@ std::span<const macho::HostSymbol> libobjc_symbols()
             function("_objc_setProperty_atomic_copy", &guest::set_property_atomic_copy),
             function("_objc_setProperty_nonatomic_copy", &guest::set_property_nonatomic_copy),
             function("_objc_copyStruct", &::objc_copyStruct),
+            function("_objc_initWeak", &::objc_initWeak),
+            function("_objc_storeWeak", &::objc_storeWeak),
+            function("_objc_loadWeak", &::objc_loadWeak),
+            function("_objc_loadWeakRetained", &::objc_loadWeakRetained),
+            function("_objc_destroyWeak", &::objc_destroyWeak),
+            function("_objc_copyWeak", &::objc_copyWeak),
+            function("_objc_moveWeak", &::objc_moveWeak),
+            function("_objc_retainBlock", &gnu::block_copy),
+            function("___objc_personality_v0", &guest::personality),
         };
     }();
     return symbols;
