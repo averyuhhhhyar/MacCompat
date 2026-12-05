@@ -130,6 +130,13 @@ if(BUILD_TESTING)
     add_test(NAME macho-inspector.unit COMMAND macho-inspector-unit-tests)
     set_tests_properties(macho-inspector.unit PROPERTIES LABELS "fast;unit")
 
+    add_executable(cf-string-encoding-unit-tests
+        tests/unit/cf_string_encoding_test.cpp src/runtime/cf_string_encoding.cpp)
+    target_link_libraries(cf-string-encoding-unit-tests
+        PRIVATE logic_warnings logic_options GTest::gtest_main)
+    add_test(NAME cf-string-encoding.unit COMMAND cf-string-encoding-unit-tests)
+    set_tests_properties(cf-string-encoding.unit PROPERTIES LABELS "fast;unit")
+
     add_executable(logging-unit-tests tests/unit/logging_test.cpp)
     target_link_libraries(logging-unit-tests
         PRIVATE logic_warnings logic_options logic_logging GTest::gtest_main)
@@ -209,6 +216,7 @@ if(LOGIC_GNUSTEP)
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)
     add_library(logic_runtime
         src/runtime/application_services_image.cpp src/runtime/bundle.cpp
+        src/runtime/cf_string_encoding.cpp
         src/runtime/elf_exports.cpp src/runtime/gnustep_images.cpp
         src/runtime/launch.cpp src/runtime/security_image.cpp src/runtime/service_management_image.cpp)
     target_include_directories(logic_runtime PUBLIC include)

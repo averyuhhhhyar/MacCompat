@@ -202,6 +202,33 @@ without an XML declaration, and each failure above including a FIFO.
 An out-of-tree libFuzzer harness drives the same entry point; see the
 [handover](../astra-handover.md#verification).
 
+### CoreFoundation string-encoding conversion
+
+`CFStringConvertIANACharSetNameToEncoding` returns a 32-bit
+`CFStringEncoding`, or `kCFStringEncodingInvalidId` (`0xFFFFFFFF`).
+Names are compared without regard to ASCII case and must match in full:
+
+| Names | Result |
+|---|---|
+| `utf-7`, `utf-8`, `utf-16`, `utf-16be`, `utf-16le`, `utf-32`, `utf-32be`, `utf-32le` | The Unicode encoding forms |
+| `iso-8859-1` to `iso-8859-16` | `0x0201` to `0x0210` |
+| `windows-N`, `cpN` | Code pages 437, 850, 866, 874, 932, 936, 949, 950, 1250 to 1258, 1200, 1201, 65000, 65001, 65005, 65006 and 28591 to 28606 |
+| `macintosh`, `us-ascii`, `shift_jis`, `euc-jp`, `iso-2022-jp`, `iso-2022-kr`, `euc-kr`, `gb2312`, `gb18030`, `big5`, `koi8-r`, `koi8-u` | Their CF encodings |
+
+A null argument or an object that is not a string gives the invalid
+value. Aliases that macOS resolves through ICU (`latin1`, `utf8`), the
+`x-mac-` names and the remaining canonical names are not recognized;
+the reference also tolerates trailing text after a number, which this
+does not. `CFStringConvertEncodingToNSStringEncoding` follows the
+reference rule for every input. Whether `NSString` can then decode a
+given encoding depends on GNUstep and its iconv tables.
+
+`cf-string-encoding.unit` checks each family, 21 rejected names and all
+sixteen small conversions. `corefoundation.classes` repeats Sparkle's
+sequence in a guest in both fixup formats: a charset name is converted
+twice and the result decodes UTF-8, ISO 8859-1, Windows-1252,
+ISO 8859-15 and ASCII bytes through `-[NSString initWithData:encoding:]`.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight

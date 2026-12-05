@@ -560,6 +560,33 @@ were imported. Darling has no focused test for this function; the
 guest fixture covers the contract. Differences from the reference are
 listed with the [host image](host-frameworks.md#corefoundation-bundle-info-dictionaries).
 
+### CoreFoundation string-encoding conversion
+
+At the same `darling-corefoundation` pin, `CFStringUtilities.c` holds
+`CFStringConvertIANACharSetNameToEncoding` and
+`CFStringConvertEncodingToNSStringEncoding`, and
+`CFStringEncodingDatabase.c` holds the name and code-page tables. Both
+carry Apple APSL 2.0 notices. The constants are declared in
+`CFString.h` and `CFStringEncodingExt.h` of the pinned
+`darling-swift-corelibs-foundation@bec43f65` (Apache 2.0 with Runtime
+Library Exception). Facts taken from the sources:
+
+* A name is matched without regard to case: `iso-8859-N` for parts 1 to
+  16, `cp` or `windows-` followed by a code page, the eight UTF names,
+  a table of canonical names, then ICU's alias table.
+* Sixteen encodings convert to the small `NSStringEncoding` values,
+  selected on the low twelve bits; of the Unicode forms only UTF-16 and
+  UTF-8 do. Every other value is returned with bit 31 set.
+
+The sources depend on CF dictionaries, locks and ICU, and APSL code is
+not copied into this GPL project. MacCompat implements the conversion
+rule and an independently chosen list of names in
+`src/runtime/cf_string_encoding.cpp`, with numeric values checked
+against the Apache-licensed headers. No source or header was imported.
+The vendored GNUstep Base uses the same bit-31 numbering for its
+extended `NSStringEncoding` values, so converted results pass straight
+to `NSString`.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

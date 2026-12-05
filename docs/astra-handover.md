@@ -84,6 +84,10 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   owned dictionaries, follows the bundle and framework layouts, and
   yields empty dictionaries or null for the failure cases, in both
   fixup formats.
+* `cf-string-encoding.unit` and `corefoundation.classes`: charset names
+  convert to CF and then NSString encodings, and a guest decodes
+  UTF-8, Latin-1, Windows-1252, Latin-9 and ASCII bytes the way
+  Sparkle decodes plain-text release notes.
 * `coreservices.uti`: verifies the three legacy application, bundle and
   PNG string slots and CF ownership in both Mach-O fixup formats,
   including with AppKit disabled.
@@ -286,13 +290,25 @@ completed 300,000 and 100,000 runs without a finding. Only the harness
 and reader are coverage-instrumented, so GNUstep's decoders were
 mutated blindly.
 
+At the CFString encoding checkpoint, Release, ASan+UBSan with leak
+detection, TSan and a clean network-isolated GCC build each passed
+27/27 under Xvfb. The offline build took 38.73 s at four jobs without
+ccache and did no work on a no-op rebuild. Incremental builds took
+1.99 s (Release), 5.17 s (ASan) and 2.11 s (TSan).
+
+`scripts/missing-imports.py` lists every import an application's
+images bind that the host images lack, from `macho-inspect --fixups`
+and the generated text stubs. Use it instead of launching once per
+missing symbol.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-cfbundle-info-dictionaries)
-   past binding. Sloth's Sparkle now stops at
-   `_CFStringConvertEncodingToNSStringEncoding` in CoreFoundation and
-   also imports `_CFStringConvertIANACharSetNameToEncoding`; it uses
-   the pair to pick the encoding of plain-text release notes.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#remaining-imports-of-sloth-and-keycastr)
+   past binding. Sloth and its Sparkle lack 74 strong imports, 50 of
+   them in libSystem (stdio, descriptors, `stat`, `sysctl`, `os_log`,
+   Mach time). Sparkle alone needs 30 before Sloth's own are reached.
+   `objc_exception_throw` needs the unwinding work in item 3 to be
+   more than a terminating export.
    KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to

@@ -6,6 +6,7 @@
 #include "../objc/gnu/runtime_api.hpp"
 #include "cf_bundle.h"
 #include "cf_preferences.h"
+#include "cf_string_encoding.hpp"
 #include "dispatch_bridge.h"
 #include "elf_exports.hpp"
 
@@ -61,6 +62,16 @@ using objc::gnu::message;
 unsigned char cf_boolean_value(::id value)
 {
     return message<BOOL>(value, "boolValue") != 0;
+}
+
+std::uint32_t cf_encoding_from_iana_name(::id name)
+{
+    if (!name || !message<BOOL>(name, "isKindOfClass:", class_object("NSString")))
+    {
+        return cf_string_encoding_invalid;
+    }
+    const char* const text = message<const char*>(name, "UTF8String");
+    return text ? cf_string_encoding_from_iana_name(text) : cf_string_encoding_invalid;
 }
 
 [[noreturn]] void dyld_stub_binder()
@@ -405,6 +416,10 @@ struct Tables
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));
         core_foundation.push_back(function("_CFErrorGetCode", &cf_error_code));
         core_foundation.push_back(function("_CFBooleanGetValue", &cf_boolean_value));
+        core_foundation.push_back(
+            function("_CFStringConvertIANACharSetNameToEncoding", &cf_encoding_from_iana_name));
+        core_foundation.push_back(
+            function("_CFStringConvertEncodingToNSStringEncoding", &ns_string_encoding_from_cf));
         core_foundation.push_back(
             function("_CFBundleCopyInfoDictionaryInDirectory",
                      &logic_compat_cf_bundle_copy_info_dictionary_in_directory));

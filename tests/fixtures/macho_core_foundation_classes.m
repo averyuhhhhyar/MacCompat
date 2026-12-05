@@ -53,6 +53,54 @@ extern NSString* const kCFBundleIdentifierKey;
 extern NSString* const kCFBundleNameKey;
 extern NSString* const kCFBundleVersionKey;
 extern unsigned char CFBooleanGetValue(const void* value);
+extern unsigned int CFStringConvertIANACharSetNameToEncoding(const void* name);
+extern unsigned long CFStringConvertEncodingToNSStringEncoding(unsigned int encoding);
+
+@interface NSData (Fixture)
++ (instancetype)dataWithBytes:(const void*)bytes length:(unsigned long)length;
+@end
+@interface NSString (Fixture)
++ (instancetype)alloc;
+- (instancetype)initWithData:(NSData*)data encoding:(unsigned long)encoding;
+- (unsigned long)length;
+- (unsigned short)characterAtIndex:(unsigned long)index;
+@end
+
+// The steps Sparkle takes to decode plain-text release notes.
+static unsigned short decoded_character(NSString* charset, const char* bytes, unsigned long length)
+{
+    const unsigned int encoding =
+        CFStringConvertIANACharSetNameToEncoding((__bridge const void*)charset);
+    if (encoding == 0xFFFFFFFFU)
+    {
+        return 0xFFFF;
+    }
+    NSString* text =
+        [[NSString alloc] initWithData:[NSData dataWithBytes:bytes length:length]
+                              encoding:CFStringConvertEncodingToNSStringEncoding(encoding)];
+    return [text length] == 1 ? [text characterAtIndex:0] : 0xFFFE;
+}
+
+static int check_string_encodings(void)
+{
+    if (CFStringConvertIANACharSetNameToEncoding((__bridge const void*)@"UTF-8") != 0x08000100 ||
+        CFStringConvertIANACharSetNameToEncoding((__bridge const void*)@"x-unknown") !=
+            0xFFFFFFFFU ||
+        CFStringConvertIANACharSetNameToEncoding((__bridge const void*)[NSArray class]) !=
+            0xFFFFFFFFU ||
+        CFStringConvertIANACharSetNameToEncoding(0) != 0xFFFFFFFFU ||
+        CFStringConvertEncodingToNSStringEncoding(0x08000100) != 4 ||
+        CFStringConvertEncodingToNSStringEncoding(0x020F) != 0x8000020FUL)
+    {
+        return 0;
+    }
+    return decoded_character(@"utf-8", "\xE2\x82\xAC", 3) == 0x20AC &&
+           decoded_character(@"ISO-8859-1", "\xE9", 1) == 0x00E9 &&
+           decoded_character(@"windows-1252", "\x80", 1) == 0x20AC &&
+           decoded_character(@"iso-8859-15", "\xA4", 1) == 0x20AC &&
+           decoded_character(@"us-ascii", "A", 1) == 'A' &&
+           decoded_character(@"latin1", "A", 1) == 0xFFFF;
+}
 
 static int initialized;
 
@@ -113,6 +161,10 @@ int main(void)
             CFBooleanGetValue((__bridge const void*)[NSNumber numberWithBool:0]))
         {
             return 4;
+        }
+        if (!check_string_encodings())
+        {
+            return 5;
         }
     }
     return 0;

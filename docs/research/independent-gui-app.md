@@ -603,6 +603,62 @@ downloaded data; an unknown name falls back to UTF-8. Both functions
 are lazy binds in the Intel image. The bundle-info evidence is from the
 SDK-free fixture; Sloth has not run guest code or opened a window.
 
+### Sloth after CFString encoding conversion
+
+With the [two conversion functions](host-frameworks.md#corefoundation-string-encoding-conversion)
+bound, every CoreFoundation import of Sloth's Sparkle resolves.
+Unmodified Sloth 3.6 (392) under Xvfb exited 1 before `LC_MAIN`:
+
+```text
+Sparkle: missing strong import _CGEventSourceSecondsSinceLastEventType from host image /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+```
+
+### Remaining imports of Sloth and KeyCastr
+
+The binder stops at the first missing import, so one run names one
+symbol. `scripts/missing-imports.py` compares every bind reported by
+`macho-inspect --fixups` with the text stubs of the host images and
+lists them all, without executing anything:
+
+```sh
+build/release-guest-fixture/bin/objc-fixture-test --stubs "$stubs"
+scripts/missing-imports.py build/release-guest-fixture/bin/macho-inspect "$stubs" \
+    Sloth.app/Contents/MacOS/Sloth \
+    Sloth.app/Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
+```
+
+At this checkpoint Sloth 3.6 lacks 74 strong imports:
+
+| Provider | Image | Missing strong imports |
+|---|---|---|
+| CoreGraphics | Sparkle | `CGEventSourceSecondsSinceLastEventType` |
+| Foundation | Sparkle | class `NSLayoutConstraint` |
+| libobjc | Sparkle | `objc_exception_throw` |
+| libSystem | Sparkle | 27: `__assert_rtn`, `__bzero`, `_os_log_error_impl`, `_os_log_impl`, `arc4random_uniform`, `close`, `dlsym`, `fchown`, `fclose`, `fopen`, `fread`, `fseek`, `ftell`, `geteuid`, `getxattr`, `mach_absolute_time`, `mach_timebase_info`, `mkdtemp`, `mkstemps`, `open`, `os_log_create`, `os_log_type_enabled`, `removexattr`, `rewind`, `sscanf`, `statfs$INODE64`, `sysctlbyname` |
+| libSystem | Sloth | 23: `__stderrp`, `chdir`, `dispatch_get_global_queue`, `dlsym`, `fcntl`, `fileno`, `fprintf`, `fwrite`, `getcwd`, `getfsstat$INODE64`, `getpwuid`, `getservbyname`, `getservbyport`, `getuid`, `group_from_gid`, `kill`, `proc_name`, `proc_pidpath`, `snprintf`, `stat$INODE64`, `sysctl`, `user_from_uid`, `waitpid` |
+| CoreFoundation | Sloth | 9: `NSURLLocalizedTypeDescriptionKey`, `NSURLVolumeNameKey`, classes `NSConstantArray`, `NSConstantDictionary` and `NSTimer`, `__NSArray0__struct`, `__NSDictionary0__struct`, `__kCFBooleanFalse`, `__kCFBooleanTrue` |
+| AppKit | Sloth | 5: `NSBeep`, `NSImageNameActionTemplate`, `NSImageNameFolder`, `NSImageNameSmartBadgeTemplate`, `NSWorkspaceDidRenameVolumeNotification` |
+| CoreServices | Sloth | 5: `LSCopyApplicationURLsForURL`, `MDItemCopyAttributes`, `MDItemCreateWithURL`, `kMDItemContentType`, `kUTTypeApplicationBundle` |
+| Foundation | Sloth | 2: `NSAppleScriptErrorMessage`, `NSAppleScriptErrorNumber` |
+
+Five weak imports are also absent and bind to null: Foundation's
+`NSMultipleUnderlyingErrorsKey`, libSystem's
+`_availability_version_check`, and the three `UTType` objects of the
+absent UniformTypeIdentifiers framework. Sparkle's code checks the
+last three behind `@available(macOS 11, *)`.
+
+KeyCastr's nine images (the executable, three frameworks, Sparkle's
+Updater and Autoupdate, three plug-ins) lack 255 strong imports by the
+same count, on top of the CoreData dependency that stops its
+discovery. They include `libbz2`, `libxar` and `libz` for Sparkle's
+Autoupdate, CommonCrypto SHA-1, `fts`, semaphores and queues from
+libdispatch, XPC dictionary setters, event taps in CoreGraphics and
+four Objective-C exception entry points.
+
+A bound import says nothing about behavior. The count is a lower bound
+on the work before `LC_MAIN`; what the applications then call at run
+time is unknown until they run.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
