@@ -256,7 +256,7 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
         {
             return malformed("invalid Objective-C method name, encoding or implementation");
         }
-        if (encoding != "Q@:" && encoding != "Q16@0:8")
+        if (encoding != "Q@:" && encoding != "Q16@0:8" && encoding != "c24@0:8@16")
         {
             return reject(ErrorCode::unsupported_objc_metadata,
                           "unsupported Objective-C method encoding");

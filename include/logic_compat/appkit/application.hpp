@@ -19,6 +19,7 @@ class Application
     Application& operator=(const Application&) = delete;
 
     [[nodiscard]] bool registered() const noexcept;
+    [[nodiscard]] MaccompatObject receiver() const noexcept;
 
   private:
     static MaccompatObject shared_application(MaccompatObject self, MaccompatSelector);

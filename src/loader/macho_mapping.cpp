@@ -913,8 +913,15 @@ BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
 std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
                                                  const std::filesystem::path& allowed_root)
 {
+    return bind_graph(entry, allowed_root, AbsoluteInstallNames::host_paths);
+}
+
+std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
+                                                 const std::filesystem::path& allowed_root,
+                                                 AbsoluteInstallNames absolute_names)
+{
     detail::DependencySources sources;
-    auto graph = detail::discover_dependency_sources(entry, allowed_root, sources);
+    auto graph = detail::discover_dependency_sources(entry, allowed_root, sources, absolute_names);
     if (!graph)
     {
         return std::unexpected(std::move(graph.error()));

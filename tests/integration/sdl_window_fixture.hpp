@@ -11,3 +11,6 @@ bool fixture_window_completed();
 bool verify_app_fixture_frame(bool after_space);
 bool request_fixture_window_close(int width, int height, const char* title);
 bool verify_fixture_window_destroyed();
+#ifdef LOGIC_TEST_X11_CLOSE
+bool observe_standalone_gui(unsigned long guest_pid);
+#endif

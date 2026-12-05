@@ -440,3 +440,19 @@ MacCompat uses the same scope and call boundary with an existing window
 surface and a narrow opaque-rectangle implementation. Reusing the fill
 implementation directly would require Onyx2D's color, path, graphics
 state, rasterizer and Objective-C dependencies. No upstream code was copied.
+
+### Standalone GUI image and system install names
+
+The parent pin's GPL `src/startup/mldr/loader.c` prefixes a configured
+root when resolving `LC_LOAD_DYLINKER` and transfers control to dyld.
+The pinned Apple-origin APSL 2.0 dyld start routines are described under
+[Intel `LC_MAIN` startup](#intel-lc_main-startup). MacCompat uses its
+existing graph binder and an explicit rooted dependency mode; it does
+not port the loader or run dyld. Rooting dylib install names in MacCompat
+is a bounded test policy, distinct from Darling's interpreter handling.
+
+MIT-licensed `AppKit/NSApplication.m` at the Cocotron pin declares `NSApp`
+and assigns it during singleton initialization. The test publishes the
+host-managed singleton into an AppKit-named Mach-O provider before calling
+the guest's `main`. The CoreGraphics and Objective-C providers forward the
+existing subset. No Darling or Apple code was imported.

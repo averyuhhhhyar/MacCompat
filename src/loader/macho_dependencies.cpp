@@ -123,8 +123,9 @@ std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, boo
 class Discovery
 {
   public:
-    Discovery(fs::path root, detail::DependencySources* sources)
-        : root_(std::move(root)), sources_(sources)
+    Discovery(fs::path root, detail::DependencySources* sources,
+              AbsoluteInstallNames absolute_names)
+        : root_(std::move(root)), sources_(sources), absolute_names_(absolute_names)
     {
     }
 
@@ -148,6 +149,18 @@ class Discovery
     }
 
   private:
+    std::expected<fs::path, ParseError> expand(std::string_view path, const fs::path& image,
+                                               bool run_path) const
+    {
+        auto expanded = expand_path(path, image, run_path);
+        if (expanded && path.starts_with('/') &&
+            absolute_names_ == AbsoluteInstallNames::under_allowed_root)
+        {
+            *expanded = root_ / expanded->relative_path();
+        }
+        return expanded;
+    }
+
     std::expected<std::optional<fs::path>, ParseError> candidate(const fs::path& path)
     {
         if (++candidates_ > max_candidates || path.native().size() > max_path_bytes)
@@ -197,7 +210,7 @@ class Discovery
             {
                 for (const auto& run_path : owner->run_paths)
                 {
-                    auto directory = expand_path(run_path, owner->image, true);
+                    auto directory = expand(run_path, owner->image, true);
                     if (!directory)
                     {
                         return std::unexpected(std::move(directory.error()));
@@ -216,7 +229,7 @@ class Discovery
         }
         else
         {
-            auto expanded = expand_path(load_path, frame.image, false);
+            auto expanded = expand(load_path, frame.image, false);
             if (!expanded)
             {
                 return std::unexpected(std::move(expanded.error()));
@@ -300,6 +313,7 @@ class Discovery
 
     fs::path root_;
     detail::DependencySources* sources_;
+    AbsoluteInstallNames absolute_names_;
     DependencyGraph graph_;
     std::array<bool, max_images> active_{};
     std::size_t edges_ = 0;
@@ -307,8 +321,10 @@ class Discovery
     std::uint64_t remaining_bytes_ = max_source_bytes;
 };
 
-std::expected<DependencyGraph, ParseError>
-discover(const fs::path& entry, const fs::path& allowed_root, detail::DependencySources* sources)
+std::expected<DependencyGraph, ParseError> discover(const fs::path& entry,
+                                                    const fs::path& allowed_root,
+                                                    detail::DependencySources* sources,
+                                                    AbsoluteInstallNames absolute_names)
 {
     if (!valid_path(entry.native()) || !valid_path(allowed_root.native()))
     {
@@ -321,7 +337,7 @@ discover(const fs::path& entry, const fs::path& allowed_root, detail::Dependency
         return error(ErrorCode::io, allowed_root,
                      status ? status.message() : "dependency root is not a directory");
     }
-    return Discovery(std::move(root), sources).discover(entry);
+    return Discovery(std::move(root), sources, absolute_names).discover(entry);
 }
 
 } // namespace
@@ -329,14 +345,14 @@ discover(const fs::path& entry, const fs::path& allowed_root, detail::Dependency
 std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path& entry,
                                                                  const fs::path& allowed_root)
 {
-    return discover(entry, allowed_root, nullptr);
+    return discover(entry, allowed_root, nullptr, AbsoluteInstallNames::host_paths);
 }
 
 std::expected<DependencyGraph, ParseError>
 detail::discover_dependency_sources(const fs::path& entry, const fs::path& allowed_root,
-                                    DependencySources& sources)
+                                    DependencySources& sources, AbsoluteInstallNames absolute_names)
 {
-    return discover(entry, allowed_root, &sources);
+    return discover(entry, allowed_root, &sources, absolute_names);
 }
 
 } // namespace logic_compat::macho

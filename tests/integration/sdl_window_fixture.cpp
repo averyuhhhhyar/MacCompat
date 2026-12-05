@@ -16,9 +16,12 @@
 
 #ifdef LOGIC_TEST_X11_CLOSE
 #include <bit>
+#include <chrono>
 #include <memory>
+#include <thread>
 
 #include <SDL3/SDL_properties.h>
+#include <X11/Xatom.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/keysym.h>
@@ -50,7 +53,7 @@ unsigned expected_rgb(int x, int y, bool after_space)
 std::unique_ptr<Display, decltype(&XCloseDisplay)> observer(nullptr, XCloseDisplay);
 Window x11_window = None;
 
-bool verify_x11_frame(Display* display, Window window, bool after_space)
+bool verify_x11_frame(Display* display, Window window, bool after_space, bool waiting = false)
 {
     const auto destroy_image = [](XImage* image)
     {
@@ -81,7 +84,10 @@ bool verify_x11_frame(Display* display, Window window, bool after_space)
                              ((pixel & image->blue_mask) >> blue_shift);
             if (rgb != expected_rgb(x, y, after_space))
             {
-                std::cerr << "X server pixel mismatch at " << x << ',' << y << '\n';
+                if (!waiting)
+                {
+                    std::cerr << "X server pixel mismatch at " << x << ',' << y << '\n';
+                }
                 return false;
             }
         }
@@ -173,6 +179,60 @@ bool send_x11_close(Display* sender)
     std::cout << "Independent X11 connection sent WM_DELETE_WINDOW through the X server\n"
               << std::flush;
     return true;
+}
+
+bool guest_owns_window(Display* display, Window window, Atom pid_atom, unsigned long guest_pid)
+{
+    Atom type = None;
+    int format = 0;
+    unsigned long count = 0;
+    unsigned long remaining = 0;
+    unsigned char* data = nullptr;
+    const auto result = XGetWindowProperty(display, window, pid_atom, 0, 1, False, XA_CARDINAL,
+                                           &type, &format, &count, &remaining, &data);
+    const std::unique_ptr<unsigned char, decltype(&XFree)> property(data, XFree);
+    return result == Success && property && type == XA_CARDINAL && format == 32 && count == 1 &&
+           remaining == 0 && *reinterpret_cast<const unsigned long*>(property.get()) == guest_pid;
+}
+
+Window find_guest_window(Display* display, Window root, Atom pid_atom, unsigned long guest_pid)
+{
+    Window reported_root = None;
+    Window parent = None;
+    Window* children = nullptr;
+    unsigned count = 0;
+    const auto result = XQueryTree(display, root, &reported_root, &parent, &children, &count);
+    const std::unique_ptr<Window, decltype(&XFree)> list(children, XFree);
+    if (result)
+    {
+        for (unsigned i = 0; i < count; ++i)
+        {
+            XWindowAttributes attributes{};
+            if (guest_owns_window(display, children[i], pid_atom, guest_pid) &&
+                XGetWindowAttributes(display, children[i], &attributes) &&
+                attributes.map_state == IsViewable && attributes.width == frame_width &&
+                attributes.height == frame_height)
+            {
+                return children[i];
+            }
+        }
+    }
+    return None;
+}
+
+bool wait_for_observation(auto action)
+{
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    do
+    {
+        if (action())
+        {
+            return true;
+        }
+        std::this_thread::sleep_for(10ms);
+    } while (std::chrono::steady_clock::now() < deadline);
+    return false;
 }
 
 bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space, bool close_after_repaint)
@@ -270,6 +330,60 @@ SDL_Window* observe_fixture_window(int width, int height, const char* title)
 }
 
 } // namespace
+
+#ifdef LOGIC_TEST_X11_CLOSE
+bool observe_standalone_gui(unsigned long guest_pid)
+{
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),
+                                                                     XCloseDisplay);
+    if (!display)
+    {
+        return false;
+    }
+    const auto root = DefaultRootWindow(display.get());
+    const auto pid_atom = XInternAtom(display.get(), "_NET_WM_PID", False);
+    if (!wait_for_observation(
+            [&]
+            {
+                x11_window = find_guest_window(display.get(), root, pid_atom, guest_pid);
+                return x11_window != None;
+            }))
+    {
+        std::cerr << "External observer did not find the standalone app window\n";
+        return false;
+    }
+    std::cout << "External X11 observer found a viewable 320x200 window for PID " << guest_pid
+              << '\n'
+              << std::flush;
+    XSelectInput(display.get(), x11_window, StructureNotifyMask);
+    const bool painted = wait_for_observation(
+                             [&]
+                             {
+                                 return verify_x11_frame(display.get(), x11_window, false, true);
+                             }) &&
+                         send_x11_space(display.get(), root) &&
+                         wait_for_observation(
+                             [&]
+                             {
+                                 return verify_x11_frame(display.get(), x11_window, true, true);
+                             });
+    if (!send_x11_close(display.get()))
+    {
+        return false;
+    }
+    const bool closed = wait_for_observation(
+        [&]
+        {
+            XEvent event{};
+            XSync(display.get(), False);
+            return XCheckTypedWindowEvent(display.get(), x11_window, DestroyNotify, &event) != 0;
+        });
+    std::cout << "External observer: repaint " << (painted ? "verified" : "missing")
+              << ", DestroyNotify " << (closed ? "received" : "missing") << '\n'
+              << std::flush;
+    return painted && closed;
+}
+#endif
 
 MaccompatWindow* open_fixture_window(const char* title, int width, int height)
 {

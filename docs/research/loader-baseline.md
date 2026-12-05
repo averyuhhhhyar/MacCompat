@@ -671,6 +671,36 @@ no-op build took 0.01 s. All five Xvfb CTest targets passed with ASan+UBSan
 and leak detection enabled. The Mach-O fixture took 1.10 s and passed three
 consecutive reruns.
 
+#### Separately linked Intel GUI application
+
+`tests/fixtures/macho_gui_app.m` builds as `ColorWindow`, a separate
+SDK-free Mach-O executable with its own `LC_MAIN` and no fixture API calls.
+The binder resolves these absolute install names inside a temporary root:
+
+- `/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit` (`NSApp`)
+- `/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics`
+  (`CGContextSetRGBFillColor`, `CGContextFillRect`)
+- `/usr/lib/libobjc.A.dylib` (runtime calls and compiler-generated messaging)
+
+These are project-built compatibility providers. AppKit classes are looked
+up by their standard names through the Objective-C runtime. The harness
+populates the provider data, registers the executable's compiler-emitted
+delegate, and calls the validated entry on the host stack. A separate
+observer process finds the viewable 320 × 200 window by `_NET_WM_PID`,
+checks all 64,000 pixels before and after Space, sends `WM_DELETE_WINDOW`,
+and observes `DestroyNotify`. The app releases its window and returns `0`;
+the observer must also exit successfully. The app has no pixel-readback or
+test-input callbacks.
+
+This case requires an X11 display and skips in the dummy-driver run. It
+does not boot system dyld, use Apple's frameworks, or establish that an
+unmodified macOS application can launch. Rooted resolution is opt-in,
+retains the existing canonical containment check, and has no host fallback.
+
+The incremental GUI ASan build took 5.43 s and the no-op build took 0.01 s.
+All five Xvfb CTest targets passed with ASan+UBSan and leak detection;
+the Mach-O fixture took 1.23 s and passed three consecutive reruns.
+
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.
 The subsequent Ninja no-op build took 0.01 s; the Xvfb fixture test,

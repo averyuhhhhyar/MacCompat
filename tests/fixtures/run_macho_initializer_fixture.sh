@@ -45,6 +45,10 @@ build_bridge_fixture() {
         -I "$fixtures/../../include" -c "$fixtures/$2" -o "$scratch/$1-shim.o"
     extra_shim=
     messenger=
+    graphics=
+    if [ "$2" = macho_nswindow_bridge.c ]; then
+        graphics=$scratch/coregraphics.o
+    fi
     if [ "$1" = window ] || [ "$2" = macho_nswindow_bridge.c ]; then
         extra_shim=$scratch/$1-objc.o
         lookup_messenger=
@@ -61,7 +65,8 @@ build_bridge_fixture() {
     shim_name=libmaccompat_$1.dylib
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
         -install_name "@rpath/$shim_name" -o "$bridge_bundle/lib/$shim_name" \
-        "$scratch/$1-shim.o" ${extra_shim:+"$extra_shim"} ${messenger:+"$messenger"}
+        "$scratch/$1-shim.o" ${extra_shim:+"$extra_shim"} ${messenger:+"$messenger"} \
+        ${graphics:+"$graphics"}
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
         -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE "-D$3" \
         -c "$fixtures/macho_graph_root.c" -o "$scratch/$1-main.o"
@@ -101,10 +106,30 @@ build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC mach
 build_bridge_fixture cfstring macho_cfstring_bridge.c MACCOMPAT_GRAPH_CFSTRING macho_cfstring_fixture.c
 build_bridge_fixture runloop macho_run_loop_bridge.c MACCOMPAT_GRAPH_RUN_LOOP macho_run_loop_fixture.c
 if [ "$build_window" = ON ]; then
+    "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+        -I "$fixtures/../../include" -c "$fixtures/macho_coregraphics_bridge.c" -o "$scratch/coregraphics.o"
     build_bridge_fixture window macho_window_bridge.c MACCOMPAT_GRAPH_WINDOW macho_window_fixture.m
     build_bridge_fixture nswindow macho_nswindow_bridge.c MACCOMPAT_GRAPH_WINDOW macho_nswindow_fixture.m
     build_bridge_fixture guest_nswindow macho_nswindow_bridge.c MACCOMPAT_GRAPH_WINDOW macho_nswindow_fixture.m
     build_bridge_fixture app_loop macho_nswindow_bridge.c MACCOMPAT_GRAPH_WINDOW macho_nswindow_fixture.m
+    gui=$scratch/standalone_gui
+    appkit=/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+    coregraphics=/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
+    objc=/usr/lib/libobjc.A.dylib
+    mkdir -p "$gui$(dirname "$appkit")" "$gui$(dirname "$coregraphics")" "$gui/usr/lib"
+    "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+        -I "$fixtures/../../include" -c "$fixtures/macho_appkit_provider.c" -o "$scratch/appkit.o"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
+        -install_name "$appkit" -o "$gui$appkit" "$scratch/appkit.o"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
+        -install_name "$coregraphics" -o "$gui$coregraphics" "$scratch/coregraphics.o"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
+        -install_name "$objc" -o "$gui$objc" "$scratch/app_loop-objc.o" "$scratch/app_loop-msgsend.o"
+    "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+        -c "$fixtures/macho_gui_app.m" -o "$scratch/gui.o"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
+        -e _main -objc_relative_method_lists -o "$gui/ColorWindow" "$scratch/gui.o" \
+        "$gui$appkit" "$gui$coregraphics" "$gui$objc"
 fi
 
 cp -R -- "$bundle" "$scratch/invalid"

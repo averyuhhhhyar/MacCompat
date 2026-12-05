@@ -65,8 +65,8 @@ class BoundGraph
     }
 
   private:
-    friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
-                                                            const std::filesystem::path&);
+    friend std::expected<BoundGraph, ParseError>
+    bind_graph(const std::filesystem::path&, const std::filesystem::path&, AbsoluteInstallNames);
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                std::vector<Inspection> inspections, InitializerPlan initializers,
                MainEntryPlan main_entry) noexcept;
@@ -79,9 +79,13 @@ class BoundGraph
 };
 
 // Discovers and stages the supported acyclic graph. Mapping indices match graph
-// image indices. No guest code runs; an error releases all staged mappings.
+// image indices. Absolute dependency names can opt in to resolving under
+// allowed_root with no host fallback. No guest code runs.
 [[nodiscard]] std::expected<BoundGraph, ParseError>
 bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root);
+[[nodiscard]] std::expected<BoundGraph, ParseError>
+bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root,
+           AbsoluteInstallNames absolute_names);
 
 class MappedProvider
 {

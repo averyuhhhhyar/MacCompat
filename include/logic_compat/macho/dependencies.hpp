@@ -25,6 +25,12 @@ struct DependencyGraph
     std::vector<DependencyImage> images;
 };
 
+enum class AbsoluteInstallNames
+{
+    host_paths,
+    under_allowed_root
+};
+
 // Discovers regular and weak dylib edges without mapping or executing images.
 // Canonical files must be inside allowed_root. This is not a filesystem sandbox.
 // An absent weak dependency is also reported as an incomplete graph.

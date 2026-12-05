@@ -139,6 +139,11 @@ bool Application::registered() const noexcept
     return receiver_ != nullptr;
 }
 
+MaccompatObject Application::receiver() const noexcept
+{
+    return receiver_;
+}
+
 MaccompatObject Application::shared_application(MaccompatObject self, MaccompatSelector)
 {
     return active_application &&

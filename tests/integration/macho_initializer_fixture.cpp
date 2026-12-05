@@ -13,11 +13,15 @@
 #include <logic_compat/appkit/application.hpp>
 #include <logic_compat/appkit/window.hpp>
 
+#include "../fixtures/macho_coregraphics_bridge.h"
 #include "../fixtures/macho_nswindow_fixture.h"
 #include "../fixtures/macho_window_fixture.h"
 #include "sdl_window_fixture.hpp"
 
 #include <optional>
+#endif
+#ifdef LOGIC_TEST_X11_CLOSE
+#include <sys/wait.h>
 #endif
 
 #include <algorithm>
@@ -26,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <span>
 #include <string_view>
 
 #include <fcntl.h>
@@ -555,10 +560,10 @@ constexpr MaccompatObjcFixtureBridge objc_bridge{
     logic_compat_objc_dispose_object, logic_compat_objc_dispose_class,
     logic_compat_objc_try_send_word,  logic_compat_objc_lookup_imp};
 
-bool install_objc_bridge(const BoundGraph& bound)
+bool install_objc_bridge(const BoundGraph& bound, std::size_t index = provider_index)
 {
-    auto* const slot = writable_fixture_slot(bound, provider_index, "_maccompat_fixture_host_objc",
-                                             sizeof(objc_bridge));
+    auto* const slot =
+        writable_fixture_slot(bound, index, "_maccompat_fixture_host_objc", sizeof(objc_bridge));
     if (!slot)
     {
         return false;
@@ -905,6 +910,19 @@ TEST(MachOInitializerFixtureDeathTest, CoreFoundationSourceDeliversOnceAndStops)
 }
 
 #ifdef LOGIC_TEST_WINDOW_FIXTURE
+bool install_coregraphics_bridge(const BoundGraph& bound, std::size_t index)
+{
+    constexpr MaccompatCoreGraphicsBridge bridge{CGContextSetRGBFillColor, CGContextFillRect};
+    auto* const slot =
+        writable_fixture_slot(bound, index, "_maccompat_host_coregraphics", sizeof(bridge));
+    if (!slot)
+    {
+        return false;
+    }
+    std::memcpy(slot, &bridge, sizeof(bridge));
+    return true;
+}
+
 int run_window_case()
 {
     const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
@@ -1021,12 +1039,11 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
                                    .context = &window,
                                    .wait_for_close = nullptr,
                                    .post_close = nullptr,
-                                   .verify_frame = nullptr,
-                                   .set_rgb_fill_color = nullptr,
-                                   .fill_rect = nullptr};
+                                   .verify_frame = nullptr};
     if constexpr (RunApp)
     {
-        if (!application.emplace(window).registered())
+        if (!application.emplace(window).registered() ||
+            !install_coregraphics_bridge(*bound, provider_index))
         {
             return EXIT_FAILURE;
         }
@@ -1038,8 +1055,6 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
         {
             return verify_app_fixture_frame(after_space != 0) ? 1 : 0;
         };
-        bridge.set_rgb_fill_color = CGContextSetRGBFillColor;
-        bridge.fill_rect = CGContextFillRect;
     }
     else
     {
@@ -1104,6 +1119,107 @@ TEST(MachOInitializerFixtureDeathTest, GuestNSViewDrawsAfterSpaceAndHandlesNativ
         << "Mach-O NSView drew both frames with CGContextFillRect; guest vetoed the first close, "
            "accepted the second and exited with 73\n";
 }
+
+#ifdef LOGIC_TEST_X11_CLOSE
+int run_standalone_gui()
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "standalone_gui";
+    const auto bound = logic_compat::macho::bind_graph(root / "ColorWindow", root,
+                                                       AbsoluteInstallNames::under_allowed_root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    const auto& entry = bound->main_entry();
+    const auto& edges = bound->graph().images.front().dependencies;
+    const auto provider = [&edges](std::string_view name) -> std::optional<std::size_t>
+    {
+        const auto edge =
+            std::ranges::find(edges, name, &logic_compat::macho::DependencyEdge::load_path);
+        return edge == edges.end() ? std::nullopt : std::optional(edge->image_index);
+    };
+    const auto appkit = provider("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit");
+    const auto graphics =
+        provider("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics");
+    const auto objc = provider("/usr/lib/libobjc.A.dylib");
+    if (!entry || !*entry || (*entry)->stack_size || !bound->initializers() ||
+        !bound->initializers()->empty() || edges.size() != 3 || !appkit || !graphics || !objc ||
+        !install_objc_bridge(*bound, *objc) || !install_coregraphics_bridge(*bound, *graphics))
+    {
+        return EXIT_FAILURE;
+    }
+    logic_compat::appkit::Window window;
+    logic_compat::appkit::Application application(window);
+    const auto app = application.receiver();
+    const auto app_data = std::as_bytes(std::span(&app, 1));
+    auto* const app_slot = writable_fixture_slot(*bound, *appkit, "_NSApp", app_data.size());
+    if (!app || !app_slot)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(app_slot, app_data.data(), app_data.size());
+    const auto cls = logic_compat::objc::register_image(*bound, 0);
+    if (!cls)
+    {
+        std::cerr << cls.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    for (const auto& edge : edges)
+    {
+        std::cout << "ColorWindow bound " << edge.load_path << '\n';
+    }
+    std::cout << std::flush;
+    const auto guest_pid = static_cast<unsigned long>(getpid());
+    const auto observer_pid = fork();
+    if (observer_pid == 0)
+    {
+        std::exit(observe_standalone_gui(guest_pid) ? EXIT_SUCCESS : EXIT_FAILURE);
+    }
+    int status = EXIT_FAILURE;
+    if (observer_pid > 0)
+    {
+        using Entry = int (*)(int, const char**, const char**, const char**);
+        const char* args[] = {"ColorWindow", nullptr};
+        const char* empty[] = {nullptr};
+        auto* const target = bound->mappings().front().host_base() + (*entry)->target_offset;
+        status = reinterpret_cast<Entry>(target)(1, args, empty, empty);
+        std::cerr << "ColorWindow main returned " << status << '\n';
+        int observer_status = 0;
+        pid_t waited;
+        do
+        {
+            waited = waitpid(observer_pid, &observer_status, 0);
+        } while (waited < 0 && errno == EINTR);
+        if (waited != observer_pid || !WIFEXITED(observer_status) ||
+            WEXITSTATUS(observer_status) != EXIT_SUCCESS || window.receiver())
+        {
+            status = EXIT_FAILURE;
+        }
+    }
+    logic_compat_objc_dispose_class(*cls);
+    return status;
+}
+
+TEST(MachOInitializerFixtureDeathTest, StandaloneGuiUsesStandardFrameworkImports)
+{
+    const auto* driver = std::getenv("SDL_VIDEO_DRIVER");
+    if (!driver || std::string_view(driver) != "x11")
+    {
+        GTEST_SKIP() << "Standalone GUI acceptance test requires an X11 display";
+    }
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::exit(run_standalone_gui()), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "ColorWindow main returned 0");
+    std::cout << "Standalone Intel Mach-O GUI app returned 0 after external X11 verification\n";
+}
+#endif
 #endif
 
 } // namespace

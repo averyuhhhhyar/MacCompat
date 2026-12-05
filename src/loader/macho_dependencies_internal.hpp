@@ -20,6 +20,7 @@ struct DependencySources
 
 std::expected<DependencyGraph, ParseError>
 discover_dependency_sources(const std::filesystem::path& entry,
-                            const std::filesystem::path& allowed_root, DependencySources& sources);
+                            const std::filesystem::path& allowed_root, DependencySources& sources,
+                            AbsoluteInstallNames absolute_names);
 
 } // namespace logic_compat::macho::detail

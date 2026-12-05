@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <logic_compat/macho/dependencies.hpp>
+#include <logic_compat/macho/binding.hpp>
 
 #include <cstdlib>
 #include <fstream>
@@ -132,6 +132,28 @@ TEST_F(MachODependencies, PrioritizesRequestersOwnRunPaths)
     ASSERT_TRUE(graph) << graph.error().message;
     ASSERT_EQ(graph->images.size(), 3);
     EXPECT_EQ(graph->images[2].path, root_ / "sub/leaf");
+}
+
+TEST_F(MachODependencies, RootedAbsoluteNamesDoNotFallBackOrFollowEscapingSymlinks)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::bind_graph;
+    const auto entry = root_ / "entry";
+    const auto external = scratch_ / "external";
+    const auto install_name = external.string();
+    write_image(external, {});
+    write_image(entry, {{load, install_name}});
+
+    const auto missing = bind_graph(entry, root_, AbsoluteInstallNames::under_allowed_root);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::missing_dependency);
+
+    const auto redirected = root_ / external.relative_path();
+    fs::create_directories(redirected.parent_path());
+    fs::create_symlink(external, redirected);
+    const auto escape = bind_graph(entry, root_, AbsoluteInstallNames::under_allowed_root);
+    ASSERT_FALSE(escape);
+    EXPECT_EQ(escape.error().code, ErrorCode::unsupported_dependency);
 }
 
 TEST_F(MachODependencies, DiagnosesMissingTransitiveDependencyAndCycle)
