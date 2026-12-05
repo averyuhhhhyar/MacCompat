@@ -7,7 +7,28 @@ extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
 
 #ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+#include <logic_compat/coregraphics/context.h>
+
+extern signed char class_addMethod(MaccompatClass, MaccompatSelector, MaccompatObjcImp,
+                                   const char*);
+
+_Static_assert(sizeof(CGRect) == 32, "Intel CGRect must use a 32-byte return buffer");
 static id expected_receiver;
+static MaccompatSelector rect_selector;
+
+static CGRect root_rect(id self, SEL command, int index, double scale)
+{
+    return (CGRect){
+        {index, scale},
+        {self == expected_receiver ? 19.5 : -1.0, command == (SEL)rect_selector ? 47.25 : -2.0}};
+}
+
+static CGRect child_rect(id self, SEL command, int index, double scale)
+{
+    (void)self;
+    (void)command;
+    return (CGRect){{index, scale}, {3.0, 4.0}};
+}
 #endif
 
 __attribute__((objc_root_class))
@@ -15,6 +36,12 @@ __attribute__((objc_root_class))
 - (MaccompatObjcWord)answer;
 + (MaccompatObjcWord)answer;
 @end
+
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+@interface MaccompatStaticRoot (DynamicRect)
+- (CGRect)rectForIndex:(int)index scale:(double)scale;
+@end
+#endif
 
 @implementation MaccompatStaticRoot
 - (MaccompatObjcWord)answer
@@ -53,6 +80,12 @@ __attribute__((objc_root_class))
     {
         return 0;
     }
+    const CGRect rect = [super rectForIndex:-13 scale:2.75];
+    if (rect.origin.x != -13 || rect.origin.y != 2.75 || rect.size.width != 19.5 ||
+        rect.size.height != 47.25)
+    {
+        return 0;
+    }
 #endif
     return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OVERRIDE_VALUE : 0;
 }
@@ -85,6 +118,15 @@ int maccompat_fixture_objc_run(void)
     maccompat_fixture_class_result = [MaccompatStaticRoot answer];
     object_dispose((MaccompatObject)receiver);
     const MaccompatClass child_class = (MaccompatClass)objc_getClass("MaccompatStaticChild");
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+    rect_selector = sel_registerName("rectForIndex:scale:");
+    const char* rect_types = "{CGRect={CGPoint=dd}{CGSize=dd}}28@0:8i16d20";
+    if (!class_addMethod(cls, rect_selector, (MaccompatObjcImp)root_rect, rect_types) ||
+        !class_addMethod(child_class, rect_selector, (MaccompatObjcImp)child_rect, rect_types))
+    {
+        return 0;
+    }
+#endif
     MaccompatStaticChild* child = (MaccompatStaticChild*)class_createInstance(child_class, 0);
     if (!child)
     {

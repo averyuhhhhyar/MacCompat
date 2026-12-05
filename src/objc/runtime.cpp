@@ -87,7 +87,7 @@ bool valid_selector(MaccompatSelector selector)
 bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcImp method,
                 const char* types)
 {
-    static constexpr std::array<std::string_view, 12> encodings{
+    static constexpr std::array<std::string_view, 14> encodings{
         "Q@:",
         "Q16@0:8",
         "v16@0:8",
@@ -99,6 +99,8 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
         "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56c64",
         "v20@0:8c16",
         "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16",
+        "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8",
+        "{CGRect={CGPoint=dd}{CGSize=dd}}28@0:8i16d20",
         "^{CGContext=}16@0:8"};
     const auto encoding = std::ranges::find(encodings, bounded_name(types));
     if (!valid_selector(selector) || !method || encoding == encodings.end() ||
