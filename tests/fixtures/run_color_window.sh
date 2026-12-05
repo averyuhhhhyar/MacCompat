@@ -35,7 +35,7 @@ test "$status" -eq 1
 grep 'guest main returned 1' "$scratch/error"
 
 run_window() {
-    "$launcher" --root "$1/root" "$1/ColorWindow" &
+    "$launcher" --root "$1/root" "$1/${2:-ColorWindow}" &
     pid=$!
     "$observer" "$pid"
     wait "$pid"
@@ -54,3 +54,32 @@ status=0
     > "$scratch/error" 2>&1 || status=$?
 test "$status" -eq 1
 grep -F "invalid initializer plan: $scratch/invalid/ColorWindow: initializer target is outside file-backed executable segments" "$scratch/error"
+
+sh "$fixtures/build_color_window.sh" "$scratch/bundle" "$3" "$4" bundle
+run_window "$scratch/bundle" ColorWindow.app
+
+bundle=$scratch/bundle/ColorWindow.app
+cp "$bundle/Contents/MacOS/ColorWindow" "$scratch/bundle/ColorWindow"
+status=0
+"$launcher" --root "$scratch/bundle/root" "$scratch/bundle/ColorWindow" \
+    > "$scratch/error" 2>&1 || status=$?
+test "$status" -eq 1
+grep 'guest main returned 1' "$scratch/error"
+
+plist=$bundle/Contents/Info.plist
+cp "$plist" "$scratch/original.plist"
+reject_bundle() {
+    sed "$1" "$scratch/original.plist" > "$plist"
+    status=0
+    timeout 10s "$launcher" --root "$scratch/bundle/root" "$bundle" \
+        > "$scratch/error" 2>&1 || status=$?
+    if [ "$status" -ne 1 ]; then
+        echo "Expected launcher status 1 for $2, got $status" >&2
+        cat "$scratch/error" >&2
+        exit 1
+    fi
+}
+reject_bundle 's/ColorApplication/MissingApplication/' 'missing principal class'
+reject_bundle 's/ColorApplication/ColorView/' 'principal outside NSApplication hierarchy'
+reject_bundle 's/>ColorWindow</>OtherExecutable</' 'executable mismatch'
+reject_bundle 's@</dict>@<key>NSMainNibFile</key><string>MainMenu</string></dict>@' 'unsupported nib'

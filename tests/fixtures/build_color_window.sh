@@ -3,7 +3,7 @@
 set -eu
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
-    echo "Usage: $0 NEW_DIRECTORY CLANG LD64 [initializers|invalid-plan]" >&2
+    echo "Usage: $0 NEW_DIRECTORY CLANG LD64 [initializers|invalid-plan|bundle]" >&2
     exit 1
 fi
 destination=$1
@@ -29,10 +29,26 @@ link_provider() {
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
         -install_name "$name" -o "$root$name" "$@"
 }
+executable=$destination/ColorWindow
 case ${4:-} in
     '') set -- ;;
     initializers) set -- -DMACCOMPAT_COLOR_INITIALIZERS ;;
     invalid-plan) set -- -DMACCOMPAT_COLOR_INITIALIZERS -DMACCOMPAT_COLOR_INVALID_PLAN ;;
+    bundle)
+        contents=$destination/ColorWindow.app/Contents
+        mkdir -p "$contents/MacOS"
+        executable=$contents/MacOS/ColorWindow
+        cat > "$contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key><string>ColorWindow</string>
+    <key>NSPrincipalClass</key><string>ColorApplication</string>
+</dict>
+</plist>
+PLIST
+        set -- -DMACCOMPAT_COLOR_BUNDLE
+        ;;
     *) echo "Unknown ColorWindow fixture variant: $4" >&2; exit 1 ;;
 esac
 compile "$@" "$fixtures/macho_appkit_provider.c" -o "$scratch/appkit.o"
@@ -44,5 +60,5 @@ link_provider "$coregraphics" "$scratch/coregraphics.o"
 link_provider "$objc" "$scratch/objc.o" "$scratch/msgsend.o"
 compile "$@" "$fixtures/macho_gui_app.m" -o "$scratch/gui.o"
 "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
-    -e _main -objc_relative_method_lists -o "$destination/ColorWindow" "$scratch/gui.o" \
+    -e _main -objc_relative_method_lists -o "$executable" "$scratch/gui.o" \
     "$root$appkit" "$root$coregraphics" "$root$objc"

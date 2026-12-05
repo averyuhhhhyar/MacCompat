@@ -31,6 +31,12 @@ extern void CGContextFillRect(CGContextRef, CGRect);
 - (void)stop:(id)sender;
 @end
 extern NSApplication* NSApp;
+#ifdef MACCOMPAT_COLOR_BUNDLE
+extern int NSApplicationMain(int, const char**);
+extern Class objc_allocateClassPair(Class, const char*, __SIZE_TYPE__);
+extern void objc_registerClassPair(Class);
+extern signed char class_addMethod(Class, SEL, void (*)(void), const char*);
+#endif
 
 @interface NSWindow
 + (instancetype)alloc;
@@ -138,31 +144,82 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
 }
 @end
 
-int main(int argc, const char** argv)
+static id view;
+static id delegate;
+static NSWindow* window;
+
+static int open_window(void)
 {
     const Class view_class = (Class)objc_getClass("ColorView");
-    NSApplication* application = [NSApplication sharedApplication];
-    if (argc != 1 || !argv[0] || !application || NSApp != application || !view_class)
+    view = class_createInstance(view_class, 0);
+    delegate = class_createInstance((Class)objc_getClass("WindowDelegate"), 0);
+    window = [[NSWindow alloc] initWithContentRect:(CGRect) { {0, 0}, {320, 200} }
+                                         styleMask:3
+                                           backing:2
+                                             defer:1];
+    [window setContentView:view];
+    [window setDelegate:delegate];
+    if (!view || !delegate || ![window makeFirstResponder:view])
+    {
+        return 0;
+    }
+    [window orderFront:(id)0];
+    return [window isVisible];
+}
+
+#ifdef MACCOMPAT_COLOR_BUNDLE
+static int launched;
+
+static void finish_launching(NSApplication* self, SEL selector)
+{
+    if (selector == @selector(finishLaunching) && self && self == NSApp &&
+        self == [NSApplication sharedApplication] && !window && open_window())
+    {
+        launched = 1;
+        return;
+    }
+    launched = 0;
+    [self stop:(id)0];
+}
+#endif
+
+int main(int argc, const char** argv)
+{
+    if (argc != 1 || !argv || !argv[0])
     {
         return 1;
     }
-    id view = class_createInstance(view_class, 0);
-    id delegate = class_createInstance((Class)objc_getClass("WindowDelegate"), 0);
-    NSWindow* window = [[NSWindow alloc] initWithContentRect:(CGRect) { {0, 0}, {320, 200} }
-                                                   styleMask:3
-                                                     backing:2
-                                                       defer:1];
-    [window setContentView:view];
-    [window setDelegate:delegate];
-    int status = 3;
-    if (view && delegate && [window makeFirstResponder:view])
+#ifdef MACCOMPAT_COLOR_BUNDLE
+    Class base = (Class)objc_getClass("NSApplication");
+    Class principal = objc_allocateClassPair(base, "ColorApplication", 0);
+    if (!base || !principal ||
+        !class_addMethod(principal, @selector(finishLaunching), (void (*)(void))finish_launching,
+                         "v16@0:8"))
     {
-        [window orderFront:(id)0];
-        if ([window isVisible])
-        {
-            [NSApp run];
-            status = draws == 2 && space_pressed && ![window isVisible] ? 0 : 4;
-        }
+        return 1;
+    }
+    objc_registerClassPair(principal);
+    int status = NSApplicationMain(argc, argv);
+    if (!status && !launched)
+    {
+        status = 3;
+    }
+#else
+    NSApplication* application = [NSApplication sharedApplication];
+    if (!application || NSApp != application)
+    {
+        return 1;
+    }
+    int status = 3;
+    if (open_window())
+    {
+        [NSApp run];
+        status = 0;
+    }
+#endif
+    if (!status && (draws != 2 || !space_pressed || [window isVisible]))
+    {
+        status = 4;
     }
     [window release];
     object_dispose(delegate);
