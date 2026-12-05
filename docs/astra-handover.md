@@ -72,7 +72,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   versioned frameworks from `Contents/Frameworks` via `@executable_path`
   and `@rpath`, and rejects symlinks that leave `Contents`. It admits a
   load-only libcompression dependency and rejects strong or weak imports
-  targeting it in both fixup formats.
+  targeting it in both fixup formats. Its IOKit guest checks the
+  missing-power-service error and unchanged output slot in both formats.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -104,8 +105,8 @@ without ccache took 36.55 s at four jobs; the no-op build took under
 ## Engineering priorities
 
 1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
-   past binding. Both now stop at their bundled Sparkle's IOKit
-   dependency; both have an `IOPMCopyAssertionsByProcess` import there.
+   past binding. KeyCastr's bundled Sparkle now needs Security, while
+   Sloth's bundled Sparkle first needs ImageIO.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

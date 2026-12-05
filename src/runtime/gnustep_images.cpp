@@ -244,6 +244,14 @@ const std::uint8_t* cf_data_bytes(::id data)
     return data ? message<const std::uint8_t*>(data, "bytes") : nullptr;
 }
 
+std::int32_t iopm_copy_assertions_by_process(const void** assertions_by_pid) noexcept
+{
+    constexpr auto bad_argument = static_cast<std::int32_t>(0xe00002c2U);
+    constexpr auto not_found = static_cast<std::int32_t>(0xe00002f0U);
+    // Match the missing-powerd path. No output dictionary is transferred.
+    return assertions_by_pid ? not_found : bad_argument;
+}
+
 void append_native_exports(const NativeLibrary& library, std::vector<std::string>& names)
 {
     for (const auto& name : elf_exported_symbols(library.path))
@@ -313,6 +321,7 @@ struct Tables
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
+            macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             // Sparkle's in-process framework links this library, but its
             // compression calls are in the separate delta-update helper.
             macho::HostImage{
@@ -392,6 +401,8 @@ struct Tables
     NativeLibrary foundation_library{"libgnustep-base.so.1.32"};
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
+    const std::array<macho::HostSymbol, 1> iokit{
+        function("_IOPMCopyAssertionsByProcess", &iopm_copy_assertions_by_process)};
 #ifdef LOGIC_GNUSTEP_GUI
     std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
     std::vector<macho::HostSymbol> appkit;

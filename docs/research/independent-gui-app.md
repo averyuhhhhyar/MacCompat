@@ -267,6 +267,20 @@ reached `LC_MAIN` under this probe. The standalone fixture is the evidence
 that a graph with a deferred libcompression load can reach `main`, not
 evidence about the native library's load-time side effects.
 
+### Sparkle after IOKit
+
+MacCompat exposes Sparkle's single IOKit import, `IOPMCopyAssertionsByProcess`,
+with the [missing power service behavior](host-frameworks.md#iokit-power-assertions).
+This is verified in the guest fixture. The same unmodified applications
+under Xvfb and ASan+UBSan each exited 1 during dependency discovery:
+
+| App | Next missing dependency in Sparkle | Confirmed Intel imports |
+|---|---|---|
+| KeyCastr 0.11.1 | `/System/Library/Frameworks/Security.framework/Versions/A/Security` | Authorization, code requirement and signature-transform APIs |
+| Sloth 3.6 (392) | `/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO` | Image source metadata and image destination APIs |
+
+Neither app reached `LC_MAIN`; their IOKit call sites were not executed.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

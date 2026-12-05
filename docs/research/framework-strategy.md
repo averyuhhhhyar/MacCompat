@@ -193,8 +193,8 @@ Evidence, all in the default build:
 
 1. Trace a windowed independent app past binding. [The next observed
    dependencies](independent-gui-app.md#windowed-application-bind-attempts)
-   are `IOKit.framework` in the Sparkle frameworks bundled with both Sloth
-   and KeyCastr. The full KeepingYouAwake app first needs `libc++.1.dylib`.
+   are Security in KeyCastr's Sparkle and ImageIO in Sloth's Sparkle.
+   The full KeepingYouAwake app first needs `libc++.1.dylib`.
 2. A window manager in the test display, so focus, decorations and
    `_NET_WM_PID` are exercised; contain `gpbs`.
 3. Try Opal for CoreGraphics breadth.

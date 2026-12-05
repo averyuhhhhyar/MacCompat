@@ -23,6 +23,7 @@ the symbols the launcher provides.
 | `/usr/lib/libobjc.A.dylib` | The table in `src/objc/gnu/adapter.cpp`: Darwin-contract messengers, and libobjc2's own functions for ownership, weak references, properties, associated objects, `@synchronized` and class queries |
 | `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
 | `/usr/lib/libcompression.dylib` | [Deferred dependency](#deferred-libcompression-load); all symbol imports are rejected |
+| IOKit | `IOPMCopyAssertionsByProcess` with the [missing power service behavior](#iokit-power-assertions) |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -71,6 +72,17 @@ deferral does not provide their delta-update functionality. `launch.fixture`
 accepts a required load without imports and rejects strong and weak imports
 in both fixup formats; the loader unit suite also checks a lazy bind and
 rejects attempts to configure exports on a deferred image.
+
+## IOKit power assertions
+
+`IOPMCopyAssertionsByProcess` returns a signed 32-bit `IOReturn`. A null
+output argument returns `kIOReturnBadArgument` (`0xe00002c2`); otherwise
+MacCompat returns `kIOReturnNotFound` (`0xe00002f0`) and leaves the output
+slot unchanged. This mirrors the reference client's failure when it cannot
+find the power-management service. There is no assertion dictionary returned
+or Linux power-management integration. Sparkle only looks at the dictionary
+on success. `launch.fixture` calls the entry point through both Mach-O fixup
+formats and checks the error bits and output slot.
 
 ## QuartzCore shape overlays
 

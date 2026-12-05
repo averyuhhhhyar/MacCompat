@@ -238,6 +238,20 @@ the separately launched delta helpers do. The current launcher therefore
 defers the dependency under a no-import rule. No Darling code or codec
 dependency was imported.
 
+### IOKit power assertions
+
+Darling pins [`darling-iokituser` at `10e3f172`](https://github.com/darlinghq/darling-iokituser/tree/10e3f17273f566b66d0cb8a6b6c5728931dff80c).
+`pwr_mgt.subproj/IOPMAssertions.c` and `IOPMLibPrivate.c` are Apple-origin
+APSL 2.0. `IOPMCopyAssertionsByProcess` uses `_pm_connect` to find `powerd`
+through the Mach bootstrap service, then `io_pm_assertion_copy_details`
+and Core Foundation serialization to fetch the assertions. A null output
+slot is a bad argument. When connection fails, the copy routine returns
+`kIOReturnNotFound` before writing the caller's slot. The signed `IOReturn`
+and error bit patterns come from
+[Darling's XNU pin](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/iokit/IOKit/IOReturn.h)
+(also APSL 2.0). MacCompat implements those two failure outcomes
+independently. No upstream code or Mach transport was imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

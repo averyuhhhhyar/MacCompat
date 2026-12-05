@@ -13,6 +13,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
 mkdir "$scratch/stubs"
 "$stub_writer" --stubs "$scratch/stubs"
+"$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_iokit_app.c" -o "$scratch/iokit.o"
 
 build() {
     directory=$scratch/$1
@@ -170,6 +172,11 @@ for fixups in -fixup_chains -no_fixup_chains; do
         grep -F 'path is outside the dependency root' "$scratch/log"
     done
     check_compression_deferral "$fixups"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
+        -o "$scratch/PowerAssertions" "$scratch/iokit.o" "$scratch/stubs/IOKit.tbd" \
+        "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 "$launcher" "$scratch/PowerAssertions"
+    echo "IOKit ($fixups): missing power service and null argument returned Darwin errors"
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"
