@@ -1,20 +1,64 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/logging.hpp>
+#include <logic_compat/macho/fixups.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/platform.hpp>
 
 #include <cstdlib>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
+#include <iterator>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
 
 void print_usage()
 {
-    std::cout << "Usage: macho-inspect [--symbols] FILE\n"
+    std::cout << "Usage: macho-inspect [--symbols] [--fixups] FILE\n"
               << "Inspect a little-endian Intel x86_64 Mach-O binary without executing it.\n";
+}
+
+// Locations and rebase targets are printed relative to the image base.
+bool print_fixups(const std::string& path)
+{
+    std::ifstream input(path, std::ios::binary);
+    const std::vector<char> contents{std::istreambuf_iterator<char>(input),
+                                     std::istreambuf_iterator<char>()};
+    if (!input)
+    {
+        logic_compat::log_error("{}: cannot read file", path);
+        return false;
+    }
+    const auto* const first = reinterpret_cast<const std::byte*>(contents.data());
+    const auto fixups =
+        logic_compat::macho::inspect_fixups(std::vector<std::byte>(first, first + contents.size()));
+    if (!fixups)
+    {
+        logic_compat::log_error("{} at offset {}: {}", path, fixups.error().offset,
+                                fixups.error().message);
+        return false;
+    }
+    std::cout << "Fixups: " << fixups->rebases.size() << " rebases, " << fixups->binds.size()
+              << " binds, " << fixups->imports.size() << " imports\n"
+              << std::hex;
+    for (const auto& rebase : fixups->rebases)
+    {
+        std::cout << "  rebase 0x" << rebase.location << " -> 0x" << rebase.target << '\n';
+    }
+    for (const auto& bind : fixups->binds)
+    {
+        const auto& import = fixups->imports[bind.import_index];
+        std::cout << "  bind 0x" << bind.location << std::dec << " ordinal "
+                  << import.library_ordinal << (import.weak_import ? " weak " : " ")
+                  << import.symbol << " addend " << import.addend + bind.inline_addend << '\n'
+                  << std::hex;
+    }
+    std::cout << std::dec;
+    return true;
 }
 
 void print_inspection(const logic_compat::macho::Inspection& inspection)
@@ -140,6 +184,13 @@ void print_inspection(const logic_compat::macho::Inspection& inspection)
         std::cout << "Chained fixups: offset " << inspection.chained_fixups->file_offset
                   << ", size " << inspection.chained_fixups->size << " bytes\n";
     }
+    if (inspection.dyld_info)
+    {
+        const auto& info = *inspection.dyld_info;
+        std::cout << "Dyld info: rebase " << info.rebase.size << ", bind " << info.bind.size
+                  << ", weak bind " << info.weak_bind.size << ", lazy bind " << info.lazy_bind.size
+                  << " bytes\n";
+    }
     if (inspection.exports_trie)
     {
         std::cout << "Exports trie: offset " << inspection.exports_trie->file_offset << ", size "
@@ -153,6 +204,7 @@ int main(int argc, char** argv)
 {
     logic_compat::initialize_logging();
     bool include_symbols = false;
+    bool include_fixups = false;
     std::string_view file_path;
     for (int index = 1; index < argc; ++index)
     {
@@ -165,6 +217,10 @@ int main(int argc, char** argv)
         if (argument == "--symbols")
         {
             include_symbols = true;
+        }
+        else if (argument == "--fixups")
+        {
+            include_fixups = true;
         }
         else if (!argument.empty() && argument.front() == '-')
         {
@@ -200,5 +256,5 @@ int main(int argc, char** argv)
     }
 
     print_inspection(*inspection);
-    return EXIT_SUCCESS;
+    return !include_fixups || print_fixups(std::string(file_path)) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

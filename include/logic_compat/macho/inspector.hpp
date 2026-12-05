@@ -120,6 +120,16 @@ struct LinkEditData
     std::uint32_t size;
 };
 
+// Offsets are slice-relative. A zero size means the table is absent.
+struct DyldInfo
+{
+    LinkEditData rebase;
+    LinkEditData bind;
+    LinkEditData weak_bind;
+    LinkEditData lazy_bind;
+    LinkEditData exports;
+};
+
 struct Inspection
 {
     std::string container_kind;
@@ -144,7 +154,9 @@ struct Inspection
     std::optional<std::array<std::byte, 16>> uuid;
     std::vector<std::string> run_paths;
     std::optional<LinkEditData> chained_fixups;
+    // From LC_DYLD_EXPORTS_TRIE, or the non-empty export table of LC_DYLD_INFO.
     std::optional<LinkEditData> exports_trie;
+    std::optional<DyldInfo> dyld_info;
     std::optional<std::string> dynamic_linker;
     bool has_legacy_initializer = false;
     std::uint64_t main_stack_size = 0;

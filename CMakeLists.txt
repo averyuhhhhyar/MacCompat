@@ -60,7 +60,7 @@ option(LOGIC_TEST_GUEST_INITIALIZERS "Test locally cross-linked Mach-O fixtures"
 add_subdirectory(third_party)
 
 add_library(logic_macho
-    src/loader/macho_dependencies.cpp src/loader/macho_exports.cpp
+    src/loader/macho_dependencies.cpp src/loader/macho_dyld_info.cpp src/loader/macho_exports.cpp
     src/loader/macho_initializers.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
@@ -121,8 +121,8 @@ if(BUILD_TESTING)
     set_tests_properties(objc-pool.unit PROPERTIES LABELS "fast;unit")
 
     add_executable(macho-inspector-unit-tests
-        tests/unit/macho_dependencies_test.cpp tests/unit/macho_inspector_test.cpp
-        tests/unit/macho_mapping_test.cpp)
+        tests/unit/macho_dependencies_test.cpp tests/unit/macho_dyld_info_test.cpp
+        tests/unit/macho_inspector_test.cpp tests/unit/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests
         PRIVATE logic_warnings logic_options logic_macho GTest::gtest_main)
     if(BUILD_SHARED_LIBS)
@@ -181,6 +181,16 @@ if(BUILD_TESTING)
                         "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
                 set_tests_properties(macho-run.color-window PROPERTIES LABELS "integration" TIMEOUT 30 SKIP_RETURN_CODE 77)
             endif()
+        endif()
+        find_program(LOGIC_FIXTURE_OBJDUMP NAMES llvm-objdump-21 llvm-objdump)
+        find_program(LOGIC_FIXTURE_NM NAMES llvm-nm-21 llvm-nm)
+        if(LOGIC_FIXTURE_OBJDUMP AND LOGIC_FIXTURE_NM)
+            add_test(NAME macho-inspector.dyld-info-oracle
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_dyld_info_oracle.sh"
+                    "$<TARGET_FILE:macho-inspect>" "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}"
+                    "${LOGIC_FIXTURE_PYTHON}" "${LOGIC_FIXTURE_OBJDUMP}")
+            set_tests_properties(macho-inspector.dyld-info-oracle
+                PROPERTIES LABELS "integration" TIMEOUT 30)
         endif()
         add_test(NAME macho-initializer.fixture
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_macho_initializer_fixture.sh"

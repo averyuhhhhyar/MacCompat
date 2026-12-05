@@ -43,6 +43,8 @@ constexpr std::uint32_t lc_load_weak_dylib = 0x80000018;
 constexpr std::uint32_t lc_reexport_dylib = 0x8000001f;
 constexpr std::uint32_t lc_load_upward_dylib = 0x80000023;
 constexpr std::uint32_t lc_lazy_load_dylib = 0x20;
+constexpr std::uint32_t lc_dyld_info = 0x22;
+constexpr std::uint32_t lc_dyld_info_only = 0x80000022;
 constexpr std::uint32_t lc_uuid = 0x1b;
 constexpr std::uint32_t lc_rpath = 0x8000001c;
 constexpr std::uint32_t lc_code_signature = 0x1d;
@@ -869,6 +871,36 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             destination = data;
             break;
         }
+        case lc_dyld_info:
+        case lc_dyld_info_only:
+        {
+            const auto absolute_offset = slice_file_offset + command_offset;
+            if (command_size < 48)
+            {
+                return std::unexpected(malformed("truncated dyld-info command", absolute_offset));
+            }
+            if (inspection.dyld_info)
+            {
+                return std::unexpected(malformed("duplicate dyld-info command", absolute_offset));
+            }
+            DyldInfo info{};
+            const std::array tables{&info.rebase, &info.bind, &info.weak_bind, &info.lazy_bind,
+                                    &info.exports};
+            for (std::size_t index = 0; index < tables.size(); ++index)
+            {
+                const auto field = 8 + index * 8;
+                *tables[index] = {read_u32(command_view, field, ByteOrder::little),
+                                  read_u32(command_view, field + 4, ByteOrder::little)};
+                if (tables[index]->size != 0 &&
+                    !contains(slice.size(), tables[index]->file_offset, tables[index]->size))
+                {
+                    return std::unexpected(
+                        malformed("dyld-info table exceeds slice bounds", absolute_offset + field));
+                }
+            }
+            inspection.dyld_info = info;
+            break;
+        }
         default:
             if ((command_id & 0x80000000) != 0)
             {
@@ -878,11 +910,19 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
         }
         command_offset += command_size;
     }
-
     if (command_offset != command_end)
     {
         return std::unexpected(malformed("load commands do not fill the declared command region",
                                          slice_file_offset + command_offset));
+    }
+    if (inspection.dyld_info && inspection.dyld_info->exports.size != 0)
+    {
+        if (inspection.exports_trie)
+        {
+            return std::unexpected(malformed(
+                "image has both LC_DYLD_EXPORTS_TRIE and dyld-info exports", slice_file_offset));
+        }
+        inspection.exports_trie = inspection.dyld_info->exports;
     }
 
     if (symbol_table)

@@ -1,0 +1,640 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/macho/binding.hpp>
+#include <logic_compat/macho/exports.hpp>
+#include <logic_compat/macho/fixups.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include <gtest/gtest.h>
+
+namespace
+{
+
+using logic_compat::macho::ErrorCode;
+using logic_compat::macho::inspect_fixups;
+using Opcodes = std::vector<std::uint8_t>;
+
+constexpr std::uint64_t image_base = 0x1'0000'0000;
+constexpr std::uint64_t data_offset = 0x1000;
+constexpr std::size_t data_file_size = 256;
+constexpr std::size_t linkedit_offset = 0x2000;
+constexpr std::size_t table_capacity = 0x80;
+constexpr std::size_t data_segment_index = 2;
+
+// Opcode high nibbles from the Mach-O dyld-info encoding.
+constexpr std::uint8_t done = 0x00;
+constexpr std::uint8_t rebase_type = 0x10;
+constexpr std::uint8_t rebase_segment = 0x20;
+constexpr std::uint8_t rebase_add = 0x30;
+constexpr std::uint8_t rebase_add_scaled = 0x40;
+constexpr std::uint8_t rebase_times = 0x50;
+constexpr std::uint8_t rebase_uleb_times = 0x60;
+constexpr std::uint8_t rebase_then_add = 0x70;
+constexpr std::uint8_t rebase_times_skipping = 0x80;
+constexpr std::uint8_t bind_ordinal = 0x10;
+constexpr std::uint8_t bind_ordinal_uleb = 0x20;
+constexpr std::uint8_t bind_special = 0x30;
+constexpr std::uint8_t bind_symbol = 0x40;
+constexpr std::uint8_t bind_type = 0x50;
+constexpr std::uint8_t bind_addend = 0x60;
+constexpr std::uint8_t bind_segment = 0x70;
+constexpr std::uint8_t bind_add = 0x80;
+constexpr std::uint8_t bind_do = 0x90;
+constexpr std::uint8_t bind_then_add = 0xa0;
+constexpr std::uint8_t bind_then_add_scaled = 0xb0;
+constexpr std::uint8_t bind_times_skipping = 0xc0;
+
+Opcodes operator+(Opcodes left, const Opcodes& right)
+{
+    left.insert(left.end(), right.begin(), right.end());
+    return left;
+}
+
+Opcodes symbol(std::uint8_t flags, std::string_view name)
+{
+    Opcodes bytes{static_cast<std::uint8_t>(bind_symbol | flags)};
+    bytes.insert(bytes.end(), name.begin(), name.end());
+    bytes.push_back(0);
+    return bytes;
+}
+
+void put_le(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t value,
+            std::size_t width = 4)
+{
+    for (std::size_t index = 0; index < width; ++index)
+    {
+        bytes[offset + index] = static_cast<std::byte>(value >> (8 * index));
+    }
+}
+
+void put_text(std::vector<std::byte>& bytes, std::size_t offset, std::string_view text)
+{
+    std::memcpy(bytes.data() + offset, text.data(), text.size());
+}
+
+// A dylib with __TEXT (one page holding the header), __DATA (two pages, 256
+// file-backed bytes) and __LINKEDIT holding five fixed-capacity tables.
+struct LegacyImage
+{
+    Opcodes rebase;
+    Opcodes bind;
+    Opcodes weak_bind;
+    Opcodes lazy_bind;
+    Opcodes exports;
+    std::vector<std::string> dependencies;
+    std::array<std::uint64_t, data_file_size / 8> data{};
+    bool add_chained_command = false;
+    bool repeat_dyld_info = false;
+    std::size_t linkedit_file_size = 5 * table_capacity;
+
+    [[nodiscard]] std::vector<std::byte> build() const
+    {
+        std::vector<std::byte> bytes(linkedit_offset + 5 * table_capacity);
+        std::size_t command = 32;
+        std::uint32_t count = 0;
+        const auto segment = [&](std::string_view name, std::uint64_t address, std::uint64_t size,
+                                 std::uint64_t file_offset, std::uint64_t file_size,
+                                 unsigned protection)
+        {
+            put_le(bytes, command, 0x19);
+            put_le(bytes, command + 4, 72);
+            put_text(bytes, command + 8, name);
+            put_le(bytes, command + 24, address, 8);
+            put_le(bytes, command + 32, size, 8);
+            put_le(bytes, command + 40, file_offset, 8);
+            put_le(bytes, command + 48, file_size, 8);
+            put_le(bytes, command + 56, protection);
+            put_le(bytes, command + 60, protection);
+            command += 72;
+            ++count;
+        };
+        const auto dylib = [&](std::uint32_t kind, std::string_view path)
+        {
+            const auto size = 24 + (path.size() + 8) / 8 * 8;
+            put_le(bytes, command, kind);
+            put_le(bytes, command + 4, size);
+            put_le(bytes, command + 8, 24);
+            put_text(bytes, command + 24, path);
+            command += size;
+            ++count;
+        };
+        segment("__PAGEZERO", 0, image_base, 0, 0, 0);
+        segment("__TEXT", image_base, 0x1000, 0, 0x1000, 5);
+        segment("__DATA", image_base + data_offset, 0x2000, data_offset, data_file_size, 3);
+        segment("__LINKEDIT", image_base + 0x3000, 0x1000, linkedit_offset, linkedit_file_size, 1);
+        dylib(0x0d, "@loader_path/self");
+        for (const auto& dependency : dependencies)
+        {
+            dylib(0x0c, dependency);
+        }
+        put_le(bytes, command, 0x80000022);
+        put_le(bytes, command + 4, 48);
+        const std::array tables{&rebase, &bind, &weak_bind, &lazy_bind, &exports};
+        for (std::size_t index = 0; index < tables.size(); ++index)
+        {
+            const auto offset = linkedit_offset + index * table_capacity;
+            EXPECT_LE(tables[index]->size(), table_capacity);
+            put_le(bytes, command + 8 + index * 8, tables[index]->empty() ? 0 : offset);
+            put_le(bytes, command + 12 + index * 8, tables[index]->size());
+            std::ranges::copy(*tables[index],
+                              reinterpret_cast<std::uint8_t*>(bytes.data() + offset));
+        }
+        command += 48;
+        ++count;
+        if (repeat_dyld_info)
+        {
+            std::memcpy(bytes.data() + command, bytes.data() + command - 48, 48);
+            command += 48;
+            ++count;
+        }
+        if (add_chained_command)
+        {
+            put_le(bytes, command, 0x80000034);
+            put_le(bytes, command + 4, 16);
+            put_le(bytes, command + 8, linkedit_offset);
+            command += 16;
+            ++count;
+        }
+        put_le(bytes, 0, 0xfeedfacf);
+        put_le(bytes, 4, 0x01000007);
+        put_le(bytes, 8, 3);
+        put_le(bytes, 12, 6);
+        put_le(bytes, 16, count);
+        put_le(bytes, 20, command - 32);
+        for (std::size_t index = 0; index < data.size(); ++index)
+        {
+            put_le(bytes, data_offset + index * 8, data[index], 8);
+        }
+        return bytes;
+    }
+};
+
+LegacyImage rebasing_image()
+{
+    LegacyImage image;
+    image.data.fill(image_base + 0x10);
+    return image;
+}
+
+const Opcodes rebase_prefix{rebase_type | 1, rebase_segment | data_segment_index, 0};
+const Opcodes bind_prefix =
+    Opcodes{bind_type | 1, bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+    symbol(0, "_first");
+
+TEST(MachODyldInfo, DecodesEveryRebaseOpcodeAndReadsTargetsFromTheSlots)
+{
+    auto image = rebasing_image();
+    image.data[4] = image_base + data_offset + 0x1fff;
+    image.data[10] = image_base;
+    image.rebase = rebase_prefix + Opcodes{rebase_times | 2, rebase_add, 16, rebase_uleb_times, 1,
+                                           rebase_add_scaled | 1, rebase_then_add, 8,
+                                           rebase_times_skipping, 2, 8, done,
+                                           // Ignored after the terminator.
+                                           rebase_times | 15};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    EXPECT_TRUE(fixups->binds.empty());
+    ASSERT_EQ(fixups->rebases.size(), 6);
+    const std::array<std::uint64_t, 6> slots{0, 1, 4, 6, 8, 10};
+    for (std::size_t index = 0; index < slots.size(); ++index)
+    {
+        EXPECT_EQ(fixups->rebases[index].location, data_offset + slots[index] * 8);
+        EXPECT_EQ(fixups->rebases[index].target, image.data[slots[index]] - image_base);
+    }
+}
+
+TEST(MachODyldInfo, DecodesBindOpcodesWithWrappingOffsetsAndDeduplicatesImports)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a", "@loader_path/b"};
+    image.bind =
+        bind_prefix + Opcodes{bind_do, bind_ordinal_uleb, 2} + symbol(1, "_second") +
+        Opcodes{bind_addend, 0x7d, // -3
+                bind_then_add, 8, bind_then_add_scaled | 1,
+                // Adding 2^64 - 8 moves back from slot 5 to slot 4.
+                bind_add, 0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01,
+                bind_times_skipping, 2, 8, bind_special | 0xf, bind_addend, 0, bind_do, done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->imports.size(), 3);
+    EXPECT_EQ(fixups->imports[0].symbol, "_first");
+    EXPECT_EQ(fixups->imports[0].library_ordinal, 1);
+    EXPECT_FALSE(fixups->imports[0].weak_import);
+    EXPECT_EQ(fixups->imports[1].symbol, "_second");
+    EXPECT_EQ(fixups->imports[1].library_ordinal, 2);
+    EXPECT_TRUE(fixups->imports[1].weak_import);
+    EXPECT_EQ(fixups->imports[1].addend, -3);
+    EXPECT_EQ(fixups->imports[2].library_ordinal, -1);
+    EXPECT_EQ(fixups->imports[2].addend, 0);
+    const std::array<std::pair<std::uint64_t, std::uint32_t>, 6> expected{
+        {{0, 0}, {1, 1}, {3, 1}, {4, 1}, {6, 1}, {8, 2}}};
+    ASSERT_EQ(fixups->binds.size(), expected.size());
+    for (std::size_t index = 0; index < expected.size(); ++index)
+    {
+        EXPECT_EQ(fixups->binds[index].location, data_offset + expected[index].first * 8);
+        EXPECT_EQ(fixups->binds[index].import_index, expected[index].second);
+        EXPECT_EQ(fixups->binds[index].inline_addend, 0);
+    }
+}
+
+TEST(MachODyldInfo, LazyEntriesContinuePastTerminatorsAndReplaceTheirRebase)
+{
+    auto image = rebasing_image();
+    image.dependencies = {"@loader_path/a"};
+    image.rebase = rebase_prefix + Opcodes{rebase_times | 3, done};
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 8, bind_ordinal | 1} +
+                      symbol(0, "_lazy") +
+                      Opcodes{bind_do, done, bind_segment | data_segment_index, 16, bind_special} +
+                      symbol(1, "_self") + Opcodes{bind_do, done, done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->rebases.size(), 1);
+    EXPECT_EQ(fixups->rebases[0].location, data_offset);
+    ASSERT_EQ(fixups->binds.size(), 2);
+    EXPECT_EQ(fixups->binds[0].location, data_offset + 8);
+    EXPECT_EQ(fixups->imports[fixups->binds[0].import_index].symbol, "_lazy");
+    EXPECT_EQ(fixups->binds[1].location, data_offset + 16);
+    EXPECT_EQ(fixups->imports[fixups->binds[1].import_index].library_ordinal, 0);
+    EXPECT_TRUE(fixups->imports[fixups->binds[1].import_index].weak_import);
+}
+
+std::size_t command_offset(const std::vector<std::byte>& bytes, std::uint32_t id)
+{
+    std::size_t offset = 32;
+    for (;;)
+    {
+        std::uint32_t header[2];
+        std::memcpy(header, bytes.data() + offset, sizeof(header));
+        if (header[0] == id)
+        {
+            return offset;
+        }
+        offset += header[1];
+    }
+}
+
+TEST(MachODyldInfo, InspectorReportsTheTablesAndValidatesTheCommand)
+{
+    using logic_compat::macho::inspect_bytes;
+    LegacyImage image;
+    image.rebase = {done, done, done};
+    image.lazy_bind = {done};
+    image.exports = {0, 0};
+    const auto valid = image.build();
+    const auto inspection = inspect_bytes(valid);
+    ASSERT_TRUE(inspection) << inspection.error().message;
+    ASSERT_TRUE(inspection->dyld_info);
+    EXPECT_TRUE(inspection->unknown_required_commands.empty());
+    EXPECT_EQ(inspection->dyld_info->rebase.file_offset, linkedit_offset);
+    EXPECT_EQ(inspection->dyld_info->rebase.size, 3);
+    EXPECT_EQ(inspection->dyld_info->bind.size, 0);
+    EXPECT_EQ(inspection->dyld_info->lazy_bind.file_offset, linkedit_offset + 3 * table_capacity);
+    EXPECT_EQ(inspection->dyld_info->lazy_bind.size, 1);
+    ASSERT_TRUE(inspection->exports_trie);
+    EXPECT_EQ(inspection->exports_trie->file_offset, linkedit_offset + 4 * table_capacity);
+    EXPECT_EQ(inspection->exports_trie->size, 2);
+
+    const auto command = command_offset(valid, 0x80000022);
+    const auto expect_malformed = [](const std::vector<std::byte>& bytes, const char* what)
+    {
+        const auto result = inspect_bytes(bytes);
+        ASSERT_FALSE(result) << what;
+        EXPECT_EQ(result.error().code, ErrorCode::malformed) << what;
+    };
+    auto bytes = valid;
+    put_le(bytes, command + 8 + 3 * 8, bytes.size());
+    expect_malformed(bytes, "lazy bind table starts at the end of the slice");
+    bytes = valid;
+    put_le(bytes, command, 0x22);
+    put_le(bytes, command + 4, 40);
+    put_le(bytes, command + 40, 0x1b);
+    put_le(bytes, command + 44, 8);
+    expect_malformed(bytes, "truncated command");
+    image.repeat_dyld_info = true;
+    expect_malformed(image.build(), "duplicate command");
+    image.repeat_dyld_info = false;
+    image.add_chained_command = true;
+    bytes = image.build();
+    put_le(bytes, command_offset(bytes, 0x80000034), 0x80000033);
+    expect_malformed(bytes, "two export tries");
+
+    image.add_chained_command = false;
+    image.exports.clear();
+    const auto without_exports = inspect_bytes(image.build());
+    ASSERT_TRUE(without_exports) << without_exports.error().message;
+    EXPECT_FALSE(without_exports->exports_trie);
+}
+
+struct Rejection
+{
+    const char* name;
+    ErrorCode code;
+    std::string_view reason;
+    void (*mutate)(LegacyImage&);
+};
+
+TEST(MachODyldInfo, RejectsMalformedAndUnsupportedOpcodeStreams)
+{
+    constexpr auto malformed = ErrorCode::malformed;
+    constexpr auto unsupported = ErrorCode::unsupported_fixups;
+    const std::array rejections{
+        Rejection{"weak bind table", unsupported, "weak-definition coalescing",
+                  [](LegacyImage& image)
+                  {
+                      image.weak_bind = {done};
+                  }},
+        Rejection{"chained fixups in the same image", unsupported, "both chained and dyld-info",
+                  [](LegacyImage& image)
+                  {
+                      image.add_chained_command = true;
+                  }},
+        Rejection{"rebase before segment", malformed, "precedes its segment",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = {rebase_type | 1, rebase_times | 1};
+                  }},
+        Rejection{"rebase without a type", unsupported, "only pointer rebases",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = {rebase_segment | data_segment_index, 0, rebase_times | 1};
+                  }},
+        Rejection{"text-relative rebase", unsupported, "only pointer rebases",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = {rebase_type | 2, rebase_segment | data_segment_index, 0,
+                                      rebase_times | 1};
+                  }},
+        Rejection{"rebase in read-only __TEXT", malformed, "outside writable data",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = {rebase_type | 1, rebase_segment | 1, 0x40, rebase_times | 1};
+                  }},
+        Rejection{"segment index past the load commands", malformed, "segment index exceeds",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = {rebase_type | 1, rebase_segment | 4, 0, rebase_times | 1};
+                  }},
+        Rejection{"rebase straddling the file-backed data", malformed,
+                  "leaves the file-backed segment",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = rebase_prefix + Opcodes{rebase_add, 0xf9, 0x01, // 249
+                                                             rebase_times | 1};
+                  }},
+        Rejection{"count that runs past the segment", malformed, "leaves the file-backed segment",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase =
+                          rebase_prefix + Opcodes{rebase_uleb_times, 0xff, 0xff, 0xff, 0xff, 0x0f};
+                  }},
+        Rejection{"unknown rebase opcode", malformed, "unknown dyld-info rebase opcode",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = rebase_prefix + Opcodes{0x90};
+                  }},
+        Rejection{"truncated rebase operand", malformed, "rebase operand",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = rebase_prefix + Opcodes{rebase_add, 0x80};
+                  }},
+        Rejection{"operand wider than 64 bits", malformed, "rebase operand",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase =
+                          rebase_prefix + Opcodes{rebase_add, 0x80, 0x80, 0x80, 0x80, 0x80,
+                                                  0x80,       0x80, 0x80, 0x80, 0x02};
+                  }},
+        Rejection{"rebase target outside the image", unsupported, "rebase target outside segments",
+                  [](LegacyImage& image)
+                  {
+                      image.data[0] = image_base + 0x4000;
+                      image.rebase = rebase_prefix + Opcodes{rebase_times | 1};
+                  }},
+        Rejection{"rebase target in __PAGEZERO", unsupported, "rebase target outside segments",
+                  [](LegacyImage& image)
+                  {
+                      image.data[0] = 0x1000;
+                      image.rebase = rebase_prefix + Opcodes{rebase_times | 1};
+                  }},
+        Rejection{"duplicate rebase", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = rebase_prefix + Opcodes{rebase_times | 1} + rebase_prefix +
+                                     Opcodes{rebase_times | 1};
+                  }},
+        Rejection{"rebase table outside __LINKEDIT", malformed,
+                  "rebase table lies outside __LINKEDIT",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = {done, done};
+                      image.linkedit_file_size = 1;
+                  }},
+        Rejection{"bind without a symbol", malformed, "precedes its symbol or library ordinal",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_type | 1, bind_segment | data_segment_index, 0,
+                                    bind_ordinal | 1, bind_do};
+                  }},
+        Rejection{"bind without an ordinal", malformed, "precedes its symbol or library ordinal",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 0} +
+                                   symbol(0, "_first") + Opcodes{bind_do};
+                  }},
+        Rejection{"bind without a type", unsupported, "only pointer binds",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                                   symbol(0, "_first") + Opcodes{bind_do};
+                  }},
+        Rejection{"ordinal past the dependency list", malformed,
+                  "ordinal is outside dependency list",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_ordinal | 2};
+                  }},
+        Rejection{"wide ordinal past the dependency list", malformed,
+                  "ordinal is outside dependency list",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_ordinal_uleb, 0xff, 0xff, 0xff, 0xff, 0xff, 0x7f};
+                  }},
+        Rejection{"unknown special ordinal", malformed, "ordinal is outside dependency list",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_special | 0xc};
+                  }},
+        Rejection{"symbol flags other than weak import", unsupported, "symbol flags",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = symbol(8, "_first");
+                  }},
+        Rejection{"empty symbol", malformed, "symbol is empty",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_symbol, 0};
+                  }},
+        Rejection{"unterminated symbol", malformed, "symbol is empty",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_symbol, 'x'};
+                  }},
+        Rejection{"truncated addend", malformed, "addend",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {bind_addend, 0x80};
+                  }},
+        Rejection{"threaded bind opcode", unsupported, "unsupported dyld-info bind opcode",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = {0xd0};
+                  }},
+        Rejection{"overlapping binds", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix +
+                                   Opcodes{bind_do, bind_segment | data_segment_index, 4, bind_do};
+                  }},
+        Rejection{"bind partially overlapping a rebase", malformed, "partially overlaps a rebase",
+                  [](LegacyImage& image)
+                  {
+                      image.rebase = rebase_prefix + Opcodes{rebase_times | 1};
+                      image.bind = bind_prefix + Opcodes{bind_add, 4, bind_do};
+                  }},
+        Rejection{"address arithmetic in the lazy table", malformed,
+                  "not valid in the lazy bind table",
+                  [](LegacyImage& image)
+                  {
+                      image.lazy_bind = {bind_add, 8};
+                  }},
+        Rejection{"type opcode in the lazy table", malformed, "not valid in the lazy bind table",
+                  [](LegacyImage& image)
+                  {
+                      image.lazy_bind = {bind_type | 1};
+                  }},
+    };
+    for (const auto& rejection : rejections)
+    {
+        auto image = rebasing_image();
+        image.dependencies = {"@loader_path/a"};
+        rejection.mutate(image);
+        const auto fixups = inspect_fixups(image.build());
+        ASSERT_FALSE(fixups) << rejection.name;
+        EXPECT_EQ(fixups.error().code, rejection.code) << rejection.name;
+        EXPECT_NE(fixups.error().message.find(rejection.reason), std::string::npos)
+            << rejection.name << ": " << fixups.error().message;
+    }
+}
+
+class MachODyldInfoGraph : public ::testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        auto pattern =
+            (std::filesystem::temp_directory_path() / "maccompat-dyld-info-XXXXXX").string();
+        const auto* directory = mkdtemp(pattern.data());
+        ASSERT_NE(directory, nullptr);
+        root_ = directory;
+    }
+
+    void TearDown() override
+    {
+        std::error_code status;
+        std::filesystem::remove_all(root_, status);
+        EXPECT_FALSE(status);
+    }
+
+    void write(const char* name, const LegacyImage& image)
+    {
+        const auto bytes = image.build();
+        std::ofstream stream(root_ / name, std::ios::binary);
+        stream.write(reinterpret_cast<const char*>(bytes.data()),
+                     static_cast<std::streamsize>(bytes.size()));
+        ASSERT_TRUE(stream);
+    }
+
+    static LegacyImage provider()
+    {
+        LegacyImage image;
+        // _first at image offset 0x1040 and _second at 0x1048.
+        image.exports = {0,   2,   '_', 'f', 'i', 'r', 's',  't',  0, 19, '_', 's',  'e',  'c', 'o',
+                         'n', 'd', 0,   24,  3,   0,   0xc0, 0x20, 0, 3,  0,   0xc8, 0x20, 0};
+        return image;
+    }
+
+    static LegacyImage consumer()
+    {
+        auto image = rebasing_image();
+        image.dependencies = {"@loader_path/provider"};
+        image.data[1] = image_base + data_offset + 0x20;
+        image.data[13] = 0x1234;
+        image.rebase = rebase_prefix + Opcodes{rebase_times | 2, done};
+        image.bind = Opcodes{bind_type | 1,
+                             bind_segment | data_segment_index,
+                             96,
+                             bind_ordinal | 1,
+                             bind_addend,
+                             5} +
+                     symbol(0, "_first") + Opcodes{bind_do, bind_addend, 0} + symbol(1, "_absent") +
+                     Opcodes{bind_do, done};
+        image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                          symbol(0, "_second") + Opcodes{bind_do, done};
+        return image;
+    }
+
+    static std::uintptr_t slot(const logic_compat::macho::MappedImage& mapping, std::size_t index)
+    {
+        std::uintptr_t value = 0;
+        std::memcpy(&value, mapping.host_base() + data_offset + index * 8, sizeof(value));
+        return value;
+    }
+
+    std::filesystem::path root_;
+};
+
+TEST_F(MachODyldInfoGraph, AppliesRebasesBindsAndLazyBindsAgainstDyldInfoExports)
+{
+    write("provider", provider());
+    write("consumer", consumer());
+    const auto exported = logic_compat::macho::lookup_export(provider().build(), "_second");
+    ASSERT_TRUE(exported && *exported);
+    EXPECT_EQ((*exported)->value, 0x1048);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "consumer", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 2);
+    const auto& mapping = bound->mappings()[0];
+    const auto provider_base = reinterpret_cast<std::uintptr_t>(bound->mappings()[1].host_base());
+    EXPECT_EQ(slot(mapping, 0), provider_base + 0x1048);
+    EXPECT_EQ(slot(mapping, 1),
+              reinterpret_cast<std::uintptr_t>(mapping.host_base()) + data_offset + 0x20);
+    EXPECT_EQ(slot(mapping, 2), image_base + 0x10);
+    EXPECT_EQ(slot(mapping, 12), provider_base + 0x1040 + 5);
+    EXPECT_EQ(slot(mapping, 13), 0);
+}
+
+TEST_F(MachODyldInfoGraph, ReportsAMissingStrongImportFromEitherBindTable)
+{
+    write("provider", provider());
+    for (const bool lazy : {false, true})
+    {
+        auto image = consumer();
+        auto& table = lazy ? image.lazy_bind : image.bind;
+        *std::next(std::ranges::find(table, '_')) = 'x';
+        write("consumer", image);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "consumer", root_);
+        ASSERT_FALSE(bound);
+        EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol) << bound.error().message;
+    }
+}
+
+} // namespace

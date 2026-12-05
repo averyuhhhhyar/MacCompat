@@ -91,6 +91,74 @@ special library ordinals and malformed table and string cases. The same
 ASan+UBSan probe decoded the Intel Logic executable to 5,773 imports,
 46,730 binds and 337,391 rebases without resolving or writing any pointers.
 
+### Dyld-info rebase and bind opcodes
+
+Intel images linked for macOS 11 or earlier carry `LC_DYLD_INFO` or
+`LC_DYLD_INFO_ONLY` opcode streams instead of chained fixups. The inspector
+reports the five table extents as `Inspection::dyld_info`. `inspect_fixups`
+in `include/logic_compat/macho/fixups.hpp` decodes either encoding into the
+same import, bind and rebase records, so mapping, graph binding, initializer
+planning and Objective-C import snapshots are shared. `macho-inspect
+--fixups FILE` prints the decoded records.
+
+The decoder accepts every pointer rebase opcode, every bind opcode except
+`BIND_OPCODE_THREADED`, immediate, ULEB and special library ordinals, signed
+addends and the weak-import flag. Segment offsets wrap modulo 2^64 as the
+linker relies on that to move backwards. A rebase target is read from the
+slot on disk. Lazy-bind entries are decoded past each terminator and bound
+with everything else before any guest code runs; a lazy bind replaces the
+rebase that pointed its slot at the stub helper. `dyld_stub_binder` must
+still resolve, but is never called.
+
+Deliberate limits, all reported as errors rather than skipped:
+
+* A non-empty weak-bind table is unsupported. Weak-definition coalescing
+  across images (C++ inline functions, `operator new` replacement) is not
+  implemented.
+* Only pointer fixups are accepted; text-relative types are rejected.
+* Every fixup must lie in the file-backed part of a writable, non-executable
+  segment. dyld only bounds fixups by the segment's VM size.
+* A rebase target must lie inside one of the image's segments.
+* Duplicate or partially overlapping fixups are malformed. Special ordinals
+  decode, but binding still rejects them.
+* The same one-million fixup and 16 MiB name limits as chained fixups apply.
+
+Unit tests in `tests/unit/macho_dyld_info_test.cpp` build images byte by
+byte: every rebase opcode, bind opcodes with a wrapping offset and import
+deduplication, lazy entries, 31 rejected streams checked by error code and
+message, inspector validation of the command, and a two-image graph whose
+provider exports through dyld-info. That graph checks the applied rebase,
+bind with addend, lazy bind, zeroed missing weak import and an untouched
+neighbouring slot in mapped memory.
+
+`tests/fixtures/build_color_window.sh … legacy-fixups` links ColorWindow
+and all four providers with `-no_fixup_chains`. The executable has 35
+rebases, 13 binds and 15 lazy binds through stubs. `macho-run.color-window`
+runs it under the external X11 observer with the PID check: both
+64,000-pixel frames, `DestroyNotify` and exit 0 passed under ASan+UBSan with
+leak detection, in CTest and with the `BUILD_TESTING=OFF` launcher.
+
+Three scratch decoders checked that these tests depend on the behavior.
+Skipping the lazy table left the stubs pointing at the helper: the guest
+reached the trapping `dyld_stub_binder` and the launcher died with SIGILL.
+Offsetting every rebase target by 8 failed Objective-C registration before
+guest code ran. Ignoring the scaled skip of
+`BIND_OPCODE_DO_BIND_ADD_ADDR_IMM_SCALED` still passed the GUI run, because
+LLD does not emit that opcode here, and failed the unit test.
+
+`scripts/compare-dyld-info.py` compares `macho-inspect --fixups` with
+`llvm-objdump-21 --rebase --bind --lazy-bind` and `llvm-nm-21 -m`. The
+opt-in `macho-inspector.dyld-info-oracle` CTest runs it on the five legacy
+ColorWindow images. It also matched by hand on 24 Intel images from
+three independently built applications (49,050 rebases, 10,064 binds); see
+the [independent application trace](independent-gui-app.md). None of those
+images has a weak-bind table, so that rejection is covered by unit tests only.
+
+The GUI ASan+UBSan suite passed 9/9 (6.20 s); dev, ASan+UBSan, TSan,
+release-with-debug-information and release passed 5/5. Rebuilding after touching `macho_dyld_info.cpp` took
+1.06 s in Debug with ccache disabled. The GUI sanitizer rebuild of the
+loader and its dependents took 8.36 s.
+
 ### Export lookup
 
 `lookup_export` in `include/logic_compat/macho/exports.hpp` looks up exact
@@ -99,8 +167,10 @@ NUL-terminated edges, validates visited node extents, rejects cycles and
 ambiguous matches, and decodes terminal metadata within each terminal's
 declared size. It distinguishes an absent symbol from malformed or unsupported
 data. It reports a re-export's ordinal and imported name without traversing
-dependencies. Legacy dyld-info tries, target-address checks, resolver invocation
-and whole-trie validation are outside this API.
+dependencies. An image without that command can supply the same trie through
+the export table of `LC_DYLD_INFO`; an image with both is rejected.
+Target-address checks, resolver invocation and whole-trie validation are
+outside this API.
 
 An ASan+UBSan probe compared all exported names and values in the two-dylib
 fixture against `llvm-objdump-21 --macho --exports-trie`:
@@ -1190,8 +1260,8 @@ those reports without disabling leak detection or adding suppressions.
 
 ### Metadata fuzzing
 
-`tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
-export lookup on arbitrary images. The two SDK-free dylibs above supply
+`tests/fuzz/macho_metadata_fuzz.cpp` exercises chained and dyld-info fixup
+inspection and export lookup on arbitrary images. The two SDK-free dylibs above supply
 valid starts, binds and exports. Put copies in a scratch corpus directory;
 the fuzzer modifies that directory. The ordinary GCC build remains unchanged.
 
@@ -1208,6 +1278,15 @@ clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror -Iinclude \
 Clang 21.1.8 completed 20,000 runs in 35 seconds without a sanitizer finding
 on this corpus. A 5,000-run smoke test after graph binding also passed.
 These runs cover metadata, not filesystem graph traversal.
+
+`tests/fuzz/macho_dyld_info_fuzz.cpp` wraps its input in a valid image, so
+mutations land in the data slots and the rebase, bind and lazy-bind tables
+instead of breaking the load commands. Build it the same way, adding
+`src/loader/macho_dyld_info.cpp` to both command lines. Seeded with one input
+covering every opcode, 2,000,000 runs (`-max_len=2048 -seed=42`) took 131 s
+and grew the corpus to 379 inputs without a finding. The whole-image fuzzer,
+seeded with chained and `-no_fixup_chains` ColorWindow images, completed
+300,000 runs (`-max_len=32768`) in 40 s without a finding.
 
 ### Independent fixture
 
@@ -1306,6 +1385,8 @@ requirements across two images, not startup call order or rendering frequency.
   and dispatch compiler-generated instance and class messages.
 - [x] Verify a local subclass override and inherited class send, and reject
   a cyclic superclass link.
+- [x] Decode and apply `LC_DYLD_INFO` rebases, binds and lazy binds, and map
+  and bind an independently built Intel application image without running it.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.
@@ -1313,7 +1394,8 @@ requirements across two images, not startup call order or rendering frequency.
   order. The executable contains `__init_offsets`, Swift metadata and direct
   dependencies on AppKit, Foundation, CoreFoundation, and CoreGraphics.
 - [ ] Prove a smaller GUI application's startup, window, event processing and
-  rendering first. Logic also directly imports Metal and MetalKit; imports
+  rendering first. The [first independent candidate](independent-gui-app.md)
+  binds but needs Foundation, nib loading and wider Objective-C metadata. Logic also directly imports Metal and MetalKit; imports
   alone do not establish which APIs the startup path calls. Runtime tracing is
   needed to identify that subset.
 - [ ] Establish the plug-in and audio requirements after GUI execution.

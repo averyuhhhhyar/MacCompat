@@ -41,4 +41,11 @@ struct ChainedFixups
 [[nodiscard]] std::expected<ChainedFixups, ParseError>
 inspect_chained_fixups(const std::vector<std::byte>& bytes);
 
+// Also accepts LC_DYLD_INFO opcodes, normalized into the same records with zero
+// inline addends. Lazy binds are reported as ordinary binds and replace the
+// rebase of their slot. Images with weak-bind opcodes, non-pointer fixups or
+// fixups outside file-backed writable data are rejected.
+[[nodiscard]] std::expected<ChainedFixups, ParseError>
+inspect_fixups(const std::vector<std::byte>& bytes);
+
 } // namespace logic_compat::macho

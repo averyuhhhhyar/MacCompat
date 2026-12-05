@@ -5,6 +5,7 @@
 #include <logic_compat/macho/fixups.hpp>
 
 #include "macho_dependencies_internal.hpp"
+#include "macho_dyld_info_internal.hpp"
 #include "macho_exports_internal.hpp"
 #include "macho_initializers_internal.hpp"
 
@@ -152,8 +153,8 @@ decode_imports(Bytes entries, Bytes symbols, std::uint32_t format, std::uint32_t
     return imports;
 }
 
-std::expected<ChainedFixups, ParseError> decode_fixups(Bytes slice, const Inspection& image,
-                                                       bool rebases_only)
+std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, const Inspection& image,
+                                                               bool rebases_only)
 {
     constexpr std::uint64_t header_size = 28;
     constexpr std::uint64_t segment_header_size = 22;
@@ -398,6 +399,27 @@ std::expected<ChainedFixups, ParseError> decode_fixups(Bytes slice, const Inspec
     return fixups;
 }
 
+std::expected<ChainedFixups, ParseError> decode_fixups(Bytes slice, const Inspection& image,
+                                                       bool rebases_only)
+{
+    if (!image.dyld_info)
+    {
+        return decode_chained_fixups(slice, image, rebases_only);
+    }
+    if (image.chained_fixups)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_fixups, image.slice_offset,
+                                          "image has both chained and dyld-info fixups"});
+    }
+    auto fixups = detail::decode_dyld_info(slice, image);
+    if (fixups && rebases_only && !fixups->binds.empty())
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_fixups, image.slice_offset,
+                                          "image requires import binding"});
+    }
+    return fixups;
+}
+
 int native_protection(std::uint32_t protection)
 {
     return ((protection & vm_read) ? PROT_READ : 0) | ((protection & vm_write) ? PROT_WRITE : 0) |
@@ -424,6 +446,17 @@ class detail::ImageStager
 };
 
 std::expected<ChainedFixups, ParseError> inspect_chained_fixups(const std::vector<std::byte>& bytes)
+{
+    auto image = inspect_bytes(bytes);
+    if (!image)
+    {
+        return std::unexpected(std::move(image.error()));
+    }
+    return decode_chained_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size),
+                                 *image, false);
+}
+
+std::expected<ChainedFixups, ParseError> inspect_fixups(const std::vector<std::byte>& bytes)
 {
     auto image = inspect_bytes(bytes);
     if (!image)

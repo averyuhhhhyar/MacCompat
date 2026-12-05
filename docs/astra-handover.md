@@ -21,7 +21,7 @@ inspector and build-system history.
 
 | Component | Proven behavior | Important boundary |
 |---|---|---|
-| `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded graph discovery, protected mappings with rollback, chained fixups and ordinary exports. Initializers are planned dependency-first; pointers precede offsets within an image. | Stable filesystem assumed. No shared cache, legacy bind opcodes, general re-exports, environment search rules or cycles. Metadata validation is not a sandbox or proof of a function's ABI. |
+| `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded graph discovery, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly) and ordinary exports. Initializers are planned dependency-first; pointers precede offsets within an image. | Stable filesystem assumed. No shared cache, weak-bind coalescing, general re-exports, environment search rules or cycles. Metadata validation is not a sandbox or proof of a function's ABI. |
 | Launcher and providers | Validates the entire initializer plan and entry, installs writable provider exports and registers Objective-C before executing guest code. Propagates `main`'s status. | Three mandatory direct leaf providers and optional libSystem for `getpid`. No Darwin dyld, bootstrap stack, libSystem process globals, initializer `ProgramVars`, general exit handling or `+load`. |
 | `src/objc/` | Bounded serial registry and typed IMPs; validated compiler metadata, default retain counts, a typed final `dealloc` and explicit thread-local pools. The provider supports [strong assignment](research/loader-baseline.md#strong-slot-assignment) and [zeroing weak slots, copy and move](research/loader-baseline.md#zeroing-weak-slots). | Opaque host identities are not Darwin class layouts. No general metaclass object model, forwarding, concurrent ownership operations, full ARC or complete Intel messenger. |
 | `src/darwin/`, `src/corefoundation/` | Host-backed `getpid`, bounded `write`/errno translation, UTF-8 strings and a same-thread, default-mode run-loop source. | Fixture adapters. No general process/thread bootstrap, Mach ports, IPC, Foundation objects, run-loop modes or GUI run-loop integration. |
@@ -41,6 +41,10 @@ inspector and build-system history.
   CoreGraphics state and drawing imports. MAApplication's Intel slice has
   704 records across 15 labels. These are binding requirements, not an
   observed startup sequence. See the [counts, sample selection and reproduction](research/loader-baseline.md#logic-pro-108-static-observations).
+* [`LC_DYLD_INFO` opcodes](research/loader-baseline.md#dyld-info-rebase-and-bind-opcodes)
+  were cross-checked against `llvm-objdump` on 24 independently built Intel
+  images. A ColorWindow linked with `-no_fixup_chains` passes the same X11
+  oracle through 15 lazy stubs.
 * Per-file Darling pins, notices and decisions are in
   [darling-reuse.md](research/darling-reuse.md). The loader/runtime sources
   consulted include Apple-origin APSL 2.0 dyld and objc4, Darling's GPL mldr,
@@ -100,6 +104,14 @@ and its other provider requirements remain outside this tested subset.
    advancing to image drawing. Trace an independent GUI application's actual
    import and call sequence before expanding provider coverage. Audio, MIDI,
    Audio Units and Logic-specific work remain downstream.
+
+5. The [independent application trace](research/independent-gui-app.md)
+   gives the next startup target: an unmodified MIT-licensed Intel login-item
+   helper with twelve imports and a ten-message delegate method. It maps
+   and binds today. Work through its seven listed gaps in order (launcher
+   graph policy, Foundation provider, protocol metadata, autoreleased
+   returns, nib loading, `NSWorkspace`, `terminate:`), reviewing the pinned
+   Darling Foundation and Cocotron AppKit sources for each first.
 
 The [defect ledger](../DEFECTS.md) is the authoritative inventory of remaining
 limits. No end-to-end Logic or production music workflow has been verified.

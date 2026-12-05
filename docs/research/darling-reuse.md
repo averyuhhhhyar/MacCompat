@@ -87,6 +87,25 @@ addend, independently of the import-table addend. MacCompat uses those
 layouts with explicit bounds, library-count and NUL-termination checks;
 no Darling or Apple code was imported.
 
+## Dyld-info opcodes
+
+Darling runs Apple's dyld inside the guest, so its handling of
+`LC_DYLD_INFO` is the pinned dyld's `dyld3/MachOAnalyzer.cpp`
+(`forEachRebase`, `forEachBind`, `invalidBindState`) and
+`src/ImageLoaderMachOCompressed.cpp`. Both carry Apple APSL 2.0 headers and
+depend on dyld's loaded-image types, diagnostics and Clang blocks; Darling's
+own GPL `mldr` leaves fixups to dyld. No code was imported. MacCompat took
+these facts from the source: opcode values (checked against the pinned XNU
+`loader.h`), the terminator ending a regular table but only separating
+lazy entries, lazy entries being implicit pointer binds limited to seven
+opcodes, unsigned wrapping of segment offsets, and dyld's requirement that
+pointer fixups lie in writable, non-executable segments. MacCompat decodes
+into its existing fixup records and is stricter about file-backed slots,
+rebase targets and overlaps.
+
+LLVM 21.1.8 `llvm-objdump` and `llvm-nm` (Apache-2.0 with LLVM exception)
+are used only as an external oracle through `scripts/compare-dyld-info.py`.
+
 ## Export lookup
 
 The pinned Apple-origin `dyld3/MachOLoaded.cpp` (`trieWalk`,

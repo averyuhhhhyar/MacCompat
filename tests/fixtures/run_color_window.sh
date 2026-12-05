@@ -50,6 +50,9 @@ run_window "$scratch/pools"
 sh "$fixtures/build_color_window.sh" "$scratch/pid-app" "$3" "$4" libsystem
 run_window "$scratch/pid-app" ColorWindow --check-drawn-pid
 
+sh "$fixtures/build_color_window.sh" "$scratch/legacy" "$3" "$4" legacy-fixups
+run_window "$scratch/legacy" ColorWindow --check-drawn-pid
+
 system_lib=$scratch/pid-app/root/usr/lib/libSystem.B.dylib
 mv "$system_lib" "$scratch/libSystem.B.dylib"
 if "$launcher" --root "$scratch/pid-app/root" "$scratch/pid-app/ColorWindow" > "$scratch/error" 2>&1; then

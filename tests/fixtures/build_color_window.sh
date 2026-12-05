@@ -3,7 +3,7 @@
 set -eu
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
-    echo "Usage: $0 NEW_DIRECTORY CLANG LD64 [initializers|invalid-plan|bundle|libsystem|pools]" >&2
+    echo "Usage: $0 NEW_DIRECTORY CLANG LD64 [initializers|invalid-plan|bundle|libsystem|legacy-fixups|pools]" >&2
     exit 1
 fi
 destination=$1
@@ -26,17 +26,22 @@ compile() {
 link_provider() {
     name=$1
     shift
-    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib "$fixups" \
         -install_name "$name" -o "$root$name" "$@"
 }
 executable=$destination/ColorWindow
 libsystem=
+fixups=-fixup_chains
+# LC_DYLD_INFO opcodes and lazy stubs; the stubs import dyld_stub_binder from libSystem.
+if [ "${4:-}" = legacy-fixups ]; then
+    fixups=-no_fixup_chains
+fi
 case ${4:-} in
     '') set -- ;;
     initializers) set -- -DMACCOMPAT_COLOR_INITIALIZERS ;;
     pools) set -- -DMACCOMPAT_COLOR_POOLS ;;
     invalid-plan) set -- -DMACCOMPAT_COLOR_INITIALIZERS -DMACCOMPAT_COLOR_INVALID_PLAN ;;
-    libsystem)
+    libsystem|legacy-fixups)
         libsystem=/usr/lib/libSystem.B.dylib
         compile "$fixtures/macho_darwin_getpid.c" -o "$scratch/getpid.o"
         link_provider "$libsystem" "$scratch/getpid.o"
@@ -72,5 +77,5 @@ set -- "$root$appkit" "$root$coregraphics" "$root$objc"
 if [ -n "$libsystem" ]; then
     set -- "$@" "$root$libsystem"
 fi
-"$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
+"$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" \
     -e _main -objc_relative_method_lists -o "$executable" "$scratch/gui.o" "$@"
