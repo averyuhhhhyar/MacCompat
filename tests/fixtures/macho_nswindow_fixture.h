@@ -3,6 +3,9 @@
 
 #include <logic_compat/objc/runtime.h>
 
+#define MACCOMPAT_GUEST_NSWINDOW_WIDTH 276
+#define MACCOMPAT_GUEST_NSWINDOW_HEIGHT 184
+
 struct MaccompatNSWindowBridge
 {
     MaccompatObject receiver;

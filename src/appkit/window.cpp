@@ -12,10 +12,14 @@ Window* active_window = nullptr;
 
 } // namespace
 
-Window::Window(std::string title, int width, int height)
-    : title_(std::move(title)), width_(width), height_(height)
+Window::Window()
 {
-    if (active_window || width <= 0 || height <= 0)
+    register_class();
+}
+
+void Window::register_class()
+{
+    if (active_window)
     {
         return;
     }
@@ -24,7 +28,16 @@ Window::Window(std::string title, int width, int height)
     {
         return;
     }
-    if (!logic_compat_objc_add_method(class_, logic_compat_objc_selector("orderFront:"),
+    if (!logic_compat_objc_add_class_method(class_, logic_compat_objc_selector("alloc"),
+                                            reinterpret_cast<MaccompatObjcImp>(allocate),
+                                            "@16@0:8") ||
+        !logic_compat_objc_add_method(
+            class_, logic_compat_objc_selector("initWithContentRect:styleMask:backing:defer:"),
+            reinterpret_cast<MaccompatObjcImp>(initialize),
+            "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56c64") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("release"),
+                                      reinterpret_cast<MaccompatObjcImp>(release), "v16@0:8") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("orderFront:"),
                                       reinterpret_cast<MaccompatObjcImp>(order_front),
                                       "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("isVisible"),
@@ -36,29 +49,48 @@ Window::Window(std::string title, int width, int height)
         return;
     }
     logic_compat_objc_register(class_);
-    receiver_ = logic_compat_objc_create_instance(class_, 0);
-    if (!receiver_)
+    active_window = this;
+}
+
+Window::Window(std::string title, int width, int height) : title_(std::move(title))
+{
+    if (width <= 0 || height <= 0)
     {
-        logic_compat_objc_dispose_class(std::exchange(class_, nullptr));
         return;
     }
-    active_window = this;
+    register_class();
+    if (!registered())
+    {
+        return;
+    }
+    if (!allocate(reinterpret_cast<MaccompatObject>(class_), nullptr))
+    {
+        logic_compat_objc_dispose_class(std::exchange(class_, nullptr));
+        active_window = nullptr;
+        return;
+    }
+    width_ = width;
+    height_ = height;
 }
 
 Window::~Window()
 {
     if (active_window == this)
     {
-        close(receiver_, nullptr);
+        release(receiver_, nullptr);
         active_window = nullptr;
     }
-    logic_compat_objc_dispose_object(receiver_);
     logic_compat_objc_dispose_class(class_);
 }
 
 MaccompatObject Window::receiver() const noexcept
 {
     return receiver_;
+}
+
+bool Window::registered() const noexcept
+{
+    return class_ != nullptr;
 }
 
 int Window::wait_for_close(int timeout_ms) const
@@ -68,10 +100,60 @@ int Window::wait_for_close(int timeout_ms) const
 
 void Window::order_front(MaccompatObject self, MaccompatSelector, MaccompatObject)
 {
-    if (active_window && active_window->receiver_ == self && !active_window->native_)
+    if (active_window && active_window->receiver_ == self && active_window->width_ > 0 &&
+        !active_window->native_)
     {
         active_window->native_ = logic_compat_window_open(
             active_window->title_.c_str(), active_window->width_, active_window->height_);
+    }
+}
+
+MaccompatObject Window::allocate(MaccompatObject self, MaccompatSelector)
+{
+    if (!active_window || reinterpret_cast<MaccompatClass>(self) != active_window->class_ ||
+        active_window->receiver_)
+    {
+        return nullptr;
+    }
+    active_window->receiver_ = logic_compat_objc_create_instance(active_window->class_, 0);
+    return active_window->receiver_;
+}
+
+MaccompatObject Window::initialize(MaccompatObject self, MaccompatSelector, ContentRect rect,
+                                   unsigned long style, unsigned long backing, signed char defer)
+{
+    static_assert(sizeof(ContentRect) == 32 && sizeof(unsigned long) == 8);
+    if (!active_window || !self || active_window->receiver_ != self || active_window->width_ != 0)
+    {
+        return nullptr;
+    }
+    constexpr unsigned long titled_closable = 3;
+    constexpr unsigned long buffered = 2;
+    constexpr double max_dimension = 8192;
+    const auto valid_dimension = [](double value)
+    {
+        return value >= 1 && value <= max_dimension &&
+               value == static_cast<double>(static_cast<int>(value));
+    };
+    if (style != titled_closable || backing != buffered || defer != 1 || rect.x != 0 ||
+        rect.y != 0 || !valid_dimension(rect.width) || !valid_dimension(rect.height))
+    {
+        release(self, nullptr);
+        return nullptr;
+    }
+    active_window->width_ = static_cast<int>(rect.width);
+    active_window->height_ = static_cast<int>(rect.height);
+    return self;
+}
+
+void Window::release(MaccompatObject self, MaccompatSelector)
+{
+    if (active_window && self && active_window->receiver_ == self)
+    {
+        close(self, nullptr);
+        logic_compat_objc_dispose_object(std::exchange(active_window->receiver_, nullptr));
+        active_window->width_ = 0;
+        active_window->height_ = 0;
     }
 }
 

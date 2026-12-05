@@ -45,11 +45,11 @@ build_bridge_fixture() {
         -I "$fixtures/../../include" -c "$fixtures/$2" -o "$scratch/$1-shim.o"
     extra_shim=
     messenger=
-    if [ "$1" = window ] || [ "$1" = nswindow ]; then
+    if [ "$1" = window ] || [ "$1" = nswindow ] || [ "$1" = guest_nswindow ]; then
         extra_shim=$scratch/$1-objc.o
         lookup_messenger=
-        if [ "$1" = nswindow ]; then
-            messenger=$scratch/nswindow-msgsend.o
+        if [ "$1" != window ]; then
+            messenger=$scratch/$1-msgsend.o
             lookup_messenger=-DMACCOMPAT_FIXTURE_LOOKUP_MESSENGER
             "$clang" -target x86_64-apple-macos13 \
                 -c "$fixtures/macho_fixture_msgsend.S" -o "$messenger"
@@ -66,10 +66,15 @@ build_bridge_fixture() {
         -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE "-D$3" \
         -c "$fixtures/macho_graph_root.c" -o "$scratch/$1-main.o"
     if [ "$#" -eq 4 ]; then
+        guest_initializer=
+        if [ "$1" = guest_nswindow ]; then
+            guest_initializer=-DMACCOMPAT_FIXTURE_GUEST_NSWINDOW
+        fi
         "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
-            -I "$fixtures/../../include" -c "$fixtures/$4" -o "$scratch/$1-extra.o"
+            ${guest_initializer:+"$guest_initializer"} -I "$fixtures/../../include" \
+            -c "$fixtures/$4" -o "$scratch/$1-extra.o"
         case $1 in
-            relative_objc|window|nswindow) method_format=-objc_relative_method_lists ;;
+            relative_objc|window|nswindow|guest_nswindow) method_format=-objc_relative_method_lists ;;
             *_objc|objc) method_format=-no_objc_relative_method_lists ;;
             *) method_format= ;;
         esac
@@ -92,6 +97,7 @@ build_bridge_fixture runloop macho_run_loop_bridge.c MACCOMPAT_GRAPH_RUN_LOOP ma
 if [ "$build_window" = ON ]; then
     build_bridge_fixture window macho_window_bridge.c MACCOMPAT_GRAPH_WINDOW macho_window_fixture.m
     build_bridge_fixture nswindow macho_nswindow_bridge.c MACCOMPAT_GRAPH_WINDOW macho_nswindow_fixture.m
+    build_bridge_fixture guest_nswindow macho_nswindow_bridge.c MACCOMPAT_GRAPH_WINDOW macho_nswindow_fixture.m
 fi
 
 cp -R -- "$bundle" "$scratch/invalid"

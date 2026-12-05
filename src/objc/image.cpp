@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/objc/image.hpp>
 
-#include "runtime_internal.hpp"
-
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -456,9 +454,9 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
             (instance && !logic_compat_objc_add_method(
                              record.handle, logic_compat_objc_selector(instance->name.data()),
                              instance->imp, instance->encoding.data())) ||
-            (meta &&
-             !detail::add_class_method(record.handle, logic_compat_objc_selector(meta->name.data()),
-                                       meta->imp, meta->encoding.data())))
+            (meta && !logic_compat_objc_add_class_method(
+                         record.handle, logic_compat_objc_selector(meta->name.data()), meta->imp,
+                         meta->encoding.data())))
         {
             for (std::size_t index = classes.size(); index > 0; --index)
             {

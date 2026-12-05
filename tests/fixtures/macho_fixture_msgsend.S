@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Fixture-only Intel messenger: self, _cmd and at most one object argument.
+// Fixture-only Intel messenger: five integer registers and untouched stack arguments.
 .text
 .globl _objc_msgSend
 _objc_msgSend:
@@ -9,7 +9,11 @@ _objc_msgSend:
     pushq %rdi
     pushq %rsi
     pushq %rdx
+    pushq %rcx
+    pushq %r8
     callq _maccompat_fixture_lookup_imp
+    popq %r8
+    popq %rcx
     popq %rdx
     popq %rsi
     popq %rdi

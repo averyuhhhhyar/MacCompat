@@ -513,31 +513,55 @@ AppKit responder chain remain unsupported.
 
 #### `NSWindow` show and close
 
-`logic_appkit` registers an `NSWindow` class with three methods:
-`orderFront:`, `isVisible`, and `close`. A main-thread host owner supplies
-the borrowed Objective-C receiver, initially hidden. `orderFront:` opens
-the existing Linux-backed window; `isVisible` reports that it is shown;
+`logic_appkit` registers an `NSWindow` class on the main thread. The first
+fixture uses a host-created receiver. `orderFront:` opens the existing
+Linux-backed window; `isVisible` reports that it is shown;
 `close` destroys the backend window without disposing the receiver.
 Repeated show and close messages do not repeat the native operations.
 
-The SDK-free fixture uses Clang-generated sends for all three methods.
-Its Intel messenger looks up the selected implementation and tail-calls
-it with `self`, `_cmd`, and the optional sender in the original registers.
-This fixture messenger supports only the word, signed-char, and void
-call shapes exercised here. The checked word-send helper rejects a void
-method without invoking it.
+The SDK-free fixture uses Clang-generated sends. Its Intel messenger looks
+up the selected implementation and tail-calls it with the first five integer
+argument registers and untouched stack arguments. The checked word-send
+helper rejects a void method without invoking it.
 
 On Xvfb, the guest observes hidden, then visible, then still visible after
 `WM_DELETE_WINDOW`. It sends `close` twice and observes hidden again while
 the receiver is valid. The independent connection receives `DestroyNotify`,
 the video subsystem shuts down, and the child exits with status `73`.
-The host owns construction and disposal. `NSApplication`, standard
-initializers, notifications, delegates, views, and general AppKit event
-dispatch are outside this subset.
 
 Recompiling only the changed host fixture runner and relinking it took
 3.34 s in the local GUI ASan build; the next Ninja build did no work
 (0.01 s). The Xvfb CTest fixture, including guest cross-linking, took 0.84 s.
+
+#### Guest `NSWindow` construction
+
+A second fixture looks up `NSWindow` and sends `alloc` and
+`initWithContentRect:styleMask:backing:defer:` without receiving a host-created
+object. Intel Mach-O Clang 21 emits `objc_alloc` and `objc_release` for the
+corresponding messages; fixture-only shims look up their typed methods.
+An assembly probe placed the initializer's 32-byte rect on the stack and
+style, backing, and defer in `%rdx`, `%rcx`, and `%r8`. The fixture exercises
+that layout through the compiler-generated call.
+
+The guest checks that unsupported backing and fractional dimensions are
+rejected, then initializes a deferred, titled and closable buffered window with an
+origin-zero **276 × 184** content rect. An independent X11 connection checks
+the viewable client dimensions before sending `WM_DELETE_WINDOW`. The guest
+observes that close is still pending, sends `close`, checks visibility,
+releases the receiver, and verifies it can allocate and release another.
+The observer receives `DestroyNotify`, the video subsystem shuts down, and
+the guest exits with status `73`.
+
+This subset supports a single live instance, integer dimensions from 1
+through 8192, and explicit release. Unsupported first initialization consumes
+the allocation and returns nil. Native window decorations are outside the
+client rectangle. Other styles, origins, backing modes, non-deferred creation,
+retain counts, autorelease, `NSApplication`, views, and general AppKit event
+dispatch remain unsupported. No Intel macOS runtime comparison was run.
+
+The GUI ASan incremental rebuild took 3.51 s for five changed C++ translation
+units and relinking. A no-op build took 0.01 s. The full Xvfb fixture,
+including guest cross-linking, took 1.01 s and passed three consecutive reruns.
 
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.

@@ -56,6 +56,37 @@ MaccompatObjcImp maccompat_fixture_lookup_imp(MaccompatObject object, MaccompatS
 {
     return maccompat_fixture_host_objc.lookup_imp(object, selector);
 }
+
+static MaccompatObjcImp require_imp(MaccompatObject object, MaccompatSelector selector)
+{
+    MaccompatObjcImp imp = maccompat_fixture_lookup_imp(object, selector);
+    if (!imp)
+    {
+        __builtin_trap();
+    }
+    return imp;
+}
+
+MaccompatObject objc_alloc(MaccompatObject cls)
+{
+    if (!cls)
+    {
+        return cls;
+    }
+    const MaccompatSelector selector = sel_registerName("alloc");
+    return ((MaccompatObject (*)(MaccompatObject, MaccompatSelector))require_imp(cls, selector))(
+        cls, selector);
+}
+
+void objc_release(MaccompatObject object)
+{
+    if (object)
+    {
+        const MaccompatSelector selector = sel_registerName("release");
+        ((void (*)(MaccompatObject, MaccompatSelector))require_imp(object, selector))(object,
+                                                                                      selector);
+    }
+}
 #else
 MaccompatObjcWord objc_msgSend(MaccompatObject object, MaccompatSelector selector)
 {

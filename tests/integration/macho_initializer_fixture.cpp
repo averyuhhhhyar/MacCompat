@@ -958,14 +958,15 @@ TEST(MachOInitializerFixtureDeathTest, WindowRepaintsAfterSpaceAndExitsCleanly)
                  "and exited with 73\n";
 }
 
-int run_nswindow_case()
+template <bool GuestAllocates> int run_nswindow_case()
 {
     const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
     if (!directory)
     {
         return EXIT_FAILURE;
     }
-    const auto root = std::filesystem::path(directory) / "nswindow";
+    const auto root =
+        std::filesystem::path(directory) / (GuestAllocates ? "guest_nswindow" : "nswindow");
     const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
     if (!bound)
     {
@@ -974,26 +975,50 @@ int run_nswindow_case()
     }
     Sentinels sentinels{};
     Offsets offsets{};
-    if (!locate_bridge_fixture(*bound, "libmaccompat_nswindow.dylib", sentinels, offsets) ||
+    if (!locate_bridge_fixture(*bound,
+                               GuestAllocates ? "libmaccompat_guest_nswindow.dylib"
+                                              : "libmaccompat_nswindow.dylib",
+                               sentinels, offsets) ||
         !install_objc_bridge(*bound))
     {
         return EXIT_FAILURE;
     }
-    logic_compat::appkit::Window window(MACCOMPAT_FIXTURE_WINDOW_TITLE,
-                                        MACCOMPAT_FIXTURE_WINDOW_WIDTH,
-                                        MACCOMPAT_FIXTURE_WINDOW_HEIGHT);
-    MaccompatObjcWord untouched = 123;
-    if (!window.receiver() ||
-        logic_compat_objc_try_send_word(window.receiver(), logic_compat_objc_selector("close"),
-                                        &untouched) ||
-        untouched != 123)
+    constexpr int width =
+        GuestAllocates ? MACCOMPAT_GUEST_NSWINDOW_WIDTH : MACCOMPAT_FIXTURE_WINDOW_WIDTH;
+    constexpr int height =
+        GuestAllocates ? MACCOMPAT_GUEST_NSWINDOW_HEIGHT : MACCOMPAT_FIXTURE_WINDOW_HEIGHT;
+    constexpr const char* title = GuestAllocates ? "" : MACCOMPAT_FIXTURE_WINDOW_TITLE;
+    auto window = []()
+    {
+        if constexpr (GuestAllocates)
+        {
+            return logic_compat::appkit::Window();
+        }
+        else
+        {
+            return logic_compat::appkit::Window(MACCOMPAT_FIXTURE_WINDOW_TITLE,
+                                                MACCOMPAT_FIXTURE_WINDOW_WIDTH,
+                                                MACCOMPAT_FIXTURE_WINDOW_HEIGHT);
+        }
+    }();
+    if (!window.registered() || (window.receiver() == nullptr) != GuestAllocates)
     {
         return EXIT_FAILURE;
+    }
+    if constexpr (!GuestAllocates)
+    {
+        MaccompatObjcWord untouched = 123;
+        if (logic_compat_objc_try_send_word(window.receiver(), logic_compat_objc_selector("close"),
+                                            &untouched) ||
+            untouched != 123)
+        {
+            return EXIT_FAILURE;
+        }
     }
     const MaccompatNSWindowBridge bridge{
         window.receiver(), &window, [](void* context)
         {
-            return request_fixture_window_close()
+            return request_fixture_window_close(width, height, title)
                        ? static_cast<logic_compat::appkit::Window*>(context)->wait_for_close(1000)
                        : MACCOMPAT_WINDOW_ERROR;
         }};
@@ -1013,20 +1038,31 @@ int run_nswindow_case()
     const auto status = invoke_fixture_main(*bound, sentinels, offsets);
     logic_compat_objc_dispose_class(*cls);
     if (status != 73 || !verify_fixture_window_destroyed() ||
+        (window.receiver() == nullptr) != GuestAllocates ||
         !logic_compat_objc_get_class("NSWindow"))
     {
         return EXIT_FAILURE;
     }
-    std::cerr << "NSWindow orderFront:, isVisible and close matched\n";
+    std::cerr << (GuestAllocates
+                      ? "Guest NSWindow allocation, initialization, close and release matched\n"
+                      : "NSWindow orderFront:, isVisible and close matched\n");
     return *status;
 }
 
 TEST(MachOInitializerFixtureDeathTest, NSWindowOrdersFrontAndCloses)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    ASSERT_EXIT(std::exit(run_nswindow_case()), ::testing::ExitedWithCode(73),
+    ASSERT_EXIT(std::exit(run_nswindow_case<false>()), ::testing::ExitedWithCode(73),
                 "NSWindow orderFront:, isVisible and close matched");
     std::cout << "Mach-O NSWindow changed from hidden to visible to closed and exited with 73\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, GuestNSWindowInitializesContentRectAndReleases)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::exit(run_nswindow_case<true>()), ::testing::ExitedWithCode(73),
+                "Guest NSWindow allocation, initialization, close and release matched");
+    std::cout << "Mach-O guest initialized, showed, closed and released its NSWindow; exit 73\n";
 }
 #endif
 

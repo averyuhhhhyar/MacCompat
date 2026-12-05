@@ -9,27 +9,44 @@
 namespace logic_compat::appkit
 {
 
-// Main-thread owner for the single supported NSWindow. The borrowed Objective-C
-// receiver supports orderFront:, isVisible and close; do not dispose it directly.
+// Main-thread owner of the NSWindow class and its single supported instance.
 class Window
 {
   public:
+    // Registers the class without allocating a receiver.
+    Window();
+    // Creates an initialized, host-owned receiver for callers that supply geometry.
     Window(std::string title, int width, int height);
     ~Window();
     Window(const Window&) = delete;
     Window& operator=(const Window&) = delete;
 
+    // Borrows the current receiver, if any. Guest release invalidates the borrow.
     [[nodiscard]] MaccompatObject receiver() const noexcept;
+    [[nodiscard]] bool registered() const noexcept;
     [[nodiscard]] int wait_for_close(int timeout_ms) const;
 
   private:
+    struct ContentRect
+    {
+        double x;
+        double y;
+        double width;
+        double height;
+    };
+    void register_class();
+    static MaccompatObject allocate(MaccompatObject self, MaccompatSelector);
+    static MaccompatObject initialize(MaccompatObject self, MaccompatSelector, ContentRect rect,
+                                      unsigned long style, unsigned long backing,
+                                      signed char defer);
+    static void release(MaccompatObject self, MaccompatSelector);
     static void order_front(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
     static signed char is_visible(MaccompatObject self, MaccompatSelector);
     static void close(MaccompatObject self, MaccompatSelector);
 
     std::string title_;
-    int width_;
-    int height_;
+    int width_ = 0;
+    int height_ = 0;
     MaccompatClass class_ = nullptr;
     MaccompatObject receiver_ = nullptr;
     MaccompatWindow* native_ = nullptr;

@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/objc/runtime.h>
 
-#include "runtime_internal.hpp"
-
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -93,7 +91,8 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
     const bool word_return = encoding == "Q@:" || encoding == "Q16@0:8";
     if (!valid_selector(selector) || !method ||
         (!word_return && encoding != "v16@0:8" && encoding != "v24@0:8@16" &&
-         encoding != "c16@0:8") ||
+         encoding != "c16@0:8" && encoding != "@16@0:8" &&
+         encoding != "@68@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48Q56c64") ||
         std::ranges::find(methods, selector, &Method::selector) != methods.end())
     {
         return false;
@@ -202,10 +201,10 @@ signed char logic_compat_objc_add_method(MaccompatClass cls, MaccompatSelector s
     return valid_class(cls) && add_method(cls->methods, selector, method, types) ? 1 : 0;
 }
 
-bool logic_compat::objc::detail::add_class_method(MaccompatClass cls, MaccompatSelector selector,
-                                                  MaccompatObjcImp method, const char* types)
+signed char logic_compat_objc_add_class_method(MaccompatClass cls, MaccompatSelector selector,
+                                               MaccompatObjcImp method, const char* types)
 {
-    return valid_class(cls) && add_method(cls->class_methods, selector, method, types);
+    return valid_class(cls) && add_method(cls->class_methods, selector, method, types) ? 1 : 0;
 }
 
 MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes)

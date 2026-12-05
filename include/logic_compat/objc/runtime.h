@@ -23,6 +23,8 @@ extern "C"
     MaccompatSelector logic_compat_objc_selector(const char* name);
     signed char logic_compat_objc_add_method(MaccompatClass cls, MaccompatSelector selector,
                                              MaccompatObjcImp method, const char* types);
+    signed char logic_compat_objc_add_class_method(MaccompatClass cls, MaccompatSelector selector,
+                                                   MaccompatObjcImp method, const char* types);
     MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes);
     MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object);
     void logic_compat_objc_dispose_class(MaccompatClass cls);

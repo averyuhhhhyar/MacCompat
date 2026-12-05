@@ -368,3 +368,16 @@ visibility, a native close request, an explicit `close` message, and object
 lifetime. It has no window ordering among multiple windows, notifications,
 delegate checks, or close-time autorelease. It reuses the existing project
 window backend and imports no Cocotron code.
+
+### `NSWindow` content-rect initializer
+
+At the same Cocotron pin, the MIT-licensed `AppKit/include/AppKit/NSWindow.h`
+declares `initWithContentRect:styleMask:backing:defer:` with `NSRect`,
+`NSWindowStyleMask`, `NSBackingStoreType`, and `BOOL`.
+`AppKit/NSWindow.m` initializes `NSApplication`, records the style, backing
+and defer arguments, computes and constrains the frame, and creates the
+default view hierarchy. MacCompat uses the declaration and initializer
+sequence as references. Porting the body would require application, screen,
+responder, menu and view implementations. The subset passes the supported
+content dimensions to the existing window backend when shown. Neither
+Cocotron nor `objc4` code was imported.

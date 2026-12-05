@@ -121,7 +121,7 @@ bool send_x11_space(Display* sender, Window root)
     return true;
 }
 
-bool observe_x11_window(SDL_Window* window, XWindowAttributes& attributes)
+bool observe_x11_window(SDL_Window* window, int width, int height, XWindowAttributes& attributes)
 {
     const auto properties = SDL_GetWindowProperties(window);
     const auto xid = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
@@ -146,8 +146,8 @@ bool observe_x11_window(SDL_Window* window, XWindowAttributes& attributes)
         return false;
     }
     return XGetWindowAttributes(observer.get(), x11_window, &attributes) &&
-           attributes.map_state == IsViewable && attributes.width == frame_width &&
-           attributes.height == frame_height;
+           attributes.map_state == IsViewable && attributes.width == width &&
+           attributes.height == height;
 }
 
 bool send_x11_close(Display* sender)
@@ -178,7 +178,7 @@ bool send_x11_close(Display* sender)
 bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
 {
     XWindowAttributes attributes{};
-    if (!observe_x11_window(window, attributes) ||
+    if (!observe_x11_window(window, frame_width, frame_height, attributes) ||
         !verify_x11_frame(observer.get(), x11_window, after_space))
     {
         return false;
@@ -241,7 +241,7 @@ bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bo
     return queue_sdl_close();
 }
 
-SDL_Window* observe_fixture_window()
+SDL_Window* observe_fixture_window(int width, int height, const char* title)
 {
     int count = 0;
     auto** const windows = SDL_GetWindows(&count);
@@ -250,9 +250,8 @@ SDL_Window* observe_fixture_window()
     int actual_width = 0;
     int actual_height = 0;
     if (!native || !SDL_GetWindowSize(native, &actual_width, &actual_height) ||
-        actual_width != MACCOMPAT_FIXTURE_WINDOW_WIDTH ||
-        actual_height != MACCOMPAT_FIXTURE_WINDOW_HEIGHT ||
-        std::string_view(SDL_GetWindowTitle(native)) != MACCOMPAT_FIXTURE_WINDOW_TITLE ||
+        actual_width != width || actual_height != height ||
+        std::string_view(SDL_GetWindowTitle(native)) != title ||
         (SDL_GetWindowFlags(native) & SDL_WINDOW_HIDDEN) != 0)
     {
         return nullptr;
@@ -274,7 +273,7 @@ SDL_Window* observe_fixture_window()
 MaccompatWindow* open_fixture_window(const char* title, int width, int height)
 {
     auto* const window = logic_compat_window_open(title, width, height);
-    if (window && !observe_fixture_window())
+    if (window && !observe_fixture_window(width, height, title))
     {
         logic_compat_window_destroy(window);
         return nullptr;
@@ -282,9 +281,9 @@ MaccompatWindow* open_fixture_window(const char* title, int width, int height)
     return window;
 }
 
-bool request_fixture_window_close()
+bool request_fixture_window_close(int width, int height, const char* title)
 {
-    auto* const native = observe_fixture_window();
+    auto* const native = observe_fixture_window(width, height, title);
     if (!native)
     {
         return false;
@@ -293,7 +292,14 @@ bool request_fixture_window_close()
     {
 #ifdef LOGIC_TEST_X11_CLOSE
         XWindowAttributes attributes{};
-        return observe_x11_window(native, attributes) && send_x11_close(observer.get());
+        if (!observe_x11_window(native, width, height, attributes))
+        {
+            return false;
+        }
+        std::cout << "X11 verified a viewable " << attributes.width << 'x' << attributes.height
+                  << " client window\n"
+                  << std::flush;
+        return send_x11_close(observer.get());
 #else
         return false;
 #endif

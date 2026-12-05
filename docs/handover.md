@@ -188,6 +188,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   frames by X11 readback, and confirms `DestroyNotify` after native close.
   A separate [NSWindow lifecycle fixture](research/loader-baseline.md#nswindow-show-and-close)
   sends `orderFront:`, `isVisible`, and `close` to a host-owned receiver.
+  The [guest construction fixture](research/loader-baseline.md#guest-nswindow-construction)
+  allocates and initializes its own receiver; X11 verifies its requested dimensions.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.
