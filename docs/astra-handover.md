@@ -321,11 +321,21 @@ Release, TSan, ASan+UBSan with leak detection, and the clean
 network-isolated GCC build each passed 28/28. The clean build took
 40.55 s at four jobs without ccache and did no work on a no-op rebuild.
 
+The `__bzero` checkpoint verifies exact byte clearing and the Intel RAX
+result for four lengths and `(NULL, 0)` in both fixup formats, also
+without AppKit. `macho-inspect --fixups` confirmed the `___bzero` bind
+with addend zero in both guests. The Release incremental build took
+2.42 s, including 2,372 ms for `gnustep_images.cpp` and 19 ms to link
+`macho-run`. The clean network-isolated GCC build took 40.29 s at four
+jobs without ccache, did no work on a no-op rebuild, and passed 28/28
+in 36.03 s. Release, ASan+UBSan with leak detection, and TSan also
+passed 28/28 each.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-assertion-export)
-   past binding. Sparkle now stops at `___bzero`. The updated stub audit
-   identified 49 libSystem gaps across Sloth and Sparkle (stdio,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-byte-clearing-export)
+   past binding. Sparkle now stops at `__os_log_error_impl`. The updated
+   stub audit identified 48 libSystem gaps across Sloth and Sparkle (stdio,
    descriptors, `stat`, `sysctl`, `os_log`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.

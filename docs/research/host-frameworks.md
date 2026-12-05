@@ -259,6 +259,21 @@ metadata.
 `launch.fixture` checks the complete diagnostic line and `SIGABRT`
 for all three forms in both Mach-O fixup formats.
 
+## libSystem byte clearing
+
+`__bzero`, imported as `___bzero` in Mach-O, takes a destination and
+a 64-bit byte count. The adapter clears exactly that range and leaves the
+destination in RAX, matching the Intel behavior
+[recorded by Darling](darling-reuse.md#libsystem-byte-clearing) despite
+the `void` declaration. A zero count returns the pointer unchanged
+without accessing memory, including for a null destination. A nonzero
+count requires a writable range.
+
+`launch.fixture` checks counts of 0, 1, 7 and 1,024 at an unaligned
+address, the bytes on either side, the returned pointer, and `(NULL, 0)`
+in both Mach-O fixup formats. Sparkle's Intel code uses the import to
+clear 1,024-byte path buffers.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight
@@ -594,6 +609,7 @@ and some contracts:
 | Symbols | Behavior |
 |---|---|
 | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strcpy`, `strncpy`, `malloc`, `calloc`, `free` | The host C library's functions: same types and contract on both systems |
+| `__bzero` | [Exact byte clearing with the Intel return-register behavior](#libsystem-byte-clearing) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
 | `exit`, `abort` | The host's |

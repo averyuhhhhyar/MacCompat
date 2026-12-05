@@ -460,6 +460,25 @@ Darling files, the `_simple` library, or CrashReporter support.
 `launch.fixture` checks the text and terminating signal on Linux in
 both Mach-O fixup formats; no macOS runtime comparison was run.
 
+### libSystem byte clearing
+
+At the [`darling-libplatform` pin](https://github.com/darlinghq/darling-libplatform/tree/86b6ef2958d5275d7f075cc11aef65275783394b),
+`xcodeconfig/libplatform.aliases` maps Mach-O `___bzero` to
+`__platform_bzero`. The Intel implementation in `src/string/x86_64/bzero.S`
+calls the platform fill routine with a zero byte and restores the original
+destination in RAX, despite the `void` declaration. Its comment reports
+that behavior on native Intel macOS and under Rosetta.
+`tests/darling_bzero_return_regress.c` checks the pointer and the filled
+bytes. The assembly, alias list and test carry no file-local license
+notice; the repository license is Apache-2.0. The Apple-origin
+`src/string/generic/bzero.c` and `private/platform/string.h` carry APSL 2.0
+notices.
+
+MacCompat uses the host fill routine behind a pointer-returning adapter,
+with no memory access at length zero. No Darling source, SDK headers or
+platform fill dependencies were imported. The project's own guest fixture
+tests the result and neighboring bytes; no native macOS probe was run.
+
 ### libSystem stack protection
 
 The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)

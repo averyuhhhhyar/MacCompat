@@ -122,6 +122,12 @@ void* darwin_realloc(void* pointer, std::size_t size) noexcept
     return std::realloc(pointer, size != 0 ? size : 1);
 }
 
+void* darwin_bzero(void* destination, std::size_t length) noexcept
+{
+    // Intel Darwin leaves the destination in RAX despite the void declaration.
+    return length == 0 ? destination : std::memset(destination, 0, length);
+}
+
 // C library functions with the same types, calling convention and contract
 // on Darwin and Linux x86_64. Anything that differs gets its own adapter.
 void append_shared_c_library(std::vector<macho::HostSymbol>& system)
@@ -132,6 +138,7 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
         {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
          function("_memmove", static_cast<void* (*)(void*, const void*, Size)>(&std::memmove)),
          function("_memset", static_cast<void* (*)(void*, int, Size)>(&std::memset)),
+         function("___bzero", &darwin_bzero),
          function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
          function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
          function("_strlen", static_cast<Size (*)(const char*)>(&std::strlen)),

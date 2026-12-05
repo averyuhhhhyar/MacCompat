@@ -16,6 +16,8 @@ extern void free(void* pointer);
 extern void* memcpy(void* to, const void* from, unsigned long size);
 extern void* memmove(void* to, const void* from, unsigned long size);
 extern void* memset(void* to, int value, unsigned long size);
+// Capture the Intel return register even though Darwin declares __bzero void.
+extern void* bzero_return(void* to, unsigned long size) __asm__("___bzero");
 extern int memcmp(const void* left, const void* right, unsigned long size);
 extern unsigned long strlen(const char* text);
 extern int strcmp(const char* left, const char* right);
@@ -42,6 +44,30 @@ static int* const invalid_initializer
 static int same(const char* left, const char* right)
 {
     return strcmp(left, right) == 0;
+}
+
+static int check_bzero(void)
+{
+    static const unsigned long lengths[] = {0, 1, 7, 1024};
+    _Alignas(16) unsigned char bytes[1030];
+    for (unsigned long i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i)
+    {
+        const unsigned long length = lengths[i];
+        memset(bytes, 0xA5, sizeof(bytes));
+        if (bzero_return(bytes + 3, length) != bytes + 3)
+        {
+            return 0;
+        }
+        for (unsigned long j = 0; j < sizeof(bytes); ++j)
+        {
+            const unsigned char expected = j >= 3 && j < 3 + length ? 0 : 0xA5;
+            if (bytes[j] != expected)
+            {
+                return 0;
+            }
+        }
+    }
+    return bzero_return((void*)0, 0) == (void*)0;
 }
 
 // The sizes come from argv so the compiler cannot fold the calls away.
@@ -116,7 +142,11 @@ int main(int argc, char** argv, char** envp, char** apple)
     }
     if (same(argv[1], "memory") && argc == 3)
     {
-        return check_memory(argv[2]) ? 0 : 17;
+        if (!check_memory(argv[2]))
+        {
+            return 17;
+        }
+        return check_bzero() ? 0 : 18;
     }
     return 16;
 }

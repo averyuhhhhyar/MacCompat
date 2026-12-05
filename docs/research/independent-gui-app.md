@@ -692,6 +692,22 @@ The assertion diagnostic and termination tests ran in the SDK-free
 launcher fixture. Sloth still has not executed guest code or opened a
 window.
 
+### Sloth after the libSystem byte-clearing export
+
+The [`__bzero` adapter](host-frameworks.md#libsystem-byte-clearing)
+resolved Sparkle's `___bzero` import. Unmodified Sloth 3.6 (392) under
+private Xvfb exited 1 before `LC_MAIN` in Release and ASan+UBSan at:
+
+```text
+Sparkle: missing strong import __os_log_error_impl from host image /usr/lib/libSystem.B.dylib
+```
+
+The generated-stub audit reports 71 strong misses across Sloth and
+Sparkle, including the known `NSLayoutConstraint` false positive. It lists
+48 libSystem misses by image: 23 for Sloth and 25 for Sparkle.
+The byte-clearing and RAX checks ran in the launcher fixture; Sloth did
+not execute guest code or open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
