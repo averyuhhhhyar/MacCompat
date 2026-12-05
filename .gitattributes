@@ -9,3 +9,7 @@ third_party/SDL/** -text -whitespace
 third_party/SDL/docs/README-*.md conflict-marker-size=32
 third_party/googletest/** -text -whitespace
 third_party/spdlog/** -text -whitespace
+third_party/libobjc2/** -text -whitespace
+third_party/robin-map/** -text -whitespace
+third_party/gnustep-make/** -text -whitespace
+third_party/gnustep-base/** -text -whitespace
