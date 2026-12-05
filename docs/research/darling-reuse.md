@@ -240,3 +240,14 @@ at their targets. Shared-cache direct selectors use a different convention.
 MacCompat decodes the ordinary-image format with checked integer arithmetic
 and mapped-section bounds before dereferencing any target. No upstream code
 was copied.
+
+### Class-message lookup
+
+At the same APSL 2.0 `objc4` pin, `objc_initializeClassPair_internal`
+links the class's `isa` to its metaclass, the root metaclass's `isa` to
+itself, and its superclass to the root class. The Intel `_objc_msgSend`
+starts lookup with the receiver's `isa`; for a class receiver that means
+the metaclass's methods. MacCompat validates those root links and loads
+the two lists into separate dispatch tables on its opaque class handle.
+It also patches the local class-reference slot used by a named class send.
+It does not expose the Darwin metaclass object or import upstream code.

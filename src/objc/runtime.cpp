@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/objc/runtime.h>
 
+#include "runtime_internal.hpp"
+
 #include <algorithm>
 #include <array>
 #include <string_view>
@@ -16,6 +18,8 @@ struct Method
     MaccompatSelector selector = nullptr;
     WordMethod implementation = nullptr;
 };
+
+using MethodTable = std::array<Method, 16>;
 
 std::string_view bounded_name(const char* name)
 {
@@ -38,7 +42,8 @@ struct MaccompatObjcClass
 {
     Name name{};
     bool registered = false;
-    std::array<Method, 16> methods{};
+    MethodTable methods{};
+    MethodTable class_methods{};
 };
 
 struct MaccompatObjcSelector
@@ -77,6 +82,24 @@ bool valid_class(MaccompatClass cls)
 bool valid_selector(MaccompatSelector selector)
 {
     return contains_handle(selectors, selector) && selector->name.front() != '\0';
+}
+
+bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcImp method,
+                const char* types)
+{
+    const auto encoding = bounded_name(types);
+    if (!valid_selector(selector) || !method || (encoding != "Q@:" && encoding != "Q16@0:8") ||
+        std::ranges::find(methods, selector, &Method::selector) != methods.end())
+    {
+        return false;
+    }
+    const auto slot = std::ranges::find(methods, MaccompatSelector{}, &Method::selector);
+    if (slot == methods.end())
+    {
+        return false;
+    }
+    *slot = {selector, reinterpret_cast<WordMethod>(method)};
+    return true;
 }
 
 } // namespace
@@ -150,20 +173,13 @@ MaccompatSelector logic_compat_objc_selector(const char* name)
 signed char logic_compat_objc_add_method(MaccompatClass cls, MaccompatSelector selector,
                                          MaccompatObjcImp method, const char* types)
 {
-    const auto encoding = bounded_name(types);
-    if (!valid_class(cls) || !valid_selector(selector) || !method ||
-        (encoding != "Q@:" && encoding != "Q16@0:8") ||
-        std::ranges::find(cls->methods, selector, &Method::selector) != cls->methods.end())
-    {
-        return 0;
-    }
-    const auto slot = std::ranges::find(cls->methods, MaccompatSelector{}, &Method::selector);
-    if (slot == cls->methods.end())
-    {
-        return 0;
-    }
-    *slot = {selector, reinterpret_cast<WordMethod>(method)};
-    return 1;
+    return valid_class(cls) && add_method(cls->methods, selector, method, types) ? 1 : 0;
+}
+
+bool logic_compat::objc::detail::add_class_method(MaccompatClass cls, MaccompatSelector selector,
+                                                  MaccompatObjcImp method, const char* types)
+{
+    return valid_class(cls) && add_method(cls->class_methods, selector, method, types);
 }
 
 MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes)
@@ -211,13 +227,22 @@ signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSel
         *result = 0;
         return 1;
     }
-    if (!contains_handle(objects, object) || !object->cls)
+    const MethodTable* methods = nullptr;
+    const auto cls = reinterpret_cast<MaccompatClass>(object);
+    if (valid_class(cls) && cls->registered)
+    {
+        methods = &cls->class_methods;
+    }
+    else if (contains_handle(objects, object) && object->cls)
+    {
+        methods = &object->cls->methods;
+    }
+    if (!methods)
     {
         return 0;
     }
-    const auto& methods = object->cls->methods;
-    const auto method = std::ranges::find(methods, selector, &Method::selector);
-    if (method == methods.end())
+    const auto method = std::ranges::find(*methods, selector, &Method::selector);
+    if (method == methods->end())
     {
         return 0;
     }

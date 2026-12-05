@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/objc/image.hpp>
 
+#include "runtime_internal.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -149,10 +151,10 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
         {
             if (section.size != 0 &&
                 (section.name == "__objc_catlist" || section.name == "__objc_nlclslist" ||
-                 section.name == "__objc_protolist" || section.name == "__objc_classrefs"))
+                 section.name == "__objc_protolist"))
             {
                 return reject(ErrorCode::unsupported_objc_metadata,
-                              "unsupported Objective-C category, protocol or class references");
+                              "unsupported Objective-C category, protocol or non-lazy class");
             }
         }
     }
@@ -204,8 +206,12 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     }
     // The supported compiler layout is a root class (RO_ROOT) and its root
     // metaclass (RO_ROOT | RO_META), without layout or metadata extensions.
-    if (field<std::uint32_t>(ro, 0) != 2 || field<std::uint32_t>(meta_ro, 0) != 3 ||
-        field<std::uint32_t>(ro, 8) > pointer_size || field<std::uint64_t>(meta_ro, 32) != 0)
+    if (field<std::uint32_t>(meta_ro, 0) != 3 || field<std::uint32_t>(meta_ro, 4) != class_size ||
+        field<std::uint32_t>(meta_ro, 8) != class_size)
+    {
+        return malformed("invalid Objective-C root metaclass layout");
+    }
+    if (field<std::uint32_t>(ro, 0) != 2 || field<std::uint32_t>(ro, 8) > pointer_size)
     {
         return reject(ErrorCode::unsupported_objc_metadata,
                       "unsupported Objective-C root class layout");
@@ -224,77 +230,133 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     {
         return malformed("invalid Objective-C class name");
     }
-    constexpr std::size_t method_header_size = 8;
-    const auto method_list_address = field<std::uint64_t>(ro, 32);
-    const auto method_pool = at(relative_lists, method_list_address, method_header_size).empty()
-                                 ? constants
-                                 : relative_lists;
-    const auto header = at(method_pool, method_list_address, method_header_size);
-    if (header.empty())
+    struct DecodedMethod
     {
-        return malformed("Objective-C method list is outside its section");
-    }
-    const auto layout = field<std::uint32_t>(header, 0);
-    const bool relative = layout == (relative_method_flag | relative_method_size);
-    if (!relative && layout != absolute_method_size)
+        std::string_view name;
+        std::string_view encoding;
+        MaccompatObjcImp imp;
+    };
+    const auto decode_method =
+        [&](std::uint64_t method_list_address) -> std::expected<DecodedMethod, ParseError>
     {
-        return reject(ErrorCode::unsupported_objc_metadata,
-                      "unsupported Objective-C method list flags or stride");
-    }
-    const auto method_size = relative ? relative_method_size : absolute_method_size;
-    const auto methods = at(method_pool, method_list_address, method_header_size + method_size);
-    if (methods.empty() || field<std::uint32_t>(header, 4) != 1)
-    {
-        return malformed("expected exactly one Objective-C method entry");
-    }
-    const auto entry = methods.subspan(method_header_size);
-    std::uint64_t name_address = 0;
-    std::uint64_t encoding_address = 0;
-    std::uint64_t imp_address = 0;
-    if (relative)
-    {
-        const auto reference = relative_address(entry, 0);
-        const auto slot = reference ? at(selrefs, *reference, pointer_size) : Bytes{};
-        if (slot.empty() ||
-            static_cast<std::size_t>(slot.data() - selrefs.data()) % pointer_size != 0)
+        constexpr std::size_t method_header_size = 8;
+        const auto method_pool = at(relative_lists, method_list_address, method_header_size).empty()
+                                     ? constants
+                                     : relative_lists;
+        const auto header = at(method_pool, method_list_address, method_header_size);
+        if (header.empty())
         {
-            return malformed("relative Objective-C selector offset does not name a selector slot");
+            return malformed("Objective-C method list is outside its section");
         }
-        name_address = field<std::uint64_t>(slot, 0);
-        const auto encoding_target = relative_address(entry, 4);
-        const auto imp_target = relative_address(entry, 8);
-        if (!encoding_target || !imp_target)
+        const auto layout = field<std::uint32_t>(header, 0);
+        const bool relative = layout == (relative_method_flag | relative_method_size);
+        if (!relative && layout != absolute_method_size)
         {
-            return malformed("relative Objective-C method offset overflows");
+            return reject(ErrorCode::unsupported_objc_metadata,
+                          "unsupported Objective-C method list flags or stride");
         }
-        encoding_address = *encoding_target;
-        imp_address = *imp_target;
-    }
-    else
+        const auto method_size = relative ? relative_method_size : absolute_method_size;
+        const auto methods = at(method_pool, method_list_address, method_header_size + method_size);
+        if (methods.empty() || field<std::uint32_t>(header, 4) != 1)
+        {
+            return malformed("expected exactly one Objective-C method entry");
+        }
+        const auto entry = methods.subspan(method_header_size);
+        std::uint64_t name_address = 0;
+        std::uint64_t encoding_address = 0;
+        std::uint64_t imp_address = 0;
+        if (relative)
+        {
+            const auto reference = relative_address(entry, 0);
+            const auto slot = reference ? at(selrefs, *reference, pointer_size) : Bytes{};
+            if (slot.empty() ||
+                static_cast<std::size_t>(slot.data() - selrefs.data()) % pointer_size != 0)
+            {
+                return malformed(
+                    "relative Objective-C selector offset does not name a selector slot");
+            }
+            name_address = field<std::uint64_t>(slot, 0);
+            const auto encoding_target = relative_address(entry, 4);
+            const auto imp_target = relative_address(entry, 8);
+            if (!encoding_target || !imp_target)
+            {
+                return malformed("relative Objective-C method offset overflows");
+            }
+            encoding_address = *encoding_target;
+            imp_address = *imp_target;
+        }
+        else
+        {
+            name_address = field<std::uint64_t>(entry, 0);
+            encoding_address = field<std::uint64_t>(entry, 8);
+            imp_address = field<std::uint64_t>(entry, 16);
+        }
+        const auto method_name = name_at(methodnames, name_address);
+        const auto encoding = linked_name_at(types, encoding_address);
+        const auto target = at(code, imp_address, 1);
+        if (relative && encoding.empty())
+        {
+            return malformed("relative Objective-C type offset does not name an encoding");
+        }
+        if (relative && target.empty())
+        {
+            return malformed(
+                "relative Objective-C implementation offset is outside executable code");
+        }
+        if (method_name.empty() || encoding.empty() || target.empty())
+        {
+            return malformed("invalid Objective-C method name, encoding or implementation");
+        }
+        if (encoding != "Q@:" && encoding != "Q16@0:8")
+        {
+            return reject(ErrorCode::unsupported_objc_metadata,
+                          "unsupported Objective-C method encoding");
+        }
+        return DecodedMethod{method_name, encoding,
+                             reinterpret_cast<MaccompatObjcImp>(target.data())};
+    };
+    const auto instance_method = decode_method(field<std::uint64_t>(ro, 32));
+    if (!instance_method)
     {
-        name_address = field<std::uint64_t>(entry, 0);
-        encoding_address = field<std::uint64_t>(entry, 8);
-        imp_address = field<std::uint64_t>(entry, 16);
+        return std::unexpected(instance_method.error());
     }
-    const auto method_name = name_at(methodnames, name_address);
-    const auto encoding = linked_name_at(types, encoding_address);
-    const auto target = at(code, imp_address, 1);
-    if (relative && encoding.empty())
+    std::optional<DecodedMethod> class_method;
+    if (const auto meta_methods = field<std::uint64_t>(meta_ro, 32); meta_methods != 0)
     {
-        return malformed("relative Objective-C type offset does not name an encoding");
+        const auto method = decode_method(meta_methods);
+        if (!method)
+        {
+            return std::unexpected(method.error());
+        }
+        class_method = *method;
     }
-    if (relative && target.empty())
+
+    const auto classrefs = section_view(image, mapping, "__objc_classrefs", read | write);
+    const bool has_classrefs = std::ranges::any_of(
+        image.segments,
+        [](const auto& segment)
+        {
+            return std::ranges::any_of(segment.sections,
+                                       [](const auto& section)
+                                       {
+                                           return section.name == "__objc_classrefs" &&
+                                                  section.size != 0;
+                                       });
+        });
+    if (has_classrefs &&
+        (classrefs.size() != pointer_size || field<std::uint64_t>(classrefs, 0) != class_address))
     {
-        return malformed("relative Objective-C implementation offset is outside executable code");
+        return malformed("expected one writable Objective-C class reference to the local root");
     }
-    if (method_name.empty() || encoding.empty() || target.empty())
+    if (has_classrefs)
     {
-        return malformed("invalid Objective-C method name, encoding or implementation");
-    }
-    if (encoding != "Q@:" && encoding != "Q16@0:8")
-    {
-        return reject(ErrorCode::unsupported_objc_metadata,
-                      "unsupported Objective-C method encoding");
+        const auto class_slot = reinterpret_cast<std::uintptr_t>(classrefs.data());
+        const auto selector_begin = reinterpret_cast<std::uintptr_t>(selrefs.data());
+        if (class_slot < selector_begin + selrefs.size() &&
+            selector_begin < class_slot + classrefs.size())
+        {
+            return malformed("Objective-C class and selector references overlap");
+        }
     }
     const auto selref_count = selrefs.size() / pointer_size;
     std::array<std::string_view, max_selrefs> names;
@@ -324,9 +386,13 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
                           "Objective-C selector table is full");
         }
     }
-    const auto selector = logic_compat_objc_selector(method_name.data());
-    const auto imp = reinterpret_cast<MaccompatObjcImp>(target.data());
-    if (!selector || !logic_compat_objc_add_method(registered, selector, imp, encoding.data()))
+    const auto selector = logic_compat_objc_selector(instance_method->name.data());
+    if (!selector ||
+        !logic_compat_objc_add_method(registered, selector, instance_method->imp,
+                                      instance_method->encoding.data()) ||
+        (class_method && !detail::add_class_method(
+                             registered, logic_compat_objc_selector(class_method->name.data()),
+                             class_method->imp, class_method->encoding.data())))
     {
         logic_compat_objc_dispose_class(registered);
         return reject(ErrorCode::unsupported_objc_metadata,
@@ -335,6 +401,10 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     for (std::size_t index = 0; index < selref_count; ++index)
     {
         std::memcpy(selrefs.data() + index * pointer_size, &selectors[index], pointer_size);
+    }
+    if (has_classrefs)
+    {
+        std::memcpy(classrefs.data(), &registered, pointer_size);
     }
     logic_compat_objc_register(registered);
     return registered;

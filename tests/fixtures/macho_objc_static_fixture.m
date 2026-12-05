@@ -9,6 +9,7 @@ extern MaccompatObject object_dispose(MaccompatObject);
 __attribute__((objc_root_class))
 @interface MaccompatStaticRoot
 - (MaccompatObjcWord)answer;
++ (MaccompatObjcWord)answer;
 @end
 
 @implementation MaccompatStaticRoot
@@ -16,9 +17,16 @@ __attribute__((objc_root_class))
 {
     return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OBJC_VALUE : 0;
 }
++ (MaccompatObjcWord)answer
+{
+    return self == objc_getClass("MaccompatStaticRoot") && _cmd == (SEL)sel_registerName("answer")
+               ? MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE
+               : 0;
+}
 @end
 
 MaccompatObjcWord maccompat_fixture_static_result;
+MaccompatObjcWord maccompat_fixture_class_result;
 
 int maccompat_fixture_objc_run(void)
 {
@@ -33,5 +41,6 @@ int maccompat_fixture_objc_run(void)
         return 0;
     }
     maccompat_fixture_static_result = [receiver answer];
+    maccompat_fixture_class_result = [MaccompatStaticRoot answer];
     return !object_dispose((MaccompatObject)receiver);
 }

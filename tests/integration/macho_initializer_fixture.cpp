@@ -649,9 +649,12 @@ int run_static_objc_case(std::string_view variant, bool relative,
         return EXIT_FAILURE;
     }
     MaccompatObjcWord result = 0;
+    MaccompatObjcWord class_result = 0;
     const auto* const slot =
         writable_fixture_slot(*bound, 0, "_maccompat_fixture_static_result", sizeof(result));
-    const bool ready = slot && install_objc_bridge(*bound);
+    const auto* const class_slot =
+        writable_fixture_slot(*bound, 0, "_maccompat_fixture_class_result", sizeof(class_result));
+    const bool ready = slot && class_slot && install_objc_bridge(*bound);
     const auto status = ready ? invoke_fixture_main(*bound, sentinels, offsets) : std::nullopt;
     logic_compat_objc_dispose_class(*cls);
     if (status != 73)
@@ -659,14 +662,16 @@ int run_static_objc_case(std::string_view variant, bool relative,
         return EXIT_FAILURE;
     }
     std::memcpy(&result, slot, sizeof(result));
+    std::memcpy(&class_result, class_slot, sizeof(class_result));
     if (result != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+        class_result != MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE ||
         logic_compat_objc_get_class("MaccompatStaticRoot"))
     {
         return EXIT_FAILURE;
     }
     std::cout << (relative ? "Relative" : "Traditional")
               << " Objective-C method list dispatched [receiver answer]: 0x" << std::hex << result
-              << std::dec << '\n'
+              << ", [MaccompatStaticRoot answer]: 0x" << class_result << std::dec << '\n'
               << std::flush;
     std::cerr << "compiler-generated Objective-C message matched\n";
     return EXIT_SUCCESS;
@@ -696,6 +701,16 @@ TEST(MachOInitializerFixtureDeathTest, DispatchesCompilerEmittedRelativeObjectiv
     ASSERT_EXIT(std::_Exit(run_static_objc_case("relative_objc", true)),
                 ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "compiler-generated Objective-C message matched");
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsMalformedMetaclassBeforeRegistration)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(
+        std::_Exit(run_static_objc_case("invalid-metaclass", false, "root metaclass layout")),
+        ::testing::ExitedWithCode(EXIT_SUCCESS),
+        "malformed Objective-C metadata rejected before registration");
+    std::cout << "Child rejected malformed root metaclass before registration\n";
 }
 
 TEST(MachOInitializerFixtureDeathTest, RejectsMalformedRelativeObjectiveCOffsetsBeforeRegistration)

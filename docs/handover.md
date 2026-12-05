@@ -174,7 +174,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   method, and verifies that unsupported signatures and missing methods fail.
   [Static registration](research/loader-baseline.md#compiler-emitted-objective-c-metadata)
   also validates one compiler-emitted root class, interns its selector
-  references, and supports a compiler-generated instance message.
+  references, and dispatches compiler-generated instance and class messages
+  through separate method tables.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

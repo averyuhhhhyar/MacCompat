@@ -373,7 +373,7 @@ remain unsupported. The static image subset below reuses this messenger.
 
 `objc::register_image` uses the bound graph's retained inspection and
 mapped bytes to validate `__objc_classlist`, root and metaclass records,
-one traditional or relative method entry, and writable `__objc_selrefs`. It bounds
+traditional or relative method entries, and writable `__objc_selrefs`. It bounds
 pointer fields by the appropriate mapped sections, including linker-merged
 class names and encodings in `__cstring`, and verifies that the implementation
 lies in executable `__text`. It checks all records before publishing the
@@ -395,10 +395,18 @@ the same dispatch result and rejection of all three independently corrupted
 offsets before class publication or guest execution.
 
 The supported input is one ivar-free root class, one word-returning instance
-method and up to 32 selector references. Root metaclass records are validated
-but not registered for class-method dispatch. Shared-cache direct selectors,
-class references, protocols, categories, `+load`, and read-only selector slots
-are outside the subset.
+method, an optional word-returning class method, and up to 32 selector
+references. The registrar validates the root metaclass's layout and links,
+loads its method into a separate table, and patches one optional writable
+`__objc_classrefs` slot if it refers to that local class. Under ASan+UBSan,
+Clang's `[receiver answer]` returned `0x0123456789abcdef` and
+`[MaccompatStaticRoot answer]` returned `0xfedcba9876543210` using the same
+selector, with both list formats. Clearing `RO_META` produced a malformed
+metaclass error before class publication or guest execution.
+
+Shared-cache direct selectors, external class references, general metaclass
+objects, inheritance, protocols, categories, `+load`, and read-only reference
+slots are outside the subset.
 
 ### Metadata fuzzing
 
@@ -496,7 +504,7 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Dynamically register a fixture Objective-C root class and selector and
   dispatch a word-returning method.
 - [x] Register compiler-emitted root-class metadata, fix selector references,
-  and dispatch a compiler-generated instance message.
+  and dispatch compiler-generated instance and class messages.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

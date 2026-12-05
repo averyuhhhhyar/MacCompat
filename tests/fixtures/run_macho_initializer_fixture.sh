@@ -73,6 +73,7 @@ build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC mach
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-objc"
+cp -R -- "$scratch/static_objc" "$scratch/invalid-metaclass"
 for field in selector type implementation; do
     cp -R -- "$scratch/relative_objc" "$scratch/invalid-relative-$field"
 done
@@ -119,21 +120,35 @@ file.write_bytes(image)
 file = pathlib.Path(sys.argv[3])
 image = bytearray(file.read_bytes())
 [(size, offset)] = sections_named(image, b"__objc_const")
-[method_list] = [
+method_lists = [
     candidate for candidate in range(offset, offset + size - 7, 8)
     if struct.unpack_from("<II", image, candidate) == (24, 1)
 ]
-struct.pack_into("<I", image, method_list + 4, 0xffffffff)
+assert len(method_lists) == 2
+for method_list in method_lists:
+    struct.pack_into("<I", image, method_list + 4, 0xffffffff)
+file.write_bytes(image)
+
+file = pathlib.Path(sys.argv[4]) / "invalid-metaclass" / "graph_main"
+image = bytearray(file.read_bytes())
+[(size, offset)] = sections_named(image, b"__objc_const")
+[meta_ro] = [
+    candidate for candidate in range(offset, offset + size - 15, 8)
+    if struct.unpack_from("<IIII", image, candidate) == (3, 40, 40, 0)
+]
+# Clear RO_META while retaining the root flag.
+struct.pack_into("<I", image, meta_ro, 2)
 file.write_bytes(image)
 
 for field, displacement in (("selector", 1), ("type", -(1 << 31)), ("implementation", 0)):
     file = pathlib.Path(sys.argv[4]) / ("invalid-relative-" + field) / "graph_main"
     image = bytearray(file.read_bytes())
     [(size, offset)] = sections_named(image, b"__objc_methlist")
-    assert size == 20
-    assert struct.unpack_from("<II", image, offset) == (0x8000000c, 1)
-    field_offset = offset + 8 + {"selector": 0, "type": 4, "implementation": 8}[field]
-    struct.pack_into("<i", image, field_offset, displacement)
+    assert size == 40
+    for method_list in (offset, offset + 20):
+        assert struct.unpack_from("<II", image, method_list) == (0x8000000c, 1)
+        field_offset = method_list + 8 + {"selector": 0, "type": 4, "implementation": 8}[field]
+        struct.pack_into("<i", image, field_offset, displacement)
     file.write_bytes(image)
 PY
 

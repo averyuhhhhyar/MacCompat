@@ -4,6 +4,7 @@
 #include <logic_compat/objc/runtime.h>
 
 #define MACCOMPAT_FIXTURE_OBJC_VALUE 0x0123456789abcdefUL
+#define MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE 0xfedcba9876543210UL
 
 struct MaccompatObjcFixtureBridge
 {
