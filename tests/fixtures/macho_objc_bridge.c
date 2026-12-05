@@ -51,6 +51,12 @@ signed char maccompat_fixture_try_send(MaccompatObject object, MaccompatSelector
     return maccompat_fixture_host_objc.try_send_word(object, selector, result);
 }
 
+#ifdef MACCOMPAT_FIXTURE_LOOKUP_MESSENGER
+MaccompatObjcImp maccompat_fixture_lookup_imp(MaccompatObject object, MaccompatSelector selector)
+{
+    return maccompat_fixture_host_objc.lookup_imp(object, selector);
+}
+#else
 MaccompatObjcWord objc_msgSend(MaccompatObject object, MaccompatSelector selector)
 {
     MaccompatObjcWord result;
@@ -60,3 +66,4 @@ MaccompatObjcWord objc_msgSend(MaccompatObject object, MaccompatSelector selecto
     }
     return result;
 }
+#endif

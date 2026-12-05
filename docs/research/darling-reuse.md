@@ -354,3 +354,17 @@ decoding keys again, and `AppKit/NSWindow.m` sends `NSKeyDown` to the
 first responder. MacCompat keeps native decoding behind SDL and exposes
 only a project-owned Space-down event for the fixture. It imports none
 of the Darling keyboard, responder or text-input implementation.
+
+### `NSWindow` visibility and close
+
+At the same MIT-licensed Cocotron `AppKit/NSWindow.m` pin, `orderFront:`
+orders the window above other windows, and `isVisible` reports the visible
+state. `close` checks `_isClosed`, orders the window out, posts
+`NSWindowWillCloseNotification`, and optionally autoreleases the object.
+`performClose:` adds delegate and document checks before closing.
+
+MacCompat's host-owned `NSWindow` subset preserves the distinction between
+visibility, a native close request, an explicit `close` message, and object
+lifetime. It has no window ordering among multiple windows, notifications,
+delegate checks, or close-time autorelease. It reuses the existing project
+window backend and imports no Cocotron code.

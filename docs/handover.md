@@ -186,7 +186,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   opens a Linux-backed window from a compiler-generated Mach-O Objective-C
   method, repaints after a server-delivered Space key, verifies both software
   frames by X11 readback, and confirms `DestroyNotify` after native close.
-  It uses a project-owned interface, not AppKit classes.
+  A separate [NSWindow lifecycle fixture](research/loader-baseline.md#nswindow-show-and-close)
+  sends `orderFront:`, `isVisible`, and `close` to a host-owned receiver.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.

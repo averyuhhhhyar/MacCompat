@@ -10,6 +10,9 @@
 #include "../fixtures/macho_write_fixture.h"
 
 #ifdef LOGIC_TEST_WINDOW_FIXTURE
+#include <logic_compat/appkit/window.hpp>
+
+#include "../fixtures/macho_nswindow_fixture.h"
 #include "../fixtures/macho_window_fixture.h"
 #include "sdl_window_fixture.hpp"
 #endif
@@ -547,7 +550,7 @@ constexpr MaccompatObjcFixtureBridge objc_bridge{
     logic_compat_objc_get_class,      logic_compat_objc_selector,
     logic_compat_objc_add_method,     logic_compat_objc_create_instance,
     logic_compat_objc_dispose_object, logic_compat_objc_dispose_class,
-    logic_compat_objc_try_send_word};
+    logic_compat_objc_try_send_word,  logic_compat_objc_lookup_imp};
 
 bool install_objc_bridge(const BoundGraph& bound)
 {
@@ -953,6 +956,77 @@ TEST(MachOInitializerFixtureDeathTest, WindowRepaintsAfterSpaceAndExitsCleanly)
                 "guest received Space, repainted, handled close, and returned 73");
     std::cout << "Mach-O Objective-C window fixture repainted after Space, destroyed its window, "
                  "and exited with 73\n";
+}
+
+int run_nswindow_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "nswindow";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_nswindow.dylib", sentinels, offsets) ||
+        !install_objc_bridge(*bound))
+    {
+        return EXIT_FAILURE;
+    }
+    logic_compat::appkit::Window window(MACCOMPAT_FIXTURE_WINDOW_TITLE,
+                                        MACCOMPAT_FIXTURE_WINDOW_WIDTH,
+                                        MACCOMPAT_FIXTURE_WINDOW_HEIGHT);
+    MaccompatObjcWord untouched = 123;
+    if (!window.receiver() ||
+        logic_compat_objc_try_send_word(window.receiver(), logic_compat_objc_selector("close"),
+                                        &untouched) ||
+        untouched != 123)
+    {
+        return EXIT_FAILURE;
+    }
+    const MaccompatNSWindowBridge bridge{
+        window.receiver(), &window, [](void* context)
+        {
+            return request_fixture_window_close()
+                       ? static_cast<logic_compat::appkit::Window*>(context)->wait_for_close(1000)
+                       : MACCOMPAT_WINDOW_ERROR;
+        }};
+    auto* const slot = writable_fixture_slot(*bound, provider_index,
+                                             "_maccompat_fixture_host_nswindow", sizeof(bridge));
+    if (!slot)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto cls = logic_compat::objc::register_image(*bound, 0);
+    if (!cls)
+    {
+        std::cerr << cls.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    std::memcpy(slot, &bridge, sizeof(bridge));
+    const auto status = invoke_fixture_main(*bound, sentinels, offsets);
+    logic_compat_objc_dispose_class(*cls);
+    if (status != 73 || !verify_fixture_window_destroyed() ||
+        !logic_compat_objc_get_class("NSWindow"))
+    {
+        return EXIT_FAILURE;
+    }
+    std::cerr << "NSWindow orderFront:, isVisible and close matched\n";
+    return *status;
+}
+
+TEST(MachOInitializerFixtureDeathTest, NSWindowOrdersFrontAndCloses)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::exit(run_nswindow_case()), ::testing::ExitedWithCode(73),
+                "NSWindow orderFront:, isVisible and close matched");
+    std::cout << "Mach-O NSWindow changed from hidden to visible to closed and exited with 73\n";
 }
 #endif
 

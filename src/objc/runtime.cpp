@@ -16,7 +16,8 @@ using WordMethod = MaccompatObjcWord (*)(MaccompatObject, MaccompatSelector);
 struct Method
 {
     MaccompatSelector selector = nullptr;
-    WordMethod implementation = nullptr;
+    MaccompatObjcImp implementation = nullptr;
+    bool word_return = false;
 };
 
 using MethodTable = std::array<Method, 16>;
@@ -89,7 +90,10 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
                 const char* types)
 {
     const auto encoding = bounded_name(types);
-    if (!valid_selector(selector) || !method || (encoding != "Q@:" && encoding != "Q16@0:8") ||
+    const bool word_return = encoding == "Q@:" || encoding == "Q16@0:8";
+    if (!valid_selector(selector) || !method ||
+        (!word_return && encoding != "v16@0:8" && encoding != "v24@0:8@16" &&
+         encoding != "c16@0:8") ||
         std::ranges::find(methods, selector, &Method::selector) != methods.end())
     {
         return false;
@@ -99,8 +103,28 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
     {
         return false;
     }
-    *slot = {selector, reinterpret_cast<WordMethod>(method)};
+    *slot = {selector, method, word_return};
     return true;
+}
+
+const Method* find_method(MaccompatObject object, MaccompatSelector selector)
+{
+    auto cls = reinterpret_cast<MaccompatClass>(object);
+    const bool class_send = valid_class(cls) && cls->registered;
+    if (!class_send)
+    {
+        cls = contains_handle(objects, object) ? object->cls : nullptr;
+    }
+    for (; cls; cls = cls->superclass)
+    {
+        const auto& methods = class_send ? cls->class_methods : cls->methods;
+        const auto method = std::ranges::find(methods, selector, &Method::selector);
+        if (method != methods.end())
+        {
+            return &*method;
+        }
+    }
+    return nullptr;
 }
 
 } // namespace
@@ -230,21 +254,18 @@ signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSel
         *result = 0;
         return 1;
     }
-    auto cls = reinterpret_cast<MaccompatClass>(object);
-    const bool class_send = valid_class(cls) && cls->registered;
-    if (!class_send)
+    const auto* method = find_method(object, selector);
+    if (!method || !method->word_return)
     {
-        cls = contains_handle(objects, object) ? object->cls : nullptr;
+        return 0;
     }
-    for (; cls; cls = cls->superclass)
-    {
-        const auto& methods = class_send ? cls->class_methods : cls->methods;
-        const auto method = std::ranges::find(methods, selector, &Method::selector);
-        if (method != methods.end())
-        {
-            *result = method->implementation(object, selector);
-            return 1;
-        }
-    }
-    return 0;
+    *result = reinterpret_cast<WordMethod>(method->implementation)(object, selector);
+    return 1;
+}
+
+MaccompatObjcImp logic_compat_objc_lookup_imp(MaccompatObject object, MaccompatSelector selector)
+{
+    const auto* method =
+        object && valid_selector(selector) ? find_method(object, selector) : nullptr;
+    return method ? method->implementation : nullptr;
 }

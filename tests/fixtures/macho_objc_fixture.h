@@ -19,6 +19,7 @@ struct MaccompatObjcFixtureBridge
     MaccompatObject (*dispose_object)(MaccompatObject);
     void (*dispose_class)(MaccompatClass);
     signed char (*try_send_word)(MaccompatObject, MaccompatSelector, MaccompatObjcWord*);
+    MaccompatObjcImp (*lookup_imp)(MaccompatObject, MaccompatSelector);
 };
 
 struct MaccompatObjcFixtureResult

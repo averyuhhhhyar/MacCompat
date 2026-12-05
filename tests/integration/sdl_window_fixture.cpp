@@ -121,7 +121,7 @@ bool send_x11_space(Display* sender, Window root)
     return true;
 }
 
-bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
+bool observe_x11_window(SDL_Window* window, XWindowAttributes& attributes)
 {
     const auto properties = SDL_GetWindowProperties(window);
     const auto xid = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
@@ -132,28 +132,26 @@ bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
         return false;
     }
     XSync(owner, False);
-    if (!after_space)
+    if (!observer)
     {
         observer.reset(XOpenDisplay(DisplayString(owner)));
         x11_window = static_cast<Window>(xid);
+        if (observer)
+        {
+            XSelectInput(observer.get(), x11_window, StructureNotifyMask);
+        }
     }
     if (!observer || x11_window != static_cast<Window>(xid))
     {
         return false;
     }
-    auto* const sender = observer.get();
-    XWindowAttributes attributes{};
-    if (!XGetWindowAttributes(sender, x11_window, &attributes) ||
-        attributes.map_state != IsViewable || attributes.width != frame_width ||
-        attributes.height != frame_height || !verify_x11_frame(sender, x11_window, after_space))
-    {
-        return false;
-    }
-    if (!after_space)
-    {
-        XSelectInput(sender, x11_window, StructureNotifyMask);
-        return send_x11_space(sender, attributes.root);
-    }
+    return XGetWindowAttributes(observer.get(), x11_window, &attributes) &&
+           attributes.map_state == IsViewable && attributes.width == frame_width &&
+           attributes.height == frame_height;
+}
+
+bool send_x11_close(Display* sender)
+{
     const auto protocols = XInternAtom(sender, "WM_PROTOCOLS", True);
     const auto delete_window = XInternAtom(sender, "WM_DELETE_WINDOW", True);
     if (protocols == None || delete_window == None)
@@ -176,7 +174,29 @@ bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
               << std::flush;
     return true;
 }
+
+bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
+{
+    XWindowAttributes attributes{};
+    if (!observe_x11_window(window, attributes) ||
+        !verify_x11_frame(observer.get(), x11_window, after_space))
+    {
+        return false;
+    }
+    return after_space ? send_x11_close(observer.get())
+                       : send_x11_space(observer.get(), attributes.root);
+}
 #endif
+
+bool queue_sdl_close()
+{
+    SDL_Event unrelated{};
+    unrelated.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    SDL_Event close{};
+    close.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    close.window.windowID = fixture_id;
+    return SDL_PushEvent(&unrelated) && SDL_PushEvent(&close);
+}
 
 bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bool after_space)
 {
@@ -218,23 +238,11 @@ bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bo
         space.key.down = true;
         return SDL_PushEvent(&space);
     }
-    SDL_Event unrelated{};
-    unrelated.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-    SDL_Event close{};
-    close.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-    close.window.windowID = SDL_GetWindowID(native);
-    return SDL_PushEvent(&unrelated) && SDL_PushEvent(&close);
+    return queue_sdl_close();
 }
 
-} // namespace
-
-MaccompatWindow* open_fixture_window(const char* title, int width, int height)
+SDL_Window* observe_fixture_window()
 {
-    auto* const window = logic_compat_window_open(title, width, height);
-    if (!window)
-    {
-        return nullptr;
-    }
     int count = 0;
     auto** const windows = SDL_GetWindows(&count);
     auto* const native = windows && count == 1 ? windows[0] : nullptr;
@@ -247,20 +255,50 @@ MaccompatWindow* open_fixture_window(const char* title, int width, int height)
         std::string_view(SDL_GetWindowTitle(native)) != MACCOMPAT_FIXTURE_WINDOW_TITLE ||
         (SDL_GetWindowFlags(native) & SDL_WINDOW_HIDDEN) != 0)
     {
-        logic_compat_window_destroy(window);
         return nullptr;
     }
     fixture_id = SDL_GetWindowID(native);
     const std::string_view driver(SDL_GetCurrentVideoDriver());
     if (fixture_id == 0)
     {
-        logic_compat_window_destroy(window);
         return nullptr;
     }
     std::cout << "SDL " << driver << " created the Mach-O fixture's shown " << actual_width << 'x'
               << actual_height << " window\n"
               << std::flush;
+    return native;
+}
+
+} // namespace
+
+MaccompatWindow* open_fixture_window(const char* title, int width, int height)
+{
+    auto* const window = logic_compat_window_open(title, width, height);
+    if (window && !observe_fixture_window())
+    {
+        logic_compat_window_destroy(window);
+        return nullptr;
+    }
     return window;
+}
+
+bool request_fixture_window_close()
+{
+    auto* const native = observe_fixture_window();
+    if (!native)
+    {
+        return false;
+    }
+    if (std::string_view(SDL_GetCurrentVideoDriver()) == "x11")
+    {
+#ifdef LOGIC_TEST_X11_CLOSE
+        XWindowAttributes attributes{};
+        return observe_x11_window(native, attributes) && send_x11_close(observer.get());
+#else
+        return false;
+#endif
+    }
+    return queue_sdl_close();
 }
 
 int present_fixture_frame(MaccompatWindow* window, const unsigned char* pixels, size_t byte_count,
@@ -283,7 +321,12 @@ void destroy_fixture_window(MaccompatWindow* window)
 {
     const bool still_open = fixture_id != 0 && SDL_GetWindowFromID(fixture_id) != nullptr;
     logic_compat_window_destroy(window);
-    destroyed = still_open && (SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0;
+    destroyed = verify_fixture_window_destroyed() && still_open;
+}
+
+bool verify_fixture_window_destroyed()
+{
+    bool closed = fixture_id != 0 && (SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0;
 #ifdef LOGIC_TEST_X11_CLOSE
     if (observer)
     {
@@ -291,7 +334,7 @@ void destroy_fixture_window(MaccompatWindow* window)
         XSync(observer.get(), False);
         const bool notified =
             XCheckTypedWindowEvent(observer.get(), x11_window, DestroyNotify, &event) != 0;
-        destroyed = destroyed && notified;
+        closed = closed && notified;
         observer.reset();
         if (notified)
         {
@@ -299,6 +342,7 @@ void destroy_fixture_window(MaccompatWindow* window)
         }
     }
 #endif
+    return closed;
 }
 
 bool fixture_window_completed()

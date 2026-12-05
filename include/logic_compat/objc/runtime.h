@@ -30,6 +30,10 @@ extern "C"
     // Supports a word return and only self/_cmd. Failure leaves *result unchanged.
     signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSelector selector,
                                                 MaccompatObjcWord* result);
+    // Returns the implementation for a supported method, or null. The caller
+    // must use the method's actual calling convention.
+    MaccompatObjcImp logic_compat_objc_lookup_imp(MaccompatObject object,
+                                                  MaccompatSelector selector);
 
 #ifdef __cplusplus
 }
