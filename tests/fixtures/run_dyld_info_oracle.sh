@@ -53,7 +53,7 @@ if [ -e "$stubs/AppKit.tbd" ]; then
     compile -fobjc-arc -c "$fixtures/macho_appkit_window_app.m" -o "$scratch/window.o"
     link -e _main -o "$images/WindowApp" "$scratch/window.o" "$stubs/libobjc.A.dylib.tbd" \
         "$stubs/libSystem.B.dylib.tbd" "$stubs/Foundation.tbd" "$stubs/AppKit.tbd" \
-        "$stubs/CoreGraphics.tbd"
+        "$stubs/CoreGraphics.tbd" "$stubs/QuartzCore.tbd"
 fi
 
 "$inspector" "$images/ObjcApp" | grep 'Dyld info: rebase'

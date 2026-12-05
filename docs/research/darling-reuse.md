@@ -187,6 +187,21 @@ decoding, layout or composition playback to reuse. MacCompat uses GNUstep
 `NSView` for the archived view and independently implements the three explicit
 failure/status methods KeyCastr calls. No Darling source was imported.
 
+### QuartzCore path and animation
+
+The pinned [Darling Cocotron QuartzCore](https://github.com/darlinghq/darling-cocotron/tree/fea5f3222081461c7af4520ec1304a4f7a5ccf88/QuartzCore)
+has working `CAShapeLayer` and `CABasicAnimation` implementations.
+`CAShapeLayer.m` (Lubos Dolezel, GPL-3.0-or-later) uses copied paths and
+retained colors, with drawing through CoreGraphics and its layer renderer.
+`CABasicAnimation.m` stores endpoints in the animation base classes;
+`CAAnimation.m` carries a GPL-3.0-or-later notice. The complete library
+depends on Darling's CoreFoundation, Onyx2D, OpenGL, IOSurface, and other
+frameworks. MacCompat adapts the shape ownership code with its notice
+preserved and uses GNUstep paths and drawing in place of that renderer.
+The end-to-end fixture tests mutation isolation, fill, stroke, and the
+actual opacity fade. See the [dependency record](../../third_party/README.md)
+for the exact adapted file.
+
 ### Carbon keyboard layout
 
 The [Darling Carbon pin above](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/Carbon)

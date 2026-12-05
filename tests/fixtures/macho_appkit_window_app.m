@@ -35,6 +35,21 @@ extern void CGContextSetRGBFillColor(CGContextRef, double, double, double, doubl
 extern void CGContextFillRect(CGContextRef, CGRect);
 extern void exit(int) __attribute__((noreturn));
 
+#ifndef MACCOMPAT_FROM_NIB
+typedef struct CGPath* CGMutablePathRef;
+typedef struct
+{
+    double a, b, c, d, tx, ty;
+} CGAffineTransform;
+extern CGMutablePathRef CGPathCreateMutable(void);
+extern void CGPathRelease(const struct CGPath* path);
+extern void CGPathMoveToPoint(CGMutablePathRef, const CGAffineTransform*, double, double);
+extern void CGPathAddLineToPoint(CGMutablePathRef, const CGAffineTransform*, double, double);
+extern void CGPathAddCurveToPoint(CGMutablePathRef, const CGAffineTransform*, double, double,
+                                  double, double, double, double);
+extern void CGPathCloseSubpath(CGMutablePathRef);
+#endif
+
 __attribute__((objc_root_class))
 @interface NSObject
 {
@@ -56,6 +71,39 @@ __attribute__((objc_root_class))
 @end
 extern NSString* NSHomeDirectory(void);
 
+#ifndef MACCOMPAT_FROM_NIB
+@interface NSNumber : NSObject
++ (NSNumber*)numberWithDouble:(double)value;
+@end
+
+@interface NSColor : NSObject
++ (NSColor*)whiteColor;
++ (NSColor*)blackColor;
+- (const void*)CGColor;
+@end
+
+@interface CABasicAnimation : NSObject
++ (instancetype)animationWithKeyPath:(NSString*)path;
+@property(retain) id fromValue;
+@property(retain) id toValue;
+@property double duration;
+@end
+
+@interface CALayer : NSObject
+@property(nonatomic) float opacity;
+- (void)addSublayer:(CALayer*)layer;
+- (void)addAnimation:(CABasicAnimation*)animation forKey:(NSString*)key;
+@end
+
+@interface CAShapeLayer : CALayer
++ (instancetype)layer;
+- (void)setPath:(const struct CGPath*)path;
+- (void)setFillColor:(const void*)color;
+- (void)setStrokeColor:(const void*)color;
+- (void)setLineWidth:(double)width;
+@end
+#endif
+
 @interface NSArray : NSObject
 - (unsigned long)count;
 - (id)objectAtIndex:(unsigned long)index;
@@ -76,6 +124,9 @@ extern NSString* NSHomeDirectory(void);
 @class NSWindow;
 
 @interface NSView : NSResponder
+#ifndef MACCOMPAT_FROM_NIB
+- (CALayer*)layer;
+#endif
 - (instancetype)initWithFrame:(CGRect)frame;
 - (CGRect)bounds;
 - (CGRect)frame;
@@ -153,6 +204,9 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
 }
 @property(nonatomic) long awakened;
 @property(nonatomic) BOOL decodedKeyView;
+#ifndef MACCOMPAT_FROM_NIB
+@property(nonatomic, strong) CAShapeLayer* clickOverlay;
+#endif
 - (void)showSpacePressed;
 @end
 
@@ -250,6 +304,18 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
     }
 #else
     [self showSpacePressed];
+    CABasicAnimation* fade =
+        [CABasicAnimation animationWithKeyPath:[NSString stringWithUTF8String:"opacity"]];
+    fade.fromValue = @1.0;
+    fade.toValue = @0.0;
+    fade.duration = 0.8;
+    [self.clickOverlay addAnimation:fade forKey:[NSString stringWithUTF8String:"clickFade"]];
+    fade.fromValue = @0.0;
+    self.clickOverlay.opacity = 0;
+    if (self.clickOverlay.opacity != 0)
+    {
+        exit(35);
+    }
 #endif
 }
 @end
@@ -362,6 +428,28 @@ static BOOL same(NSString* text, const char* expected)
 }
 
 #else
+static void add_click_overlay(ColorView* view)
+{
+    CAShapeLayer* overlay = [CAShapeLayer layer];
+    CGMutablePathRef path = CGPathCreateMutable();
+    const CGAffineTransform position = {1, 0, 0, 1, 16, 136};
+    CGPathMoveToPoint(path, &position, 0, 0);
+    CGPathAddLineToPoint(path, &position, 32, 0);
+    CGPathAddCurveToPoint(path, &position, 32, 8, 32, 24, 32, 32);
+    CGPathAddLineToPoint(path, &position, 0, 32);
+    CGPathCloseSubpath(path);
+    [overlay setPath:path];
+    // Mutating the original path must not add a stroke to the overlay.
+    CGPathMoveToPoint(path, 0, 100, 100);
+    CGPathAddLineToPoint(path, 0, 128, 128);
+    CGPathRelease(path);
+    [overlay setFillColor:[[NSColor whiteColor] CGColor]];
+    [overlay setStrokeColor:[[NSColor blackColor] CGColor]];
+    [overlay setLineWidth:2];
+    [[view layer] addSublayer:overlay];
+    view.clickOverlay = overlay;
+}
+
 @interface AppDelegate : NSObject
 @property(nonatomic, strong) NSWindow* window;
 @end
@@ -374,6 +462,7 @@ static BOOL same(NSString* text, const char* expected)
     // Titled and closable, buffered.
     self.window = [[NSWindow alloc] initWithContentRect:frame styleMask:3 backing:2 defer:0];
     ColorView* view = [[ColorView alloc] initWithFrame:frame];
+    add_click_overlay(view);
     [self.window setContentView:view];
     [self.window makeKeyAndOrderFront:nil];
     if (![self.window makeFirstResponder:view] || ![self.window isVisible])

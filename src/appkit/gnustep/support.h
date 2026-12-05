@@ -43,6 +43,25 @@ extern "C"
                                                double alpha);
     void logic_compat_CGContextFillRect(void* context, LogicCompatCGRect rect);
 
+    typedef struct LogicCompatCGAffineTransform
+    {
+        double a, b, c, d, tx, ty;
+    } LogicCompatCGAffineTransform;
+
+    // Paths use NSBezierPath storage, shared with the AppKit drawing glue.
+    void* logic_compat_CGPathCreateMutable(void);
+    void logic_compat_CGPathRelease(const void* path);
+    void logic_compat_CGPathMoveToPoint(void* path, const LogicCompatCGAffineTransform* transform,
+                                        double x, double y);
+    void logic_compat_CGPathAddLineToPoint(void* path,
+                                           const LogicCompatCGAffineTransform* transform, double x,
+                                           double y);
+    void logic_compat_CGPathAddCurveToPoint(void* path,
+                                            const LogicCompatCGAffineTransform* transform,
+                                            double x1, double y1, double x2, double y2, double x,
+                                            double y);
+    void logic_compat_CGPathCloseSubpath(void* path);
+
     // A parsed NIBArchive file. The types are numbered as in the file.
     enum
     {

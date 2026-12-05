@@ -45,12 +45,13 @@ link() {
 observe() {
     label=$1
     program=$2
+    shift 2
     "$launcher" "$program" > "$scratch/log" 2>&1 &
     pid=$!
     status=0
     # GNUstep publishes _NET_WM_PID only under an EWMH window manager, and the
     # test display has none, so the window is matched by its class.
-    "$observer" "$pid" --window-class WindowApp || status=$?
+    "$observer" "$pid" --window-class WindowApp "$@" || status=$?
     if [ "$status" -ne 0 ]; then
         kill -9 "$pid" 2>/dev/null || :
     fi
@@ -83,8 +84,8 @@ nib=$contents/Resources/Base.lproj/MainMenu.nib
 "$stub_writer" --write-nib "$nib" window
 for fixups in -fixup_chains -no_fixup_chains; do
     link "$fixups" -o "$scratch/WindowApp" "$scratch/app.o" \
-        "$scratch/stubs/Foundation.tbd" "$scratch/stubs/AppKit.tbd"
-    observe "built in code, $fixups" "$scratch/WindowApp"
+        "$scratch/stubs/Foundation.tbd" "$scratch/stubs/AppKit.tbd" "$scratch/stubs/QuartzCore.tbd"
+    observe "QuartzCore opacity fade, $fixups" "$scratch/WindowApp" --opacity-overlay
     link "$fixups" -o "$contents/MacOS/WindowApp" "$scratch/nib-app.o" \
         "$scratch/stubs/Cocoa.tbd" "$scratch/stubs/Quartz.tbd"
     observe "from a nib via Cocoa and Quartz, $fixups" "$contents/MacOS/WindowApp"
@@ -142,6 +143,7 @@ expect_missing_import Cocoa '_OBJC_CLASS_$_Protocol'
 expect_missing_import Cocoa '_OBJC_CLASS_$_NSPersistentContainer'
 expect_missing_import Quartz '_OBJC_CLASS_$_NSView'
 expect_missing_import Quartz '_OBJC_CLASS_$_PDFView'
+expect_missing_import QuartzCore '_OBJC_CLASS_$_CATextLayer'
 
 # GNUstep's per-user state must land in the guest home, never the real one.
 if [ "$had_gnustep_directory" = no ] && [ -e "$real_home/GNUstep" ]; then

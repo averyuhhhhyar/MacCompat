@@ -199,6 +199,25 @@ KCVisualizer: missing dependency /System/Library/Frameworks/QuartzCore.framework
 `CAShapeLayer` from QuartzCore. This run still exited 1 before `LC_MAIN`,
 so no KeyCastr keyboard-layout calls or window behavior were observed.
 
+### KeyCastr after QuartzCore
+
+[`KCMouseEventVisualizer.m` at the matching release](https://github.com/keycastr/keycastr/blob/1e552a150afdf8f73fa4a12ba3cca1bbf09eb6ab/keycastr/KCMouseEventVisualizer.m)
+constructs a `CAShapeLayer` with a copied CoreGraphics path, stroke color,
+fill color, and line width. It attaches the shape to the content view
+and adds a `CABasicAnimation` from opacity 1 to 0 on mouse-up. The
+[QuartzCore window fixture](host-frameworks.md#quartzcore-shape-overlays)
+checks that rendering path using Space to trigger the fade.
+
+With the QuartzCore host image present, unmodified KeyCastr 0.11.1 under
+Xvfb and ASan+UBSan advanced past QuartzCore and exited 1:
+
+```text
+KCVisualizer: missing dependency /System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices
+```
+
+`KCVisualizer` imports `UCKeyTranslate` from that image. The launcher still
+stopped before `LC_MAIN`; the original app's overlay was not rendered.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

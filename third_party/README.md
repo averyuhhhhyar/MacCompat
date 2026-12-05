@@ -97,3 +97,12 @@ configuration](../docs/setup/environment.md) for display dependencies.
 For updates, resolve the stable tag to a commit, verify the archive and licenses, update this
 record, then repeat the clean offline build and optional SDL build. Keep project configuration
 in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
+
+## Adapted Darling source
+
+* [`QuartzCore/CAShapeLayer.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/QuartzCore/CAShapeLayer.m),
+  Darling Cocotron commit `fea5f3222081461c7af4520ec1304a4f7a5ccf88`: GPL-3.0-or-later,
+  copyright Lubos Dolezel (2019). The copy-on-assignment path and retained color
+  setters were adapted in [`src/appkit/gnustep/quartz_core.m`](../src/appkit/gnustep/quartz_core.m)
+  with the original notice. The port uses GNUstep `NSBezierPath` and `NSColor`
+  handles and does not bring in Darling's renderer or its dependencies.

@@ -35,7 +35,14 @@ unsigned long expected_rgb(int x, int y, bool after_space)
     return after_space && quadrant == 0 ? top_left_after_space : quadrant_colors[quadrant];
 }
 
-bool verify_frame(Display* display, Window window, bool after_space)
+enum class Frame
+{
+    initial,
+    fading,
+    repainted
+};
+
+bool verify_frame(Display* display, Window window, Frame frame, bool overlay)
 {
     const auto destroy_image = [](XImage* image)
     {
@@ -64,15 +71,43 @@ bool verify_frame(Display* display, Window window, bool after_space)
             const auto rgb = (((pixel & image->red_mask) >> red_shift) << 16) |
                              (((pixel & image->green_mask) >> green_shift) << 8) |
                              ((pixel & image->blue_mask) >> blue_shift);
-            if (rgb != expected_rgb(x, y, after_space))
+            auto expected = expected_rgb(x, y, frame != Frame::initial);
+            if (overlay && x >= 15 && x <= 48 && y >= 31 && y <= 64)
+            {
+                if (frame == Frame::initial)
+                {
+                    expected = x >= 17 && x <= 46 && y >= 33 && y <= 62 ? 0xffffff : 0;
+                }
+                else if (frame == Frame::fading)
+                {
+                    // The center must show a real blend of white over the
+                    // repainted blue quadrant, never the previous red frame.
+                    if (x == 32 && y == 48 &&
+                        ((rgb >> 16) <= 0x28 || (rgb >> 16) >= 0xff || ((rgb >> 8) & 0xff) < 0xcc ||
+                         (rgb & 0xff) < 0xe1))
+                    {
+                        return false;
+                    }
+                    continue;
+                }
+            }
+            if (rgb != expected)
             {
                 return false;
             }
         }
     }
-    std::cout << "XGetImage verified all " << frame_width * frame_height
-              << (after_space ? " pixels after guest received Space\n" : " initial pixels\n")
-              << std::flush;
+    if (frame == Frame::fading)
+    {
+        std::cout << "XGetImage verified a partially transparent shape frame\n" << std::flush;
+    }
+    else
+    {
+        std::cout << "XGetImage verified all " << frame_width * frame_height
+                  << (frame == Frame::initial ? " initial pixels\n"
+                                              : " pixels after guest received Space\n")
+                  << std::flush;
+    }
     return true;
 }
 
@@ -197,7 +232,7 @@ bool within_three_seconds(auto action)
     return false;
 }
 
-bool observe(unsigned long pid, std::string_view window_class)
+bool observe(unsigned long pid, std::string_view window_class, bool overlay)
 {
     const std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),
                                                                      XCloseDisplay);
@@ -221,17 +256,23 @@ bool observe(unsigned long pid, std::string_view window_class)
     std::cout << "External X11 observer found a viewable 320x200 window for PID " << pid << '\n'
               << std::flush;
     XSelectInput(display.get(), window, StructureNotifyMask);
-    const bool painted = within_three_seconds(
-                             [&]
-                             {
-                                 return verify_frame(display.get(), window, false);
-                             }) &&
-                         send_space(display.get(), root, window) &&
-                         within_three_seconds(
-                             [&]
-                             {
-                                 return verify_frame(display.get(), window, true);
-                             });
+    const bool painted =
+        within_three_seconds(
+            [&]
+            {
+                return verify_frame(display.get(), window, Frame::initial, overlay);
+            }) &&
+        send_space(display.get(), root, window) &&
+        (!overlay || within_three_seconds(
+                         [&]
+                         {
+                             return verify_frame(display.get(), window, Frame::fading, true);
+                         })) &&
+        within_three_seconds(
+            [&]
+            {
+                return verify_frame(display.get(), window, Frame::repainted, overlay);
+            });
     if (!send_close(display.get(), window))
     {
         return false;
@@ -253,10 +294,13 @@ bool observe(unsigned long pid, std::string_view window_class)
 
 int main(int argc, char** argv)
 {
-    const bool by_class = argc == 4 && std::string_view(argv[2]) == "--window-class" && *argv[3];
+    const bool overlay = argc == 5 && std::string_view(argv[4]) == "--opacity-overlay";
+    const bool by_class =
+        (argc == 4 || overlay) && std::string_view(argv[2]) == "--window-class" && *argv[3];
     if (argc != 2 && !by_class)
     {
-        std::cerr << "Usage: x11-window-observer APPLICATION_PID [--window-class NAME]\n"
+        std::cerr << "Usage: x11-window-observer APPLICATION_PID [--window-class NAME "
+                     "[--opacity-overlay]]\n"
                      "Without a class the window is matched by _NET_WM_PID.\n";
         return EXIT_FAILURE;
     }
@@ -269,5 +313,5 @@ int main(int argc, char** argv)
         std::cerr << "Invalid application PID\n";
         return EXIT_FAILURE;
     }
-    return observe(pid, by_class ? argv[3] : "") ? EXIT_SUCCESS : EXIT_FAILURE;
+    return observe(pid, by_class ? argv[3] : "", overlay) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

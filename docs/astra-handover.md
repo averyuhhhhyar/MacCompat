@@ -30,7 +30,7 @@ Without a display they are skipped.
 | `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation | No dyld API for guests, no threads, empty environment |
 | `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
 | `src/darwin/` | `getpid`, `write` and a Darwin `errno` | Everything else of libSystem is a [short table](research/host-frameworks.md#libsystem) |
-| `src/appkit/` | `NSApplicationMain`, NIBArchive decoding into GNUstep's menu, window and view classes, and Objective-C glue in `gnustep/` (compiled by clang) for containment, key codes and CoreGraphics | Seven CoreGraphics functions; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
+| `src/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
 | `third_party/` | libobjc2, GNUstep make, base, gui and back, built offline by clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
 Foundation and AppKit are GNUstep's. Do not hand-write Foundation or AppKit
@@ -50,11 +50,13 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   CoreGraphics, repaints after a key press and terminates on close. A
   separate X11 client checks all 64,000 pixels before and after and the
   window's destruction. The window can be constructed by guest code or
-   loaded from a nib through the Cocoa umbrella, where the repaint goes
-   through a decoded menu action. The nib also contains a Quartz `QCView`;
-   its layout and outlet are tested, and composition playback reports
-   failure explicitly. Unsupported Cocoa and Quartz imports are rejected
-   before guest execution.
+  loaded from a nib through the Cocoa umbrella, where the repaint goes
+  through a decoded menu action. The nib also contains a Quartz `QCView`;
+  its layout and outlet are tested, and composition playback reports
+  failure explicitly. Unsupported framework imports are rejected
+  before guest execution.
+  The code-built window also verifies a QuartzCore shape's fill, stroke,
+  and intermediate opacity frame during its fade.
 * `appkit.nib-application`: a bundle with a NIBArchive main nib, outlet
   connection, principal-class selection and `Info.plist` errors.
 * `appkit.carbon-layout`: `KCVisualizer`'s five Carbon imports read an XKB
@@ -100,7 +102,7 @@ without ccache took 36.55 s at four jobs; the no-op build took under
 
 1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
    past binding. Sloth first needs Sparkle's `libcompression.dylib`
-   dependency; KeyCastr now stops at `KCVisualizer`'s QuartzCore dependency.
+   dependency; KeyCastr now stops at `KCVisualizer`'s CoreServices dependency.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

@@ -23,9 +23,10 @@ the symbols the launcher provides.
 | `/usr/lib/libobjc.A.dylib` | The table in `src/objc/gnu/adapter.cpp`: Darwin-contract messengers, and libobjc2's own functions for ownership, weak references, properties, associated objects, `@synchronized` and class queries |
 | `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
-| AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus the project's `NSApplicationMain` and seven CoreGraphics functions |
+| AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
+| QuartzCore | With AppKit enabled, provides `CAShapeLayer` and `CABasicAnimation` for [path overlays and opacity fades](#quartzcore-shape-overlays) |
 | Carbon | With AppKit enabled, exports the five [keyboard-layout symbols](#carbon-keyboard-layout) used by `KCVisualizer` |
 
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
@@ -52,6 +53,30 @@ by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
 report the unsupported operation, and `isRendering` reports no rendering.
 Only ordinary view archive keys are honored. Quartz rejects strong imports
 of `PDFView` and AppKit's `NSView` class at bind time.
+
+## QuartzCore shape overlays
+
+`NSView.layer` lazily attaches a non-interactive drawing view backed by a
+small layer tree. A shape layer copies its path, retains its fill and
+stroke colors, and paints through GNUstep. The six CoreGraphics path
+functions used by `KCVisualizer` construct an AppKit-backed mutable path.
+`NSColor.CGColor` supplies the borrowed color handle for these layer setters.
+
+An explicit `CABasicAnimation` with the `opacity` key path and numeric
+endpoints snapshots those values and interpolates them linearly. Each
+layer supports one opacity animation; when it finishes the layer paints
+at its model opacity. The main run loop requests repaint frames only while
+the attached tree is animating. This subset assumes main-thread view and
+layer mutations. There are no transactions, presentation
+layer queries, separate animation-key slots, implicit animations, or general
+Core Animation compositing.
+
+`appkit.window` verifies the filled and stroked path, isolation from source
+path mutation, a partially transparent frame during the fade, and the
+full final frame. Changing the animation object after adding it does not
+change the fade. The external X11 observer checks both Mach-O fixup formats.
+Replacing the path copy with a retain in a scratch build made the observer
+reject the first frame. Imports such as `CATextLayer` remain unsupported.
 
 ## Carbon keyboard layout
 
@@ -177,7 +202,7 @@ decision, the containment measures and the tests. The project supplies only:
 |---|---|---|
 | `NSApplicationMain` | `src/appkit/gnustep_appkit.cpp` | Reads the bundle metadata, takes the principal class's shared application, loads the main nib, runs the event loop and returns 0 when it stops |
 | NIBArchive loading | `src/appkit/nib_archive.cpp`, `src/appkit/gnustep/nib.m` | Adapts the archive's object and value tables to `NSKeyedUnarchiver`. GNUstep decodes menus, views and window templates, connects outlets and actions, sends `awakeFromNib` and shows visible windows. Other nib formats still go to GNUstep's original loader |
-| CoreGraphics | `src/appkit/gnustep/coregraphics.m` | `CGContextSaveGState`, `RestoreGState`, `TranslateCTM`, `ScaleCTM`, `ClipToRect`, `SetRGBFillColor`, `FillRect`, as GNUstep graphics-context operators. Nothing else of CoreGraphics exists on this path |
+| CoreGraphics | `src/appkit/gnustep/coregraphics.m` | Graphics state, scale, translation, clipped rectangle fill, and mutable paths (move, line, cubic curve, close) backed by GNUstep |
 | Containment and key codes | `src/appkit/gnustep/policy.m`, `events.m` | Process-local distributed notifications, refused workspace launches, `-[NSGraphicsContext CGContext]`, macOS virtual key codes |
 
 The archive loader is registered with GNUstep, so `NSApplicationMain` and

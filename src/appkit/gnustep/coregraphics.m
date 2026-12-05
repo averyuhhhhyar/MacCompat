@@ -69,3 +69,56 @@ void logic_compat_CGContextFillRect(void* context, LogicCompatCGRect rect)
         DPSrectfill(graphics(context), rect.x, rect.y, rect.width, rect.height);
     }
 }
+
+static NSPoint path_point(const LogicCompatCGAffineTransform* transform, double x, double y)
+{
+    if (transform)
+    {
+        return NSMakePoint(transform->a * x + transform->c * y + transform->tx,
+                           transform->b * x + transform->d * y + transform->ty);
+    }
+    return NSMakePoint(x, y);
+}
+
+void* logic_compat_CGPathCreateMutable(void)
+{
+    return [[NSBezierPath alloc] init];
+}
+
+void logic_compat_CGPathRelease(const void* path)
+{
+    [(NSBezierPath*)path release];
+}
+
+void logic_compat_CGPathMoveToPoint(void* path, const LogicCompatCGAffineTransform* transform,
+                                    double x, double y)
+{
+    [(NSBezierPath*)path moveToPoint:path_point(transform, x, y)];
+}
+
+void logic_compat_CGPathAddLineToPoint(void* path, const LogicCompatCGAffineTransform* transform,
+                                       double x, double y)
+{
+    [(NSBezierPath*)path lineToPoint:path_point(transform, x, y)];
+}
+
+void logic_compat_CGPathAddCurveToPoint(void* path, const LogicCompatCGAffineTransform* transform,
+                                        double x1, double y1, double x2, double y2, double x,
+                                        double y)
+{
+    [(NSBezierPath*)path curveToPoint:path_point(transform, x, y)
+                        controlPoint1:path_point(transform, x1, y1)
+                        controlPoint2:path_point(transform, x2, y2)];
+}
+
+void logic_compat_CGPathCloseSubpath(void* path)
+{
+    [(NSBezierPath*)path closePath];
+}
+
+@implementation NSColor (LogicCompatCGColor)
+- (const void*)CGColor
+{
+    return self;
+}
+@end

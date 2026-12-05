@@ -262,6 +262,23 @@ void append_native_exports(const NativeLibrary& library, std::vector<std::string
     }
 }
 
+#ifdef LOGIC_GNUSTEP_GUI
+void append_class(std::vector<macho::HostSymbol>& exports, std::string_view symbol,
+                  std::string_view metaclass_symbol)
+{
+    const std::string name(symbol.substr(class_prefix.size()));
+    const auto cls = objc::gnu::lookup_class(name.c_str());
+    if (!cls)
+    {
+        std::fprintf(stderr, "host image class %s is not registered\n", name.c_str());
+        std::abort();
+    }
+    exports.push_back({symbol, reinterpret_cast<std::uintptr_t>(cls)});
+    exports.push_back({metaclass_symbol, reinterpret_cast<std::uintptr_t>(
+                                             object_getClass(objc::gnu::as_object(cls)))});
+}
+#endif
+
 struct Tables
 {
     Tables()
@@ -315,6 +332,12 @@ struct Tables
             function("_CGContextClipToRect", &logic_compat_CGContextClipToRect),
             function("_CGContextSetRGBFillColor", &logic_compat_CGContextSetRGBFillColor),
             function("_CGContextFillRect", &logic_compat_CGContextFillRect),
+            function("_CGPathCreateMutable", &logic_compat_CGPathCreateMutable),
+            function("_CGPathRelease", &logic_compat_CGPathRelease),
+            function("_CGPathMoveToPoint", &logic_compat_CGPathMoveToPoint),
+            function("_CGPathAddLineToPoint", &logic_compat_CGPathAddLineToPoint),
+            function("_CGPathAddCurveToPoint", &logic_compat_CGPathAddCurveToPoint),
+            function("_CGPathCloseSubpath", &logic_compat_CGPathCloseSubpath),
         };
         images.push_back({"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", appkit,
                           &resolve_native, &*appkit_library});
@@ -323,18 +346,13 @@ struct Tables
         images.push_back(
             {"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
              core_graphics});
-        const auto qc_view = objc::gnu::lookup_class("QCView");
-        if (!qc_view)
-        {
-            std::fputs("Quartz host image: QCView is not registered\n", stderr);
-            std::abort();
-        }
-        quartz = {
-            macho::HostSymbol{"_OBJC_CLASS_$_QCView", reinterpret_cast<std::uintptr_t>(qc_view)},
-            macho::HostSymbol{"_OBJC_METACLASS_$_QCView",
-                              reinterpret_cast<std::uintptr_t>(
-                                  object_getClass(reinterpret_cast<::id>(qc_view)))}};
+        append_class(quartz, "_OBJC_CLASS_$_QCView", "_OBJC_METACLASS_$_QCView");
         images.push_back({"/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz", quartz});
+        append_class(quartz_core, "_OBJC_CLASS_$_CABasicAnimation",
+                     "_OBJC_METACLASS_$_CABasicAnimation");
+        append_class(quartz_core, "_OBJC_CLASS_$_CAShapeLayer", "_OBJC_METACLASS_$_CAShapeLayer");
+        images.push_back(
+            {"/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", quartz_core});
         images.push_back({"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", carbon});
 #endif
     }
@@ -371,7 +389,8 @@ struct Tables
     std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
     std::vector<macho::HostSymbol> appkit;
     std::vector<macho::HostSymbol> core_graphics;
-    std::array<macho::HostSymbol, 2> quartz;
+    std::vector<macho::HostSymbol> quartz;
+    std::vector<macho::HostSymbol> quartz_core;
     const std::array<macho::HostSymbol, 5> carbon{
         function("_LMGetKbdType", &logic_compat_LMGetKbdType),
         function("_TISCopyCurrentKeyboardLayoutInputSource",
