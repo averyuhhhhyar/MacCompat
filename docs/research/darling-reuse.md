@@ -193,6 +193,11 @@ Darwin `pid_t`. MacCompat uses that return type and the host libc's
 `getpid()` each call. It imports neither the Apple cache/assembly nor the
 Darling syscall and errno-conversion machinery.
 
+For the GUI libSystem variant, `macho-run` installs this same adapter into
+the `_getpid` shim linked with `/usr/lib/libSystem.B.dylib` as its install
+name. No additional upstream code, PID cache or libSystem re-exports
+were introduced.
+
 ## Darwin `write` and errno
 
 At the same XNU pin,

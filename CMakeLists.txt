@@ -99,7 +99,7 @@ if(LOGIC_BUILD_SDL)
     target_include_directories(logic_appkit PUBLIC include)
     target_link_libraries(logic_appkit PRIVATE logic_warnings logic_options logic_window logic_objc logic_logging)
     add_executable(macho-run src/tools/macho_run/main.cpp src/tools/macho_run/bundle.cpp)
-    target_link_libraries(macho-run PRIVATE logic_warnings logic_options logic_appkit logic_objc logic_logging)
+    target_link_libraries(macho-run PRIVATE logic_warnings logic_options logic_appkit logic_objc logic_darwin logic_logging)
 endif()
 
 add_executable(macho-inspect src/tools/macho_inspect/main.cpp)

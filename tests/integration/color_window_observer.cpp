@@ -8,9 +8,10 @@
 
 int main(int argc, char** argv)
 {
-    if (argc != 2)
+    const bool check_drawn_pid = argc == 3 && std::string_view(argv[2]) == "--check-drawn-pid";
+    if (argc != 2 && !check_drawn_pid)
     {
-        std::cerr << "Usage: color-window-observer LAUNCHER_PID\n";
+        std::cerr << "Usage: color-window-observer LAUNCHER_PID [--check-drawn-pid]\n";
         return EXIT_FAILURE;
     }
     const std::string_view input(argv[1]);
@@ -22,5 +23,5 @@ int main(int argc, char** argv)
         std::cerr << "Invalid launcher PID\n";
         return EXIT_FAILURE;
     }
-    return observe_standalone_gui(pid) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return observe_standalone_gui(pid, check_drawn_pid) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

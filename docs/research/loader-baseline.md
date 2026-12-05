@@ -324,7 +324,32 @@ The executable stores the PID after its dependency initializers and
 For example, the guest and child both reported `577502`, with `577497` as
 the parent PID. This uses the command in the fixture initializer section
 above. It does not provide a general host-symbol resolver, Darwin syscall
-dispatch, fork semantics, or a guest libSystem.
+dispatch or fork semantics.
+
+#### Optional libSystem provider for GUI apps
+
+The `libsystem` variant of `tests/fixtures/build_color_window.sh` links a
+separate ColorWindow against `/usr/lib/libSystem.B.dylib` as well as AppKit,
+CoreGraphics and libobjc. The project's libSystem provider exports `_getpid`
+and uses the same signed 32-bit adapter as the earlier fixture. The launcher
+installs the callback in a validated writable export before guest initialization.
+All four dependencies must be direct, strong, distinct leaf images under the
+explicit root. Omitting libSystem from the guest's load commands preserves
+the three-provider launch path.
+
+On each draw the guest encodes the low and high 16 bits of `getpid()` into
+two bottom-row pixels. The observer receives the actual launcher PID from
+the parent shell and finds the window using `_NET_WM_PID`. It decodes both
+words from X11 readback and compares the full value on both frames; the
+expected PID is never passed to the guest. The remaining pixels still check
+the quadrant colors and repaint. No libSystem re-export graph, process
+globals, general syscall layer, or additional APIs are supplied.
+
+Direct verification with the `BUILD_TESTING=OFF` launcher under Xvfb and
+ASan+UBSan with leak detection decoded PID `824713` on both frames. All
+64,000 pixels matched each time; the observer received `DestroyNotify`,
+and both processes exited 0. Removing libSystem caused a missing-dependency
+error before `LC_MAIN`. The combined GUI suite passed 6/6 CTest targets.
 
 ### Host-backed Darwin `write` fixture
 
@@ -835,7 +860,8 @@ combined GUI configuration passed 6/6 CTest targets.
 Intel `LC_MAIN` on x86_64 Linux and returns the guest's exit status. The entry
 can be outside the root; all dependencies must resolve inside it. Provider
 slots are resolved from the mapped export trie and checked against writable
-segment bounds. This launcher supports the three leaf providers listed above,
+segment bounds. This launcher supports the three mandatory leaf providers listed
+above and the optional [libSystem getpid provider](#optional-libsystem-provider-for-gui-apps),
 a default stack size, and a validated initializer plan. It supplies guest `argv`
 with empty environment and Apple vectors. There is no Darwin bootstrap stack
 or system dyld. Only run trusted guest code and providers: execution uses the

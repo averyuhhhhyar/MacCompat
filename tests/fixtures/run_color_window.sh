@@ -37,12 +37,23 @@ grep 'guest main returned 1' "$scratch/error"
 run_window() {
     "$launcher" --root "$1/root" "$1/${2:-ColorWindow}" &
     pid=$!
-    "$observer" "$pid"
+    "$observer" "$pid" ${3:+"$3"}
     wait "$pid"
     pid=
     echo "ColorWindow launcher and external observer both exited with status 0"
 }
 run_window "$scratch/app"
+
+sh "$fixtures/build_color_window.sh" "$scratch/pid-app" "$3" "$4" libsystem
+run_window "$scratch/pid-app" ColorWindow --check-drawn-pid
+
+system_lib=$scratch/pid-app/root/usr/lib/libSystem.B.dylib
+mv "$system_lib" "$scratch/libSystem.B.dylib"
+if "$launcher" --root "$scratch/pid-app/root" "$scratch/pid-app/ColorWindow" > "$scratch/error" 2>&1; then
+    echo "Launcher accepted a four-provider GUI app without libSystem" >&2
+    exit 1
+fi
+grep -F 'missing dependency /usr/lib/libSystem.B.dylib' "$scratch/error"
 
 sh "$fixtures/build_color_window.sh" "$scratch/initialized" "$3" "$4" initializers
 run_window "$scratch/initialized"

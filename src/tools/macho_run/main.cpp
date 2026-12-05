@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/appkit/application.hpp>
 #include <logic_compat/appkit/window.hpp>
+#include <logic_compat/darwin/process.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/objc/image.hpp>
@@ -81,10 +82,13 @@ int launch(const char* root, int argc, char** argv)
     const auto graphics =
         provider("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics");
     const auto objc = provider("/usr/lib/libobjc.A.dylib");
-    if (images.size() != 4 || edges.size() != 3 || !appkit || !graphics || !objc)
+    const auto libsystem = provider("/usr/lib/libSystem.B.dylib");
+    const std::size_t provider_count = libsystem ? 4 : 3;
+    if (images.size() != provider_count + 1 || edges.size() != provider_count || !appkit ||
+        !graphics || !objc)
     {
         log_error("unsupported graph: expected direct AppKit, CoreGraphics and libobjc "
-                  "compatibility providers");
+                  "compatibility providers, optionally libSystem.B.dylib");
         return EXIT_FAILURE;
     }
     const auto principal = bundle_principal_class(images.front().path);
@@ -110,7 +114,9 @@ int launch(const char* root, int argc, char** argv)
     }
     constexpr MaccompatCoreGraphicsBridge coregraphics{CGContextSetRGBFillColor, CGContextFillRect};
     if (!install(*bound, *objc, "_maccompat_fixture_host_objc", objc_provider) ||
-        !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics))
+        !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics) ||
+        (libsystem && !install(*bound, *libsystem, "_maccompat_fixture_host_getpid",
+                               &logic_compat_darwin_getpid)))
     {
         return EXIT_FAILURE;
     }

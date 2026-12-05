@@ -53,7 +53,8 @@ unsigned expected_rgb(int x, int y, bool after_space)
 std::unique_ptr<Display, decltype(&XCloseDisplay)> observer(nullptr, XCloseDisplay);
 Window x11_window = None;
 
-bool verify_x11_frame(Display* display, Window window, bool after_space, bool waiting = false)
+bool verify_x11_frame(Display* display, Window window, bool after_space, bool waiting = false,
+                      unsigned long expected_pid = 0)
 {
     const auto destroy_image = [](XImage* image)
     {
@@ -74,6 +75,7 @@ bool verify_x11_frame(Display* display, Window window, bool after_space, bool wa
     {
         return false;
     }
+    unsigned long drawn_pid = 0;
     for (int y = 0; y < frame_height; ++y)
     {
         for (int x = 0; x < frame_width; ++x)
@@ -82,7 +84,15 @@ bool verify_x11_frame(Display* display, Window window, bool after_space, bool wa
             const auto rgb = (((pixel & image->red_mask) >> red_shift) << 16) |
                              (((pixel & image->green_mask) >> green_shift) << 8) |
                              ((pixel & image->blue_mask) >> blue_shift);
-            if (rgb != expected_rgb(x, y, after_space))
+            if (expected_pid && y == frame_height - 1 && x < 2)
+            {
+                if (rgb > 0xffff)
+                {
+                    return false;
+                }
+                drawn_pid |= rgb << (16 * x);
+            }
+            else if (rgb != expected_rgb(x, y, after_space))
             {
                 if (!waiting)
                 {
@@ -91,6 +101,15 @@ bool verify_x11_frame(Display* display, Window window, bool after_space, bool wa
                 return false;
             }
         }
+    }
+    if (expected_pid)
+    {
+        if (drawn_pid != expected_pid)
+        {
+            return false;
+        }
+        std::cout << "XGetImage decoded guest getpid() = " << drawn_pid
+                  << ", matching launcher PID and _NET_WM_PID\n";
     }
     std::cout << "XGetImage verified all " << frame_width * frame_height
               << (after_space ? " pixels after guest received Space\n" : " initial pixels\n")
@@ -332,7 +351,7 @@ SDL_Window* observe_fixture_window(int width, int height, const char* title)
 } // namespace
 
 #ifdef LOGIC_TEST_X11_CLOSE
-bool observe_standalone_gui(unsigned long guest_pid)
+bool observe_standalone_gui(unsigned long guest_pid, bool check_drawn_pid)
 {
     const std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),
                                                                      XCloseDisplay);
@@ -356,17 +375,19 @@ bool observe_standalone_gui(unsigned long guest_pid)
               << '\n'
               << std::flush;
     XSelectInput(display.get(), x11_window, StructureNotifyMask);
-    const bool painted = wait_for_observation(
-                             [&]
-                             {
-                                 return verify_x11_frame(display.get(), x11_window, false, true);
-                             }) &&
-                         send_x11_space(display.get(), root) &&
-                         wait_for_observation(
-                             [&]
-                             {
-                                 return verify_x11_frame(display.get(), x11_window, true, true);
-                             });
+    const auto expected_pid = check_drawn_pid ? guest_pid : 0;
+    const bool painted =
+        wait_for_observation(
+            [&]
+            {
+                return verify_x11_frame(display.get(), x11_window, false, true, expected_pid);
+            }) &&
+        send_x11_space(display.get(), root) &&
+        wait_for_observation(
+            [&]
+            {
+                return verify_x11_frame(display.get(), x11_window, true, true, expected_pid);
+            });
     if (!send_x11_close(display.get()))
     {
         return false;
