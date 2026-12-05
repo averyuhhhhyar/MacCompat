@@ -183,7 +183,31 @@ if(LOGIC_GNUSTEP)
     if(LOGIC_GNUSTEP_GUI)
         # Objective-C glue for GNUstep's AppKit. GCC cannot compile it here, so
         # clang builds it into a shared library with the project's warnings.
+        find_package(LibXml2 2.14 REQUIRED)
+        add_library(logic_webkit_notes STATIC src/appkit/gnustep/webkit_notes.c)
+        target_link_libraries(logic_webkit_notes PRIVATE logic_warnings logic_options LibXml2::LibXml2)
+        set_target_properties(logic_webkit_notes PROPERTIES POSITION_INDEPENDENT_CODE ON)
+        if(BUILD_TESTING)
+            add_executable(webkit-notes-unit-tests tests/unit/webkit_notes_test.cpp)
+            target_link_libraries(webkit-notes-unit-tests
+                PRIVATE logic_warnings logic_options logic_webkit_notes GTest::gtest_main)
+            add_test(NAME webkit-notes.unit COMMAND webkit-notes-unit-tests)
+            set_tests_properties(webkit-notes.unit PROPERTIES LABELS "fast;unit")
+        endif()
         set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
+        set(webkit_object "${CMAKE_CURRENT_BINARY_DIR}/webkit.o")
+        set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
+        set(appkit_support_flags
+            -fPIC -g -O1 -Wall -Wextra -Wpedantic -Werror
+            -fobjc-runtime=gnustep-2.0 -fblocks -fexceptions -fobjc-exceptions -pthread
+            -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1 -DGNU_GUI_LIBRARY=1
+            -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
+            -isystem "${gnustep_prefix}/include")
+        add_custom_command(OUTPUT "${webkit_object}"
+            COMMAND ${LOGIC_OBJC_CLANG} ${appkit_support_flags} -fobjc-arc
+                -c "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/webkit.m" -o "${webkit_object}"
+            DEPENDS src/appkit/gnustep/webkit.m src/appkit/gnustep/webkit_notes.h vendored_gnustep_gui
+            VERBATIM)
         set(appkit_support_sources
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/events.m"
@@ -193,19 +217,17 @@ if(LOGIC_GNUSTEP)
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/quartz_composer.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/quartz_core.m")
-        set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
         add_custom_command(OUTPUT "${appkit_support}"
             COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
-            COMMAND ${LOGIC_OBJC_CLANG} -shared -fPIC -g -O1 -Wall -Wextra -Wpedantic -Werror
-                -fobjc-runtime=gnustep-2.0 -fblocks -fexceptions -fobjc-exceptions -pthread
-                -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1 -DGNU_GUI_LIBRARY=1
-                -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
-                -isystem "${gnustep_prefix}/include" ${appkit_support_sources}
+            COMMAND ${LOGIC_OBJC_CLANG} -shared ${appkit_support_flags}
+                ${appkit_support_sources} "${webkit_object}" "$<TARGET_FILE:logic_webkit_notes>"
                 -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc -lX11
+                "$<TARGET_FILE:LibXml2::LibXml2>"
                 "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
                 -o "${appkit_support}"
             DEPENDS ${appkit_support_sources} src/appkit/gnustep/support.h
-                src/appkit/gnustep/imageio_format.h
+                src/appkit/gnustep/imageio_format.h src/appkit/gnustep/webkit_notes.h
+                "${webkit_object}" logic_webkit_notes LibXml2::LibXml2
                 vendored_gnustep_gui vendored_gnustep_back
             VERBATIM)
         add_custom_target(logic_appkit_support_build DEPENDS "${appkit_support}")
@@ -269,6 +291,13 @@ if(LOGIC_GNUSTEP)
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_GUI)
+                add_test(NAME appkit.webkit
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_webkit_fixture.sh"
+                        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+                set_tests_properties(appkit.webkit PROPERTIES
+                    LABELS "integration" TIMEOUT 60 SKIP_RETURN_CODE 77
+                    ENVIRONMENT "${gnustep_test_environment}")
                 add_test(NAME appkit.imageio
                     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_imageio_fixture.sh"
                         "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"

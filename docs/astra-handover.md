@@ -62,6 +62,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `appkit.imageio`: selects an icon representation by its pixel size and
   writes a PNG, independently checked by the fixture. The same program
   also exported a 32×32 frame from Sloth's unmodified icon.
+* `appkit.webkit`: modern and legacy WebKit release-notes entry points
+  show in-memory HTML and plain text in an AppKit window under Xvfb;
+  tests check deferred callbacks, cancellation and the block-all rule.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -150,10 +153,21 @@ fixtures. The incremental ASan build took 14.53 s at four jobs. Across
 20 fresh Release launches per case, the guest fixture took a median
 11.0 ms with the provider present and 10.8 ms without it.
 
+At the WebKit checkpoint, ASan+UBSan with leak detection, TSan, Release,
+and a fresh network-isolated dev build each passed 20/20 under Xvfb.
+The clean build took 36.15 s at four jobs with ccache disabled; the no-op
+rebuild took under 0.01 s and its tests took 24.62 s. The new WebKit guest
+also passed with the Objective-C glue separately rebuilt under Clang
+ASan+UBSan. The release-notes extractor completed 100,000 fuzz iterations
+under ASan+UBSan without a finding. The no-GUI build passed `objc.fixture`
+and `launch.fixture`.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-missing-weak-library-support)
-   past binding. Both stop at the required WebKit load in Sparkle.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-webkit)
+   past binding. Sloth's main image now needs two ApplicationServices
+   process APIs; KeyCastr's ShortcutRecorder needs `NSAttributeDescription`
+   from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

@@ -384,6 +384,17 @@ struct Tables
         images.push_back(
             {"/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
              core_services});
+        append_class(webkit, "_OBJC_CLASS_$_WKWebView", "_OBJC_METACLASS_$_WKWebView");
+        append_class(webkit, "_OBJC_CLASS_$_WKWebViewConfiguration",
+                     "_OBJC_METACLASS_$_WKWebViewConfiguration");
+        append_class(webkit, "_OBJC_CLASS_$_WKUserScript", "_OBJC_METACLASS_$_WKUserScript");
+        append_class(webkit, "_OBJC_CLASS_$_WKUserContentController",
+                     "_OBJC_METACLASS_$_WKUserContentController");
+        append_class(webkit, "_OBJC_CLASS_$_WKContentRuleListStore",
+                     "_OBJC_METACLASS_$_WKContentRuleListStore");
+        append_class(webkit, "_OBJC_CLASS_$_WebView", "_OBJC_METACLASS_$_WebView");
+        append_class(webkit, "_OBJC_CLASS_$_WebPreferences", "_OBJC_METACLASS_$_WebPreferences");
+        images.push_back({"/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit", webkit});
 #endif
     }
 
@@ -425,6 +436,7 @@ struct Tables
     std::vector<macho::HostSymbol> core_graphics;
     std::vector<macho::HostSymbol> quartz;
     std::vector<macho::HostSymbol> quartz_core;
+    std::vector<macho::HostSymbol> webkit;
     const std::array<macho::HostSymbol, 5> carbon{
         function("_LMGetKbdType", &logic_compat_LMGetKbdType),
         function("_TISCopyCurrentKeyboardLayoutInputSource",

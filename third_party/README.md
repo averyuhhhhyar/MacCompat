@@ -66,6 +66,14 @@ packages can be unpacked under a prefix named by `LOGIC_GNUSTEP_DEV_PREFIX`; the
 (see [the host notes](../docs/setup/environment.md)). Adding the two libraries to an existing
 build directory took 12 to 30 s here.
 
+The WebKit notes extractor also links the system `libxml2` already required
+by GNUstep Base. The GUI build requires libxml2 2.14 or newer for a per-parser
+resource-loader override. Verified package: Ubuntu `libxml2-dev`
+`2.15.2+dfsg-0.1ubuntu0.3`, upstream [GNOME/libxml2](https://gitlab.gnome.org/GNOME/libxml2)
+tag `v2.15.2`. The system package records MIT and ISC terms in
+`/usr/share/doc/libxml2-dev/copyright`. MacCompat does not copy or patch its
+sources or download it at build time.
+
 **Build:** with `LOGIC_GNUSTEP=ON` (the default) `third_party/CMakeLists.txt` builds libobjc2,
 gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as
 imported shared libraries. They are Objective-C, which `/usr/bin/gcc` cannot compile on this
@@ -111,5 +119,12 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
   copyright Lubos Dolezel (2013). The direct-character translation behavior
   is adapted with its notice in
   [`src/appkit/gnustep/keyboard_layout.m`](../src/appkit/gnustep/keyboard_layout.m).
-  The port uses registered snapshots with fixed bounds and imports neither
-  the offset-based decoder nor the collation code.
+   The port uses registered snapshots with fixed bounds and imports neither
+   the offset-based decoder nor the collation code.
+* [`WKUserScript.m`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/WebKit/src/WKUserScript.m)
+  and [`WKWebViewConfiguration.m`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/WebKit/src/WKWebViewConfiguration.m),
+  Darling commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`: GPL-3.0-or-later,
+  copyright Lubos Dolezel (2017). Their lifetime and copy behavior for the
+  needed properties were adapted in [`src/appkit/gnustep/webkit.m`](../src/appkit/gnustep/webkit.m)
+  with the original notice. The port drops the other configuration properties
+  and the dependency on Darling's WebKit facade and forwarding helpers.

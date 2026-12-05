@@ -28,6 +28,7 @@ the symbols the launcher provides.
 | Security | [Failure-only adapter](#security-failure-behavior) for the Intel Sparkle imports in Sloth and KeyCastr |
 | ServiceManagement | [Job-service unavailable behavior](#servicemanagement-job-failures) and the system/user domain constants |
 | SystemConfiguration | `SCDynamicStoreCopyConsoleUser` with the [no-console-session behavior](#systemconfiguration-console-user) |
+| WebKit | With AppKit enabled, [scrollable text for in-memory release notes](#webkit-release-notes) and the seven classes imported by Sparkle |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -171,6 +172,35 @@ output slots or neither), plus each optional slot on its own. It supplies
 a host `USER` and `LOGNAME` while verifying the null result and unchanged
 sentinels in both Mach-O fixup formats. Only the behavior from the pinned
 source has been checked; no native macOS comparison was run.
+
+## WebKit release notes
+
+The WebKit host image supplies the class and metaclass symbols for
+`WKWebView`, `WKWebViewConfiguration`, `WKUserContentController`,
+`WKUserScript`, `WKContentRuleListStore`, `WebView`, and `WebPreferences`.
+Modern and legacy views accept in-memory HTML and UTF-8 `text/html` or
+`text/plain` data. The native view presents selectable plain text with
+paragraph breaks and list markers. HTML entities are decoded and script,
+style, and embedded content are omitted.
+
+Loads commit on the UI run loop after returning the navigation object.
+Supported input produces the modern or legacy completion callback;
+unsupported content produces an error. Replacing or stopping a pending
+load cancels its commit. `WKContentRuleListStore` accepts Sparkle's single
+block-all JSON rule and completes with an error for other rule sets. The
+view always blocks external resources, independently of caller settings:
+the HTML parser installs a deny-all per-context resource loader, and the
+renderer does not follow URLs, open files, or execute scripts. Script
+objects and configuration settings are kept for the startup call
+sequence, without implementing HTML/CSS layout or JavaScript.
+
+The extractor bounds input at 256 KiB, output at 512 KiB and traversal
+depth at 96. `webkit-notes.unit` covers extraction and bounds;
+`appkit.webkit` checks both view paths in a real Xvfb window, the text
+backing its scroll view, both callback outcomes, cancellation and close.
+The window can emit a GNUstep X11 ordering warning in Xvfb without a
+window manager. No native macOS comparison or complete Sparkle update
+workflow was run.
 
 ## QuartzCore shape overlays
 

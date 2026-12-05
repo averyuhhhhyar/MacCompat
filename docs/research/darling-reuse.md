@@ -339,6 +339,34 @@ behavior independently; it has no dynamic store or `SCError` API, so the
 reference client's `kSCStatusNoKey` side effect is outside the subset.
 No upstream code, headers, or dependencies were imported.
 
+### WebKit release notes
+
+At the [Darling parent pin](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/WebKit),
+`WKWebView.m`, `WKWebViewConfiguration.m`, `WKUserScript.m`,
+`WKUserContentController.m`, and `WKContentRuleListStore.m` carry Lubos
+Dolezel's 2017 GPL-3.0-or-later notice. The facade delegates to
+`WKWebViewBackend`; its default `WKUnavailableWebViewBackend.m` (Lubos
+Dolezel, 2026, GPL-3.0-or-later) reports an asynchronous failure through
+libdispatch. `WebView.m` has no file-local notice and only constructs the
+legacy placeholder. `WebKit.m` contains the limited `WebPreferences`
+implementation with the 2017 GPL-3.0-or-later notice.
+
+The separate [`darling-webkit@7fb2a4b4`](https://github.com/darlinghq/darling-webkit/tree/7fb2a4b4c3f6fab752cf0c42384d7894e7edc3da)
+fork has actual modern and legacy engines. `Source/WebKit/UIProcess/API/Cocoa/WKWebView.mm`
+carries a two-clause BSD notice; `Source/WebKitLegacy/mac/WebView/WebView.mm`
+carries a three-clause BSD notice. Its `Source/WebKit/PlatformMac.cmake`
+requires WebKitLegacy and a broader Darwin stack (including
+ApplicationServices, Security and AVFoundation). Its macOS port and
+process model do not integrate directly with this launcher.
+
+MacCompat adapts the `WKUserScript` initializer and immutable-copy behavior
+and `WKWebViewConfiguration` ownership in `src/appkit/gnustep/webkit.m`,
+retaining the original notice. The view and callback layer use GNUstep
+AppKit and its run loop. No engine, forwarding stubs, or Darling
+framework dependencies were imported. The SDK-free guest exercises the
+adapted ownership and both notes views; Darling's tests depend on its
+runtime and were not run here.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

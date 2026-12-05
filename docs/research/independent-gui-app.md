@@ -397,6 +397,30 @@ This is the same required framework as in the previous KeyCastr probe.
 Sloth still did not reach full binding or `LC_MAIN`; zeroing actual bind
 slots was verified by the SDK-free guest and graph tests.
 
+### Sparkle after WebKit
+
+Both Sparkle versions construct a `WKWebView` for HTML notes, supply
+scripts through the content controller and assign a navigation delegate.
+They also contain a legacy `WebView` route. Sparkle 2.9.6 requests a
+block-all content rule when it disallows external references. The generated
+`WebKit.tbd` contains all six Intel class imports from Sloth's Sparkle and
+all seven from KeyCastr's. The
+[SDK-free WebKit fixture](host-frameworks.md#webkit-release-notes) tests
+those entry points under Xvfb in both fixup formats, including
+asynchronous completion and the read-only view's text.
+
+Unmodified Sloth and KeyCastr advanced past WebKit discovery under Xvfb
+in ASan+UBSan with leak detection and in Release. Both exited 1 during
+discovery, before full binding or `LC_MAIN`:
+
+| App | Requesting image | Next missing dependency | Intel imports from that provider |
+|---|---|---|---|
+| Sloth 3.6 | `Contents/MacOS/Sloth` | `/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices` | `_CopyProcessName`, `_GetProcessForPID` |
+| KeyCastr 0.11.1 | `ShortcutRecorder.framework/Versions/A/ShortcutRecorder` | `/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData` | `_OBJC_CLASS_$_NSAttributeDescription` |
+
+Only the fixture executed the WebKit adapter. Neither original app opened
+a window or displayed release notes.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
