@@ -897,8 +897,26 @@ then reports `DestroyNotify`; the child exits with `73`.
 
 The context uses lower-left coordinates and supports normal source-over fills of
 positive integral rectangles, clipped to opaque RGBA8 backing. It does not expose
-color management, other blend modes, transforms, paths, graphics-state stacks, or
+color management, other blend modes, transforms, paths, or
 offscreen contexts. No comparison against an Intel macOS runtime was run.
+
+`CGContextSaveGState` and `CGContextRestoreGState` operate on the current
+draw's fill color, including alpha. Each save takes an independent copy,
+and each restore pops one in last-in-first-out order. Pixels already drawn
+are unchanged by restoration. The subset supports 64 outstanding saves
+per draw; a 65th aborts. An unmatched restore is a no-op. These limits
+and error choices have not been compared with native macOS. The Mach-O
+provider exposes a separate pair of callbacks to preserve its prior ABI.
+
+On its initial draw ColorWindow saves an opaque fill, then saves a
+half-alpha fill. Restoring the inner state and drawing over `#008020`
+produces `#158f32`; restoring the outer state draws `#e02145`. The same
+observer verified all 64,000 pixels before and after Space and received
+`DestroyNotify`, with launcher and observer both exiting 0. In a scratch
+provider with both operations disabled, the first frame failed readback
+(observer status 1, guest status 4). All eight GUI ASan+UBSan CTest
+targets passed with leak detection; the launcher acceptance test took
+1.06 s, including cross-linking its variants.
 
 The GUI ASan incremental build took 4.14 s including reconfiguration; a
 no-op build took 0.01 s. All five Xvfb CTest targets passed with ASan+UBSan

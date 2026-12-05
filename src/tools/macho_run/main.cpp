@@ -127,6 +127,8 @@ int launch(const char* root, int argc, char** argv)
         !install(*bound, *objc, "_maccompat_host_objc_weak", objc_weak_provider, true) ||
         !install(*bound, *objc, "_maccompat_host_move_weak", &logic_compat_objc_move_weak, true) ||
         !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics) ||
+        !install(*bound, *graphics, "_maccompat_host_graphics_state", graphics_state_provider,
+                 true) ||
         (libsystem && !install(*bound, *libsystem, "_maccompat_fixture_host_getpid",
                                &logic_compat_darwin_getpid)))
     {

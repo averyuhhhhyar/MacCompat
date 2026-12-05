@@ -506,6 +506,14 @@ surface and a narrow opaque-rectangle implementation. Reusing the fill
 implementation directly would require Onyx2D's color, path, graphics
 state, rasterizer and Objective-C dependencies. No upstream code was copied.
 
+For graphics state, `CoreGraphics/CGContext.m` delegates `CGContextSaveGState`
+and `CGContextRestoreGState` to Onyx2D. Both this file and `Onyx2D/O2Context.m`
+at the same Cocotron pin have MIT notices. `O2ContextSaveGState` copies the
+current state onto a stack; restore selects the previous state, marks cached
+color/font state dirty, and reapplies clipping. MacCompat saves and restores
+only the state its renderer supports (fill RGBA) within the active draw.
+It does not import Onyx2D's state objects or implement their other fields.
+
 For normal source-over, the same Onyx2D pin's `O2Paint_color.m` premultiplies
 the source; `O2Context_builtin.m` selects the blend path. These files have
 Khronos permissive notices. `O2argb8u.m` and `include/Onyx2D/O2argb8u.h`

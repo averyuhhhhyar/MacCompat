@@ -1069,11 +1069,15 @@ bool install_coregraphics_bridge(const BoundGraph& bound, std::size_t index)
     constexpr MaccompatCoreGraphicsBridge bridge{CGContextSetRGBFillColor, CGContextFillRect};
     auto* const slot =
         writable_fixture_slot(bound, index, "_maccompat_host_coregraphics", sizeof(bridge));
-    if (!slot)
+    const auto& state = logic_compat::graphics_state_provider;
+    auto* const state_slot =
+        writable_fixture_slot(bound, index, "_maccompat_host_graphics_state", sizeof(state));
+    if (!slot || !state_slot)
     {
         return false;
     }
     std::memcpy(slot, &bridge, sizeof(bridge));
+    std::memcpy(state_slot, &state, sizeof(state));
     return true;
 }
 

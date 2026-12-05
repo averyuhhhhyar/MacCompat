@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
+#include <cstdlib>
 #include <utility>
 
 namespace
@@ -37,6 +39,28 @@ CGContextRef DrawContext::current() noexcept
 }
 
 } // namespace logic_compat::coregraphics
+
+void CGContextSaveGState(CGContextRef context)
+{
+    if (!context || context != current_context)
+    {
+        return;
+    }
+    if (context->depth == context->saved_colors.size())
+    {
+        std::fputs("CoreGraphics: graphics state stack exhausted\n", stderr);
+        std::abort();
+    }
+    context->saved_colors[context->depth++] = context->color;
+}
+
+void CGContextRestoreGState(CGContextRef context)
+{
+    if (context && context == current_context && context->depth != 0)
+    {
+        context->color = context->saved_colors[--context->depth];
+    }
+}
 
 void CGContextSetRGBFillColor(CGContextRef context, double red, double green, double blue,
                               double alpha)

@@ -92,7 +92,8 @@ and its other provider requirements remain outside this tested subset.
    boundary. Stage metadata and validate every reference before publishing
    new classes. Do not confuse an exported provider address with a live
    Darwin metaclass.
-4. Exercise save/restore graphics state and transforms on a known view before
+4. Extend [graphics state](research/loader-baseline.md#scoped-graphics-context-and-coregraphics-repaint)
+   beyond fill RGBA: test transforms and clipping on a known view before
    advancing to image drawing. Trace an independent GUI application's actual
    import and call sequence before expanding provider coverage. Audio, MIDI,
    Audio Units and Logic-specific work remain downstream.

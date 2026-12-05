@@ -4,13 +4,18 @@
 #include <logic_compat/coregraphics/context.h>
 
 #include <array>
+#include <cstddef>
 
 struct CGContext
 {
+    using FillColor = std::array<unsigned char, 4>;
+
     unsigned char* pixels;
     int width;
     int height;
-    std::array<unsigned char, 4> color{0, 0, 0, 255};
+    FillColor color{0, 0, 0, 255};
+    std::array<FillColor, 64> saved_colors{};
+    std::size_t depth = 0;
 };
 
 namespace logic_compat::coregraphics

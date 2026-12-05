@@ -2,6 +2,17 @@
 #include <logic_compat/runtime/coregraphics_provider.h>
 
 struct MaccompatCoreGraphicsBridge maccompat_host_coregraphics;
+struct MaccompatGraphicsStateBridge maccompat_host_graphics_state;
+
+void CGContextSaveGState(CGContextRef context)
+{
+    maccompat_host_graphics_state.save(context);
+}
+
+void CGContextRestoreGState(CGContextRef context)
+{
+    maccompat_host_graphics_state.restore(context);
+}
 
 void CGContextSetRGBFillColor(CGContextRef context, double red, double green, double blue,
                               double alpha)

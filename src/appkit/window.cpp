@@ -315,7 +315,7 @@ void Window::display_if_needed()
     }
     drawing_ = true;
     {
-        const coregraphics::DrawContext context(pixels.get(), width_, height_);
+        coregraphics::DrawContext context(pixels.get(), width_, height_);
         draw(content_view_, selector, view_bounds(content_view_, nullptr));
     }
     if (std::exchange(drawing_, false))
