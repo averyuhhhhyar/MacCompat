@@ -17,17 +17,44 @@ mkdir "$scratch/stubs"
 build() {
     directory=$scratch/$1
     fixups=$2
-    shift 2
+    layout=$3
+    shift 3
     mkdir "$directory"
+    app_dir=$directory
+    library=$directory/libdep.dylib
+    install_name=@executable_path/libdep.dylib
+    if [ "$layout" != standalone ]; then
+        contents=$directory/Fixture.app/Contents
+        app_dir=$contents/MacOS
+        framework=$contents/Frameworks/Fixture.framework
+        mkdir -p "$app_dir" "$framework/Versions/A"
+        library=$framework/Versions/A/Fixture
+        ln -s A "$framework/Versions/Current"
+        ln -s Versions/Current/Fixture "$framework/Fixture"
+        cat > "$contents/Info.plist" <<'PLIST'
+<plist version="1.0"><dict>
+    <key>CFBundleExecutable</key><string>LaunchApp</string>
+</dict></plist>
+PLIST
+        if [ "$layout" = rpath ]; then
+            install_name=@rpath/Fixture.framework/Fixture
+        else
+            install_name=@executable_path/../Frameworks/Fixture.framework/Fixture
+        fi
+    fi
     for source in dep app; do
         "$clang" -target x86_64-apple-macos13 -O1 -fno-stack-protector \
             -Wall -Wextra -Wpedantic -Werror "$@" \
             -c "$fixtures/macho_launch_$source.c" -o "$directory/$source.o"
     done
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib "$fixups" \
-        -install_name @executable_path/libdep.dylib -o "$directory/libdep.dylib" "$directory/dep.o"
+        -install_name "$install_name" -o "$library" "$directory/dep.o"
+    set --
+    if [ "$layout" = rpath ]; then
+        set -- -rpath @executable_path/../Frameworks
+    fi
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
-        -o "$directory/LaunchApp" "$directory/app.o" "$directory/libdep.dylib" \
+        "$@" -o "$app_dir/LaunchApp" "$directory/app.o" "$library" \
         "$scratch/stubs/libSystem.B.dylib.tbd"
     rm "$directory/dep.o" "$directory/app.o"
 }
@@ -46,7 +73,7 @@ expect() {
 
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
-    build "$name" "$fixups"
+    build "$name" "$fixups" standalone
     app=$scratch/$name/LaunchApp
     expect 0 "$launcher" "$app"
     grep -F 'guest main returned 0' "$scratch/log"
@@ -60,13 +87,30 @@ for fixups in -fixup_chains -no_fixup_chains; do
 
     # An initializer pointer outside code is refused before any guest code
     # runs: the dependency's initializer would trap.
-    build "invalid$fixups" "$fixups" -DLAUNCH_INVALID_PLAN
+    build "invalid$fixups" "$fixups" standalone -DLAUNCH_INVALID_PLAN
     expect 1 "$launcher" "$scratch/invalid$fixups/LaunchApp"
     grep -F 'initializer' "$scratch/log"
 
     rm "$scratch/$name/libdep.dylib"
     expect 1 "$launcher" "$app"
     grep -F 'missing dependency @executable_path/libdep.dylib' "$scratch/log"
+
+    for layout in executable-path rpath; do
+        build "bundle-$layout$fixups" "$fixups" "$layout"
+        expect 0 "$launcher" "$app_dir/LaunchApp"
+        grep -F 'guest main returned 0' "$scratch/log"
+        if [ "$layout" = rpath ]; then
+            mkdir "$directory/alias"
+            ln -s "$app_dir/LaunchApp" "$directory/alias/LaunchApp"
+            expect 0 "$launcher" "$directory/alias/LaunchApp"
+        fi
+
+        # A version symlink within the bundle may not redirect outside it.
+        mv "$library" "$directory/OutsideFramework"
+        ln -s "$directory/OutsideFramework" "$library"
+        expect 1 "$launcher" "$app_dir/LaunchApp"
+        grep -F 'path is outside the dependency root' "$scratch/log"
+    done
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"

@@ -28,6 +28,11 @@ the symbols the launcher provides.
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
 calls `runtime::run_main`, which registers each image's Objective-C metadata
 and runs its initializers, dependencies first, then calls `LC_MAIN`.
+For a canonical executable in `.app/Contents/MacOS`, `Contents` bounds
+the file dependency search so both `MacOS` and `Frameworks` are reachable.
+A standalone executable uses its containing directory. `launch.fixture`
+checks internal framework symlinks, both `@executable_path` and `@rpath`
+loads, and rejection of a framework symlink to a file outside `Contents`.
 
 ## Objective-C
 

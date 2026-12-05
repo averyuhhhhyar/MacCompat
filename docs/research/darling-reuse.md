@@ -153,6 +153,10 @@ upward dependencies and closures. MacCompat implements the bounded
 filesystem discovery subset against the existing inspector instead of
 importing the closure builder or its dependencies.
 
+The app-bundle launcher uses that same resolver with `.app/Contents` as
+its local file boundary. This admits sibling `Frameworks` references
+without taking on Darling's system search policy.
+
 ## Bind a discovered graph
 
 The same pinned `ClosureBuilder.cpp` (`recursiveLoadDependents`,

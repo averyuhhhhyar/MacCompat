@@ -57,7 +57,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   messenger form, nil receivers, ownership, Foundation collections, blocks,
   weak references and associated objects; 18 metadata corruptions rejected.
 * `launch.fixture`: initializer order and arguments, exit status and the
-  libSystem table for a C program with a dylib.
+  libSystem table for a C program with a dylib. The launcher also loads
+  versioned frameworks from `Contents/Frameworks` via `@executable_path`
+  and `@rpath`, and rejects symlinks that leave `Contents`.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)

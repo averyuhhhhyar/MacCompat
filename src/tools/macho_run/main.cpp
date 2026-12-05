@@ -2,6 +2,7 @@
 // Runs an Intel macOS executable. Libraries outside the application come from
 // the host-implemented system images.
 #include <logic_compat/logging.hpp>
+#include <logic_compat/runtime/bundle.hpp>
 #include <logic_compat/runtime/launch.hpp>
 
 #include <cstdlib>
@@ -17,11 +18,17 @@ int main(int argc, char** argv)
     }
     using namespace logic_compat;
     initialize_logging();
-    const std::filesystem::path executable(argv[1]);
+    std::error_code error;
+    const auto executable = std::filesystem::canonical(argv[1], error);
+    if (error)
+    {
+        log_error("cannot load {}: {}", argv[1], error.message());
+        return EXIT_FAILURE;
+    }
     // Dependencies outside the application must come from host images.
-    const auto bound =
-        macho::bind_graph(executable, executable.parent_path(),
-                          macho::AbsoluteInstallNames::under_provider_root, runtime::host_images());
+    const auto root = bundle_contents(executable).value_or(executable.parent_path());
+    const auto bound = macho::bind_graph(
+        executable, root, macho::AbsoluteInstallNames::under_provider_root, runtime::host_images());
     if (!bound)
     {
         log_error("cannot load {}: {}", argv[1], bound.error().message);

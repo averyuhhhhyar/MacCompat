@@ -206,8 +206,8 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
 }
 } // namespace
 
-std::expected<std::optional<BundleInfo>, std::string>
-bundle_info(const std::filesystem::path& canonical_executable)
+std::optional<std::filesystem::path>
+bundle_contents(const std::filesystem::path& canonical_executable)
 {
     const auto macos = canonical_executable.parent_path();
     const auto contents = macos.parent_path();
@@ -216,8 +216,18 @@ bundle_info(const std::filesystem::path& canonical_executable)
     {
         return std::nullopt;
     }
+    return contents;
+}
 
-    const auto path = contents / "Info.plist";
+std::expected<std::optional<BundleInfo>, std::string>
+bundle_info(const std::filesystem::path& canonical_executable)
+{
+    const auto contents = bundle_contents(canonical_executable);
+    if (!contents)
+    {
+        return std::nullopt;
+    }
+    const auto path = *contents / "Info.plist";
     std::error_code error;
     const auto size = std::filesystem::file_size(path, error);
     if (error)
@@ -241,7 +251,7 @@ bundle_info(const std::filesystem::path& canonical_executable)
     {
         return std::unexpected(std::move(info.error()));
     }
-    info->bundle_path = contents.parent_path();
+    info->bundle_path = contents->parent_path();
     return std::move(*info);
 }
 } // namespace logic_compat

@@ -17,6 +17,10 @@ struct BundleInfo
     std::optional<std::string> main_nib;
 };
 
+// Returns the Contents directory for a canonical .app/Contents/MacOS executable.
+[[nodiscard]] std::optional<std::filesystem::path>
+bundle_contents(const std::filesystem::path& canonical_executable);
+
 // Returns no info for an executable outside an .app's Contents/MacOS.
 [[nodiscard]] std::expected<std::optional<BundleInfo>, std::string>
 bundle_info(const std::filesystem::path& canonical_executable);
