@@ -51,7 +51,11 @@ build_bridge_fixture() {
     if [ "$#" -eq 4 ]; then
         "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
             -I "$fixtures/../../include" -c "$fixtures/$4" -o "$scratch/$1-extra.o"
-        set -- -no_objc_relative_method_lists "$scratch/$1-main.o" "$scratch/$1-extra.o"
+        method_format=-no_objc_relative_method_lists
+        if [ "$1" = relative_objc ]; then
+            method_format=-objc_relative_method_lists
+        fi
+        set -- "$method_format" "$scratch/$1-main.o" "$scratch/$1-extra.o"
     else
         set -- "$scratch/$1-main.o"
     fi
@@ -64,12 +68,16 @@ build_bridge_fixture pid macho_darwin_getpid.c MACCOMPAT_GRAPH_GETPID
 build_bridge_fixture write macho_darwin_write.c MACCOMPAT_GRAPH_WRITE
 build_bridge_fixture objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_fixture.m
 build_bridge_fixture static_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
+build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-objc"
+for field in selector type implementation; do
+    cp -R -- "$scratch/relative_objc" "$scratch/invalid-relative-$field"
+done
 "$python" - "$scratch/invalid/graph_root.dylib" "$scratch/invalid-entry/graph_main" \
-    "$scratch/invalid-objc/graph_main" <<'PY'
+    "$scratch/invalid-objc/graph_main" "$scratch" <<'PY'
 import pathlib
 import struct
 import sys
@@ -83,21 +91,21 @@ def commands(image):
         yield kind, command
         command += size
 
+def sections_named(image, name):
+    for kind, command in commands(image):
+        if kind == 0x19:
+            sections, = struct.unpack_from("<I", image, command + 64)
+            for index in range(sections):
+                section = command + 72 + 80 * index
+                if image[section:section + 16].rstrip(b"\0") == name:
+                    yield struct.unpack_from("<QI", image, section + 40)
+
 # Mutate only the freshly linked images, one field in each.
 file = pathlib.Path(sys.argv[1])
 image = bytearray(file.read_bytes())
-tables = []
-for kind, command in commands(image):
-    if kind == 0x19:
-        sections, = struct.unpack_from("<I", image, command + 64)
-        for index in range(sections):
-            section = command + 72 + 80 * index
-            if image[section:section + 16].rstrip(b"\0") == b"__init_offsets":
-                table_size, offset = struct.unpack_from("<QI", image, section + 40)
-                assert table_size == 4
-                tables.append(offset)
-assert len(tables) == 1
-struct.pack_into("<I", image, tables[0], 0xffffffff)
+[(table_size, offset)] = sections_named(image, b"__init_offsets")
+assert table_size == 4
+struct.pack_into("<I", image, offset, 0xffffffff)
 file.write_bytes(image)
 
 file = pathlib.Path(sys.argv[2])
@@ -110,20 +118,23 @@ file.write_bytes(image)
 
 file = pathlib.Path(sys.argv[3])
 image = bytearray(file.read_bytes())
-lists = []
-for kind, command in commands(image):
-    if kind == 0x19:
-        sections, = struct.unpack_from("<I", image, command + 64)
-        for index in range(sections):
-            section = command + 72 + 80 * index
-            if image[section:section + 16].rstrip(b"\0") == b"__objc_const":
-                size, offset = struct.unpack_from("<QI", image, section + 40)
-                for candidate in range(offset, offset + size - 7, 8):
-                    if struct.unpack_from("<II", image, candidate) == (24, 1):
-                        lists.append(candidate)
-assert len(lists) == 1
-struct.pack_into("<I", image, lists[0] + 4, 0xffffffff)
+[(size, offset)] = sections_named(image, b"__objc_const")
+[method_list] = [
+    candidate for candidate in range(offset, offset + size - 7, 8)
+    if struct.unpack_from("<II", image, candidate) == (24, 1)
+]
+struct.pack_into("<I", image, method_list + 4, 0xffffffff)
 file.write_bytes(image)
+
+for field, displacement in (("selector", 1), ("type", -(1 << 31)), ("implementation", 0)):
+    file = pathlib.Path(sys.argv[4]) / ("invalid-relative-" + field) / "graph_main"
+    image = bytearray(file.read_bytes())
+    [(size, offset)] = sections_named(image, b"__objc_methlist")
+    assert size == 20
+    assert struct.unpack_from("<II", image, offset) == (0x8000000c, 1)
+    field_offset = offset + 8 + {"selector": 0, "type": 4, "implementation": 8}[field]
+    struct.pack_into("<i", image, field_offset, displacement)
+    file.write_bytes(image)
 PY
 
 MACCOMPAT_TEST_FIXTURE_DIR=$scratch "$runner"

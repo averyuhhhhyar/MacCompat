@@ -606,14 +606,15 @@ TEST(MachOInitializerFixtureDeathTest, ObjectiveCRegistersAndDispatchesAWordMeth
                 "Objective-C fixture dispatch matched");
 }
 
-int run_static_objc_case(bool invalid)
+int run_static_objc_case(std::string_view variant, bool relative,
+                         std::string_view expected_error = {})
 {
     const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
     if (!directory)
     {
         return EXIT_FAILURE;
     }
-    const auto root = std::filesystem::path(directory) / (invalid ? "invalid-objc" : "static_objc");
+    const auto root = std::filesystem::path(directory) / variant;
     const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
     if (!bound)
     {
@@ -622,22 +623,24 @@ int run_static_objc_case(bool invalid)
     }
     Sentinels sentinels{};
     Offsets offsets{};
-    if (!locate_bridge_fixture(*bound, "libmaccompat_static_objc.dylib", sentinels, offsets) ||
+    const auto provider =
+        relative ? "libmaccompat_relative_objc.dylib" : "libmaccompat_static_objc.dylib";
+    if (!locate_bridge_fixture(*bound, provider, sentinels, offsets) ||
         logic_compat_objc_get_class("MaccompatStaticRoot"))
     {
         return EXIT_FAILURE;
     }
     const auto cls = logic_compat::objc::register_image(*bound, 0);
-    if (invalid)
+    if (!expected_error.empty())
     {
         if (cls || cls.error().code != ErrorCode::malformed ||
-            cls.error().message.find("traditional Objective-C method entry") == std::string::npos ||
+            cls.error().message.find(expected_error) == std::string::npos ||
             logic_compat_objc_get_class("MaccompatStaticRoot") ||
             sentinel_values(sentinels) != initial_values)
         {
             return EXIT_FAILURE;
         }
-        std::cerr << "malformed Objective-C method list rejected before registration\n";
+        std::cerr << "malformed Objective-C metadata rejected before registration\n";
         return EXIT_SUCCESS;
     }
     if (!cls)
@@ -661,8 +664,9 @@ int run_static_objc_case(bool invalid)
     {
         return EXIT_FAILURE;
     }
-    std::cout << "Compiler-emitted class and selector refs dispatched [receiver answer]: 0x"
-              << std::hex << result << std::dec << '\n'
+    std::cout << (relative ? "Relative" : "Traditional")
+              << " Objective-C method list dispatched [receiver answer]: 0x" << std::hex << result
+              << std::dec << '\n'
               << std::flush;
     std::cerr << "compiler-generated Objective-C message matched\n";
     return EXIT_SUCCESS;
@@ -671,16 +675,46 @@ int run_static_objc_case(bool invalid)
 TEST(MachOInitializerFixtureDeathTest, RegistersCompilerEmittedObjectiveCMetadata)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    ASSERT_EXIT(std::_Exit(run_static_objc_case(false)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("static_objc", false)),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "compiler-generated Objective-C message matched");
 }
 
 TEST(MachOInitializerFixtureDeathTest, RejectsMalformedObjectiveCMetadataBeforeRegistration)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    ASSERT_EXIT(std::_Exit(run_static_objc_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
-                "malformed Objective-C method list rejected before registration");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("invalid-objc", false,
+                                                "exactly one Objective-C method entry")),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "malformed Objective-C metadata rejected before registration");
     std::cout << "Child rejected malformed Objective-C metadata before registration\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, DispatchesCompilerEmittedRelativeObjectiveCMethod)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("relative_objc", true)),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "compiler-generated Objective-C message matched");
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsMalformedRelativeObjectiveCOffsetsBeforeRegistration)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    constexpr std::array cases{
+        std::pair{"invalid-relative-selector", "selector offset"},
+        std::pair{"invalid-relative-type", "type offset"},
+        std::pair{"invalid-relative-implementation", "implementation offset"},
+    };
+    for (const auto& [variant, error] : cases)
+    {
+        SCOPED_TRACE(variant);
+        ASSERT_EXIT(std::_Exit(run_static_objc_case(variant, true, error)),
+                    ::testing::ExitedWithCode(EXIT_SUCCESS),
+                    "malformed Objective-C metadata rejected before registration");
+    }
+    std::cout << "Child rejected malformed selector, type and implementation offsets before "
+                 "registration\n";
 }
 
 } // namespace

@@ -229,3 +229,14 @@ registers an opaque project-owned class and rewrites selector references
 for the existing word messenger. It does not install Darwin class objects
 or run `objc4`'s realization, cache, or dyld notification machinery.
 No upstream code was copied.
+
+### Relative Objective-C method records
+
+At the same `objc4` pin, the Apple APSL 2.0 `runtime/objc-runtime-new.h`
+defines `method_t::small` as three field-relative, signed 32-bit
+displacements. In ordinary images the selector displacement locates a
+selector-reference slot; the type and implementation fields point directly
+at their targets. Shared-cache direct selectors use a different convention.
+MacCompat decodes the ordinary-image format with checked integer arithmetic
+and mapped-section bounds before dereferencing any target. No upstream code
+was copied.

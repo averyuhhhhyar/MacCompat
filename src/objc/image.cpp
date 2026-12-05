@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
 #include <span>
 #include <string_view>
 
@@ -18,7 +19,9 @@ using Bytes = std::span<std::byte>;
 constexpr std::size_t pointer_size = sizeof(std::uint64_t);
 constexpr std::size_t class_size = 40;
 constexpr std::size_t ro_size = 72;
-constexpr std::size_t method_size = 24;
+constexpr std::size_t absolute_method_size = 24;
+constexpr std::size_t relative_method_size = 12;
+constexpr std::uint32_t relative_method_flag = 0x80000000;
 constexpr std::size_t max_selrefs = 32;
 constexpr std::uint32_t read = 1;
 constexpr std::uint32_t write = 2;
@@ -45,6 +48,28 @@ Bytes at(Bytes pool, std::uint64_t address, std::size_t size)
         return {};
     }
     return pool.subspan(address - base, size);
+}
+
+std::optional<std::uint64_t> relative_address(Bytes entry, std::size_t offset)
+{
+    // Each signed displacement is relative to the address of its own field.
+    const auto origin = reinterpret_cast<std::uintptr_t>(entry.data() + offset);
+    const std::int64_t delta = field<std::int32_t>(entry, offset);
+    if (delta < 0)
+    {
+        const auto distance = static_cast<std::uint64_t>(-delta);
+        if (distance > origin)
+        {
+            return std::nullopt;
+        }
+        return origin - distance;
+    }
+    const auto distance = static_cast<std::uint64_t>(delta);
+    if (distance > std::numeric_limits<std::uintptr_t>::max() - origin)
+    {
+        return std::nullopt;
+    }
+    return origin + distance;
 }
 
 std::string_view name_at(Bytes pool, std::uint64_t address)
@@ -122,11 +147,6 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     {
         for (const auto& section : segment.sections)
         {
-            if (section.name == "__objc_methlist" && section.size != 0)
-            {
-                return reject(ErrorCode::unsupported_objc_metadata,
-                              "relative Objective-C method lists are unsupported");
-            }
             if (section.size != 0 &&
                 (section.name == "__objc_catlist" || section.name == "__objc_nlclslist" ||
                  section.name == "__objc_protolist" || section.name == "__objc_classrefs"))
@@ -139,6 +159,7 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     const auto classlist = section_view(image, mapping, "__objc_classlist", read);
     const auto classdata = section_view(image, mapping, "__objc_data", read);
     const auto constants = section_view(image, mapping, "__objc_const", read);
+    const auto relative_lists = section_view(image, mapping, "__objc_methlist", read);
     const auto classnames = section_view(image, mapping, "__objc_classname", read);
     const auto methodnames = section_view(image, mapping, "__objc_methname", read);
     const auto types = section_view(image, mapping, "__objc_methtype", read);
@@ -203,20 +224,69 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     {
         return malformed("invalid Objective-C class name");
     }
-    const auto methods = at(constants, field<std::uint64_t>(ro, 32), 8 + method_size);
-    if (!methods.empty() && (field<std::uint32_t>(methods, 0) & 0x80000000U) != 0)
+    constexpr std::size_t method_header_size = 8;
+    const auto method_list_address = field<std::uint64_t>(ro, 32);
+    const auto method_pool = at(relative_lists, method_list_address, method_header_size).empty()
+                                 ? constants
+                                 : relative_lists;
+    const auto header = at(method_pool, method_list_address, method_header_size);
+    if (header.empty())
+    {
+        return malformed("Objective-C method list is outside its section");
+    }
+    const auto layout = field<std::uint32_t>(header, 0);
+    const bool relative = layout == (relative_method_flag | relative_method_size);
+    if (!relative && layout != absolute_method_size)
     {
         return reject(ErrorCode::unsupported_objc_metadata,
-                      "relative Objective-C method lists are unsupported");
+                      "unsupported Objective-C method list flags or stride");
     }
-    if (methods.empty() || field<std::uint32_t>(methods, 0) != method_size ||
-        field<std::uint32_t>(methods, 4) != 1)
+    const auto method_size = relative ? relative_method_size : absolute_method_size;
+    const auto methods = at(method_pool, method_list_address, method_header_size + method_size);
+    if (methods.empty() || field<std::uint32_t>(header, 4) != 1)
     {
-        return malformed("expected exactly one traditional Objective-C method entry");
+        return malformed("expected exactly one Objective-C method entry");
     }
-    const auto method_name = name_at(methodnames, field<std::uint64_t>(methods, 8));
-    const auto encoding = linked_name_at(types, field<std::uint64_t>(methods, 16));
-    const auto target = at(code, field<std::uint64_t>(methods, 24), 1);
+    const auto entry = methods.subspan(method_header_size);
+    std::uint64_t name_address = 0;
+    std::uint64_t encoding_address = 0;
+    std::uint64_t imp_address = 0;
+    if (relative)
+    {
+        const auto reference = relative_address(entry, 0);
+        const auto slot = reference ? at(selrefs, *reference, pointer_size) : Bytes{};
+        if (slot.empty() ||
+            static_cast<std::size_t>(slot.data() - selrefs.data()) % pointer_size != 0)
+        {
+            return malformed("relative Objective-C selector offset does not name a selector slot");
+        }
+        name_address = field<std::uint64_t>(slot, 0);
+        const auto encoding_target = relative_address(entry, 4);
+        const auto imp_target = relative_address(entry, 8);
+        if (!encoding_target || !imp_target)
+        {
+            return malformed("relative Objective-C method offset overflows");
+        }
+        encoding_address = *encoding_target;
+        imp_address = *imp_target;
+    }
+    else
+    {
+        name_address = field<std::uint64_t>(entry, 0);
+        encoding_address = field<std::uint64_t>(entry, 8);
+        imp_address = field<std::uint64_t>(entry, 16);
+    }
+    const auto method_name = name_at(methodnames, name_address);
+    const auto encoding = linked_name_at(types, encoding_address);
+    const auto target = at(code, imp_address, 1);
+    if (relative && encoding.empty())
+    {
+        return malformed("relative Objective-C type offset does not name an encoding");
+    }
+    if (relative && target.empty())
+    {
+        return malformed("relative Objective-C implementation offset is outside executable code");
+    }
     if (method_name.empty() || encoding.empty() || target.empty())
     {
         return malformed("invalid Objective-C method name, encoding or implementation");

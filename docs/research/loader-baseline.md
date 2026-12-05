@@ -373,7 +373,7 @@ remain unsupported. The static image subset below reuses this messenger.
 
 `objc::register_image` uses the bound graph's retained inspection and
 mapped bytes to validate `__objc_classlist`, root and metaclass records,
-one traditional method entry, and writable `__objc_selrefs`. It bounds
+one traditional or relative method entry, and writable `__objc_selrefs`. It bounds
 pointer fields by the appropriate mapped sections, including linker-merged
 class names and encodings in `__cstring`, and verifies that the implementation
 lies in executable `__text`. It checks all records before publishing the
@@ -386,12 +386,18 @@ method-list format with `-no_objc_relative_method_lists`. Under ASan+UBSan
 the compiler-generated message returned `0x0123456789abcdef`, and the
 method confirmed `_cmd` was the interned selector. A fixture copy with
 its method count set to `0xffffffff` was rejected before class publication
-or guest execution.
+or guest execution. The same source also runs with LLD's
+`-objc_relative_method_lists`. That build uses 12-byte entries in
+`__objc_methlist`: the selector displacement must land on an aligned
+`__objc_selrefs` slot, the type must name a bounded encoding string, and
+the implementation must land in executable `__text`. ASan+UBSan verified
+the same dispatch result and rejection of all three independently corrupted
+offsets before class publication or guest execution.
 
 The supported input is one ivar-free root class, one word-returning instance
 method and up to 32 selector references. Root metaclass records are validated
-but not registered for class-method dispatch. Relative method lists, class
-references, protocols, categories, `+load`, and read-only selector slots
+but not registered for class-method dispatch. Shared-cache direct selectors,
+class references, protocols, categories, `+load`, and read-only selector slots
 are outside the subset.
 
 ### Metadata fuzzing
@@ -506,6 +512,13 @@ the executable and the two named samples were analyzed as Mach-O.
   working audio, plug-in initialization, or Logic startup.
 
 ## Build and inspection measurements
+
+After adding relative Objective-C method lists, touching only
+`src/objc/image.cpp` rebuilt one translation unit and updated `liblogic_objc.a`
+in Debug (0.59 s with ccache disabled). An opt-in ASan build also relinked its
+fixture harness (0.91 s total). Both subsequent Ninja builds reported no work.
+Guest fixture cross-linking runs only in the opt-in CTest test and does not
+participate in the normal GCC rebuild.
 
 Single wall-clock samples on the development host (GCC 15.2, Ninja, mold, four
 build jobs): fresh Debug configure 0.21 s; build with ccache disabled 4.95 s;
