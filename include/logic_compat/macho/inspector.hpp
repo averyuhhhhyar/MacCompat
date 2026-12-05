@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <logic_compat/types.hpp>
+
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <expected>
 #include <filesystem>
 #include <optional>
@@ -38,86 +39,86 @@ enum class ErrorCode
 struct ParseError
 {
     ErrorCode code;
-    std::uint64_t offset;
+    u64 offset;
     std::string message;
 };
 
 struct Architecture
 {
-    std::uint32_t cpu_type;
-    std::uint32_t cpu_subtype;
+    u32 cpu_type;
+    u32 cpu_subtype;
     std::string name;
 };
 
 struct SliceInfo
 {
     Architecture architecture;
-    std::uint64_t offset;
-    std::uint64_t size;
+    u64 offset;
+    u64 size;
 };
 
 struct Section
 {
     std::string name;
     std::string segment_name;
-    std::uint64_t address;
-    std::uint64_t size;
-    std::uint32_t file_offset;
-    std::uint32_t alignment;
-    std::uint32_t relocation_offset;
-    std::uint32_t relocation_count;
-    std::uint32_t flags;
+    u64 address;
+    u64 size;
+    u32 file_offset;
+    u32 alignment;
+    u32 relocation_offset;
+    u32 relocation_count;
+    u32 flags;
     bool has_file_contents;
 };
 
 struct Segment
 {
     std::string name;
-    std::uint64_t virtual_address;
-    std::uint64_t virtual_size;
-    std::uint64_t file_offset;
-    std::uint64_t file_size;
-    std::uint32_t maximum_protection;
-    std::uint32_t initial_protection;
+    u64 virtual_address;
+    u64 virtual_size;
+    u64 file_offset;
+    u64 file_size;
+    u32 maximum_protection;
+    u32 initial_protection;
     std::vector<Section> sections;
-    std::uint32_t flags = 0;
+    u32 flags = 0;
 };
 
 struct DynamicLibrary
 {
     std::string path;
     std::string kind;
-    std::uint32_t timestamp = 0;
-    std::uint32_t current_version = 0;
-    std::uint32_t compatibility_version = 0;
+    u32 timestamp = 0;
+    u32 current_version = 0;
+    u32 compatibility_version = 0;
 };
 
 struct Symbol
 {
     std::string name;
-    std::uint8_t type;
-    std::uint8_t section;
-    std::uint16_t description;
-    std::uint64_t value;
+    u8 type;
+    u8 section;
+    u16 description;
+    u64 value;
 };
 
 struct BuildVersion
 {
-    std::uint32_t platform;
-    std::uint32_t minimum_os;
-    std::uint32_t sdk;
+    u32 platform;
+    u32 minimum_os;
+    u32 sdk;
 };
 
 struct CodeSignature
 {
-    std::uint32_t file_offset;
-    std::uint32_t size;
+    u32 file_offset;
+    u32 size;
 };
 
 struct LinkEditData
 {
-    std::uint32_t file_offset;
-    std::uint32_t size;
+    u32 file_offset;
+    u32 size;
 };
 
 // Offsets are slice-relative. A zero size means the table is absent.
@@ -135,20 +136,20 @@ struct Inspection
     std::string container_kind;
     std::string file_type;
     Architecture architecture;
-    std::uint64_t slice_offset;
-    std::uint64_t slice_size;
-    std::uint32_t flags;
-    std::uint32_t load_command_count;
-    std::vector<std::uint32_t> unknown_required_commands;
+    u64 slice_offset;
+    u64 slice_size;
+    u32 flags;
+    u32 load_command_count;
+    std::vector<u32> unknown_required_commands;
     std::vector<SliceInfo> slices;
     std::vector<Segment> segments;
     std::vector<DynamicLibrary> dynamic_libraries;
     std::vector<Symbol> symbols;
-    std::uint32_t symbol_count;
+    u32 symbol_count;
     bool symbols_truncated;
     std::vector<BuildVersion> build_versions;
     bool has_main_entry_point;
-    std::uint64_t main_entry_point;
+    u64 main_entry_point;
     bool has_code_signature;
     CodeSignature code_signature;
     std::optional<std::array<std::byte, 16>> uuid;
@@ -159,15 +160,15 @@ struct Inspection
     std::optional<DyldInfo> dyld_info;
     std::optional<std::string> dynamic_linker;
     bool has_legacy_initializer = false;
-    std::uint64_t main_stack_size = 0;
+    u64 main_stack_size = 0;
     bool has_thread_entry = false;
 };
 
 struct Options
 {
     bool collect_symbols = false;
-    std::size_t maximum_symbols = 1000;
-    std::optional<std::uint64_t> maximum_file_bytes = std::nullopt;
+    usize maximum_symbols = 1000;
+    std::optional<u64> maximum_file_bytes = std::nullopt;
 };
 
 [[nodiscard]] std::expected<Inspection, ParseError>

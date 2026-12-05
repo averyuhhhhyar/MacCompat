@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/inspector.hpp>
+#include <logic_compat/types.hpp>
 
 #include "macho_file_internal.hpp"
 
@@ -22,42 +23,42 @@ namespace
 
 using Bytes = std::span<const std::byte>;
 
-constexpr std::uint32_t mach_magic_32 = 0xfeedface;
-constexpr std::uint32_t mach_magic_64 = 0xfeedfacf;
-constexpr std::uint32_t mach_cigam_32 = 0xcefaedfe;
-constexpr std::uint32_t mach_cigam_64 = 0xcffaedfe;
-constexpr std::uint32_t fat_magic = 0xcafebabe;
-constexpr std::uint32_t fat_magic_64 = 0xcafebabf;
-constexpr std::uint32_t fat_cigam = 0xbebafeca;
-constexpr std::uint32_t fat_cigam_64 = 0xbfbafeca;
-constexpr std::uint32_t cpu_type_x86_64 = 0x01000007;
-constexpr std::uint32_t lc_segment_64 = 0x19;
-constexpr std::uint32_t lc_symtab = 0x02;
-constexpr std::uint32_t lc_unixthread = 0x05;
-constexpr std::uint32_t lc_load_dylib = 0x0c;
-constexpr std::uint32_t lc_id_dylib = 0x0d;
-constexpr std::uint32_t lc_load_dylinker = 0x0e;
-constexpr std::uint32_t lc_routines = 0x11;
-constexpr std::uint32_t lc_routines_64 = 0x1a;
-constexpr std::uint32_t lc_load_weak_dylib = 0x80000018;
-constexpr std::uint32_t lc_reexport_dylib = 0x8000001f;
-constexpr std::uint32_t lc_load_upward_dylib = 0x80000023;
-constexpr std::uint32_t lc_lazy_load_dylib = 0x20;
-constexpr std::uint32_t lc_dyld_info = 0x22;
-constexpr std::uint32_t lc_dyld_info_only = 0x80000022;
-constexpr std::uint32_t lc_uuid = 0x1b;
-constexpr std::uint32_t lc_rpath = 0x8000001c;
-constexpr std::uint32_t lc_code_signature = 0x1d;
-constexpr std::uint32_t lc_version_min_macosx = 0x24;
-constexpr std::uint32_t lc_main = 0x80000028;
-constexpr std::uint32_t lc_build_version = 0x32;
-constexpr std::uint32_t lc_dyld_exports_trie = 0x80000033;
-constexpr std::uint32_t lc_dyld_chained_fixups = 0x80000034;
-constexpr std::uint32_t cpu_subtype_capability_mask = 0xff000000;
-constexpr std::uint32_t section_type_mask = 0x000000ff;
-constexpr std::uint32_t section_zero_fill = 0x01;
-constexpr std::uint32_t section_gb_zero_fill = 0x0c;
-constexpr std::uint32_t section_thread_local_zero_fill = 0x12;
+constexpr u32 mach_magic_32 = 0xfeedface;
+constexpr u32 mach_magic_64 = 0xfeedfacf;
+constexpr u32 mach_cigam_32 = 0xcefaedfe;
+constexpr u32 mach_cigam_64 = 0xcffaedfe;
+constexpr u32 fat_magic = 0xcafebabe;
+constexpr u32 fat_magic_64 = 0xcafebabf;
+constexpr u32 fat_cigam = 0xbebafeca;
+constexpr u32 fat_cigam_64 = 0xbfbafeca;
+constexpr u32 cpu_type_x86_64 = 0x01000007;
+constexpr u32 lc_segment_64 = 0x19;
+constexpr u32 lc_symtab = 0x02;
+constexpr u32 lc_unixthread = 0x05;
+constexpr u32 lc_load_dylib = 0x0c;
+constexpr u32 lc_id_dylib = 0x0d;
+constexpr u32 lc_load_dylinker = 0x0e;
+constexpr u32 lc_routines = 0x11;
+constexpr u32 lc_routines_64 = 0x1a;
+constexpr u32 lc_load_weak_dylib = 0x80000018;
+constexpr u32 lc_reexport_dylib = 0x8000001f;
+constexpr u32 lc_load_upward_dylib = 0x80000023;
+constexpr u32 lc_lazy_load_dylib = 0x20;
+constexpr u32 lc_dyld_info = 0x22;
+constexpr u32 lc_dyld_info_only = 0x80000022;
+constexpr u32 lc_uuid = 0x1b;
+constexpr u32 lc_rpath = 0x8000001c;
+constexpr u32 lc_code_signature = 0x1d;
+constexpr u32 lc_version_min_macosx = 0x24;
+constexpr u32 lc_main = 0x80000028;
+constexpr u32 lc_build_version = 0x32;
+constexpr u32 lc_dyld_exports_trie = 0x80000033;
+constexpr u32 lc_dyld_chained_fixups = 0x80000034;
+constexpr u32 cpu_subtype_capability_mask = 0xff000000;
+constexpr u32 section_type_mask = 0x000000ff;
+constexpr u32 section_zero_fill = 0x01;
+constexpr u32 section_gb_zero_fill = 0x0c;
+constexpr u32 section_thread_local_zero_fill = 0x12;
 
 enum class ByteOrder
 {
@@ -65,26 +66,26 @@ enum class ByteOrder
     big
 };
 
-ParseError malformed(std::string message, std::uint64_t offset)
+ParseError malformed(std::string message, u64 offset)
 {
     return {ErrorCode::malformed, offset, std::move(message)};
 }
 
-std::unexpected<ParseError> failure(ErrorCode code, std::uint64_t offset, std::string message)
+std::unexpected<ParseError> failure(ErrorCode code, u64 offset, std::string message)
 {
     return std::unexpected(ParseError{code, offset, std::move(message)});
 }
 
-bool contains(std::uint64_t total, std::uint64_t offset, std::uint64_t length)
+bool contains(u64 total, u64 offset, u64 length)
 {
     return offset <= total && length <= total - offset;
 }
 
-std::uint32_t read_u32(Bytes bytes, std::size_t offset, ByteOrder order)
+u32 read_u32(Bytes bytes, usize offset, ByteOrder order)
 {
-    const auto byte = [&bytes](std::size_t index)
+    const auto byte = [&bytes](usize index)
     {
-        return std::to_integer<std::uint32_t>(bytes[index]);
+        return std::to_integer<u32>(bytes[index]);
     };
     if (order == ByteOrder::little)
     {
@@ -95,10 +96,10 @@ std::uint32_t read_u32(Bytes bytes, std::size_t offset, ByteOrder order)
            byte(offset + 3);
 }
 
-std::uint64_t read_u64(Bytes bytes, std::size_t offset, ByteOrder order)
+u64 read_u64(Bytes bytes, usize offset, ByteOrder order)
 {
-    const std::uint64_t first = read_u32(bytes, offset, order);
-    const std::uint64_t second = read_u32(bytes, offset + 4, order);
+    const u64 first = read_u32(bytes, offset, order);
+    const u64 second = read_u32(bytes, offset + 4, order);
     if (order == ByteOrder::little)
     {
         return first | (second << 32);
@@ -110,7 +111,7 @@ std::string fixed_string(Bytes bytes)
 {
     const auto end = std::find(bytes.begin(), bytes.end(), std::byte{0});
     std::string result;
-    result.reserve(static_cast<std::size_t>(end - bytes.begin()));
+    result.reserve(static_cast<usize>(end - bytes.begin()));
     for (auto current = bytes.begin(); current != end; ++current)
     {
         result.push_back(static_cast<char>(std::to_integer<unsigned char>(*current)));
@@ -118,10 +119,10 @@ std::string fixed_string(Bytes bytes)
     return result;
 }
 
-std::expected<std::string, ParseError> command_string(Bytes command, std::uint32_t string_offset,
-                                                      std::uint64_t absolute_offset,
+std::expected<std::string, ParseError> command_string(Bytes command, u32 string_offset,
+                                                      u64 absolute_offset,
                                                       std::string_view description,
-                                                      std::size_t minimum_offset)
+                                                      usize minimum_offset)
 {
     if (string_offset < minimum_offset || string_offset >= command.size())
     {
@@ -141,7 +142,7 @@ std::expected<std::string, ParseError> command_string(Bytes command, std::uint32
     return fixed_string(Bytes(first, end));
 }
 
-Architecture make_architecture(std::uint32_t cpu_type, std::uint32_t cpu_subtype)
+Architecture make_architecture(u32 cpu_type, u32 cpu_subtype)
 {
     const auto subtype = cpu_subtype & ~cpu_subtype_capability_mask;
     std::string name = "unknown";
@@ -172,7 +173,7 @@ Architecture make_architecture(std::uint32_t cpu_type, std::uint32_t cpu_subtype
     return {cpu_type, cpu_subtype, std::move(name)};
 }
 
-std::string file_type_name(std::uint32_t file_type)
+std::string file_type_name(u32 file_type)
 {
     switch (file_type)
     {
@@ -205,7 +206,7 @@ std::string file_type_name(std::uint32_t file_type)
     }
 }
 
-bool valid_x86_64_subtype(std::uint32_t subtype)
+bool valid_x86_64_subtype(u32 subtype)
 {
     const auto masked = subtype & ~cpu_subtype_capability_mask;
     return masked == 3 || masked == 8;
@@ -213,8 +214,8 @@ bool valid_x86_64_subtype(std::uint32_t subtype)
 
 struct SelectedSlice
 {
-    std::uint64_t offset;
-    std::uint64_t size;
+    u64 offset;
+    u64 size;
     std::vector<SliceInfo> slices;
     std::string container_kind;
 };
@@ -279,9 +280,9 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
     }
 
     const bool fat64 = fat_magic_be == fat_magic_64;
-    const std::uint32_t slice_count = read_u32(file, 4, ByteOrder::big);
-    const std::uint64_t entry_size = fat64 ? 32 : 20;
-    const std::uint64_t table_size = static_cast<std::uint64_t>(slice_count) * entry_size;
+    const u32 slice_count = read_u32(file, 4, ByteOrder::big);
+    const u64 entry_size = fat64 ? 32 : 20;
+    const u64 table_size = static_cast<u64>(slice_count) * entry_size;
     if (!contains(file.size(), 8, table_size))
     {
         return std::unexpected(malformed("universal architecture table exceeds file bounds", 4));
@@ -291,17 +292,16 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
         return std::unexpected(malformed("universal file contains no architecture slices", 4));
     }
 
-    const std::uint64_t table_end = 8 + table_size;
+    const u64 table_end = 8 + table_size;
     std::vector<SliceInfo> slices;
     slices.reserve(slice_count);
-    std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
+    std::vector<std::pair<u64, u64>> ranges;
     ranges.reserve(slice_count);
-    for (std::uint32_t index = 0; index < slice_count; ++index)
+    for (u32 index = 0; index < slice_count; ++index)
     {
-        const auto entry_offset =
-            static_cast<std::uint64_t>(8) + static_cast<std::uint64_t>(index) * entry_size;
-        const auto entry = file.subspan(static_cast<std::size_t>(entry_offset),
-                                        static_cast<std::size_t>(entry_size));
+        const auto entry_offset = static_cast<u64>(8) + static_cast<u64>(index) * entry_size;
+        const auto entry =
+            file.subspan(static_cast<usize>(entry_offset), static_cast<usize>(entry_size));
         const auto cpu_type = read_u32(entry, 0, ByteOrder::big);
         const auto cpu_subtype = read_u32(entry, 4, ByteOrder::big);
         const auto offset =
@@ -320,15 +320,14 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
             return std::unexpected(
                 malformed("universal slice has an invalid file extent", entry_offset + 8));
         }
-        if (alignment != 0 && (offset & ((std::uint64_t{1} << alignment) - 1)) != 0)
+        if (alignment != 0 && (offset & ((u64{1} << alignment) - 1)) != 0)
         {
             return std::unexpected(
                 malformed("universal slice does not satisfy its declared alignment",
                           entry_offset + (fat64 ? 24 : 16)));
         }
 
-        const auto slice =
-            file.subspan(static_cast<std::size_t>(offset), static_cast<std::size_t>(size));
+        const auto slice = file.subspan(static_cast<usize>(offset), static_cast<usize>(size));
         if (slice.size() < 28)
         {
             return std::unexpected(
@@ -366,7 +365,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
                   return std::tie(left.architecture.cpu_type, left_subtype) <
                          std::tie(right.architecture.cpu_type, right_subtype);
               });
-    for (std::size_t index = 1; index < architecture_keys.size(); ++index)
+    for (usize index = 1; index < architecture_keys.size(); ++index)
     {
         const auto& previous = architecture_keys[index - 1].architecture;
         const auto& current = architecture_keys[index].architecture;
@@ -379,7 +378,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
     }
 
     std::sort(ranges.begin(), ranges.end());
-    for (std::size_t index = 1; index < ranges.size(); ++index)
+    for (usize index = 1; index < ranges.size(); ++index)
     {
         if (ranges[index].first < ranges[index - 1].second)
         {
@@ -412,17 +411,17 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
 
 struct SymbolTable
 {
-    std::uint32_t symbol_offset;
-    std::uint32_t symbol_count;
-    std::uint32_t string_offset;
-    std::uint32_t string_size;
+    u32 symbol_offset;
+    u32 symbol_count;
+    u32 string_offset;
+    u32 string_size;
 };
 
-std::expected<void, ParseError> parse_symbols(Bytes slice, std::uint64_t slice_file_offset,
+std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset,
                                               const SymbolTable& table, Options options,
                                               Inspection& inspection)
 {
-    const auto symbol_bytes = static_cast<std::uint64_t>(table.symbol_count) * 16;
+    const auto symbol_bytes = static_cast<u64>(table.symbol_count) * 16;
     if (!contains(slice.size(), table.symbol_offset, symbol_bytes) ||
         !contains(slice.size(), table.string_offset, table.string_size))
     {
@@ -434,21 +433,19 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, std::uint64_t slice_f
     inspection.symbol_count = table.symbol_count;
     if (options.collect_symbols)
     {
-        inspection.symbols.reserve(
-            std::min<std::size_t>(table.symbol_count, options.maximum_symbols));
+        inspection.symbols.reserve(std::min<usize>(table.symbol_count, options.maximum_symbols));
     }
 
-    for (std::uint32_t index = 0; index < table.symbol_count; ++index)
+    for (u32 index = 0; index < table.symbol_count; ++index)
     {
-        const auto entry_offset = static_cast<std::uint64_t>(table.symbol_offset) +
-                                  static_cast<std::uint64_t>(index) * 16;
-        const auto entry = slice.subspan(static_cast<std::size_t>(entry_offset), 16);
+        const auto entry_offset =
+            static_cast<u64>(table.symbol_offset) + static_cast<u64>(index) * 16;
+        const auto entry = slice.subspan(static_cast<usize>(entry_offset), 16);
         const auto string_index = read_u32(entry, 0, ByteOrder::little);
-        const auto type = std::to_integer<std::uint8_t>(entry[4]);
-        const auto section = std::to_integer<std::uint8_t>(entry[5]);
-        const auto description =
-            static_cast<std::uint16_t>(std::to_integer<std::uint16_t>(entry[6]) |
-                                       (std::to_integer<std::uint16_t>(entry[7]) << 8));
+        const auto type = std::to_integer<u8>(entry[4]);
+        const auto section = std::to_integer<u8>(entry[5]);
+        const auto description = static_cast<u16>(std::to_integer<u16>(entry[6]) |
+                                                  (std::to_integer<u16>(entry[7]) << 8));
         const auto value = read_u64(entry, 8, ByteOrder::little);
         const bool store_symbol =
             options.collect_symbols && inspection.symbols.size() < options.maximum_symbols;
@@ -554,9 +551,9 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     inspection.slices = std::move(selected.slices);
 
     std::optional<SymbolTable> symbol_table;
-    const auto command_end = std::uint64_t{32} + command_bytes;
-    std::uint64_t command_offset = 32;
-    for (std::uint32_t index = 0; index < command_count; ++index)
+    const auto command_end = u64{32} + command_bytes;
+    u64 command_offset = 32;
+    for (u32 index = 0; index < command_count; ++index)
     {
         const auto remaining = command_end - command_offset;
         if (remaining < 8)
@@ -564,8 +561,8 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             return std::unexpected(
                 malformed("truncated load command header", slice_file_offset + command_offset));
         }
-        const auto command = slice.subspan(static_cast<std::size_t>(command_offset),
-                                           static_cast<std::size_t>(remaining));
+        const auto command =
+            slice.subspan(static_cast<usize>(command_offset), static_cast<usize>(remaining));
         const auto command_id = read_u32(command, 0, ByteOrder::little);
         const auto command_size = read_u32(command, 4, ByteOrder::little);
         if (command_size < 8 || command_size % 8 != 0 || command_size > remaining)
@@ -579,8 +576,8 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
         {
         case lc_segment_64:
         {
-            constexpr std::uint32_t segment_size = 72;
-            constexpr std::uint32_t section_size = 80;
+            constexpr u32 segment_size = 72;
+            constexpr u32 section_size = 80;
             if (command_size < segment_size)
             {
                 return std::unexpected(malformed("truncated 64-bit segment command",
@@ -610,12 +607,12 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             }
 
             segment.sections.reserve(section_count);
-            for (std::uint32_t section_index = 0; section_index < section_count; ++section_index)
+            for (u32 section_index = 0; section_index < section_count; ++section_index)
             {
                 const auto section_offset =
-                    segment_size + static_cast<std::uint64_t>(section_index) * section_size;
+                    segment_size + static_cast<u64>(section_index) * section_size;
                 const auto section_view =
-                    command_view.subspan(static_cast<std::size_t>(section_offset), section_size);
+                    command_view.subspan(static_cast<usize>(section_offset), section_size);
                 const auto section_flags = read_u32(section_view, 64, ByteOrder::little);
                 const auto section_type = section_flags & section_type_mask;
                 const bool has_file_contents = section_type != section_zero_fill &&
@@ -646,9 +643,8 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
 
                 const auto relocation_count = read_u32(section_view, 60, ByteOrder::little);
                 const auto relocation_offset = read_u32(section_view, 56, ByteOrder::little);
-                if (relocation_count != 0 &&
-                    !contains(slice.size(), relocation_offset,
-                              static_cast<std::uint64_t>(relocation_count) * 8))
+                if (relocation_count != 0 && !contains(slice.size(), relocation_offset,
+                                                       static_cast<u64>(relocation_count) * 8))
                 {
                     return std::unexpected(
                         malformed("section relocation table exceeds slice bounds",
@@ -886,7 +882,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             DyldInfo info{};
             const std::array tables{&info.rebase, &info.bind, &info.weak_bind, &info.lazy_bind,
                                     &info.exports};
-            for (std::size_t index = 0; index < tables.size(); ++index)
+            for (usize index = 0; index < tables.size(); ++index)
             {
                 const auto field = 8 + index * 8;
                 *tables[index] = {read_u32(command_view, field, ByteOrder::little),
@@ -952,7 +948,7 @@ detail::read_macho_file(const std::filesystem::path& path, const Options& option
         return failure(ErrorCode::io, 0, "file exceeds the inspection size limit");
     }
     if (file_size > std::vector<std::byte>().max_size() ||
-        file_size > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
+        file_size > static_cast<u64>(std::numeric_limits<std::streamsize>::max()))
     {
         return failure(ErrorCode::io, 0, "file is too large to inspect in this process");
     }
@@ -962,7 +958,7 @@ detail::read_macho_file(const std::filesystem::path& path, const Options& option
     {
         return failure(ErrorCode::io, 0, "cannot open file for reading");
     }
-    std::vector<std::byte> bytes(static_cast<std::size_t>(file_size));
+    std::vector<std::byte> bytes(static_cast<usize>(file_size));
     if (!bytes.empty())
     {
         input.read(reinterpret_cast<char*>(bytes.data()),
@@ -985,8 +981,8 @@ std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>
         return std::unexpected(selected.error());
     }
 
-    const auto slice = file.subspan(static_cast<std::size_t>(selected->offset),
-                                    static_cast<std::size_t>(selected->size));
+    const auto slice =
+        file.subspan(static_cast<usize>(selected->offset), static_cast<usize>(selected->size));
     return parse_thin(slice, std::move(*selected), options);
 }
 
