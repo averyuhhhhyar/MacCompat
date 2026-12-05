@@ -20,6 +20,8 @@ extern "C"
                                               size_t extra_bytes);
     void logic_compat_objc_register(MaccompatClass cls);
     MaccompatClass logic_compat_objc_get_class(const char* name);
+    // Includes the ancestor itself. Both classes must be registered.
+    signed char logic_compat_objc_is_subclass(MaccompatClass cls, MaccompatClass ancestor);
     MaccompatSelector logic_compat_objc_selector(const char* name);
     signed char logic_compat_objc_add_method(MaccompatClass cls, MaccompatSelector selector,
                                              MaccompatObjcImp method, const char* types);
@@ -28,6 +30,8 @@ extern "C"
     MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes);
     MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object);
     void logic_compat_objc_dispose_class(MaccompatClass cls);
+    // Host root teardown after guest execution. Classes with live instances remain protected.
+    void logic_compat_objc_dispose_class_tree(MaccompatClass root);
 
     // Supports a word return and only self/_cmd. Failure leaves *result unchanged.
     signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSelector selector,
