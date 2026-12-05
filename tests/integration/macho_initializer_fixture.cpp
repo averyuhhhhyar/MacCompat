@@ -3,6 +3,7 @@
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/objc/image.hpp>
+#include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 
 #include "../fixtures/macho_cfstring_fixture.h"
@@ -585,23 +586,42 @@ int run_objc_case()
     MaccompatObjcFixtureResult result{};
     auto* const result_slot =
         writable_fixture_slot(*bound, 0, "_maccompat_fixture_objc_result", sizeof(result));
-    if (!result_slot || !install_objc_bridge(*bound))
+    constexpr auto& pool = logic_compat::objc_pool_provider;
+    auto* const pool_slot =
+        writable_fixture_slot(*bound, provider_index, "_maccompat_host_objc_pool", sizeof(pool));
+    if (!pool_slot || !result_slot || !install_objc_bridge(*bound))
     {
         return EXIT_FAILURE;
     }
-    if (invoke_fixture_main(*bound, sentinels, offsets) != 73)
-    {
-        return EXIT_FAILURE;
-    }
+    std::memcpy(pool_slot, &pool, sizeof(pool));
+    const auto status = invoke_fixture_main(*bound, sentinels, offsets);
     std::memcpy(&result, result_slot, sizeof(result));
-    if (result.value != MACCOMPAT_FIXTURE_OBJC_VALUE || result.signature_rejected != 1 ||
-        result.missing_rejected != 1)
+    constexpr std::array order{MaccompatPoolSecond, MaccompatPoolReentrant, MaccompatPoolFirst,
+                               MaccompatPoolOuter};
+    if (status != 73 || result.value != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+        result.signature_rejected != 1 || result.missing_rejected != 1 ||
+        result.autorelease_identity != 1 || result.releases_before_pop != 0 ||
+        result.inner_release_count != 3 || result.outer_value != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+        result.release_count != MaccompatPoolObjectCount ||
+        !std::ranges::equal(result.release_order, order) ||
+        logic_compat_objc_get_class("MaccompatFixtureRoot"))
     {
-        std::cerr << "unexpected Objective-C fixture result\n";
+        std::cerr << "Objective-C fixture: status=" << status.value_or(-1)
+                  << ", autorelease identity=" << result.autorelease_identity
+                  << ", releases before/after inner/after outer pop=" << result.releases_before_pop
+                  << '/' << result.inner_release_count << '/' << result.release_count
+                  << ", outer answer=0x" << std::hex << result.outer_value << std::dec
+                  << ", release order:";
+        for (const auto receiver : result.release_order)
+        {
+            std::cerr << ' ' << receiver;
+        }
+        std::cerr << '\n';
         return EXIT_FAILURE;
     }
     std::cout << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
-              << "; rejected a missing method and unsupported signature\n"
+              << "; inner pool released second, reentrant, first; outer answered before its "
+                 "release; class removed\n"
               << std::flush;
     std::cerr << "Objective-C fixture dispatch matched\n";
     return EXIT_SUCCESS;
