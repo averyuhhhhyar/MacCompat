@@ -159,6 +159,12 @@ x86-64 C ABI. The fixture test uses synthetic argument vectors and an
 opaque, null `ProgramVars` pointer; it neither copies Darling code nor
 implements Darwin process variables, libSystem, or notification hooks.
 
+The standalone launcher uses the same five-argument Intel call shape with
+the guest argument vector after registering Objective-C and installing the
+providers. It consumes the complete plan or rejects the graph before calling
+any target. No dyld callbacks, upstream initialization code or licensing
+dependencies were introduced.
+
 ## Intel `LC_MAIN` startup
 
 At the same dyld pin, `dyld3/MachOAnalyzer.cpp` (`getEntry`) treats
@@ -447,6 +453,13 @@ surface and a narrow opaque-rectangle implementation. Reusing the fill
 implementation directly would require Onyx2D's color, path, graphics
 state, rasterizer and Objective-C dependencies. No upstream code was copied.
 
+For normal source-over, the same Onyx2D pin's `O2Paint_color.m` premultiplies
+the source; `O2Context_builtin.m` selects the blend path. These files have
+Khronos permissive notices. `O2argb8u.m` and `include/Onyx2D/O2argb8u.h`
+have no file-local notice (repository MIT license). MacCompat's straight-RGB
+source and opaque destination use a weighted byte sum with round-to-nearest
+instead of importing Onyx2D's packed, premultiplied spans.
+
 ### Standalone GUI image and system install names
 
 The parent pin's GPL `src/startup/mldr/loader.c` prefixes a configured
@@ -472,6 +485,14 @@ live identity. MacCompat uses its existing registration pass and a snapshot
 from its own binder to identify authorized `NSApplication` and `NSWindow`
 references. It does not import the upstream runtime's remapping table or
 implement weak class imports, superclass remapping or class realization.
+
+For the subsequent compiled subclass, pinned objc4's `objc-runtime-new.mm`
+and `objc-runtime-new.h` (Apple APSL 2.0) distinguish the inherited superclass
+from the metaclass root and superclass. MacCompat validates those roles with
+its own strong, zero-addend bind records for `__objc_data`; it neither
+dereferences provider markers as Darwin structures nor imports objc4's
+realization, remapping table or messenger. Only the tested root-shaped
+provider and two-method guest subclass are covered.
 
 ### Standalone launcher
 

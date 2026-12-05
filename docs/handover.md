@@ -1,5 +1,8 @@
 # Foundation engineering handover · 2026-12-05
 
+For the current integrated runtime, launcher, verification and remaining
+ABI work, see the [Astra engineering handover](astra-handover.md).
+
 This handover is for GPT-6.2 Sol and the next implementation phase. Read
 [`AGENTS.md`](../AGENTS.md) first; its priorities and code/build contracts remain
 authoritative. This change starts useful file inspection, **not** executable

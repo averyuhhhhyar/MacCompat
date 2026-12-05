@@ -656,16 +656,18 @@ raw pixel submission callback on this path.
 
 The guest draws four quadrants on the initial frame and repaints only the
 upper-left quadrant after Space. The two fills of that quadrant extend past
-the left and top edges to test clipping. Translucent and fractional fills
-leave the frame unchanged. The guest also checks that no context is current
+the left and top edges to test clipping. On opaque backing the initial
+translucent fill over `#d82c32` produces `#e02145`; the second blend over
+that retained result produces `#28cce1`. Zero alpha, invalid components and
+fractional rectangles leave the frame unchanged. The guest also checks that no context is current
 before the first draw or after either draw, and that a borrowed wrapper has
 no backing context outside the callback. Xvfb reads all 64,000 pixels of
 each frame, confirming the other three quadrants survive the repaint,
 then reports `DestroyNotify`; the child exits with `73`.
 
-The context uses lower-left coordinates and supports only opaque RGB fills of
-positive integral rectangles, clipped to the client area. It does not expose
-color management, blending, transforms, paths, graphics-state stacks, or
+The context uses lower-left coordinates and supports normal source-over fills of
+positive integral rectangles, clipped to opaque RGBA8 backing. It does not expose
+color management, other blend modes, transforms, paths, graphics-state stacks, or
 offscreen contexts. No comparison against an Intel macOS runtime was run.
 
 The GUI ASan incremental build took 4.14 s including reconfiguration; a
@@ -686,10 +688,11 @@ The binder resolves these absolute install names inside a temporary root:
 - `/usr/lib/libobjc.A.dylib` (runtime calls and compiler-generated messaging)
 
 These are project-built compatibility providers. Clang emits class-reference
-slots for `[NSApplication sharedApplication]` and `[NSWindow alloc]`; `NSView`
-and `NSGraphicsContext` still use runtime lookup. The launcher
-populates the provider data, registers the executable's compiler-emitted
-delegate, and calls the validated entry on the host stack. A separate
+slots for `[NSApplication sharedApplication]` and `[NSWindow alloc]`. The
+compiled `ColorView : NSView` inherits from the project provider; `NSGraphicsContext`
+still uses runtime lookup. The launcher populates the provider data, registers
+the executable's compiled view and independent delegate, and calls the
+validated entry on the host stack. A separate
 observer process finds the viewable 320 × 200 window by `_NET_WM_PID`,
 checks all 64,000 pixels before and after Space, sends `WM_DELETE_WINDOW`,
 and observes `DestroyNotify`. The app releases its window and returns `0`;
@@ -703,6 +706,17 @@ before writing the live class handles. Tests reject a missing live class, the
 wrong provider, and a changed slot without publishing `WindowDelegate`.
 Only strong zero-addend imports in `__objc_classrefs` are covered; these
 provider exports are address markers, not Darwin class or metaclass records.
+
+The binder separately snapshots strong zero-addend class/metaclass imports
+in `__objc_data`. Registration checks the subclass's local `isa`, its
+superclass bind to the AppKit `NSView` marker, and the metaclass's `isa` and
+superclass binds to the `NSView` metaclass marker. These last two targets
+coincide because the SDK-free declaration makes `NSView` a root. A compiler
+probe with a declared ancestor produced a different metaclass `isa` target.
+This is not the actual AppKit `NSView` ancestry. The tested view has no ivars
+and exactly two relative instance methods (`drawRect:` and `keyDown:`).
+Both records must be valid before registration. Teardown disposes image-owned
+classes and leaves the host's `NSView` registered.
 
 This case requires an X11 display and skips in the dummy-driver run. It
 does not boot system dyld, use Apple's frameworks, or establish that an
@@ -720,7 +734,7 @@ Intel `LC_MAIN` on x86_64 Linux and returns the guest's exit status. The entry
 can be outside the root; all dependencies must resolve inside it. Provider
 slots are resolved from the mapped export trie and checked against writable
 segment bounds. This launcher supports the three leaf providers listed above,
-a default stack size, and an empty initializer plan. It supplies guest `argv`
+a default stack size, and a validated initializer plan. It supplies guest `argv`
 with empty environment and Apple vectors. There is no Darwin bootstrap stack
 or system dyld. Only run trusted guest code and providers: execution uses the
 launcher's address space and permissions.
@@ -742,6 +756,17 @@ Neither executable uses GoogleTest. The test requires the observer to verify
 both full frames and `DestroyNotify` and the launcher to exit with zero.
 It also checks missing-provider diagnostics and propagation of the guest's
 nonzero return on an unexpected argument.
+
+The `initializers` build variant adds a test-only color export to the AppKit
+provider. Its constructor sets the color only after `NSApp` is installed.
+The executable constructor checks its five arguments (including null
+`ProgramVars`) and the registered `WindowDelegate`, then copies that color.
+The first frame uses the copy: running either initializer out of order or
+omitting either produces the wrong quadrant. Both this and the empty-plan
+variant are exercised. The `invalid-plan` variant has a valid, earlier
+provider initializer that traps if entered and a later executable initializer
+pointing outside executable segments. Startup must return status 1 with the
+plan diagnostic, without entering the provider or `LC_MAIN`.
 
 All six GUI ASan+UBSan CTest targets passed with leak detection. The launcher
 test took 0.20 s and passed three consecutive reruns. A clean `BUILD_TESTING=OFF`
