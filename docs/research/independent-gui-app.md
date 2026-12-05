@@ -742,6 +742,29 @@ lists 43 libSystem misses by image: 23 for Sloth and 20 for Sparkle.
 The random-number checks ran in SDK-free guests. Sloth did not execute
 guest code or open a window.
 
+### Sloth after the libSystem descriptor-close export
+
+The [`close` adapter](host-frameworks.md#libsystem-descriptor-close)
+resolved Sparkle's `_close` import. Unmodified Sloth 3.6 (392) under
+private Xvfb exited 1 before `LC_MAIN` in Release and ASan+UBSan at:
+
+```text
+Sparkle: missing strong import _dlsym from host image /usr/lib/libSystem.B.dylib
+```
+
+The generated-stub audit reports 65 strong misses across Sloth and
+Sparkle, including the known `NSLayoutConstraint` false positive. It
+lists 42 libSystem misses by image: 23 for Sloth and 19 for Sparkle.
+Descriptor closure was verified in SDK-free guests. Sloth did not
+execute guest code or open a window.
+
+Static Intel disassembly shows both images pass the Darwin
+[`RTLD_DEFAULT` handle (`-2`)](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/include/dlfcn.h).
+Sparkle looks up CoreFoundation data
+and functions, including `kCFAllocatorNull` and
+`CFPropertyListCreateWithData`; Sloth looks up
+`AuthorizationExecuteWithPrivileges`. These lookups have not run.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

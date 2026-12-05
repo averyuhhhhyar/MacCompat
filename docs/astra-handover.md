@@ -29,7 +29,7 @@ Without a display they are skipped.
 | `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded dependency graphs, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly), exports, initializer and entry-point validation, host images | Stable filesystem assumed. No shared cache, weak-bind coalescing, re-exports, environment search rules or cycles |
 | `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | No dyld API for guests, no guest pthread ABI, empty environment |
 | `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
-| `src/darwin/` | `getpid`, `write` and a Darwin `errno` | Everything else of libSystem is a [short table](research/host-frameworks.md#libsystem) |
+| `src/darwin/` | `getpid`, `write`, `close` and a Darwin `errno` | Host descriptors; other libSystem services are in the [explicit export table](research/host-frameworks.md#libsystem) |
 | `src/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
 | `third_party/` | libobjc2, libdispatch, GNUstep make, base, gui and back, built offline by Clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
@@ -360,11 +360,25 @@ network-isolated GCC build passed 29/29 each. The offline build took
 40.52 s at four jobs without ccache, did no work on a no-op rebuild
 and tested in 33.37 s.
 
+The `close` checkpoint verifies actual closure of an inherited
+descriptor, the unchanged guest errno on success and `EBADF` on
+repeated close in both fixup formats, also without AppKit. An
+out-of-tree probe injected four syscall failures and confirmed one
+attempt, preserved host errno and Darwin numbers, including Linux
+`EDQUOT` 122 to Darwin 69. The Release incremental build took 2.81 s,
+including 77 ms to compile `io.cpp` and 22 ms to link `macho-run`.
+The invalid-descriptor native probe measured 36.4 ns per raw syscall
+and 37.7 ns per adapter call (nine paired runs of 500,000 calls; paired
+median delta 1.2 ns). Release, ASan+UBSan with leak detection, TSan
+and the clean network-isolated GCC build passed 29/29 each. The
+offline build took 40.97 s at four jobs without ccache, did no work
+on a no-op rebuild and tested in 33.95 s.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-bounded-random-export)
-   past binding. Sparkle now stops at `_close`. The updated stub
-   audit identified 43 libSystem gaps across Sloth and Sparkle (stdio,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-descriptor-close-export)
+   past binding. Sparkle now stops at `_dlsym`. The updated stub
+   audit identified 42 libSystem gaps across Sloth and Sparkle (stdio,
    descriptors, `stat`, `sysctl`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.

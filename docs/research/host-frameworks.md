@@ -320,6 +320,25 @@ including `0x80000001` and `UINT32_MAX`, in both Mach-O fixup formats.
 These checks verify the binding and range contract; randomness and
 uniformity come from the host implementation.
 
+## libSystem descriptor close
+
+`close`, imported as `_close`, takes a signed 32-bit descriptor in EDI
+and returns 0 or −1 in EAX. Sparkle's Intel slice calls it after
+`mkstemps` and `fchown`. MacCompat
+attempts one Linux close on the shared descriptor table, preserves host
+`errno`, and writes the translated failure to the thread-local Darwin
+`__error()` slot. Success leaves that slot alone. Linux may release the
+descriptor before reporting an error, so the adapter does not retry.
+Guest cancellation, guarded descriptors and kqueue bookkeeping are
+outside this subset.
+
+`launch.fixture` writes through inherited fd 9, closes it, then checks
+that a write and repeated close each fail with Darwin `EBADF` (9) in
+both Mach-O fixup formats. `darwin-io.unit` checks that an invalid
+descriptor preserves the host errno. An out-of-tree syscall injection
+checks one attempt and translation for `EINTR`, `EDQUOT`, `ENOSPC` and
+`EIO`; it does not simulate a filesystem.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight
@@ -659,7 +678,7 @@ and some contracts:
 | `os_log_create`, `os_log_type_enabled`, `_os_log_impl`, `_os_log_error_impl` | [Sparkle's unified-logging subset](#libsystem-unified-logging) |
 | `arc4random_uniform` | [Unsigned 32-bit bounded randomness from the host](#libsystem-bounded-random-numbers) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
-| `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
+| `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

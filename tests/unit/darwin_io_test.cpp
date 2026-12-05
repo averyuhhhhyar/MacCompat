@@ -100,6 +100,18 @@ TEST(DarwinWrite, KeepsOneErrorSlotPerThread)
     *logic_compat_darwin_error() = 0;
 }
 
+TEST(DarwinClose, ReportsBadDescriptorWithoutTouchingHostErrno)
+{
+    *logic_compat_darwin_error() = 123;
+    errno = EINVAL;
+    const int result = logic_compat::darwin::close_descriptor(-1);
+    const int host_errno = errno;
+    EXPECT_EQ(result, -1);
+    EXPECT_EQ(host_errno, EINVAL);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_ebadf);
+    *logic_compat_darwin_error() = 0;
+}
+
 TEST(DarwinProcess, GetpidIsTheHostProcess)
 {
     EXPECT_EQ(logic_compat_darwin_getpid(), ::getpid());

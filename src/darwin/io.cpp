@@ -13,7 +13,7 @@ namespace
 constinit thread_local int darwin_errno = 0;
 constexpr int darwin_eio = 5;
 
-constexpr int translate_write_error(int host_error) noexcept
+constexpr int translate_io_error(int host_error) noexcept
 {
     switch (host_error)
     {
@@ -46,6 +46,20 @@ constexpr int translate_write_error(int host_error) noexcept
     }
 }
 
+template <typename... Arguments>
+long descriptor_syscall(long number, Arguments... arguments) noexcept
+{
+    const int saved_errno = errno;
+    // Guest pthread cancellation is not implemented.
+    const auto result = ::syscall(number, arguments...);
+    if (result == -1)
+    {
+        darwin_errno = translate_io_error(errno);
+    }
+    errno = saved_errno;
+    return result;
+}
+
 } // namespace
 
 int* logic_compat_darwin_error() noexcept
@@ -57,14 +71,11 @@ std::int64_t logic_compat_darwin_write(int descriptor, const void* buffer,
                                        std::size_t length) noexcept
 {
     static_assert(std::is_same_v<long, std::int64_t>);
-    const auto saved_errno = errno;
-    // Until a guest pthread cancellation contract exists, do not inherit the
-    // host libc write cancellation point across the guest boundary.
-    const auto result = ::syscall(SYS_write, descriptor, buffer, length);
-    if (result == -1)
-    {
-        darwin_errno = translate_write_error(errno);
-    }
-    errno = saved_errno;
-    return result;
+    return descriptor_syscall(SYS_write, descriptor, buffer, length);
+}
+
+int logic_compat::darwin::close_descriptor(int descriptor) noexcept
+{
+    // Linux can release the descriptor before reporting an error.
+    return static_cast<int>(descriptor_syscall(SYS_close, descriptor));
 }

@@ -8,6 +8,7 @@ extern int launch_dep_argument_count;
 extern int launch_next_sequence(void);
 extern int getpid(void);
 extern long write(int descriptor, const void* buffer, unsigned long length);
+extern int close(int descriptor);
 extern int* __error(void);
 extern void* malloc(unsigned long size);
 extern void* calloc(unsigned long count, unsigned long size);
@@ -173,6 +174,28 @@ int main(int argc, char** argv, char** envp, char** apple)
     if (same(argv[1], "random") && argc == 2)
     {
         return check_uniform_random() ? 0 : 19;
+    }
+    if (same(argv[1], "close") && argc == 2)
+    {
+        const int descriptor = 9;
+        const int darwin_ebadf = 9;
+        static const char message[] = "before close\n";
+        if (write(descriptor, message, sizeof(message) - 1) != (long)(sizeof(message) - 1))
+        {
+            return 20;
+        }
+        int* const error = __error();
+        *error = 123;
+        if (close(descriptor) != 0 || *error != 123)
+        {
+            return 21;
+        }
+        if (write(descriptor, message, 1) != -1 || *error != darwin_ebadf)
+        {
+            return 22;
+        }
+        *error = 123;
+        return close(descriptor) == -1 && *error == darwin_ebadf ? 0 : 23;
     }
     return 16;
 }

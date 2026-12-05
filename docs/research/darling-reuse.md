@@ -523,6 +523,32 @@ documented unbiased range, zero-bound result, and 32-bit calling
 convention suit the guest. The fixture checks range and ABI, and no
 native macOS comparison was run.
 
+### libSystem descriptor close
+
+At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
+`gen/bsdsyscalls/_close.S` emits the Intel `_close` stub for syscall 6,
+with `cerror` as its error path. `libsyscall/custom/SYS.h` sends that
+call to Darling's emulation dispatcher. Its `impl/unistd/close.c` under
+`darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/` checks
+cancellation before calling `sys_close_nocancel`. That routine handles
+guarded descriptors and kqueue, clears per-descriptor state, and for
+ordinary descriptors makes one Linux close syscall and translates the
+error using `src/conversion/errno.c`.
+
+The generated stub and the Darling close and conversion sources have
+no file-local notices. `libsyscall/custom/SYS.h` carries Apple's APSL
+2.0 notice and NeXT attribution; `bsd/kern/kern_descrip.c` carries Apple,
+Berkeley, and USL notices. `bsd/man/man2/close.2` carries a four-clause
+Berkeley notice. The upstream `tests/kqueue_close.c` exercises a race
+with `kevent` and needs kqueue and the Darwin test harness.
+
+MacCompat reuses its own `_write` syscall and errno path to close an
+ordinary Linux descriptor once. The local file-services draft wraps
+libc `close`; the guest path uses the raw syscall, consistent with the
+existing I/O boundary while guest cancellation is unavailable. No
+Darling code was imported. The project fixture does not exercise
+kqueue, guarded descriptors, or native macOS behavior.
+
 ### libSystem stack protection
 
 The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)
