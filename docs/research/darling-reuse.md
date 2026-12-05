@@ -245,6 +245,19 @@ displaced object. MacCompat implements that sequence using the existing
 ownership exports in the Mach-O libobjc provider. No extra host entry,
 runtime layout, or upstream source was imported.
 
+### Zeroing weak slots
+
+At the same [objc4 pin](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e),
+`runtime/NSObject.mm` implements `objc_storeWeak` by unregistering the old
+referent, registering the new one and updating the location. `objc_initWeak`
+does not read the old storage, `objc_destroyWeak` unregisters without a store,
+and `objc_loadWeakRetained` cannot acquire a deallocating object.
+[`runtime/objc-weak.mm`](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/objc-weak.mm)
+tracks referrer addresses and clears the slots still attached at deallocation.
+Both files carry Apple APSL 2.0 notices. MacCompat uses the existing serial
+registry and a bounded table of weak slots; no source, concurrent side-table
+locking, or custom weak-reference hooks were imported.
+
 Darling pins [`darling-objc4`](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e)
 at `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`. The inspected
 `runtime/objc-runtime-new.mm`, `runtime/objc-sel.mm` and

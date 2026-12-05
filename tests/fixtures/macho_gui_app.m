@@ -23,6 +23,7 @@ extern id objc_getClass(const char*);
 #ifdef MACCOMPAT_COLOR_POOLS
 extern id objc_autorelease(id object);
 extern void objc_storeStrong(id* slot, id object);
+extern id objc_storeWeak(id* slot, id object);
 #endif
 extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
@@ -76,6 +77,7 @@ __attribute__((objc_root_class))
 
 #ifdef MACCOMPAT_COLOR_POOLS
 static id retained_event;
+static id weak_event;
 #endif
 
 __attribute__((objc_root_class))
@@ -137,12 +139,17 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
 #ifdef MACCOMPAT_COLOR_POOLS
     if (space_pressed)
     {
-        if (!retained_event || [retained_event keyCode] != 49)
+        if (!retained_event || weak_event != retained_event || [retained_event keyCode] != 49)
         {
             [NSApp stop:(id)0];
             return;
         }
         objc_storeStrong(&retained_event, (id)0);
+        if (weak_event)
+        {
+            [NSApp stop:(id)0];
+            return;
+        }
     }
 #endif
     if (!context || rect.size.width != 320 || rect.size.height != 200 ||
@@ -183,6 +190,7 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
     {
 #ifdef MACCOMPAT_COLOR_POOLS
         objc_storeStrong(&retained_event, event);
+        objc_storeWeak(&weak_event, event);
 #endif
         space_pressed = 1;
         [super setNeedsDisplay:1];

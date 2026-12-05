@@ -5,3 +5,8 @@ void maccompat_assign_strong(__strong id* slot, __unsafe_unretained id replaceme
 {
     *slot = replacement;
 }
+
+void maccompat_assign_weak(__weak id* slot, __unsafe_unretained id replacement)
+{
+    *slot = replacement;
+}

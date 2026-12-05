@@ -422,7 +422,8 @@ Pop sends a deferred release through the same ownership path as an explicit
 or an unbalanced pool left by a release callback abort. Threads must drain
 their pools before exiting. There is no
 implicit pool, tagged-pointer handling, custom `-autorelease` override,
-ARC return-value optimization or weak-reference support.
+ARC return-value optimization. Weak references on supported counted objects
+are described [below](#zeroing-weak-slots).
 
 All seven GUI CTest targets passed with ASan+UBSan and leak detection,
 including the nested guest and three host pool tests. Non-GUI dev,
@@ -466,13 +467,12 @@ and both processes exited with status 0. The non-GUI TSan suite passed
 `llvm-nm-21 --arch=x86_64 -um` shows both `_objc_retain` and `_objc_release`
 in the Intel Logic main and MAApplication. Both also import
 `_objc_retainAutoreleasedReturnValue`; the main imports `_objc_storeStrong`
-and `_objc_storeWeak`. Only the strong storage operation below is covered
-by this assignment test; weak references, optimized return-value ownership
-and Logic execution remain unverified.
+and `_objc_storeWeak`. The assignment tests below cover strong and weak
+storage; optimized return-value ownership and Logic execution remain unverified.
 
 #### Strong slot assignment
 
-`tests/fixtures/macho_assign_strong.m` is compiled for Intel macOS with
+`tests/fixtures/macho_arc_assignment.m` is compiled for Intel macOS with
 `-fobjc-arc -O0`. Clang 21 lowers its `*slot = replacement` to
 `callq _objc_storeStrong`, with the writable slot address in `%rdi` and
 the new object in `%rsi`. The rest of the ownership fixture stays under
@@ -496,6 +496,36 @@ guest suite passed 6/6.
 This is the [Clang strong-store contract](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#arc-runtime-objc-storestrong)
 for an initialized, aligned slot and supported non-block objects. Stores
 are not atomic; this does not add general ARC support.
+
+#### Zeroing weak slots
+
+The same ARC-compiled source assigns through an `id __weak *` slot. Clang 21
+emits `callq _objc_storeWeak` with the slot address in `%rdi` and replacement
+in `%rsi`. The provider exports `_objc_initWeak`, `_objc_storeWeak`,
+`_objc_destroyWeak`, and `_objc_loadWeakRetained` using a separate callback
+table, so existing provider tables keep their sizes.
+
+Assignment does not take ownership. Replacing A with B detaches the slot
+from A; other weak slots for A remain attached. A retained weak load takes
+a +1 reference to a live object, which the caller must release. Destroy
+weak locations before their storage goes away. These calls participate in
+the existing **serial** object runtime, not concurrent weak load/final
+release synchronization. The Intel Logic main also imports `_objc_copyWeak`
+and `_objc_moveWeak`; neither is implemented.
+
+The Intel guest observed that releasing A cleared its independent witness
+but left the reassigned slot pointing to B. A retained weak load kept B
+alive after its creation reference was released; releasing the load zeroed
+the slot before reuse. Each object's `dealloc` ran once. Direct disposal
+also cleared two attached slots. The serial registry supports 256 non-nil
+slots for live instances with default ownership.
+
+All seven GUI CTest targets passed under ASan+UBSan with leak detection.
+Using a separate `BUILD_TESTING=OFF` launcher, the `pools` ColorWindow
+variant verified its event's weak slot cleared after the strong slot was
+released. The observer matched all 64,000 pixels on both frames and received
+`DestroyNotify`; both processes exited 0. Dev, ASan and non-GUI TSan each
+passed 5/5; the release guest suite passed 6/6.
 
 ### Compiler-emitted Objective-C metadata
 

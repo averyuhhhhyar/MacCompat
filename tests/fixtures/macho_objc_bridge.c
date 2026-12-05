@@ -2,10 +2,12 @@
 #include <logic_compat/runtime/objc_ownership_provider.h>
 #include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
+#include <logic_compat/runtime/objc_weak_provider.h>
 
 struct MaccompatObjcProvider maccompat_fixture_host_objc;
 struct MaccompatObjcPoolProvider maccompat_host_objc_pool;
 struct MaccompatObjcOwnershipProvider maccompat_host_objc_ownership;
+struct MaccompatObjcWeakProvider maccompat_host_objc_weak;
 unsigned long _objc_empty_cache[2];
 
 void* objc_autoreleasePoolPush(void)
@@ -154,4 +156,24 @@ void objc_storeStrong(MaccompatObject* slot, MaccompatObject replacement)
         *slot = objc_retain(replacement);
         objc_release(previous);
     }
+}
+
+MaccompatObject objc_initWeak(MaccompatObject* slot, MaccompatObject object)
+{
+    return maccompat_host_objc_weak.initialize(slot, object);
+}
+
+MaccompatObject objc_storeWeak(MaccompatObject* slot, MaccompatObject object)
+{
+    return maccompat_host_objc_weak.store(slot, object);
+}
+
+void objc_destroyWeak(MaccompatObject* slot)
+{
+    maccompat_host_objc_weak.destroy(slot);
+}
+
+MaccompatObject objc_loadWeakRetained(MaccompatObject* slot)
+{
+    return maccompat_host_objc_weak.load_retained(slot);
 }
