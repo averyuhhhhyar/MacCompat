@@ -304,6 +304,22 @@ identity and lifetime, public info and error messages, three configured
 thresholds, and silence for private and invalid records in both Mach-O
 fixup formats.
 
+## libSystem bounded random numbers
+
+`arc4random_uniform`, imported as `_arc4random_uniform`, takes an
+unsigned 32-bit exclusive bound in EDI and returns an unsigned 32-bit
+value in EAX. Sparkle's Intel call passes `UINT32_MAX` and boxes the
+result with `numberWithUnsignedInt:`. MacCompat binds the import
+directly to the host's `arc4random_uniform` (glibc 2.36 or newer).
+The host returns zero for bounds zero and one and supplies unbiased
+values below every positive bound.
+
+`launch.fixture` checks the exact zero and unit results and checks
+range over repeated calls with both power-of-two and other bounds,
+including `0x80000001` and `UINT32_MAX`, in both Mach-O fixup formats.
+These checks verify the binding and range contract; randomness and
+uniformity come from the host implementation.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight
@@ -641,6 +657,7 @@ and some contracts:
 | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strcpy`, `strncpy`, `malloc`, `calloc`, `free` | The host C library's functions: same types and contract on both systems |
 | `__bzero` | [Exact byte clearing with the Intel return-register behavior](#libsystem-byte-clearing) |
 | `os_log_create`, `os_log_type_enabled`, `_os_log_impl`, `_os_log_error_impl` | [Sparkle's unified-logging subset](#libsystem-unified-logging) |
+| `arc4random_uniform` | [Unsigned 32-bit bounded randomness from the host](#libsystem-bounded-random-numbers) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
 | `exit`, `abort` | The host's |

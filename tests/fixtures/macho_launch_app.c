@@ -23,6 +23,7 @@ extern unsigned long strlen(const char* text);
 extern int strcmp(const char* left, const char* right);
 extern char* strchr(const char* text, int character);
 extern char* strrchr(const char* text, int character);
+extern unsigned int arc4random_uniform(unsigned int upper_bound);
 
 static int initializer_order;
 static int initializer_arguments_valid;
@@ -68,6 +69,27 @@ static int check_bzero(void)
         }
     }
     return bzero_return((void*)0, 0) == (void*)0;
+}
+
+static int check_uniform_random(void)
+{
+    if (arc4random_uniform(0) != 0 || arc4random_uniform(1) != 0)
+    {
+        return 0;
+    }
+    static const unsigned int bounds[] = {2, 3, 256, 257, 0x80000000U, 0x80000001U, 0xFFFFFFFFU};
+    for (unsigned long i = 0; i < sizeof(bounds) / sizeof(bounds[0]); ++i)
+    {
+        const unsigned int bound = bounds[i];
+        for (unsigned int sample = 0; sample < 64; ++sample)
+        {
+            if (arc4random_uniform(bound) >= bound)
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
 }
 
 // The sizes come from argv so the compiler cannot fold the calls away.
@@ -147,6 +169,10 @@ int main(int argc, char** argv, char** envp, char** apple)
             return 17;
         }
         return check_bzero() ? 0 : 18;
+    }
+    if (same(argv[1], "random") && argc == 2)
+    {
+        return check_uniform_random() ? 0 : 19;
     }
     return 16;
 }

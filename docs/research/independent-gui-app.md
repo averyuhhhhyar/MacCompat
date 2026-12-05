@@ -725,6 +725,23 @@ Sparkle, including the known `NSLayoutConstraint` false positive. It lists
 logging output was verified in SDK-free guests. Sloth still has not
 executed guest code or opened a window.
 
+### Sloth after the libSystem bounded-random export
+
+The [bounded-random export](host-frameworks.md#libsystem-bounded-random-numbers)
+resolved Sparkle's `_arc4random_uniform` import. Unmodified Sloth 3.6
+(392) under private Xvfb exited 1 before `LC_MAIN` in Release and
+ASan+UBSan at:
+
+```text
+Sparkle: missing strong import _close from host image /usr/lib/libSystem.B.dylib
+```
+
+The generated-stub audit reports 66 strong misses across Sloth and
+Sparkle, including the known `NSLayoutConstraint` false positive. It
+lists 43 libSystem misses by image: 23 for Sloth and 20 for Sparkle.
+The random-number checks ran in SDK-free guests. Sloth did not execute
+guest code or open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

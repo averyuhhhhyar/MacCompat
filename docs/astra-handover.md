@@ -346,11 +346,25 @@ network-isolated GCC build passed 29/29 each. The offline build took
 42.53 s at four jobs without ccache, did no work on a no-op rebuild and
 tested in 32.52 s.
 
+The `arc4random_uniform` checkpoint verifies zero and unit bounds and
+range through `UINT32_MAX` in both fixup formats. It also passed with
+AppKit disabled. `macho-inspect --fixups` confirmed a zero-addend
+libSystem bind in both guest executables; `readelf` confirmed the
+launcher's direct `arc4random_uniform@GLIBC_2.36` reference. The
+Release incremental build took 2.32 s; Ninja recorded 2,272 ms to
+compile `gnustep_images.cpp` and 16 ms to link `macho-run`. Both the
+native ELF and Release Mach-O probes measured about 17 ns per call
+at `UINT32_MAX` (nine paired 200,000-call and no-loop launches each).
+Release, ASan+UBSan with leak detection, TSan, and the clean
+network-isolated GCC build passed 29/29 each. The offline build took
+40.52 s at four jobs without ccache, did no work on a no-op rebuild
+and tested in 33.37 s.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-unified-logging-exports)
-   past binding. Sparkle now stops at `_arc4random_uniform`. The updated
-   stub audit identified 44 libSystem gaps across Sloth and Sparkle (stdio,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-bounded-random-export)
+   past binding. Sparkle now stops at `_close`. The updated stub
+   audit identified 43 libSystem gaps across Sloth and Sparkle (stdio,
    descriptors, `stat`, `sysctl`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.

@@ -182,6 +182,8 @@ for fixups in -fixup_chains -no_fixup_chains; do
     test "$(cat "$scratch/out")" = 'guest wrote this line'
     expect 0 "$launcher" "$app" memory ab/defgh/i
     echo "libSystem ($fixups): __bzero clears the exact range and returns the destination in RAX"
+    expect 0 "$launcher" "$app" random
+    echo "libSystem ($fixups): arc4random_uniform handles zero and unit bounds and stays below positive bounds through UINT32_MAX"
 
     # An initializer pointer outside code is refused before any guest code
     # runs: the dependency's initializer would trap.

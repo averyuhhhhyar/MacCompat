@@ -500,6 +500,29 @@ import the decoder, Darwin headers, ASL or their dependencies. Darling's
 tests cover its own implementation; `libsystem.os-log` exercises this
 adapter through real Mach-O imports. No native macOS comparison was run.
 
+### libSystem bounded random numbers
+
+At the [`darling-Libc` pin](https://github.com/darlinghq/darling-Libc/tree/c0cd6950468ffbc0b29ef37322badee49da61054),
+`include/stdlib.h` declares `uint32_t arc4random_uniform(uint32_t)`.
+`gen/FreeBSD/arc4random.c` forwards the Intel shared libc call to
+`ccrng_uniform`. The pinned
+[`darling-corecrypto`](https://github.com/darlinghq/darling-corecrypto/blob/d5d523c28ae557db134d9ab937b642aa118b2c38/src/ccrng.c)
+implementation uses a remainder without rejecting biased samples and
+has no zero-bound check. The alternate libc branch returns zero for
+bounds below two and uses rejection sampling.
+
+The libc implementation carries the Mazières and Miller ISC-style
+notice; the header carries Apple APSL 2.0 and Berkeley notices.
+The corecrypto source has no file-local notice and its repository
+includes the GPLv3 text. Libc's BSD-2-Clause `tests/arc4random.c`
+uses the Darwin test harness to stress several RNG entry points.
+No upstream code or RNG dependencies were imported or run.
+
+MacCompat binds only `arc4random_uniform` directly to glibc. Its
+documented unbiased range, zero-bound result, and 32-bit calling
+convention suit the guest. The fixture checks range and ABI, and no
+native macOS comparison was run.
+
 ### libSystem stack protection
 
 The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)
