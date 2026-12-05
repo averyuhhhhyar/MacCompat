@@ -1,6 +1,6 @@
 include("${PROJECT_SOURCE_DIR}/cmake/GNUstepGlue.cmake")
 set(runtime_support "${CMAKE_BINARY_DIR}/lib/liblogic_runtime_support.so")
-set(runtime_support_sources cf_bundle.m cf_preferences.m core_data_descriptors.m dispatch_bridge.m)
+set(runtime_support_sources core_data_descriptors.m dispatch_bridge.m)
 list(TRANSFORM runtime_support_sources PREPEND "${CMAKE_CURRENT_SOURCE_DIR}/")
 add_custom_command(OUTPUT "${runtime_support}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
@@ -10,7 +10,7 @@ add_custom_command(OUTPUT "${runtime_support}"
         "$<TARGET_FILE:logic_native_dispatch>" -L "${gnustep_prefix}/lib" -lgnustep-base -lobjc
         "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_runtime_support.so
         -o "${runtime_support}"
-    DEPENDS ${runtime_support_sources} cf_bundle.h cf_preferences.h dispatch_bridge.h
+    DEPENDS ${runtime_support_sources} dispatch_bridge.h
         "$<TARGET_FILE:logic_native_dispatch>" vendored_gnustep_base
     VERBATIM)
 add_custom_target(logic_runtime_support_build DEPENDS "${runtime_support}")
@@ -27,6 +27,7 @@ target_include_directories(logic_runtime PUBLIC include)
 target_link_libraries(logic_runtime
     PUBLIC MacCompat::macho
     PRIVATE logic_warnings logic_options MacCompat::bundle MacCompat::cf_encoding
+        MacCompat::corefoundation
         MacCompat::darwin MacCompat::logging MacCompat::objc MacCompat::objc_host
         logic_runtime_support)
 if(LOGIC_GNUSTEP_GUI)

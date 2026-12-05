@@ -168,7 +168,7 @@ a key. Updates are visible in the process immediately and persist on
 successful `CFPreferencesSynchronize`, whose return is a one-byte
 Boolean. Failed synchronization preserves pending updates for retry.
 
-`compat/runtime/cf_preferences.m` stores binary plists under
+`compat/corefoundation/gnustep/cf_preferences.m` stores binary plists under
 `$GNUSTEP_HOME/CFPreferences` (the launcher sets `GNUSTEP_HOME` from
 `LOGIC_COMPAT_HOME` or its documented fallback). Domain names use
 ASCII letters, digits, dot, dash or underscore, with a maximum length
@@ -194,7 +194,7 @@ altering the outside target.
 
 `CFBundleCopyInfoDictionaryInDirectory` takes a file URL for a bundle
 directory and returns a retained immutable dictionary read from disk on
-each call (`compat/runtime/cf_bundle.m`). It looks in `Contents`, then
+each call (`compat/corefoundation/gnustep/cf_bundle.m`). It looks in `Contents`, then
 `Resources`, then the directory itself; a `.framework` path tries
 `Resources` first. `Info-macos.plist` overrides `Info.plist`. XML and
 binary property lists are decoded by GNUstep.

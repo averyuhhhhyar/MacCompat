@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import <Foundation/Foundation.h>
 
-#include "cf_bundle.h"
+#include <logic_compat/corefoundation/cf_bundle.h>
 
 #include <errno.h>
 #include <fcntl.h>

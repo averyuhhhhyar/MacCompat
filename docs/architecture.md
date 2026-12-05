@@ -13,7 +13,7 @@ does not require building its reverse dependencies.
 | `platform/x11` | `logic_x11_input_idle`, `logic_x11_keyboard` | X11 keyboard snapshots and change events; input-idle query with optional XScreenSaver support |
 | `compat/darwin` | `logic_darwin` | Host-backed Darwin process, descriptor, and stream adapters with guest errno |
 | `compat/bundle` | `logic_bundle` | Bounded executable-bundle metadata shared by the launcher and AppKit |
-| `compat/corefoundation` | `logic_cf_encoding` | Standalone CoreFoundation string-encoding conversions |
+| `compat/corefoundation` | `logic_cf_encoding`, `logic_corefoundation_build` | Standalone string-encoding conversions; GNUstep-backed guest bundle dictionaries and preferences |
 | `compat/objc` | `logic_objc`, `logic_objc_host` (headers) | Intel Objective-C metadata and dispatch; scoped access to libobjc2 |
 | `compat/appkit/nib` | `logic_nib` | Standalone NIBArchive parsing |
 | `compat/appkit` | `logic_appkit`, `logic_appkit_support_build` | AppKit lifecycle and GNUstep glue for nibs, events, images, and drawing |
@@ -35,6 +35,10 @@ in the table on the command line.
   It has no GNUstep or X11 dependency.
 - Objective-C registration uses the Mach-O graph and libobjc2. Its
   native runtime headers are exposed only by the `objc_host` interface.
+- The guest runtime links `MacCompat::corefoundation` for bundle dictionaries
+  and preferences. That bridge uses GNUstep Base and libobjc2; it has no
+  dependency on AppKit, the launcher, or libdispatch. The string-encoding
+  target is available even with `LOGIC_GNUSTEP=OFF`.
 - AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
   interface, and the X11 keyboard and input-idle backends. Xlib and XKB
   calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
@@ -85,4 +89,12 @@ To build and test the X11 backends without building AppKit or the launcher:
 cmake --preset dev -B build/x11
 cmake --build build/x11 --target x11-backend-unit-tests
 ctest --test-dir build/x11 --output-on-failure -R '^x11-backend\.'
+```
+
+To build and test the GNUstep CoreFoundation bridge by itself:
+
+```sh
+cmake --preset dev -B build/corefoundation -DLOGIC_GNUSTEP_GUI=OFF
+cmake --build build/corefoundation --target corefoundation-gnustep-unit-tests
+ctest --test-dir build/corefoundation --output-on-failure -R '^corefoundation\.gnustep-unit$'
 ```

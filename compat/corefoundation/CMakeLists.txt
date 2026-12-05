@@ -10,3 +10,7 @@ if(BUILD_TESTING)
     add_test(NAME cf-string-encoding.unit COMMAND cf-string-encoding-unit-tests)
     set_tests_properties(cf-string-encoding.unit PROPERTIES LABELS "fast;unit")
 endif()
+
+if(LOGIC_GNUSTEP)
+    add_subdirectory(gnustep)
+endif()

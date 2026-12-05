@@ -2,11 +2,11 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "host_images_internal.hpp"
 
-#include "cf_bundle.h"
-#include "cf_preferences.h"
 #include "dispatch_bridge.h"
 #include "elf_exports.hpp"
 
+#include <logic_compat/corefoundation/cf_bundle.h>
+#include <logic_compat/corefoundation/cf_preferences.h>
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
 #include <logic_compat/darwin/io.hpp>
