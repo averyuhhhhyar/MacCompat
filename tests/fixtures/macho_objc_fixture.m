@@ -14,6 +14,8 @@ extern id objc_autorelease(id);
 extern id objc_retain(id);
 extern void objc_release(id);
 extern id objc_initWeak(id* slot, id value);
+extern void objc_copyWeak(id* destination, id* source);
+extern void objc_moveWeak(id* destination, id* source);
 extern void objc_destroyWeak(id* slot);
 extern id objc_loadWeakRetained(id* slot);
 extern void maccompat_assign_strong(id* slot, id value);
@@ -292,6 +294,49 @@ done:
     return result->disposed_pair_cleared && !objc_getClass(name);
 }
 
+static int run_weak_transfer_case(void)
+{
+    static const char name[] = "MaccompatFixtureWeakTransfer";
+    const MaccompatClass cls = objc_allocateClassPair(NULL, name, 0);
+    if (!cls)
+    {
+        return 0;
+    }
+    objc_registerClassPair(cls);
+    const id original = (id)class_createInstance(cls, 0);
+    const MaccompatObject disposable = class_createInstance(cls, 0);
+    if (!original || !disposable || original == (id)disposable)
+    {
+        return 0;
+    }
+
+    struct MaccompatWeakTransferResult* result = &maccompat_fixture_objc_result.weak_transfer;
+    id source;
+    id copied;
+    id moved;
+    objc_initWeak(&source, original);
+    objc_copyWeak(&copied, &source);
+    result->copy_preserved_source = source == original && copied == original;
+    maccompat_assign_weak(&source, (id)disposable);
+    result->copy_survived_reassignment = source == (id)disposable && copied == original;
+
+    objc_moveWeak(&moved, &source);
+    result->move_cleared_source = moved == (id)disposable && !source;
+    maccompat_assign_weak(&source, original);
+    object_dispose(disposable);
+    result->disposal_cleared_only_moved = !moved && source == original && copied == original;
+    objc_release(original);
+    result->release_cleared_copy_and_reused_source = !copied && !source;
+
+    objc_destroyWeak(&moved);
+    objc_destroyWeak(&copied);
+    objc_destroyWeak(&source);
+    objc_disposeClassPair(cls);
+    return result->copy_preserved_source && result->copy_survived_reassignment &&
+           result->move_cleared_source && result->disposal_cleared_only_moved &&
+           result->release_cleared_copy_and_reused_source && !objc_getClass(name);
+}
+
 int maccompat_fixture_objc_run(void)
 {
     static const char name[] = "MaccompatFixtureRoot";
@@ -353,5 +398,5 @@ int maccompat_fixture_objc_run(void)
     }
     objc_disposeClassPair(cls);
     return !objc_getClass(name) && run_counted_case() && run_strong_slot_case() &&
-           run_weak_slot_case();
+           run_weak_slot_case() && run_weak_transfer_case();
 }
