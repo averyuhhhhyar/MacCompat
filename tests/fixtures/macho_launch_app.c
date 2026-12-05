@@ -7,6 +7,7 @@ extern int launch_dep_order;
 extern int launch_dep_argument_count;
 extern int launch_next_sequence(void);
 extern int getpid(void);
+extern unsigned int geteuid(void);
 extern long write(int descriptor, const void* buffer, unsigned long length);
 extern int close(int descriptor);
 extern int* __error(void);
@@ -150,6 +151,16 @@ int main(int argc, char** argv, char** envp, char** apple)
             expected = expected * 10 + (*digit - '0');
         }
         return getpid() == expected && expected > 0 ? 0 : 13;
+    }
+    if (same(argv[1], "euid") && argc == 3)
+    {
+        unsigned int expected = 0;
+        for (const char* digit = argv[2]; *digit; ++digit)
+        {
+            expected = expected * 10U + (unsigned int)(*digit - '0');
+        }
+        *__error() = 123;
+        return geteuid() == expected && *__error() == 123 ? 0 : 24;
     }
     if (same(argv[1], "write") && argc == 2)
     {

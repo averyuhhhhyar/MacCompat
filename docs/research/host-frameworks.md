@@ -379,6 +379,15 @@ use is reading regular files and exposing host failure behavior
 for non-seekable streams. `ftell` on output follows host buffering
 behavior; Darwin libc can flush before calculating the position.
 
+## libSystem effective user ID
+
+`geteuid`, imported as `_geteuid`, has no arguments and returns an
+unsigned 32-bit UID in EAX. It queries the launcher's effective UID
+without changing guest errno. This is the host credential used by
+the descriptor and filesystem adapters; there is no guest credential
+virtualization. `launch.fixture` checks `id -u` and unchanged guest
+errno in both fixup formats.
+
 ## libSystem descriptor ownership
 
 `fchown`, imported as `_fchown`, takes a signed 32-bit descriptor in EDI
@@ -768,6 +777,7 @@ and some contracts:
 | `fread`, `fseek`, `ftell`, `rewind` | [Opaque stream reads and 64-bit positioning](#libsystem-stream-reads-and-positioning) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
+| `geteuid` | [Host effective UID](#libsystem-effective-user-id) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

@@ -829,6 +829,23 @@ the known `NSLayoutConstraint` false positive. There are 31 libSystem
 misses: 20 in Sloth and 11 in Sparkle. The stdio operations ran in
 SDK-free guests; Sloth did not open a window.
 
+### Sloth after the libSystem effective-UID export
+
+Unmodified Sloth 3.6 (392) under private Xvfb passed binding of
+[`_geteuid`](host-frameworks.md#libsystem-effective-user-id), then
+exited 1 before `LC_MAIN` at:
+
+```text
+Sparkle: missing strong import _getxattr from host image /usr/lib/libSystem.B.dylib
+```
+
+The stub audit reports 53 strong misses across both images, including
+the known `NSLayoutConstraint` false positive (30 libSystem misses:
+20 in Sloth and 10 in Sparkle). In the same Release build, unmodified
+KeyCastr still stopped at ShortcutRecorder's missing dependency
+`/System/Library/Frameworks/CoreData.framework/Versions/A/CoreData`.
+Neither app opened a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

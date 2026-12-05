@@ -441,11 +441,17 @@ network-isolated GCC build each passed 29/29. The offline build took
 Two Release GUI tests initially failed to bind GNUstep sockets under
 a long `TMPDIR`; the full suite passed with a short scratch path.
 
+The `geteuid` checkpoint verifies the host effective UID and unchanged
+guest errno in both fixup formats. The Release incremental build took
+1.96 s, including 31 ms to compile `process.cpp` and 12 ms to link
+`macho-run`. Unmodified Sloth advances to `_getxattr`; KeyCastr is still
+blocked during dependency discovery at ShortcutRecorder's CoreData load.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-stream-read-exports)
-   past binding. Sparkle now stops at `_geteuid`. The stub audit lists
-   31 libSystem misses, including paths, descriptors, `stat`, `sysctl`,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-effective-uid-export)
+   past binding. Sparkle now stops at `_getxattr`. The stub audit lists
+   30 libSystem misses, including paths, descriptors, `stat`, `sysctl`,
    and Mach time. Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.

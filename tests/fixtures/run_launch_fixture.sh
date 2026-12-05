@@ -215,6 +215,7 @@ PY
     echo "libSystem ($fchown_fixups): fchown updates file and symlink descriptors, honors ID sentinels and reports EBADF"
 }
 
+effective_uid=$(id -u)
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
     build "$name" "$fixups" standalone
@@ -225,6 +226,8 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 16 "$launcher" "$app" unexpected arguments
     # The shell's PID becomes the launcher's, which the guest must report.
     expect 0 sh -c 'exec "$0" "$1" pid "$$"' "$launcher" "$app"
+    expect 0 "$launcher" "$app" euid "$effective_uid"
+    echo "libSystem ($fixups): geteuid reports the host effective UID ($effective_uid) and preserves guest errno"
     expect 0 "$launcher" "$app" write
     test "$(cat "$scratch/out")" = 'guest wrote this line'
     expect 0 "$launcher" "$app" memory ab/defgh/i

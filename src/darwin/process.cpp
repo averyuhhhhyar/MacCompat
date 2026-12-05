@@ -4,9 +4,15 @@
 #include <type_traits>
 #include <unistd.h>
 
-static_assert(std::is_same_v<pid_t, std::int32_t>);
+static_assert(std::is_same_v<pid_t, i32>);
+static_assert(std::is_same_v<uid_t, u32>);
 
-std::int32_t logic_compat_darwin_getpid() noexcept
+auto logic_compat_darwin_getpid() noexcept -> i32
 {
     return ::getpid();
+}
+
+auto logic_compat_darwin_geteuid() noexcept -> u32
+{
+    return ::geteuid();
 }

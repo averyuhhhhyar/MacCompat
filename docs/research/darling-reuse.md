@@ -569,6 +569,23 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### libSystem effective user ID
+
+At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
+the generated Intel stub `gen/bsdsyscalls/___geteuid.S` aliases
+`_geteuid` to syscall 25. Its `sys_geteuid` implementation under
+`darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/`
+reads a server-backed credential cached by `getuid.c`, and explicitly
+zero-extends the UID. The generated and emulation files have no local
+notices; `libsyscall/custom/__geteuid.S` has a Darling GPL-3.0-or-later
+notice. Apple's `bsd/kern/kern_prot.c` carries APSL 2.0 and additional
+NeXT and Berkeley notices. Its `geteuid` reads the effective credential.
+
+MacCompat uses the host credential directly because the guest runs
+inside the launcher process. No source or server dependencies were
+copied. The guest fixture compares the unsigned result to the effective
+UID reported by the host and verifies that guest errno is unchanged.
+
 ### libSystem stream reads and positioning
 
 The same [`darling-Libc` pin](https://github.com/darlinghq/darling-Libc/tree/c0cd6950468ffbc0b29ef37322badee49da61054)
