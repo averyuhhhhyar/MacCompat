@@ -217,6 +217,17 @@ or socket `SO_NOSIGPIPE` handling.
 
 ## Objective-C registration and dispatch
 
+### Autorelease pool boundaries
+
+At the objc4 pin `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`, Apple-origin
+[`runtime/NSObject.mm`](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/NSObject.mm)
+carries an APSL 2.0 notice. `AutoreleasePoolPage::push` inserts a boundary;
+`releaseUntil` removes entries from the end and revisits the current page
+after each `objc_release`, since a release method can enqueue another object.
+MacCompat uses this order with its own bounded storage and typed `release`
+lookup. It does not import objc4's page allocator, object representation,
+retain-count machinery or source code.
+
 Darling pins [`darling-objc4`](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e)
 at `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`. The inspected
 `runtime/objc-runtime-new.mm`, `runtime/objc-sel.mm` and

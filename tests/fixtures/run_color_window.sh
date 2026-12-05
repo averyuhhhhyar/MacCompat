@@ -44,6 +44,9 @@ run_window() {
 }
 run_window "$scratch/app"
 
+sh "$fixtures/build_color_window.sh" "$scratch/pools" "$3" "$4" pools
+run_window "$scratch/pools"
+
 sh "$fixtures/build_color_window.sh" "$scratch/pid-app" "$3" "$4" libsystem
 run_window "$scratch/pid-app" ColorWindow --check-drawn-pid
 

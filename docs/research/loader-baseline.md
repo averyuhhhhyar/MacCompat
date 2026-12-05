@@ -393,8 +393,39 @@ bridge, an unchecked unsupported send traps rather than silently returning
 a value.
 
 The subset relies on opaque handles and serialized use. Metaclasses,
-subclasses, variadic dispatch, autorelease, ARC, forwarding, and Foundation
+general subclass behavior, variadic dispatch, ARC, forwarding, and Foundation
 remain unsupported. The static image subset below reuses this messenger.
+
+### Guest autorelease pools
+
+Clang's SDK-free Intel `@autoreleasepool` blocks import
+`_objc_autoreleasePoolPush` and `_objc_autoreleasePoolPop`; the fixture calls
+`_objc_autorelease` explicitly to enqueue objects. `llvm-nm-21 --arch=x86_64
+-um` on the `pools` variant of ColorWindow identifies all three imports from
+libobjc. The provider uses a separate callback table, so installing it does
+not change the layout of older Objective-C providers.
+
+The nested fixture observed zero releases before the inner pop. That pop
+sent `release` to the second inner object, then to the object it enqueued
+during its callback, then to the first inner object. The outer object still
+answered `0x0123456789abcdef` before its own pool drained. Its release was
+fourth; all four objects were disposed and their class could be removed.
+The standalone `pools` ColorWindow additionally defers `NSWindow` release,
+checks that the receiver slot is still occupied inside the pool and that it
+can allocate another window after pop, and uses the normal external X11 oracle.
+
+The bounded thread-local stack supports 64 active boundaries and 1,024
+pending releases per thread. Tokens are thread-affine and single-use;
+popping a valid ancestor drains its younger pools first. Nil passes through.
+Non-nil objects must have a typed `-release`; enqueuing without a pool,
+invalid tokens, capacity overflow, or an unbalanced pool left by a release
+callback abort. Threads must drain their pools before exiting. There is no
+implicit pool, tagged-pointer handling, custom `-autorelease` override,
+general retain count, ARC return-value optimization, or weak-reference support.
+
+All seven GUI CTest targets passed with ASan+UBSan and leak detection,
+including the nested guest and three host pool tests. Non-GUI dev,
+ASan+UBSan and TSan each passed 5/5; the release guest suite passed 6/6.
 
 ### Compiler-emitted Objective-C metadata
 
@@ -648,7 +679,7 @@ This subset supports a single live instance, integer dimensions from 1
 through 8192, and explicit release. Unsupported first initialization consumes
 the allocation and returns nil. Native window decorations are outside the
 client rectangle. Other styles, origins, backing modes, non-deferred creation,
-retain counts, autorelease, `NSApplication`, views, and general AppKit event
+general retain counts and general AppKit event
 dispatch remain unsupported. No Intel macOS runtime comparison was run.
 
 The GUI ASan incremental rebuild took 3.51 s for five changed C++ translation

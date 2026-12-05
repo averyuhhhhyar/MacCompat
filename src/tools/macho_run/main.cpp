@@ -7,6 +7,7 @@
 #include <logic_compat/objc/image.hpp>
 #include <logic_compat/platform.hpp>
 #include <logic_compat/runtime/coregraphics_provider.h>
+#include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 
 #include "bundle.hpp"
@@ -31,12 +32,17 @@ int bundle_application_main(int argc, const char** argv)
 }
 struct ProgramVars;
 
-bool install(const BoundGraph& bound, std::size_t index, std::string_view name, const auto& value)
+bool install(const BoundGraph& bound, std::size_t index, std::string_view name, const auto& value,
+             bool optional = false)
 {
     const auto bytes = std::as_bytes(std::span(&value, 1));
     const auto slot = bound.writable_export(index, name, bytes.size());
     if (!slot)
     {
+        if (optional && slot.error().code == logic_compat::macho::ErrorCode::unresolved_symbol)
+        {
+            return true;
+        }
         logic_compat::log_error("provider {}: {}", bound.graph().images[index].path.string(),
                                 slot.error().message);
         return false;
@@ -114,6 +120,7 @@ int launch(const char* root, int argc, char** argv)
     }
     constexpr MaccompatCoreGraphicsBridge coregraphics{CGContextSetRGBFillColor, CGContextFillRect};
     if (!install(*bound, *objc, "_maccompat_fixture_host_objc", objc_provider) ||
+        !install(*bound, *objc, "_maccompat_host_objc_pool", objc_pool_provider, true) ||
         !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics) ||
         (libsystem && !install(*bound, *libsystem, "_maccompat_fixture_host_getpid",
                                &logic_compat_darwin_getpid)))

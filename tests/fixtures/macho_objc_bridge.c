@@ -1,8 +1,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 
 struct MaccompatObjcProvider maccompat_fixture_host_objc;
+struct MaccompatObjcPoolProvider maccompat_host_objc_pool;
 unsigned long _objc_empty_cache[2];
+
+void* objc_autoreleasePoolPush(void)
+{
+    return maccompat_host_objc_pool.push();
+}
+
+void objc_autoreleasePoolPop(void* token)
+{
+    maccompat_host_objc_pool.pop(token);
+}
+
+MaccompatObject objc_autorelease(MaccompatObject object)
+{
+    return maccompat_host_objc_pool.autorelease(object);
+}
 
 MaccompatClass objc_allocateClassPair(MaccompatClass superclass, const char* name, size_t extra)
 {

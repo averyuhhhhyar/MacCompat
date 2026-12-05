@@ -20,6 +20,9 @@ typedef struct CGRect
 typedef struct CGContext* CGContextRef;
 
 extern id objc_getClass(const char*);
+#ifdef MACCOMPAT_COLOR_POOLS
+extern id objc_autorelease(id object);
+#endif
 extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
 extern void CGContextSetRGBFillColor(CGContextRef, double, double, double, double);
@@ -252,7 +255,26 @@ int main(int argc, const char** argv)
     {
         status = 4;
     }
+#ifdef MACCOMPAT_COLOR_POOLS
+    @autoreleasepool
+    {
+        id queued = objc_autorelease(window);
+        NSWindow* early = [NSWindow alloc];
+        if (queued != window || early)
+        {
+            status = 6;
+        }
+        [early release];
+    }
+    NSWindow* replacement = [NSWindow alloc];
+    if (!replacement)
+    {
+        status = 7;
+    }
+    [replacement release];
+#else
     [window release];
+#endif
     object_dispose(delegate);
     object_dispose(view);
     return status;

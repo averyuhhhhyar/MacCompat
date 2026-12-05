@@ -952,7 +952,12 @@ BoundGraph::writable_export(std::size_t image_index, std::string_view name, std:
     {
         return std::unexpected(std::move(symbol.error()));
     }
-    if (!*symbol || (*symbol)->kind != ExportKind::regular || (*symbol)->resolver_offset)
+    if (!*symbol)
+    {
+        return std::unexpected(ParseError{ErrorCode::unresolved_symbol, 0,
+                                          "missing data export: " + std::string(name)});
+    }
+    if ((*symbol)->kind != ExportKind::regular || (*symbol)->resolver_offset)
     {
         return failure("missing regular data export");
     }

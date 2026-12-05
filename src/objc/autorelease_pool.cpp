@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <utility>
 
 namespace
 {
@@ -61,7 +62,8 @@ void* logic_compat_objc_pool_push(void)
     {
         pool_error("process token space exhausted");
     }
-    auto* token = reinterpret_cast<void*>(id);
+    auto* token =
+        reinterpret_cast<void*>(id); // NOLINT(performance-no-int-to-ptr): opaque ABI token
     stack.boundaries[stack.depth++] = {token, stack.count};
     return token;
 }
@@ -86,7 +88,7 @@ void logic_compat_objc_pool_pop(void* token)
         const auto first_object = stack.boundaries[stack.depth - 1].first_object;
         while (stack.count > first_object)
         {
-            release_object(stack.objects[--stack.count]);
+            release_object(std::exchange(stack.objects[--stack.count], nullptr));
             if (stack.depth != stack.protected_depth)
             {
                 pool_error("release callback left a pool open");

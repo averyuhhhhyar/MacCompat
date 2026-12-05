@@ -69,7 +69,7 @@ add_library(logic_darwin src/darwin/io.cpp src/darwin/process.cpp)
 target_include_directories(logic_darwin PUBLIC include)
 target_link_libraries(logic_darwin PRIVATE logic_warnings logic_options)
 
-add_library(logic_objc src/objc/image.cpp src/objc/runtime.cpp)
+add_library(logic_objc src/objc/image.cpp src/objc/runtime.cpp src/objc/autorelease_pool.cpp)
 target_include_directories(logic_objc PUBLIC include)
 target_link_libraries(logic_objc PUBLIC logic_macho PRIVATE logic_warnings logic_options)
 
@@ -107,6 +107,11 @@ target_link_libraries(macho-inspect
     PRIVATE logic_warnings logic_options logic_macho logic_logging)
 
 if(BUILD_TESTING)
+    add_executable(objc-pool-unit-tests tests/unit/objc_pool_test.cpp)
+    target_link_libraries(objc-pool-unit-tests PRIVATE logic_warnings logic_options logic_objc GTest::gtest_main)
+    add_test(NAME objc-pool.unit COMMAND objc-pool-unit-tests)
+    set_tests_properties(objc-pool.unit PROPERTIES LABELS "fast;unit")
+
     add_executable(macho-inspector-unit-tests
         tests/unit/macho_dependencies_test.cpp tests/unit/macho_inspector_test.cpp
         tests/unit/macho_mapping_test.cpp)

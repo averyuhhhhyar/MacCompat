@@ -3,7 +3,7 @@
 set -eu
 
 if [ "$#" -lt 3 ] || [ "$#" -gt 4 ]; then
-    echo "Usage: $0 NEW_DIRECTORY CLANG LD64 [initializers|invalid-plan|bundle|libsystem]" >&2
+    echo "Usage: $0 NEW_DIRECTORY CLANG LD64 [initializers|invalid-plan|bundle|libsystem|pools]" >&2
     exit 1
 fi
 destination=$1
@@ -34,6 +34,7 @@ libsystem=
 case ${4:-} in
     '') set -- ;;
     initializers) set -- -DMACCOMPAT_COLOR_INITIALIZERS ;;
+    pools) set -- -DMACCOMPAT_COLOR_POOLS ;;
     invalid-plan) set -- -DMACCOMPAT_COLOR_INITIALIZERS -DMACCOMPAT_COLOR_INVALID_PLAN ;;
     libsystem)
         libsystem=/usr/lib/libSystem.B.dylib
