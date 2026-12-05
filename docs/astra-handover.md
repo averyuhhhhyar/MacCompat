@@ -93,6 +93,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   and rejection of a missing required load in both fixup formats.
   Its ApplicationServices guest checks owned process names for itself and
   another live process, bundle-name precedence, and invalid/missing PIDs.
+  The Foundation guest reads `NSZeroRect` through the GOT and its height
+  through a separate bind with a byte-24 addend.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -173,11 +175,19 @@ no-op build took 0.01 s, and the tests took 24.58 s. The no-GUI build passed
 Release launches. The bounded plist parser, seeded with bundle-name
 fixtures, completed 100,000 out-of-tree ASan+UBSan fuzz iterations.
 
+At the `NSZeroRect` checkpoint, ASan+UBSan with leak detection, TSan,
+Release, and a clean network-isolated dev build each passed 20/20 under
+Xvfb. The clean build took 38.10 s at four jobs without ccache, its
+no-op rebuild took under 0.01 s, and its tests took 24.85 s. The no-GUI
+build passed `objc.fixture` and `launch.fixture`. The ASan incremental
+build took 3.23 s, and the rectangle fixture took a median 10.9 ms over
+16 fresh Release launches.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-applicationservices)
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-nszerorect)
    past binding. Sloth reaches binding and stops at Sparkle's Foundation
-   import `_NSZeroRect`; KeyCastr's ShortcutRecorder needs
+   class import `NSURLSession`; KeyCastr's ShortcutRecorder needs
    `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to

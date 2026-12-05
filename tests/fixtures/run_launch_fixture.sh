@@ -21,6 +21,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_weak_library_app.c" -o "$scratch/weak_library.o"
 "$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_process_name_app.m" -o "$scratch/process_name.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_zero_rect_app.c" -o "$scratch/zero_rect.o"
 
 build() {
     directory=$scratch/$1
@@ -220,6 +222,11 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 0 env USER=fixture-host-user LOGNAME=fixture-host-user "$launcher" "$scratch/ConsoleUser"
     echo "SystemConfiguration ($fixups): no console user and UID/GID slots unchanged"
     check_process_names "$fixups"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
+        -o "$scratch/ZeroRect" "$scratch/zero_rect.o" "$scratch/stubs/Foundation.tbd" \
+        "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 "$launcher" "$scratch/ZeroRect"
+    echo "Foundation ($fixups): NSZeroRect and its height addend bind to positive zero"
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"

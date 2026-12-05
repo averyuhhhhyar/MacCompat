@@ -393,6 +393,19 @@ native observations for the error codes and self/bundle name behavior.
 The project fixture exercises those cases through the Mach-O ABI rather
 than linking Darling's full test.
 
+### Foundation NSZeroRect
+
+Darling pins [`darling-foundation@fda45432`](https://github.com/darlinghq/darling-foundation/tree/fda45432816b6eb92c868c4ac64f169339a38490).
+`include/Foundation/NSGeometry.h` declares `NSZeroRect` as exported
+constant data and aliases `NSRect` to `CGRect` on LP64.
+`src/NSGeometry.m` defines the zero-valued aggregate. It carries Stuart
+Crook's PureFoundation LGPL notice; the repository includes LGPL 2.1.
+The header carries no file-local notice. The LP64 field types and order
+are defined in Darling CoreFoundation's pinned
+[`darling-swift-corelibs-foundation` `CFCGTypes.h`](https://github.com/darlinghq/darling-swift-corelibs-foundation/blob/bec43f6507ca3f8373b51e97b1cfb80b58ce8845/CoreFoundation/Base.subproj/CFCGTypes.h).
+MacCompat implements the ABI value in its GNUstep host table without
+copying source or bringing over the Foundation or CoreGraphics dependencies.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

@@ -30,7 +30,7 @@ the symbols the launcher provides.
 | SystemConfiguration | `SCDynamicStoreCopyConsoleUser` with the [no-console-session behavior](#systemconfiguration-console-user) |
 | ApplicationServices | `GetProcessForPID` and `CopyProcessName` from the [Process Manager subset](#applicationservices-process-names) |
 | WebKit | With AppKit enabled, [scrollable text for in-memory release notes](#webkit-release-notes) and the seven classes imported by Sparkle |
-| Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
+| Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` and [Foundation's `NSZeroRect` data export](#foundation-nszerorect) |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
@@ -62,6 +62,18 @@ by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
 report the unsupported operation, and `isRendering` reports no rendering.
 Only ordinary view archive keys are honored. Quartz rejects strong imports
 of `PDFView` and AppKit's `NSView` class at bind time.
+
+## Foundation NSZeroRect
+
+Foundation exports `_NSZeroRect` as read-only, 8-byte-aligned data:
+32 bytes holding Intel `NSRect`'s four consecutive positive-zero doubles
+in origin-x, origin-y, width, height order. GNUstep Base supplies only a
+source-level constant. The explicit host symbol records the whole object's
+size so the binder can resolve interior offsets as well as the base address.
+
+`launch.fixture` reads the rectangle and a separately bound pointer to
+its height at byte 24 through both Mach-O fixup formats, including
+with AppKit disabled.
 
 ## Deferred libcompression load
 

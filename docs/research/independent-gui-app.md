@@ -445,6 +445,27 @@ The installed GNUstep Base header defines `NSZeroRect` as a source-level
 export. Sloth did not call the ApplicationServices adapter during this
 probe or open a window.
 
+### Sloth after NSZeroRect
+
+The [Foundation data export](host-frameworks.md#foundation-nszerorect)
+matches Sparkle 2.7.0's GOT import, used for the initial frames of
+`SULegacyWebView` and `SUWKWebView`. In the SDK-free guest,
+`macho-inspect --fixups` reported Foundation binds for `_NSZeroRect` at
+addends 0 and 24 in both encodings. The guest verified the pointed-to
+values when it ran.
+
+Unmodified Sloth exited 1 under Xvfb in both ASan+UBSan with leak
+detection and Release. Binding advanced to:
+
+```text
+Sparkle: missing strong import _OBJC_CLASS_$_NSURLSession from host image /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+```
+
+Sparkle's Intel bind table has strong Foundation class imports for
+both `NSURLSession` and `NSURLSessionConfiguration`. The current
+GNUstep Base build disables `NSURLSession`. Sloth did not reach
+`LC_MAIN` or create a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

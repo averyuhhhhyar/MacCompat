@@ -36,6 +36,10 @@ namespace
 
 ::id main_bundle;
 
+// Darwin's LP64 NSRect stores x, y, width, and height as consecutive doubles.
+constexpr std::array<double, 4> ns_zero_rect{};
+static_assert(sizeof(ns_zero_rect) == 32 && alignof(decltype(ns_zero_rect)) == 8);
+
 using objc::gnu::implementation;
 using objc::gnu::message;
 
@@ -340,10 +344,8 @@ struct Tables
             macho::HostImage{
                 .install_name = "/usr/lib/libcompression.dylib", .symbols = {}, .deferred = true},
             macho::HostImage{
-                "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                {},
-                &resolve_native,
-                &foundation_library},
+                "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation", foundation,
+                &resolve_native, &foundation_library},
             macho::HostImage{
                 "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                 core_foundation},
@@ -425,6 +427,9 @@ struct Tables
     }
 
     NativeLibrary foundation_library{"libgnustep-base.so.1.32"};
+    const std::array<macho::HostSymbol, 1> foundation{
+        macho::HostSymbol{"_NSZeroRect", reinterpret_cast<std::uintptr_t>(ns_zero_rect.data()),
+                          sizeof(ns_zero_rect)}};
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
     const std::array<macho::HostSymbol, 1> iokit{
