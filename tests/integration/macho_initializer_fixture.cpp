@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
 
+#include "../fixtures/macho_write_fixture.h"
+
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string_view>
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <unistd.h>
 
@@ -37,6 +42,7 @@ constexpr std::array fixtures{
     FixtureImage{2, "graph_middle.dylib", "_maccompat_middle_init", "_maccompat_graph_middle"},
     FixtureImage{0, "graph_root.dylib", "_maccompat_root_init", "_maccompat_root_state"},
 };
+constexpr std::size_t provider_index = fixtures.size();
 
 using Sentinels = std::array<const std::byte*, fixtures.size()>;
 using Offsets = std::array<std::uint64_t, fixtures.size()>;
@@ -319,6 +325,14 @@ std::byte* writable_fixture_slot(const BoundGraph& bound, std::size_t index, std
     return writable ? mapping.host_base() + *offset : nullptr;
 }
 
+bool locate_bridge_fixture(const BoundGraph& bound, std::string_view provider, Sentinels& sentinels,
+                           Offsets& offsets)
+{
+    return locate_fixture_symbols(bound, sentinels, offsets, "graph_main", provider_index + 1) &&
+           sentinel_values(sentinels) == initial_values &&
+           bound.graph().images[provider_index].path.filename() == provider;
+}
+
 int run_getpid_case()
 {
     const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
@@ -333,12 +347,9 @@ int run_getpid_case()
         std::cerr << bound.error().message << '\n';
         return EXIT_FAILURE;
     }
-    constexpr std::size_t provider_index = fixtures.size();
     Sentinels sentinels{};
     Offsets offsets{};
-    if (!locate_fixture_symbols(*bound, sentinels, offsets, "graph_main", provider_index + 1) ||
-        sentinel_values(sentinels) != initial_values ||
-        bound->graph().images[provider_index].path.filename() != "libmaccompat_pid.dylib")
+    if (!locate_bridge_fixture(*bound, "libmaccompat_pid.dylib", sentinels, offsets))
     {
         return EXIT_FAILURE;
     }
@@ -382,6 +393,144 @@ TEST(MachOInitializerFixtureDeathTest, DarwinGetpidReportsTheLinuxChild)
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::_Exit(run_getpid_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "guest PID matched Linux child, not parent");
+}
+
+class FixturePipe
+{
+  public:
+    FixturePipe() = default;
+    FixturePipe(const FixturePipe&) = delete;
+    FixturePipe& operator=(const FixturePipe&) = delete;
+
+    ~FixturePipe()
+    {
+        for (const int descriptor : descriptors_)
+        {
+            if (descriptor >= 0)
+            {
+                ::close(descriptor);
+            }
+        }
+    }
+
+    bool open()
+    {
+        return ::pipe2(descriptors_.data(), O_CLOEXEC | O_NONBLOCK) == 0;
+    }
+    int reader() const
+    {
+        return descriptors_[0];
+    }
+    int writer() const
+    {
+        return descriptors_[1];
+    }
+
+  private:
+    std::array<int, 2> descriptors_{-1, -1};
+};
+
+bool fill_pipe(int descriptor)
+{
+    const int capacity = ::fcntl(descriptor, F_GETPIPE_SZ);
+    if (capacity <= 0 || capacity > 1024 * 1024)
+    {
+        return false;
+    }
+    const std::vector<std::byte> padding(static_cast<std::size_t>(capacity));
+    return ::write(descriptor, padding.data(), padding.size()) == capacity;
+}
+
+int run_write_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "write";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_write.dylib", sentinels, offsets))
+    {
+        return EXIT_FAILURE;
+    }
+    using Write = std::int64_t (*)(int, const void*, std::size_t);
+    using Error = int* (*)();
+    const Write write_callback = logic_compat_darwin_write;
+    const Error error_callback = logic_compat_darwin_error;
+    auto* const write_slot = writable_fixture_slot(*bound, provider_index,
+                                                   "_maccompat_fixture_host_write", sizeof(Write));
+    auto* const error_slot = writable_fixture_slot(*bound, provider_index,
+                                                   "_maccompat_fixture_host_error", sizeof(Error));
+    auto* const state_slot =
+        writable_fixture_slot(*bound, 0, "_maccompat_fixture_write", sizeof(MaccompatWriteFixture));
+    FixturePipe output;
+    FixturePipe full;
+    if (!write_slot || !error_slot || !state_slot || !output.open() || !full.open() ||
+        !fill_pipe(full.writer()))
+    {
+        return EXIT_FAILURE;
+    }
+    MaccompatWriteFixture state{};
+    state.output_fd = output.writer();
+    state.full_fd = full.writer();
+    std::memcpy(write_slot, &write_callback, sizeof(write_callback));
+    std::memcpy(error_slot, &error_callback, sizeof(error_callback));
+    std::memcpy(state_slot, &state, sizeof(state));
+    if (invoke_fixture_main(*bound, sentinels, offsets) != 73)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(&state, state_slot, sizeof(state));
+    constexpr std::string_view expected = MACCOMPAT_FIXTURE_WRITE_PAYLOAD;
+    std::array<char, expected.size() + 1> output_bytes{};
+    const auto count = ::read(output.reader(), output_bytes.data(), output_bytes.size());
+    if (count != static_cast<ssize_t>(expected.size()) ||
+        std::string_view(output_bytes.data(), expected.size()) != expected ||
+        state.written != count || state.success_errno != 123 || state.invalid_result != -1 ||
+        state.invalid_errno != 9 || state.blocked_result != -1 || state.blocked_errno != 35)
+    {
+        std::cerr << "guest write mismatch: bytes=" << state.written
+                  << " success errno=" << state.success_errno
+                  << " invalid errno=" << state.invalid_errno
+                  << " full pipe errno=" << state.blocked_errno << '\n';
+        return EXIT_FAILURE;
+    }
+    std::cout << "Mach-O write delivered " << state.written
+              << " expected bytes; Darwin EBADF=" << state.invalid_errno
+              << ", EAGAIN=" << state.blocked_errno << '\n'
+              << std::flush;
+    std::cerr << "guest write and Darwin errno matched\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, DarwinWriteReportsPipeDataAndTranslatedErrors)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_write_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "guest write and Darwin errno matched");
+}
+
+TEST(DarwinWriteAdapter, DoesNotOverwriteHostErrno)
+{
+    const auto saved_host = errno;
+    const auto saved_guest = *logic_compat_darwin_error();
+    errno = EINVAL;
+    const auto result = logic_compat_darwin_write(-1, nullptr, 0);
+    const auto host_error = errno;
+    const auto guest_error = *logic_compat_darwin_error();
+    *logic_compat_darwin_error() = saved_guest;
+    errno = saved_host;
+    EXPECT_EQ(result, -1);
+    EXPECT_EQ(host_error, EINVAL);
+    EXPECT_EQ(guest_error, 9);
 }
 
 } // namespace

@@ -324,6 +324,26 @@ the parent PID. This uses the command in the fixture initializer section
 above. It does not provide a general host-symbol resolver, Darwin syscall
 dispatch, fork semantics, or a guest libSystem.
 
+### Host-backed Darwin `write` fixture
+
+`logic_darwin` exposes a signed 64-bit write result and a thread-local Darwin
+errno slot through `include/logic_compat/darwin/io.hpp`. It performs one
+Linux write on the host descriptor, returns the actual byte count on
+success, and returns `-1` with translated Darwin errno on failure. Success
+leaves the guest errno slot unchanged; the adapter preserves the caller's
+Linux errno. This subset maps common write errors and reports Darwin `EIO`
+for unrecognized host errors. It inherits Linux descriptor and signal
+behavior; Darwin cancellation and descriptor virtualization are outside scope.
+
+The opt-in fixture binds Mach-O `_write` and `___error` imports to a
+project-owned dylib whose two callback slots are supplied by the dedicated
+test child. Under ASan+UBSan, the child read the exact 16-byte payload
+`maccompat write\n` from a pipe. Guest writes to descriptor `-1` and a full
+nonblocking pipe returned `-1` with Darwin `EBADF` (`9`) and `EAGAIN`
+(`35`), respectively. Linux `EAGAIN` is `11` on the tested host. A
+successful write also left the guest's preset errno unchanged, and a
+host-side test verified the separate Linux errno slot was preserved.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -415,6 +435,8 @@ the executable and the two named samples were analyzed as Mach-O.
   observe its return status.
 - [x] Bind a fixture's Darwin `getpid` import to a host-backed implementation
   and verify the child's process identity.
+- [x] Bind a fixture's Darwin `write` and `__error` imports and verify pipe
+  output and error translation.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

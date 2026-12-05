@@ -166,6 +166,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   [`logic_darwin`](research/loader-baseline.md#host-backed-darwin-getpid-fixture)
   supplies a signed 32-bit host-backed `getpid` adapter. The opt-in test binds
   it through a single project-owned Mach-O fixture dylib.
+  The [write fixture](research/loader-baseline.md#host-backed-darwin-write-fixture)
+  also exercises `write`, thread-local Darwin errno and Linux-to-Darwin error
+  translation through explicitly supplied callbacks.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

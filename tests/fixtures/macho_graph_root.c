@@ -26,6 +26,28 @@ extern int getpid(void);
 int maccompat_fixture_pid;
 #endif
 
+#ifdef MACCOMPAT_GRAPH_WRITE
+#include "macho_write_fixture.h"
+
+extern long write(int descriptor, const void* bytes, unsigned long size);
+extern int* __error(void);
+struct MaccompatWriteFixture maccompat_fixture_write;
+
+static void maccompat_check_write(void)
+{
+    static const char payload[] = MACCOMPAT_FIXTURE_WRITE_PAYLOAD;
+    int* const error = __error();
+    *error = 123;
+    maccompat_fixture_write.written =
+        write(maccompat_fixture_write.output_fd, payload, sizeof(payload) - 1);
+    maccompat_fixture_write.success_errno = *error;
+    maccompat_fixture_write.invalid_result = write(-1, payload, 1);
+    maccompat_fixture_write.invalid_errno = *error;
+    maccompat_fixture_write.blocked_result = write(maccompat_fixture_write.full_fd, payload, 1);
+    maccompat_fixture_write.blocked_errno = *error;
+}
+#endif
+
 int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], const char* apple[])
 {
     if (argc != 2 || !argv || !argv[0] || argv[0][0] != 'f' || !argv[1] || argv[1][0] != 'e' ||
@@ -41,6 +63,9 @@ int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], con
     {
         return 2;
     }
+#endif
+#ifdef MACCOMPAT_GRAPH_WRITE
+    maccompat_check_write();
 #endif
     maccompat_root_state = 21;
     return 73;

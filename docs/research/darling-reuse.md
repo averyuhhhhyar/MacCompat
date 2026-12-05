@@ -180,3 +180,20 @@ local license notice. XNU's `bsd/sys/_types.h` defines a signed 32-bit
 Darwin `pid_t`. MacCompat uses that return type and the host libc's
 `getpid()` each call. It imports neither the Apple cache/assembly nor the
 Darling syscall and errno-conversion machinery.
+
+## Darwin `write` and errno
+
+At the same XNU pin,
+[`write.c`](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/unistd/write.c)
+dispatches Linux writes and translates negative errors using
+[`conversion/errno.c`](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/darling/src/libsystem_kernel/emulation/src/conversion/errno.c).
+These emulation files have no file-local license notices.
+[`libsyscall/custom/errno.c`](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/libsyscall/custom/errno.c)
+is Apple APSL 2.0; its `cerror_nocancel` writes Darwin errno and returns `-1`,
+and `__error` exposes the calling thread's slot. Darwin error numbers were
+checked against the same pin's `bsd/sys/errno.h`.
+
+MacCompat implements the limited write behavior with the host Linux syscall,
+an independent thread-local slot, and explicit error mapping. No source
+was imported. The adapter does not implement Darling's cancellation, BPF,
+or socket `SO_NOSIGPIPE` handling.
