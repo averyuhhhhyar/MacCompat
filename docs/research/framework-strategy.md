@@ -192,8 +192,8 @@ Evidence, all in the default build:
 ## Next steps
 
 1. Trace a windowed independent app past binding. [The next observed
-   dependencies](independent-gui-app.md#sparkle-after-systemconfiguration)
-   are weakly loaded UniformTypeIdentifiers in Sloth and WebKit in KeyCastr.
+   dependency](independent-gui-app.md#sloth-after-missing-weak-library-support)
+   is WebKit in the bundled Sparkle of both Sloth and KeyCastr.
    The full KeepingYouAwake app first needs `libc++.1.dylib`.
 2. A window manager in the test display, so focus, decorations and
    `_NET_WM_PID` are exercised; contain `gpbs`.

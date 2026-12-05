@@ -375,12 +375,27 @@ The first missing dependency now differs:
 
 | App | First missing dependency in Sparkle | Intel bind/load evidence |
 |---|---|---|
-| Sloth 3.6 | `/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers` | `LC_LOAD_WEAK_DYLIB` with weak imports `UTTypeApplication`, `UTTypeBundle`, and `UTTypePNG`. The loader does not yet support a missing weak provider. |
+| Sloth 3.6 | `/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers` | `LC_LOAD_WEAK_DYLIB` with weak imports `UTTypeApplication`, `UTTypeBundle`, and `UTTypePNG`. At this checkpoint the loader did not support a missing weak provider. |
 | KeyCastr 0.11.1 | `/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit` | `LC_LOAD_DYLIB` with seven Objective-C class references (`WKContentRuleListStore`, `WKUserContentController`, `WKUserScript`, `WKWebView`, `WKWebViewConfiguration`, `WebPreferences`, `WebView`). |
 
 Sloth's Sparkle also requires WebKit and references the same WebKit
 classes except `WKContentRuleListStore`. The original apps did not
 execute the console-user adapter during these probes.
+
+### Sloth after missing weak library support
+
+The [loader's missing weak library support](loader-baseline.md#missing-weak-libraries)
+lets discovery pass Sparkle's weak UniformTypeIdentifiers load without a
+host image for that framework. Unmodified Sloth 3.6 exited 1 under Xvfb in
+both ASan+UBSan (with leak detection) and Release:
+
+```text
+Sparkle: missing dependency /System/Library/Frameworks/WebKit.framework/Versions/A/WebKit
+```
+
+This is the same required framework as in the previous KeyCastr probe.
+Sloth still did not reach full binding or `LC_MAIN`; zeroing actual bind
+slots was verified by the SDK-free guest and graph tests.
 
 ## Gaps as recorded before that run
 

@@ -167,6 +167,27 @@ path discovery, decoders, export lookup and mapping owner for an acyclic
 subset, without importing closure serialization, shared-cache logic or
 upstream code.
 
+### Missing weak libraries
+
+At the same Darling dyld pin, the Apple APSL 2.0 sources
+`src/ImageLoader.cpp` (`recursiveLoadLibraries`) and
+`dyld3/ClosureBuilder.cpp` (`recursiveLoadDependents`, `wmo_dependent`,
+`wmo_missingSymbolResolver`) preserve the dependency slot when a weak
+library is unavailable. The legacy loader leaves its image pointer null;
+the closure builder uses `kMissingWeakLinkedImage` and can emit an
+absolute zero target for an unresolved weak import. The checked-in
+`testing/test-cases/dylib-static-weak-link.dtest` sources exercise a null
+weak data reference when the dylib is missing and an ordinary value
+when present. They have no in-file license notices.
+
+MacCompat implements the ordinal-preserving case independently, using
+an empty optional image index and its existing zero-target binding path.
+Only missing providers are tolerated: it preserves errors for malformed
+files, root containment, and strong imports, and retains its addend
+restriction. The SDK-free local fixture exercises the present and absent
+cases through both fixup formats. No Darling source or headers were
+imported.
+
 ### Cocoa host image
 
 At the Darling parent pin above, [`src/frameworks/dev-stubs/Cocoa`](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/dev-stubs/Cocoa)

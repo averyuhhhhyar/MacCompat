@@ -320,22 +320,28 @@ class Discovery
                 return error(ErrorCode::unsupported_dependency, path,
                              "unsupported dependency load kind for " + library.path);
             }
+            const bool weak = library.kind == "weak load";
             auto dependency = resolve(library.path, frame);
-            const bool host_provided =
-                !dependency && dependency.error().code == ErrorCode::missing_dependency &&
-                std::ranges::find(host_names_, library.path) != host_names_.end();
-            if (!dependency && !host_provided)
+            if (!dependency && dependency.error().code != ErrorCode::missing_dependency)
             {
                 return std::unexpected(std::move(dependency.error()));
             }
+            if (!dependency && std::ranges::find(host_names_, library.path) == host_names_.end())
+            {
+                if (!weak)
+                {
+                    return std::unexpected(std::move(dependency.error()));
+                }
+                graph_.images[index].dependencies.push_back({library.path, std::nullopt, weak});
+                continue;
+            }
             auto target =
-                host_provided ? visit_host(library.path) : visit(*dependency, &frame, depth + 1);
+                dependency ? visit(*dependency, &frame, depth + 1) : visit_host(library.path);
             if (!target)
             {
                 return std::unexpected(std::move(target.error()));
             }
-            graph_.images[index].dependencies.push_back(
-                {library.path, *target, library.kind == "weak load"});
+            graph_.images[index].dependencies.push_back({library.path, *target, weak});
         }
         active_[index] = false;
         if (sources_)

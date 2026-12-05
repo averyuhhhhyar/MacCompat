@@ -17,6 +17,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_iokit_app.c" -o "$scratch/iokit.o"
 "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_console_user_app.c" -o "$scratch/console_user.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_weak_library_app.c" -o "$scratch/weak_library.o"
 
 build() {
     directory=$scratch/$1
@@ -153,9 +155,16 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 1 "$launcher" "$scratch/invalid$fixups/LaunchApp"
     grep -F 'initializer' "$scratch/log"
 
+    weak_app=$scratch/$name/WeakLibrary
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
+        -o "$weak_app" "$scratch/weak_library.o" -weak_library "$scratch/$name/libdep.dylib" \
+        "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 27 "$launcher" "$weak_app"
     rm "$scratch/$name/libdep.dylib"
+    expect 0 "$launcher" "$weak_app"
     expect 1 "$launcher" "$app"
     grep -F 'missing dependency @executable_path/libdep.dylib' "$scratch/log"
+    echo "Weak library ($fixups): bound when present, null when missing; required load still rejected"
 
     for layout in executable-path rpath; do
         build "bundle-$layout$fixups" "$fixups" "$layout"

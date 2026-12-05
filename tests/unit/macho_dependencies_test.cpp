@@ -162,21 +162,43 @@ TEST_F(MachODependencies, DiagnosesMissingTransitiveDependencyAndCycle)
     const auto entry = root_ / "entry";
     const auto middle = root_ / "sub/middle";
     write_image(entry, {{run_path, "@loader_path/lib"}, {load, "@loader_path/sub/middle"}});
-    for (const auto kind : {load, weak_load})
-    {
-        write_image(middle, {{kind, "@rpath/missing"}});
-        const auto missing = discover_dependencies(entry, root_);
-        ASSERT_FALSE(missing);
-        EXPECT_EQ(missing.error().code, ErrorCode::missing_dependency);
-        EXPECT_NE(missing.error().message.find(middle.string()), std::string::npos);
-        EXPECT_NE(missing.error().message.find("@rpath/missing"), std::string::npos);
-    }
+    write_image(middle, {{load, "@rpath/missing"}});
+    const auto missing = discover_dependencies(entry, root_);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::missing_dependency);
+    EXPECT_NE(missing.error().message.find(middle.string()), std::string::npos);
+    EXPECT_NE(missing.error().message.find("@rpath/missing"), std::string::npos);
 
     fs::create_symlink(entry, root_ / "lib/alias");
     write_image(middle, {{load, "@rpath/alias"}});
     const auto cycle = discover_dependencies(entry, root_);
     ASSERT_FALSE(cycle);
     EXPECT_EQ(cycle.error().code, ErrorCode::dependency_cycle);
+}
+
+TEST_F(MachODependencies, MissingWeakProviderKeepsItsOrdinalWithoutAddingAnImage)
+{
+    const auto entry = root_ / "entry";
+    const auto optional = root_ / "lib/optional";
+    write_image(entry, {{run_path, "@loader_path/lib"},
+                        {weak_load, "@rpath/optional"},
+                        {load, "@rpath/required"}});
+    write_image(root_ / "lib/required", {});
+    const auto graph = discover_dependencies(entry, root_);
+    ASSERT_TRUE(graph) << graph.error().message;
+    ASSERT_EQ(graph->images.size(), 2);
+    const auto& edges = graph->images[0].dependencies;
+    ASSERT_EQ(edges.size(), 2);
+    EXPECT_EQ(edges[0].load_path, "@rpath/optional");
+    EXPECT_TRUE(edges[0].weak);
+    EXPECT_FALSE(edges[0].image_index);
+    EXPECT_EQ(edges[1].image_index, 1);
+
+    std::ofstream(optional) << "not a Mach-O file";
+    const auto malformed = discover_dependencies(entry, root_);
+    ASSERT_FALSE(malformed);
+    EXPECT_NE(malformed.error().code, ErrorCode::missing_dependency);
+    EXPECT_NE(malformed.error().message.find(optional.string()), std::string::npos);
 }
 
 TEST_F(MachODependencies, ResolvesExecutableRelativeLoadsAndInheritedRunPathsAtTheMainImage)
@@ -206,7 +228,7 @@ TEST_F(MachODependencies, RejectsEscapingSymlinksAndUnsupportedTokens)
     const auto external = scratch_ / "external";
     write_image(external, {});
     fs::create_symlink(external, root_ / "alias");
-    write_image(entry, {{load, "@loader_path/alias"}});
+    write_image(entry, {{weak_load, "@loader_path/alias"}});
     const auto escape = discover_dependencies(entry, root_);
     ASSERT_FALSE(escape);
     EXPECT_EQ(escape.error().code, ErrorCode::unsupported_dependency);

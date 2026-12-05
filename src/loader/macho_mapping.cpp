@@ -726,7 +726,7 @@ struct ProviderView
 };
 
 std::expected<std::vector<ResolvedBind>, ParseError>
-resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> providers,
+resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<ProviderView>> providers,
               std::uint64_t consumer_offset)
 {
     const auto failure = [&](ErrorCode code, std::string message)
@@ -753,7 +753,19 @@ resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> provide
         {
             return unsupported("unsupported library ordinal for " + import.symbol);
         }
-        const auto& provider = providers[import.library_ordinal - 1];
+        const auto& view = providers[import.library_ordinal - 1];
+        if (!view)
+        {
+            if (!import.weak_import)
+            {
+                return failure(ErrorCode::unresolved_symbol, "missing strong import " +
+                                                                 import.symbol +
+                                                                 " from absent weak library");
+            }
+            targets.push_back(std::nullopt);
+            continue;
+        }
+        const auto& provider = *view;
         if (provider.host)
         {
             const auto& image = *provider.host_image;
@@ -909,7 +921,8 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     {
         return std::unexpected(std::move(fixups.error()));
     }
-    const ProviderView view{provider.mapping_, provider.inspection_, provider.trie_, 0};
+    const std::optional view{
+        ProviderView{provider.mapping_, provider.inspection_, provider.trie_, 0}};
     auto binds = resolve_binds(*fixups, std::span(&view, 1), image->slice_offset);
     if (!binds)
     {
@@ -1130,26 +1143,33 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         {
             return with_path(std::move(fixups.error()));
         }
-        std::vector<ProviderView> providers;
+        std::vector<std::optional<ProviderView>> providers;
         providers.reserve(node.dependencies.size());
         for (const auto& edge : node.dependencies)
         {
-            const auto& provider = sources.images[edge.image_index];
+            if (!edge.image_index)
+            {
+                providers.emplace_back(std::nullopt);
+                continue;
+            }
+            const auto provider_index = *edge.image_index;
+            const auto& provider = sources.images[provider_index];
             const auto& info = provider.inspection;
-            const auto& provider_node = graph->images[edge.image_index];
+            const auto& provider_node = graph->images[provider_index];
             Bytes trie;
             if (info.exports_trie)
             {
                 const auto [offset, size] = *info.exports_trie;
                 trie = Bytes(provider.bytes).subspan(info.slice_offset + offset, size);
             }
-            providers.push_back(
-                {*staged[edge.image_index], info, trie, provider_node.dependencies.size()});
+            ProviderView view{*staged[provider_index], info, trie,
+                              provider_node.dependencies.size()};
             if (provider_node.host_provided)
             {
-                providers.back().host_image = hosts_by_name.find(edge.load_path)->second;
-                providers.back().host = &host_symbols.find(edge.load_path)->second;
+                view.host_image = hosts_by_name.find(edge.load_path)->second;
+                view.host = &host_symbols.find(edge.load_path)->second;
             }
+            providers.emplace_back(view);
         }
         auto binds = resolve_binds(*fixups, providers, image.slice_offset);
         if (!binds)
@@ -1193,7 +1213,8 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                     {
                         continue;
                     }
-                    const auto provider = node.dependencies[import.library_ordinal - 1].image_index;
+                    const auto provider =
+                        *node.dependencies[import.library_ordinal - 1].image_index;
                     const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
                     const auto target = (*binds)[slot].value;
                     std::string name(symbol.substr(prefix.size()));

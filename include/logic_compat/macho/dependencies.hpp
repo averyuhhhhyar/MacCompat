@@ -9,7 +9,7 @@ namespace logic_compat::macho
 struct DependencyEdge
 {
     std::string load_path;
-    std::size_t image_index;
+    std::optional<std::size_t> image_index; // Empty for a missing weak provider.
     bool weak;
 };
 
@@ -37,7 +37,7 @@ enum class AbsoluteInstallNames
 
 // Discovers regular and weak dylib edges without mapping or executing images.
 // Canonical files must be inside allowed_root. This is not a filesystem sandbox.
-// An absent weak dependency is also reported as an incomplete graph.
+// Missing weak providers keep their edge and ordinal but have no image.
 [[nodiscard]] std::expected<DependencyGraph, ParseError>
 discover_dependencies(const std::filesystem::path& entry,
                       const std::filesystem::path& allowed_root);

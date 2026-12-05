@@ -28,7 +28,10 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
     visited[index] = true;
     for (const auto& edge : graph.images[index].dependencies)
     {
-        append_dependencies_first(graph, edge.image_index, visited, order);
+        if (edge.image_index)
+        {
+            append_dependencies_first(graph, *edge.image_index, visited, order);
+        }
     }
     if (!graph.images[index].host_provided)
     {

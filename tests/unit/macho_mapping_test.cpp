@@ -852,6 +852,36 @@ TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
 }
 
+TEST_F(MachOGraph, MissingWeakLibraryNullsOnlyWeakImports)
+{
+    using logic_compat::macho::bind_graph;
+    auto entry = binding_image(2);
+    put_le(entry, 12, 6);
+    graph_dependency_commands(entry, {"@loader_path/optional", "@loader_path/required"}, false);
+    put_le(entry, first_library, 0x80000018); // LC_LOAD_WEAK_DYLIB
+    put_le(entry, fixup_payload + 88, 1 | (1U << 8) | (7U << 9));
+    put_le(entry, fixup_payload + 92, 0);
+    put_le(entry, second_fixup, (std::uint64_t{1} << 63) | 1, 8);
+    write("entry", entry);
+    write("required", binding_provider(true));
+
+    const auto bound = bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 2);
+    const auto* consumer = bound->mappings()[0].host_base();
+    const auto* required = bound->mappings()[1].host_base();
+    EXPECT_EQ(pointer_at(consumer + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(required + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(consumer + 3 * page + 16), 0);
+
+    put_le(entry, fixup_payload + 88, 1 | (7U << 9));
+    write("entry", entry);
+    const auto rejected = bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(rejected);
+    EXPECT_EQ(rejected.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(rejected.error().message.find("missing strong import _second"), std::string::npos);
+}
+
 TEST_F(MachOGraph, PlansRebasedPointersAndOffsetsInDependencyOrder)
 {
     using logic_compat::macho::InitializerKind;

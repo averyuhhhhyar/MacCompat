@@ -237,8 +237,10 @@ each reachable dylib. `@loader_path` uses the owning image's directory.
 load-command order. A run-path entry with `@loader_path` uses the directory of
 the image that declared it. The graph returns one node per canonical file and
 an ordered edge list for each image, including each edge's original path and
-weak flag. Active cycles and missing dependencies (including weak loads)
-produce distinct errors; an incomplete graph is never returned.
+weak flag. Active cycles and missing required dependencies produce
+distinct errors. An absent weak provider keeps its edge and ordinal but
+has no `image_index`. File and host providers still resolve in the
+usual order.
 
 The operation reads at most 64 MiB per image and caps images at 64, depth at
 32 images, edges at 1,024, run paths at 64 per image, and candidate probes at
@@ -300,10 +302,30 @@ Relinking the middle without `_maccompat_graph_middle` kept its import of
 the tail but made the root fail with `unresolved_symbol`. A test probe
 recorded 12 protection transitions during provider staging; every
 recorded address was unmapped on return. The fixture did not run code.
-The scope remains the discovery subset, modern chained fixups, direct
-regular exports and the existing missing-weak-symbol behavior. Initializer
-ordering and execution, special ordinals, missing weak dylibs, re-exports,
-and OS runtime services are outside this stage.
+At that stage the binder was limited to modern chained fixups and direct
+regular exports. Initializers, dyld-info opcodes and absent weak libraries
+are covered separately.
+
+### Missing weak libraries
+
+For `LC_LOAD_WEAK_DYLIB`, discovery tolerates only a missing provider.
+A present but malformed file, an out-of-root provider, and other I/O or
+resolution errors still fail. Absent providers have no mapping and are
+skipped by initializer and Objective-C registration traversal.
+
+Binding an ordinary positive ordinal to an absent provider writes zero
+only for a weak import with zero addends. A strong import targeting the
+same ordinal is an unresolved-symbol error. This is separate from
+weak-definition coalescing and from `libcompression` deferral, where any
+import is rejected.
+
+The graph tests check the preserved ordinal, zeroed slot, rejected
+strong import and existing containment checks. `launch.fixture` links a
+weak data reference and a following required library in both chained
+and dyld-info formats. The weak reference sees the provider's initialized
+value when present and evaluates to null when absent; the following
+`getpid` import still works. A required load of the same missing file
+fails.
 
 ### Initializer discovery
 

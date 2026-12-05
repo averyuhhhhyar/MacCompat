@@ -85,6 +85,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   missing-power-service error and unchanged output slot in both formats.
   Its SystemConfiguration guest verifies a null console-user result and
   unchanged UID/GID slots, including when the host environment names a user.
+  The weak-library guest verifies a present provider's initialized value,
+  a null weak import when the provider is absent, a later required import,
+  and rejection of a missing required load in both fixup formats.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -137,11 +140,20 @@ under 0.01 s and its 18/18 tests took 23.38 s. The ASan incremental
 build took 3.49 s. The console-user guest took a median 10.7 ms over
 16 fresh Release launches without a display.
 
+At the missing-weak-library checkpoint, ASan+UBSan with leak detection,
+TSan, and Release each passed 18/18 under Xvfb. A clean network-isolated dev
+build took 42.15 s at four jobs without ccache, its no-op rebuild took
+under 0.01 s, and its 18/18 tests took 23.38 s. The loader unit tests
+and `launch.fixture` also passed with GUI support disabled. The whole-image
+metadata fuzzer ran 20,000 ASan+UBSan iterations seeded with the linked
+fixtures. The incremental ASan build took 14.53 s at four jobs. Across
+20 fresh Release launches per case, the guest fixture took a median
+11.0 ms with the provider present and 10.8 ms without it.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-systemconfiguration)
-   past binding. Sloth stops at Sparkle's weak UniformTypeIdentifiers load;
-   KeyCastr stops at Sparkle's required WebKit load. Sloth also requires WebKit.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-missing-weak-library-support)
+   past binding. Both stop at the required WebKit load in Sparkle.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.
