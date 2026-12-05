@@ -384,6 +384,7 @@ struct Tables
         system.push_back(function("_mach_timebase_info", &logic_compat_darwin_mach_timebase_info));
         system.push_back(function("_write", &logic_compat_darwin_write));
         system.push_back(function("_close", &darwin::close_descriptor));
+        system.push_back(function("_open", &darwin::open_path));
         system.push_back(function("_fchown", &darwin::change_descriptor_owner));
         system.push_back(function("_getxattr", &darwin::get_extended_attribute));
         system.push_back(function("_removexattr", &darwin::remove_extended_attribute));

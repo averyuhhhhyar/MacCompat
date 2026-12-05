@@ -569,6 +569,22 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### Darwin descriptor opening
+
+At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
+the emulation `impl/fcntl/open.c` delegates to its `openat` layer,
+which applies Darling's per-thread working directory and cancellation
+policy. The emulation `open.c` has no file-local notice.
+`bsd/sys/fcntl.h` defines the guest flags, and `bsd/man/man2/open.2`
+describes the final-symlink behavior. Apple's VFS path in
+`bsd/vfs/vfs_syscalls.c` carries an APSL 2.0 notice.
+
+MacCompat uses the host working directory and maps the common flags
+from the local draft. Unlike the draft's separate `lstat` check, a
+read-only `O_SYMLINK` open never follows the final component in either
+host call. No upstream files, Darling per-thread directory state, or
+Darwin kernel wrappers were imported.
+
 ### Mach absolute time and timebase
 
 At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),

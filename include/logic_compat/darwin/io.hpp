@@ -16,6 +16,9 @@ namespace logic_compat::darwin
 // Closes a host descriptor once. On failure returns -1 and sets Darwin errno.
 [[nodiscard]] auto close_descriptor(i32 descriptor) noexcept -> i32;
 
+// The promoted mode argument is required only with Darwin O_CREAT.
+[[nodiscard]] auto open_path(const char* path, i32 flags, ...) noexcept -> i32;
+
 // An all-ones owner or group leaves that ID unchanged.
 [[nodiscard]] auto change_descriptor_owner(i32 descriptor, u32 owner, u32 group) noexcept -> i32;
 

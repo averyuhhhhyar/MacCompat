@@ -388,6 +388,23 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## libSystem descriptor opening
+
+`open` translates the Intel Darwin access mode and the nonblocking,
+append, no-follow, create, truncate, exclusive, no-controlling-terminal,
+directory, and close-on-exec flags. It consumes the promoted 16-bit
+Darwin mode argument only with `O_CREAT`. Unknown flags fail with
+Darwin `EINVAL`.
+
+For read-only `O_SYMLINK` (optionally with `O_CLOEXEC`), an ordinary
+file opens for reading. If the last component is a symlink, it opens
+as a Linux path descriptor for operations such as `fchown` and `close`.
+Neither host call follows the final symlink. Guest cancellation, other
+flag combinations with `O_SYMLINK`, and reads from a link descriptor
+are outside the supported subset. `launch.fixture` checks creation
+mode and content, exclusivity, append, dangling-link behavior,
+ownership, and invalid flags in both Mach-O fixup formats.
+
 ## Mach absolute time and timebase
 
 `mach_absolute_time` returns unsigned 64-bit Linux monotonic nanosecond
@@ -837,6 +854,7 @@ and some contracts:
 | `getxattr`, `removexattr` | [Path-based user extended attributes](#libsystem-extended-attributes) |
 | `mkdtemp`, `mkstemps` | [Six-placeholder temporary paths and suffixes](#libsystem-temporary-paths) |
 | `mach_absolute_time`, `mach_timebase_info` | [Monotonic ticks and their conversion](#mach-absolute-time-and-timebase) |
+| `open` | [Common Darwin flags and link descriptors](#libsystem-descriptor-opening) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

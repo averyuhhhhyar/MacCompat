@@ -897,6 +897,10 @@ before executing guest code. This does not establish that Sloth would
 throw at startup. The Mach time functions ran in the SDK-free fixture
 in both fixup formats; Sloth did not open a window.
 
+The following `_open` checkpoint exercises Sparkle's `O_SYMLINK`
+descriptor path in a fixture. Unmodified Sloth still stops at
+`_objc_exception_throw`; it has not executed its open call.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

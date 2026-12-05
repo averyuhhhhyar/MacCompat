@@ -3,6 +3,7 @@
 
 #include <array>
 #include <cerrno>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -26,10 +27,31 @@ constexpr i32 darwin_einval = 22;
 constexpr i32 darwin_erange = 34;
 constexpr i32 darwin_enametoolong = 63;
 constexpr i32 darwin_enoattr = 93;
+constexpr i32 darwin_o_creat = 0x200;
+constexpr i32 darwin_o_symlink = 0x200000;
+constexpr i32 darwin_o_cloexec = 0x1000000;
 constexpr i32 darwin_xattr_nofollow = 0x0001;
 constexpr usize darwin_xattr_max_name_length = 127;
 constexpr std::string_view host_xattr_prefix = "user.";
 using HostXattrName = std::array<char, host_xattr_prefix.size() + darwin_xattr_max_name_length + 1>;
+
+struct OpenFlag
+{
+    i32 guest;
+    i32 host;
+};
+
+constexpr std::array open_flags{
+    OpenFlag{0x4, O_NONBLOCK},
+    OpenFlag{0x8, O_APPEND},
+    OpenFlag{0x100, O_NOFOLLOW},
+    OpenFlag{darwin_o_creat, O_CREAT},
+    OpenFlag{0x400, O_TRUNC},
+    OpenFlag{0x800, O_EXCL},
+    OpenFlag{0x20000, O_NOCTTY},
+    OpenFlag{0x100000, O_DIRECTORY},
+    OpenFlag{darwin_o_cloexec, O_CLOEXEC},
+};
 
 constexpr auto translate_io_error(i32 host_error) noexcept -> i32
 {
@@ -180,6 +202,54 @@ auto logic_compat::darwin::close_descriptor(i32 descriptor) noexcept -> i32
 {
     // Linux can release the descriptor before reporting an error.
     return static_cast<i32>(io_syscall(SYS_close, descriptor));
+}
+
+auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept -> i32
+{
+    constexpr i32 access_mask = 3;
+    static_assert(O_RDONLY == 0 && O_WRONLY == 1 && O_RDWR == 2);
+    const bool symlink = (flags & darwin_o_symlink) != 0;
+    if ((flags & access_mask) == access_mask ||
+        (symlink && (flags & ~(darwin_o_symlink | darwin_o_cloexec)) != 0))
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+    i32 translated = flags & access_mask;
+    i32 remaining = flags & ~(access_mask | darwin_o_symlink);
+    for (const auto flag : open_flags)
+    {
+        if ((remaining & flag.guest) != 0)
+        {
+            translated |= flag.host;
+            remaining &= ~flag.guest;
+        }
+    }
+    if (remaining != 0)
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+
+    u32 mode = 0;
+    if ((flags & darwin_o_creat) != 0)
+    {
+        std::va_list arguments;
+        va_start(arguments, flags);
+        mode = static_cast<u16>(va_arg(arguments, i32));
+        va_end(arguments);
+    }
+    const i32 saved_errno = errno;
+    auto result =
+        ::syscall(SYS_openat, AT_FDCWD, path, symlink ? translated | O_NOFOLLOW : translated, mode);
+    if (symlink && result == -1 && errno == ELOOP)
+    {
+        // Never follow a substituted final component between these calls.
+        result = ::syscall(SYS_openat, AT_FDCWD, path,
+                           O_PATH | O_NOFOLLOW | (translated & O_CLOEXEC), 0);
+    }
+    finish_io_call(saved_errno, result == -1);
+    return static_cast<i32>(result);
 }
 
 auto logic_compat::darwin::change_descriptor_owner(i32 descriptor, u32 owner, u32 group) noexcept
