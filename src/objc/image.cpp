@@ -174,61 +174,12 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
     };
     const auto code = section_view(image, mapping, "__text", read | execute);
     const auto selrefs = section_view(image, mapping, "__objc_selrefs", read | write);
-    if (classlist.size() != pointer_size || selrefs.empty() || selrefs.size() % pointer_size != 0 ||
+    constexpr std::size_t max_classes = 2;
+    if ((classlist.size() != pointer_size && classlist.size() != max_classes * pointer_size) ||
+        selrefs.empty() || selrefs.size() % pointer_size != 0 ||
         selrefs.size() / pointer_size > max_selrefs)
     {
         return malformed("invalid Objective-C class list or selector references");
-    }
-    const auto class_address = field<std::uint64_t>(classlist, 0);
-    const auto cls = at(classdata, class_address, class_size);
-    if (cls.empty() || class_address % pointer_size != 0)
-    {
-        return malformed("Objective-C class pointer is outside class data");
-    }
-    const auto meta_address = field<std::uint64_t>(cls, 0);
-    const auto meta = at(classdata, meta_address, class_size);
-    if (field<std::uint64_t>(cls, 8) != 0)
-    {
-        return reject(ErrorCode::unsupported_objc_metadata,
-                      "only a root Objective-C class is supported");
-    }
-    if (meta.empty() || meta_address % pointer_size != 0 || meta_address == class_address ||
-        field<std::uint64_t>(meta, 0) != meta_address ||
-        field<std::uint64_t>(meta, 8) != class_address)
-    {
-        return malformed("invalid Objective-C root metaclass");
-    }
-    const auto ro = at(constants, field<std::uint64_t>(cls, 32), ro_size);
-    const auto meta_ro = at(constants, field<std::uint64_t>(meta, 32), ro_size);
-    if (ro.empty() || meta_ro.empty())
-    {
-        return malformed("Objective-C class read-only data is outside the image");
-    }
-    // The supported compiler layout is a root class (RO_ROOT) and its root
-    // metaclass (RO_ROOT | RO_META), without layout or metadata extensions.
-    if (field<std::uint32_t>(meta_ro, 0) != 3 || field<std::uint32_t>(meta_ro, 4) != class_size ||
-        field<std::uint32_t>(meta_ro, 8) != class_size)
-    {
-        return malformed("invalid Objective-C root metaclass layout");
-    }
-    if (field<std::uint32_t>(ro, 0) != 2 || field<std::uint32_t>(ro, 8) > pointer_size)
-    {
-        return reject(ErrorCode::unsupported_objc_metadata,
-                      "unsupported Objective-C root class layout");
-    }
-    for (const auto offset : {16U, 40U, 48U, 56U, 64U})
-    {
-        if (field<std::uint64_t>(ro, offset) || field<std::uint64_t>(meta_ro, offset))
-        {
-            return reject(ErrorCode::unsupported_objc_metadata,
-                          "Objective-C ivars, properties and protocols are unsupported");
-        }
-    }
-    const auto class_name = linked_name_at(classnames, field<std::uint64_t>(ro, 24));
-    if (class_name.empty() ||
-        class_name != linked_name_at(classnames, field<std::uint64_t>(meta_ro, 24)))
-    {
-        return malformed("invalid Objective-C class name");
     }
     struct DecodedMethod
     {
@@ -315,20 +266,125 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
         return DecodedMethod{method_name, encoding,
                              reinterpret_cast<MaccompatObjcImp>(target.data())};
     };
-    const auto instance_method = decode_method(field<std::uint64_t>(ro, 32));
-    if (!instance_method)
+    struct ClassRecord
     {
-        return std::unexpected(instance_method.error());
-    }
-    std::optional<DecodedMethod> class_method;
-    if (const auto meta_methods = field<std::uint64_t>(meta_ro, 32); meta_methods != 0)
+        std::uint64_t address;
+        std::uint64_t meta_address;
+        Bytes cls;
+        Bytes meta;
+        std::string_view name;
+        std::optional<DecodedMethod> instance_method;
+        std::optional<DecodedMethod> class_method;
+        MaccompatClass handle = nullptr;
+    };
+    std::array<ClassRecord, max_classes> records{};
+    const auto classes = std::span(records).first(classlist.size() / pointer_size);
+    for (std::size_t index = 0; index < classes.size(); ++index)
     {
-        const auto method = decode_method(meta_methods);
-        if (!method)
+        auto& record = classes[index];
+        record.address = field<std::uint64_t>(classlist, index * pointer_size);
+        record.cls = at(classdata, record.address, class_size);
+        if (record.cls.empty() || record.address % pointer_size != 0)
         {
-            return std::unexpected(method.error());
+            return malformed("Objective-C class pointer is outside class data");
         }
-        class_method = *method;
+        record.meta_address = field<std::uint64_t>(record.cls, 0);
+        record.meta = at(classdata, record.meta_address, class_size);
+        if (record.meta.empty() || record.meta_address % pointer_size != 0)
+        {
+            return malformed("Objective-C metaclass pointer is outside class data");
+        }
+    }
+    const auto no_superclass = [](const ClassRecord& record)
+    {
+        return field<std::uint64_t>(record.cls, 8) == 0;
+    };
+    if (!no_superclass(classes.front()) && classes.size() == 2)
+    {
+        std::swap(classes[0], classes[1]);
+    }
+    const auto& root = classes.front();
+    if (!no_superclass(root) ||
+        (classes.size() == 2 && field<std::uint64_t>(classes[1].cls, 8) != root.address))
+    {
+        return malformed("invalid Objective-C superclass link");
+    }
+    std::array<std::uint64_t, 2 * max_classes> addresses{};
+    for (std::size_t index = 0; index < classes.size(); ++index)
+    {
+        addresses[2 * index] = classes[index].address;
+        addresses[2 * index + 1] = classes[index].meta_address;
+    }
+    const auto used_addresses = std::span(addresses).first(2 * classes.size());
+    std::ranges::sort(used_addresses);
+    for (std::size_t index = 1; index < used_addresses.size(); ++index)
+    {
+        if (used_addresses[index] - used_addresses[index - 1] < class_size)
+        {
+            return malformed("overlapping Objective-C class or metaclass records");
+        }
+    }
+    for (auto& record : classes)
+    {
+        const bool is_root = &record == &root;
+        if (field<std::uint64_t>(record.meta, 0) != root.meta_address ||
+            field<std::uint64_t>(record.meta, 8) != (is_root ? root.address : root.meta_address))
+        {
+            return malformed("invalid Objective-C metaclass superclass or isa link");
+        }
+        const auto ro = at(constants, field<std::uint64_t>(record.cls, 32), ro_size);
+        const auto meta_ro = at(constants, field<std::uint64_t>(record.meta, 32), ro_size);
+        if (ro.empty() || meta_ro.empty())
+        {
+            return malformed("Objective-C class read-only data is outside the image");
+        }
+        // RO_ROOT is present on the root pair; RO_META identifies metaclass data.
+        if (field<std::uint32_t>(meta_ro, 0) != (is_root ? 3U : 1U) ||
+            field<std::uint32_t>(meta_ro, 4) != class_size ||
+            field<std::uint32_t>(meta_ro, 8) != class_size)
+        {
+            return malformed("invalid Objective-C metaclass layout");
+        }
+        const auto instance_size = field<std::uint32_t>(ro, 8);
+        if (field<std::uint32_t>(ro, 0) != (is_root ? 2U : 0U) || instance_size > pointer_size ||
+            field<std::uint32_t>(ro, 4) > instance_size)
+        {
+            return reject(ErrorCode::unsupported_objc_metadata,
+                          "unsupported Objective-C class layout");
+        }
+        for (const auto offset : {16U, 40U, 48U, 56U, 64U})
+        {
+            if (field<std::uint64_t>(ro, offset) || field<std::uint64_t>(meta_ro, offset))
+            {
+                return reject(ErrorCode::unsupported_objc_metadata,
+                              "Objective-C ivars, properties and protocols are unsupported");
+            }
+        }
+        record.name = linked_name_at(classnames, field<std::uint64_t>(ro, 24));
+        if (record.name.empty() ||
+            record.name != linked_name_at(classnames, field<std::uint64_t>(meta_ro, 24)) ||
+            (!is_root && record.name == root.name))
+        {
+            return malformed("invalid or duplicate Objective-C class name");
+        }
+        if (const auto methods = field<std::uint64_t>(ro, 32); methods != 0)
+        {
+            const auto method = decode_method(methods);
+            if (!method)
+            {
+                return std::unexpected(method.error());
+            }
+            record.instance_method = *method;
+        }
+        if (const auto methods = field<std::uint64_t>(meta_ro, 32); methods != 0)
+        {
+            const auto method = decode_method(methods);
+            if (!method)
+            {
+                return std::unexpected(method.error());
+            }
+            record.class_method = *method;
+        }
     }
 
     const auto classrefs = section_view(image, mapping, "__objc_classrefs", read | write);
@@ -343,11 +399,12 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
                                                   section.size != 0;
                                        });
         });
-    if (has_classrefs &&
-        (classrefs.size() != pointer_size || field<std::uint64_t>(classrefs, 0) != class_address))
+    if (has_classrefs && (classrefs.empty() || classrefs.size() % pointer_size != 0 ||
+                          classrefs.size() / pointer_size > classes.size()))
     {
-        return malformed("expected one writable Objective-C class reference to the local root");
+        return malformed("invalid writable Objective-C class reference table");
     }
+    std::array<ClassRecord*, max_classes> referenced_classes{};
     if (has_classrefs)
     {
         const auto class_slot = reinterpret_cast<std::uintptr_t>(classrefs.data());
@@ -356,6 +413,16 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
             selector_begin < class_slot + classrefs.size())
         {
             return malformed("Objective-C class and selector references overlap");
+        }
+        for (std::size_t index = 0; index < classrefs.size() / pointer_size; ++index)
+        {
+            const auto address = field<std::uint64_t>(classrefs, index * pointer_size);
+            const auto record = std::ranges::find(classes, address, &ClassRecord::address);
+            if (record == classes.end())
+            {
+                return malformed("Objective-C class reference does not name a local class");
+            }
+            referenced_classes[index] = &*record;
         }
     }
     const auto selref_count = selrefs.size() / pointer_size;
@@ -369,45 +436,52 @@ std::expected<MaccompatClass, ParseError> register_image(const macho::BoundGraph
         }
     }
 
-    const auto registered = logic_compat_objc_allocate(nullptr, class_name.data(), 0);
-    if (!registered)
-    {
-        return reject(ErrorCode::unsupported_objc_metadata,
-                      "cannot allocate the Objective-C class");
-    }
     std::array<MaccompatSelector, max_selrefs> selectors;
     for (std::size_t index = 0; index < selref_count; ++index)
     {
         selectors[index] = logic_compat_objc_selector(names[index].data());
         if (!selectors[index])
         {
-            logic_compat_objc_dispose_class(registered);
             return reject(ErrorCode::unsupported_objc_metadata,
                           "Objective-C selector table is full");
         }
     }
-    const auto selector = logic_compat_objc_selector(instance_method->name.data());
-    if (!selector ||
-        !logic_compat_objc_add_method(registered, selector, instance_method->imp,
-                                      instance_method->encoding.data()) ||
-        (class_method && !detail::add_class_method(
-                             registered, logic_compat_objc_selector(class_method->name.data()),
-                             class_method->imp, class_method->encoding.data())))
+    for (auto& record : classes)
     {
-        logic_compat_objc_dispose_class(registered);
-        return reject(ErrorCode::unsupported_objc_metadata,
-                      "cannot install the Objective-C method");
+        record.handle = logic_compat_objc_allocate(&record == &root ? nullptr : root.handle,
+                                                   record.name.data(), 0);
+        const auto& instance = record.instance_method;
+        const auto& meta = record.class_method;
+        if (!record.handle ||
+            (instance && !logic_compat_objc_add_method(
+                             record.handle, logic_compat_objc_selector(instance->name.data()),
+                             instance->imp, instance->encoding.data())) ||
+            (meta &&
+             !detail::add_class_method(record.handle, logic_compat_objc_selector(meta->name.data()),
+                                       meta->imp, meta->encoding.data())))
+        {
+            for (std::size_t index = classes.size(); index > 0; --index)
+            {
+                logic_compat_objc_dispose_class(classes[index - 1].handle);
+            }
+            return reject(ErrorCode::unsupported_objc_metadata,
+                          "cannot allocate the Objective-C class or install its method");
+        }
     }
     for (std::size_t index = 0; index < selref_count; ++index)
     {
         std::memcpy(selrefs.data() + index * pointer_size, &selectors[index], pointer_size);
     }
-    if (has_classrefs)
+    for (std::size_t index = 0; index < classrefs.size() / pointer_size; ++index)
     {
-        std::memcpy(classrefs.data(), &registered, pointer_size);
+        std::memcpy(classrefs.data() + index * pointer_size, &referenced_classes[index]->handle,
+                    pointer_size);
     }
-    logic_compat_objc_register(registered);
-    return registered;
+    for (const auto& record : classes)
+    {
+        logic_compat_objc_register(record.handle);
+    }
+    return root.handle;
 }
 
 } // namespace logic_compat::objc

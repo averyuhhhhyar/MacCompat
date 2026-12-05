@@ -626,7 +626,8 @@ int run_static_objc_case(std::string_view variant, bool relative,
     const auto provider =
         relative ? "libmaccompat_relative_objc.dylib" : "libmaccompat_static_objc.dylib";
     if (!locate_bridge_fixture(*bound, provider, sentinels, offsets) ||
-        logic_compat_objc_get_class("MaccompatStaticRoot"))
+        logic_compat_objc_get_class("MaccompatStaticRoot") ||
+        logic_compat_objc_get_class("MaccompatStaticChild"))
     {
         return EXIT_FAILURE;
     }
@@ -636,6 +637,7 @@ int run_static_objc_case(std::string_view variant, bool relative,
         if (cls || cls.error().code != ErrorCode::malformed ||
             cls.error().message.find(expected_error) == std::string::npos ||
             logic_compat_objc_get_class("MaccompatStaticRoot") ||
+            logic_compat_objc_get_class("MaccompatStaticChild") ||
             sentinel_values(sentinels) != initial_values)
         {
             return EXIT_FAILURE;
@@ -648,31 +650,45 @@ int run_static_objc_case(std::string_view variant, bool relative,
         std::cerr << cls.error().message << '\n';
         return EXIT_FAILURE;
     }
-    MaccompatObjcWord result = 0;
-    MaccompatObjcWord class_result = 0;
-    const auto* const slot =
-        writable_fixture_slot(*bound, 0, "_maccompat_fixture_static_result", sizeof(result));
-    const auto* const class_slot =
-        writable_fixture_slot(*bound, 0, "_maccompat_fixture_class_result", sizeof(class_result));
-    const bool ready = slot && class_slot && install_objc_bridge(*bound);
+    constexpr std::array results{
+        std::pair{"_maccompat_fixture_static_result", MACCOMPAT_FIXTURE_OBJC_VALUE},
+        std::pair{"_maccompat_fixture_class_result", MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE},
+        std::pair{"_maccompat_fixture_override_result", MACCOMPAT_FIXTURE_OVERRIDE_VALUE},
+        std::pair{"_maccompat_fixture_inherited_result", MACCOMPAT_FIXTURE_INHERITED_VALUE},
+    };
+    const auto child = logic_compat_objc_get_class("MaccompatStaticChild");
+    const bool ready = child && install_objc_bridge(*bound);
     const auto status = ready ? invoke_fixture_main(*bound, sentinels, offsets) : std::nullopt;
     logic_compat_objc_dispose_class(*cls);
-    if (status != 73)
+    const bool root_kept_while_child_exists =
+        logic_compat_objc_get_class("MaccompatStaticRoot") == *cls;
+    logic_compat_objc_dispose_class(child);
+    logic_compat_objc_dispose_class(*cls);
+    if (status != 73 || !root_kept_while_child_exists ||
+        logic_compat_objc_get_class("MaccompatStaticRoot") ||
+        logic_compat_objc_get_class("MaccompatStaticChild"))
     {
         return EXIT_FAILURE;
     }
-    std::memcpy(&result, slot, sizeof(result));
-    std::memcpy(&class_result, class_slot, sizeof(class_result));
-    if (result != MACCOMPAT_FIXTURE_OBJC_VALUE ||
-        class_result != MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE ||
-        logic_compat_objc_get_class("MaccompatStaticRoot"))
+    for (const auto& [name, expected] : results)
     {
-        return EXIT_FAILURE;
+        MaccompatObjcWord result = 0;
+        const auto* const slot = writable_fixture_slot(*bound, 0, name, sizeof(result));
+        if (!slot)
+        {
+            return EXIT_FAILURE;
+        }
+        std::memcpy(&result, slot, sizeof(result));
+        if (result != expected)
+        {
+            std::cerr << name << " returned unexpected word 0x" << std::hex << result << '\n';
+            return EXIT_FAILURE;
+        }
     }
-    std::cout << (relative ? "Relative" : "Traditional")
-              << " Objective-C method list dispatched [receiver answer]: 0x" << std::hex << result
-              << ", [MaccompatStaticRoot answer]: 0x" << class_result << std::dec << '\n'
-              << std::flush;
+    std::cout
+        << (relative ? "Relative" : "Traditional")
+        << " Objective-C method lists: subclass override=0x1234, inherited class method=0x5678\n"
+        << std::flush;
     std::cerr << "compiler-generated Objective-C message matched\n";
     return EXIT_SUCCESS;
 }
@@ -706,10 +722,9 @@ TEST(MachOInitializerFixtureDeathTest, DispatchesCompilerEmittedRelativeObjectiv
 TEST(MachOInitializerFixtureDeathTest, RejectsMalformedMetaclassBeforeRegistration)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    ASSERT_EXIT(
-        std::_Exit(run_static_objc_case("invalid-metaclass", false, "root metaclass layout")),
-        ::testing::ExitedWithCode(EXIT_SUCCESS),
-        "malformed Objective-C metadata rejected before registration");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("invalid-metaclass", false, "metaclass layout")),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "malformed Objective-C metadata rejected before registration");
     std::cout << "Child rejected malformed root metaclass before registration\n";
 }
 
@@ -730,6 +745,20 @@ TEST(MachOInitializerFixtureDeathTest, RejectsMalformedRelativeObjectiveCOffsets
     }
     std::cout << "Child rejected malformed selector, type and implementation offsets before "
                  "registration\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsCyclicSuperclassLinksBeforeRegistration)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("invalid-superclass", false, "superclass link")),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "malformed Objective-C metadata rejected before registration");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("invalid-meta-superclass", false,
+                                                "metaclass superclass or isa link")),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "malformed Objective-C metadata rejected before registration");
+    std::cout << "Child rejected self-referential class and metaclass superclass links "
+                 "before publishing either class\n";
 }
 
 } // namespace

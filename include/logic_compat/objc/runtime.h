@@ -14,7 +14,8 @@ extern "C"
     typedef unsigned long MaccompatObjcWord;
     typedef void (*MaccompatObjcImp)(void);
 
-    // Bounded, serial runtime subset for dynamically registered root classes.
+    // Bounded, serial runtime subset. A class with live instances or subclasses
+    // cannot be disposed. Publish superclasses before subclasses.
     MaccompatClass logic_compat_objc_allocate(MaccompatClass superclass, const char* name,
                                               size_t extra_bytes);
     void logic_compat_objc_register(MaccompatClass cls);

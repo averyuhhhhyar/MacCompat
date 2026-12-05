@@ -251,3 +251,14 @@ the metaclass's methods. MacCompat validates those root links and loads
 the two lists into separate dispatch tables on its opaque class handle.
 It also patches the local class-reference slot used by a named class send.
 It does not expose the Darwin metaclass object or import upstream code.
+
+### Superclass realization and lookup
+
+At the same Apple APSL 2.0 pin, `runtime/objc-runtime-new.mm`'s
+`realizeClassWithoutSwift` realizes the superclass and metaclass before
+connecting the class. `lookUpImpOrForward` searches the current method list
+before advancing to the superclass, retaining the original receiver for the
+call. MacCompat validates the two local class pairs before publishing either,
+then walks its own instance or class method tables up the superclass chain.
+It does not import upstream code or implement method caches, initialization
+hooks, or forwarding.

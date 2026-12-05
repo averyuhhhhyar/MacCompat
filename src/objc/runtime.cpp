@@ -42,6 +42,7 @@ struct MaccompatObjcClass
 {
     Name name{};
     bool registered = false;
+    MaccompatClass superclass = nullptr;
     MethodTable methods{};
     MethodTable class_methods{};
 };
@@ -108,7 +109,7 @@ MaccompatClass logic_compat_objc_allocate(MaccompatClass superclass, const char*
                                           size_t extra_bytes)
 {
     const auto text = bounded_name(name);
-    if (superclass || extra_bytes != 0 || text.empty() ||
+    if ((superclass && !valid_class(superclass)) || extra_bytes != 0 || text.empty() ||
         std::ranges::any_of(classes,
                             [text](const auto& cls)
                             {
@@ -127,12 +128,13 @@ MaccompatClass logic_compat_objc_allocate(MaccompatClass superclass, const char*
         return nullptr;
     }
     std::ranges::copy(text, slot->name.begin());
+    slot->superclass = superclass;
     return &*slot;
 }
 
 void logic_compat_objc_register(MaccompatClass cls)
 {
-    if (valid_class(cls))
+    if (valid_class(cls) && (!cls->superclass || cls->superclass->registered))
     {
         cls->registered = true;
     }
@@ -209,7 +211,8 @@ MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object)
 void logic_compat_objc_dispose_class(MaccompatClass cls)
 {
     if (valid_class(cls) &&
-        std::ranges::find(objects, cls, &MaccompatObjcObject::cls) == objects.end())
+        std::ranges::find(objects, cls, &MaccompatObjcObject::cls) == objects.end() &&
+        std::ranges::find(classes, cls, &MaccompatObjcClass::superclass) == classes.end())
     {
         *cls = {};
     }
@@ -227,25 +230,21 @@ signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSel
         *result = 0;
         return 1;
     }
-    const MethodTable* methods = nullptr;
-    const auto cls = reinterpret_cast<MaccompatClass>(object);
-    if (valid_class(cls) && cls->registered)
+    auto cls = reinterpret_cast<MaccompatClass>(object);
+    const bool class_send = valid_class(cls) && cls->registered;
+    if (!class_send)
     {
-        methods = &cls->class_methods;
+        cls = contains_handle(objects, object) ? object->cls : nullptr;
     }
-    else if (contains_handle(objects, object) && object->cls)
+    for (; cls; cls = cls->superclass)
     {
-        methods = &object->cls->methods;
+        const auto& methods = class_send ? cls->class_methods : cls->methods;
+        const auto method = std::ranges::find(methods, selector, &Method::selector);
+        if (method != methods.end())
+        {
+            *result = method->implementation(object, selector);
+            return 1;
+        }
     }
-    if (!methods)
-    {
-        return 0;
-    }
-    const auto method = std::ranges::find(*methods, selector, &Method::selector);
-    if (method == methods->end())
-    {
-        return 0;
-    }
-    *result = method->implementation(object, selector);
-    return 1;
+    return 0;
 }

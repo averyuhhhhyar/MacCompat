@@ -394,18 +394,28 @@ the implementation must land in executable `__text`. ASan+UBSan verified
 the same dispatch result and rejection of all three independently corrupted
 offsets before class publication or guest execution.
 
-The supported input is one ivar-free root class, one word-returning instance
-method, an optional word-returning class method, and up to 32 selector
-references. The registrar validates the root metaclass's layout and links,
-loads its method into a separate table, and patches one optional writable
-`__objc_classrefs` slot if it refers to that local class. Under ASan+UBSan,
+The registrar validates the root metaclass's layout and links, loads its
+method into a separate table, and patches writable local `__objc_classrefs`
+slots. Under ASan+UBSan,
 Clang's `[receiver answer]` returned `0x0123456789abcdef` and
 `[MaccompatStaticRoot answer]` returned `0xfedcba9876543210` using the same
 selector, with both list formats. Clearing `RO_META` produced a malformed
 metaclass error before class publication or guest execution.
 
+The same image can also contain one ivar-free direct subclass. Each class
+may declare one word-returning instance method and one word-returning class
+method. The registrar orders the two pairs by superclass, checks the class
+and metaclass links before publication, and allows up to 32 selector
+references. With both method-list formats, `[child answer]` selects the
+subclass implementation (`0x1234`), while `[MaccompatStaticChild answer]`
+inherits the root implementation and preserves the subclass receiver
+(`0x5678`). The fixture also verifies that a root cannot be disposed while
+its subclass exists. Retargeting either the child's class or metaclass
+superclass link to itself was rejected before either class became visible.
+
 Shared-cache direct selectors, external class references, general metaclass
-objects, inheritance, protocols, categories, `+load`, and read-only reference
+objects, cross-image or deeper static hierarchies, protocols, categories,
+`+load`, and read-only reference
 slots are outside the subset.
 
 ### Metadata fuzzing
@@ -505,6 +515,8 @@ the executable and the two named samples were analyzed as Mach-O.
   dispatch a word-returning method.
 - [x] Register compiler-emitted root-class metadata, fix selector references,
   and dispatch compiler-generated instance and class messages.
+- [x] Verify a local subclass override and inherited class send, and reject
+  a cyclic superclass link.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

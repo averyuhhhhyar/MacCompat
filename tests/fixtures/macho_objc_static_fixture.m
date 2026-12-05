@@ -19,14 +19,33 @@ __attribute__((objc_root_class))
 }
 + (MaccompatObjcWord)answer
 {
-    return self == objc_getClass("MaccompatStaticRoot") && _cmd == (SEL)sel_registerName("answer")
-               ? MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE
-               : 0;
+    if (_cmd != (SEL)sel_registerName("answer"))
+    {
+        return 0;
+    }
+    if (self == objc_getClass("MaccompatStaticChild"))
+    {
+        return MACCOMPAT_FIXTURE_INHERITED_VALUE;
+    }
+    return self == objc_getClass("MaccompatStaticRoot") ? MACCOMPAT_FIXTURE_OBJC_CLASS_VALUE : 0;
+}
+@end
+
+@interface MaccompatStaticChild : MaccompatStaticRoot
+- (MaccompatObjcWord)answer;
+@end
+
+@implementation MaccompatStaticChild
+- (MaccompatObjcWord)answer
+{
+    return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OVERRIDE_VALUE : 0;
 }
 @end
 
 MaccompatObjcWord maccompat_fixture_static_result;
 MaccompatObjcWord maccompat_fixture_class_result;
+MaccompatObjcWord maccompat_fixture_override_result;
+MaccompatObjcWord maccompat_fixture_inherited_result;
 
 int maccompat_fixture_objc_run(void)
 {
@@ -42,5 +61,14 @@ int maccompat_fixture_objc_run(void)
     }
     maccompat_fixture_static_result = [receiver answer];
     maccompat_fixture_class_result = [MaccompatStaticRoot answer];
-    return !object_dispose((MaccompatObject)receiver);
+    object_dispose((MaccompatObject)receiver);
+    const MaccompatClass child_class = (MaccompatClass)objc_getClass("MaccompatStaticChild");
+    MaccompatStaticChild* child = (MaccompatStaticChild*)class_createInstance(child_class, 0);
+    if (!child)
+    {
+        return 0;
+    }
+    maccompat_fixture_override_result = [child answer];
+    maccompat_fixture_inherited_result = [MaccompatStaticChild answer];
+    return !object_dispose((MaccompatObject)child);
 }

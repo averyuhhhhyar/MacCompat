@@ -74,6 +74,8 @@ cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-objc"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-metaclass"
+cp -R -- "$scratch/static_objc" "$scratch/invalid-superclass"
+cp -R -- "$scratch/static_objc" "$scratch/invalid-meta-superclass"
 for field in selector type implementation; do
     cp -R -- "$scratch/relative_objc" "$scratch/invalid-relative-$field"
 done
@@ -124,7 +126,7 @@ method_lists = [
     candidate for candidate in range(offset, offset + size - 7, 8)
     if struct.unpack_from("<II", image, candidate) == (24, 1)
 ]
-assert len(method_lists) == 2
+assert len(method_lists) == 3
 for method_list in method_lists:
     struct.pack_into("<I", image, method_list + 4, 0xffffffff)
 file.write_bytes(image)
@@ -140,12 +142,47 @@ image = bytearray(file.read_bytes())
 struct.pack_into("<I", image, meta_ro, 2)
 file.write_bytes(image)
 
+file = pathlib.Path(sys.argv[4]) / "invalid-superclass" / "graph_main"
+image = bytearray(file.read_bytes())
+[(size, class_list)] = sections_named(image, b"__objc_classlist")
+assert size == 16
+[(class_data_size, class_data_offset)] = sections_named(image, b"__objc_data")
+[(class_data_address, class_data_file_offset)] = [
+    (address, file_offset)
+    for kind, command in commands(image) if kind == 0x19
+    for address, file_offset in [(
+        struct.unpack_from("<Q", image, command + 24)[0],
+        struct.unpack_from("<Q", image, command + 40)[0],
+    )]
+    if file_offset <= class_data_offset <
+       file_offset + struct.unpack_from("<Q", image, command + 48)[0]
+]
+# Keep the chained-pointer stride intact, but make the child's superclass point
+# back to the child. Clang emits the root before the child in the class list.
+target_mask = (1 << 36) - 1
+child_target = struct.unpack_from("<Q", image, class_list + 8)[0] & target_mask
+child_offset = class_data_file_offset + child_target - class_data_address
+assert class_data_offset <= child_offset <= class_data_offset + class_data_size - 40
+superclass = struct.unpack_from("<Q", image, child_offset + 8)[0]
+assert superclass & target_mask and superclass >> 63 == 0
+meta_image = bytearray(image)
+child_meta = struct.unpack_from("<Q", meta_image, child_offset)[0] & target_mask
+meta_offset = class_data_file_offset + child_meta - class_data_address
+assert class_data_offset <= meta_offset <= class_data_offset + class_data_size - 40
+meta_superclass = struct.unpack_from("<Q", meta_image, meta_offset + 8)[0]
+assert meta_superclass & target_mask and meta_superclass >> 63 == 0
+struct.pack_into("<Q", meta_image, meta_offset + 8,
+                 (meta_superclass & ~target_mask) | child_meta)
+(file.parent.parent / "invalid-meta-superclass" / "graph_main").write_bytes(meta_image)
+struct.pack_into("<Q", image, child_offset + 8, (superclass & ~target_mask) | child_target)
+file.write_bytes(image)
+
 for field, displacement in (("selector", 1), ("type", -(1 << 31)), ("implementation", 0)):
     file = pathlib.Path(sys.argv[4]) / ("invalid-relative-" + field) / "graph_main"
     image = bytearray(file.read_bytes())
     [(size, offset)] = sections_named(image, b"__objc_methlist")
-    assert size == 40
-    for method_list in (offset, offset + 20):
+    assert size == 60
+    for method_list in range(offset, offset + size, 20):
         assert struct.unpack_from("<II", image, method_list) == (0x8000000c, 1)
         field_offset = method_list + 8 + {"selector": 0, "type": 4, "implementation": 8}[field]
         struct.pack_into("<i", image, field_offset, displacement)
