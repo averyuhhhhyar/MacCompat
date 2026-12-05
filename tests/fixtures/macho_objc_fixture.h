@@ -28,4 +28,12 @@ struct MaccompatObjcFixtureResult
     MaccompatObjcWord outer_value;
     int release_count;
     int release_order[MaccompatPoolObjectCount];
+    int retain_identity;
+    int counted_autorelease_identity;
+    int deallocs_after_pop;
+    int counted_class_survived;
+    MaccompatObjcWord retained_value;
+    int dealloc_count;
+    int dealloc_arguments_matched;
+    int counted_class_removed;
 };
