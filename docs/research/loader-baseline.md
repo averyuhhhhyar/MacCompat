@@ -1351,8 +1351,10 @@ case-insensitive and the generated UUID can vary with link inputs.
 
 The user-supplied DMG (SHA-256
 `22db10d9b2d01d5c1baa13347fd228dfb68901cffb3d158e8375a32d71606029`)
-contains a nested DMG. 7-Zip 26.00 extracted selected files to a private
-temporary directory. No bundled scripts, installers, or binaries were run.
+contains a nested DMG. The local `LogicPro.dmg` matched that digest on recheck
+for this checklist. The original inventory used 7-Zip 26.00 to extract
+selected files to a private temporary directory; the recheck did not repeat
+the extraction. No bundled scripts, installers, or binaries were run.
 The application plist declares `com.apple.logic10`, version 10.8, build 5895,
 minimum macOS 13.5, and principal class `CLgApplication`. This identifies the
 supplied artifact; its publisher signature was not authenticated.
@@ -1378,6 +1380,8 @@ the executable and the two named samples were analyzed as Mach-O.
 
 ### Compatibility checklist
 
+#### Static Logic evidence
+
 Intel chained import records and bind sites (Ubuntu LLVM 21.1.8):
 
 | Link-time provider | Logic Pro X records / sites | MAApplication records / sites |
@@ -1394,54 +1398,62 @@ The main has 77 provider labels, including `_NSApplicationMain` from AppKit,
 `_objc_msgSendSuper2` and structure-return sends from libobjc, and 64
 `_CGContext…` imports, including save/restore state and image drawing. Its
 AppKit imports include 122 class and 42 metaclass symbols. MAApplication's
-sole direct AppKit import is the `NSColor` class. These counts identify binding
-requirements across two images, not startup call order or rendering frequency.
+sole direct AppKit import is the `NSColor` class. The direct loads and bind
+sites identify declared dependencies and imports. They do not establish which
+APIs run at startup or which providers are loaded later.
 
-- [x] Select and inspect the actual Intel executable, a bundled framework,
-  and a plug-in. No proprietary bytes are fixtures.
-- [x] Stage verified guest ranges with distinct VM and file offsets, an omitted
-  page-zero guard, host page rounding, zero-fill and initial permissions.
-  Controlled fixtures cover partial-failure cleanup.
-- [x] Decode and apply bounded 64-bit chained rebases for import-free images.
-- [x] Decode chained imports and Intel 64-bit bind slots.
-- [x] Look up exports in the modern export trie.
-- [x] Resolve regular and weak imports against one explicit provider and apply
-  bind slots on the SDK-free fixture.
-- [x] Discover a transitive three-dylib graph using `@loader_path` and `@rpath`.
-- [x] Apply ordinal-based binds across a controlled acyclic graph.
-- [x] Discover dependency-first initializer metadata for the controlled graph.
-- [x] Invoke the SDK-free fixture initializers in a dedicated test child.
-- [x] Reach the SDK-free executable's `LC_MAIN` after its initializers and
-  observe its return status.
-- [x] Bind a fixture's Darwin `getpid` import to a host-backed implementation
-  and verify the child's process identity.
-- [x] Bind a fixture's Darwin `write` and `__error` imports and verify pipe
-  output and error translation.
-- [x] Dynamically register a fixture Objective-C root class and selector and
-  dispatch a word-returning method.
-- [x] Register compiler-emitted root-class metadata, fix selector references,
-  and dispatch compiler-generated instance and class messages.
-- [x] Verify a local subclass override and inherited class send, and reject
-  a cyclic superclass link.
-- [x] Decode and apply `LC_DYLD_INFO` rebases, binds and lazy binds, and map
-  and bind an independently built Intel application image without running it.
-- [x] Bind system install names to host-implemented images, register an
-  independent application's compiled Objective-C class on a Darwin-layout
-  runtime and run its `main` up to `NSApplicationMain`.
-- [ ] Implement additional path policies and runtime contracts. System paths
-  including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
-  to compatible implementations before running this application.
-- [ ] Establish Darwin entry, thread and process contracts and initialization
-  order. The executable contains `__init_offsets`, Swift metadata and direct
-  dependencies on AppKit, Foundation, CoreFoundation, and CoreGraphics.
-- [ ] Prove a smaller GUI application's startup, window, event processing and
-  rendering first. The [first independent candidate](independent-gui-app.md)
-  binds but needs Foundation, nib loading and wider Objective-C metadata. Logic also directly imports Metal and MetalKit; imports
-  alone do not establish which APIs the startup path calls. Runtime tracing is
-  needed to identify that subset.
-- [ ] Establish the plug-in and audio requirements after GUI execution.
-  CoreAudio and AudioToolbox appear in static imports; nothing here establishes
-  working audio, plug-in initialization, or Logic startup.
+- [x] Select and inspect the Intel main, `MAApplication` framework and `es2`
+  bundle. These are three samples from the supplied artifact; none is a
+  project fixture.
+- [x] Decode the main's chained fixups: 5,773 import records, 46,730 bind sites
+  and 337,391 rebases. The [inspection probe](#chained-import-and-bind-inspection)
+  did not resolve imports or write pointers.
+
+#### Runtime evidence from other programs
+
+- [x] `launch.fixture` exercises bounded graph binding against
+  [host images](host-frameworks.md), bundled framework paths, missing weak
+  loads, dependency-first initializers and `LC_MAIN` with exit status
+  propagation. The fixture suite covers both chained and dyld-info fixups.
+- [x] `objc.fixture`, `appkit.nib-application` and `appkit.window` exercise
+  compiled Intel Objective-C against libobjc2 and GNUstep. The window
+  fixture verifies window creation, key-driven repaint and close via an
+  independent X11 observer; it also covers a nib-loaded window and menu
+  action. See the [current fixture evidence](../astra-handover.md#compatibility-evidence).
+- [x] The unmodified [KeepingYouAwake Launcher](independent-gui-app.md#complete-run-2026-12-05)
+  reaches `LC_MAIN`, loads its main nib and exits 0 through `terminate:`.
+  It is a background helper; its request to launch the enclosing app fails.
+- [ ] Run an unmodified windowed Intel application through startup, input,
+  repaint and close. [Sloth](independent-gui-app.md#sloth-after-the-libsystem-stream-read-exports)
+  stops at Sparkle's `_geteuid` import;
+  [KeyCastr](independent-gui-app.md#sparkle-after-webkit) stops at discovery
+  of Core Data, from which ShortcutRecorder imports `NSAttributeDescription`.
+  Neither has reached `LC_MAIN`.
+
+#### Logic requirements still unverified
+
+- [ ] Make the unmodified universal executable eligible for graph discovery
+  and inventory its transitive Intel dependencies and unresolved imports.
+  Source review shows that [dependency discovery](#dependency-discovery)
+  caps the **whole input file** at 64 MiB before slice selection. The supplied
+  main is approximately 77 MB even though its Intel slice fits. This is a
+  size mismatch inferred from source and the static inventory; no Logic
+  launch was attempted. The three-image inventory does not establish a
+  complete bindable graph.
+- [ ] Verify Objective-C registration, initializers, `LC_MAIN` and
+  `NSApplicationMain` for Logic. The main contains `__init_offsets` and Swift
+  metadata; the current Objective-C adapter rejects Swift class metadata,
+  and there is no Swift runtime or SwiftUI provider. Darwin process and
+  thread behavior, guest unwinding and dynamic image loading also remain
+  incomplete; see the [defect ledger](../../DEFECTS.md).
+- [ ] Identify the APIs used to open and render Logic's first window and
+  handle input. Static imports include AppKit and CoreGraphics, as well as
+  Metal and MetalKit. The fixture repaint verifies a limited CoreGraphics
+  path; there is no Metal implementation or Logic rendering trace.
+- [ ] After GUI startup, establish plug-in discovery and initialization,
+  Core Audio, Audio Units and MIDI behavior. The `es2` inspection, archive
+  entries and CoreAudio/AudioToolbox imports provide static evidence only.
+  No audio, MIDI or plug-in behavior has been verified.
 
 ## Build and inspection measurements
 
