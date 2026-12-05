@@ -747,6 +747,8 @@ TEST(MachOInitializerFixtureDeathTest, SuperSendsPreserveReceiverAndReturnWordAn
                  "receivers\n";
     std::cout << "[super rectForIndex:scale:] verified origin (-13, 2.75), size (19.5, 47.25), "
                  "child receiver and selector\n";
+    std::cout << "[self rectForIndex:scale:] verified origin (17, -1.25), size (3, 4), "
+                 "child override, receiver and selector\n";
 }
 
 TEST(MachOInitializerFixtureDeathTest, RejectsInvalidLexicalSuperReference)

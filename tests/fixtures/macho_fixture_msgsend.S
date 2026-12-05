@@ -34,7 +34,8 @@ Lunsupported:
     pushq %rcx
     pushq %r8
     pushq %r9
-    subq $128, %rsp
+    // Darwin assembler macros interpret $1 as a positional parameter.
+    leaq -128(%rsp), %rsp
     movaps %xmm0, 0(%rsp)
     movaps %xmm1, 16(%rsp)
     movaps %xmm2, 32(%rsp)

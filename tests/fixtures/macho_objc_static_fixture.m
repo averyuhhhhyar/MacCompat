@@ -11,6 +11,8 @@ extern MaccompatObject object_dispose(MaccompatObject);
 
 extern signed char class_addMethod(MaccompatClass, MaccompatSelector, MaccompatObjcImp,
                                    const char*);
+extern CGRect* call_stret_buffer(CGRect* result, id receiver,
+                                 SEL selector) __asm__("_objc_msgSend_stret");
 
 _Static_assert(sizeof(CGRect) == 32, "Intel CGRect must use a 32-byte return buffer");
 static id expected_receiver;
@@ -25,9 +27,9 @@ static CGRect root_rect(id self, SEL command, int index, double scale)
 
 static CGRect child_rect(id self, SEL command, int index, double scale)
 {
-    (void)self;
-    (void)command;
-    return (CGRect){{index, scale}, {3.0, 4.0}};
+    return (CGRect){
+        {index, scale},
+        {self == expected_receiver ? 3.0 : -3.0, command == (SEL)rect_selector ? 4.0 : -4.0}};
 }
 #endif
 
@@ -86,6 +88,12 @@ __attribute__((objc_root_class))
     {
         return 0;
     }
+    const CGRect overridden = [self rectForIndex:17 scale:-1.25];
+    if (overridden.origin.x != 17 || overridden.origin.y != -1.25 || overridden.size.width != 3 ||
+        overridden.size.height != 4)
+    {
+        return 0;
+    }
 #endif
     return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OVERRIDE_VALUE : 0;
 }
@@ -120,6 +128,15 @@ int maccompat_fixture_objc_run(void)
     const MaccompatClass child_class = (MaccompatClass)objc_getClass("MaccompatStaticChild");
 #ifdef MACCOMPAT_FIXTURE_SUPER_SEND
     rect_selector = sel_registerName("rectForIndex:scale:");
+    // Call the messenger ABI directly: Clang can bypass it and zero the
+    // expression result itself when an Objective-C receiver is nil.
+    CGRect untouched = {{1, 2}, {3, 4}};
+    if (call_stret_buffer(&untouched, (id)0, (SEL)rect_selector) != &untouched ||
+        untouched.origin.x != 1 || untouched.origin.y != 2 || untouched.size.width != 3 ||
+        untouched.size.height != 4)
+    {
+        return 0;
+    }
     const char* rect_types = "{CGRect={CGPoint=dd}{CGSize=dd}}28@0:8i16d20";
     if (!class_addMethod(cls, rect_selector, (MaccompatObjcImp)root_rect, rect_types) ||
         !class_addMethod(child_class, rect_selector, (MaccompatObjcImp)child_rect, rect_types))

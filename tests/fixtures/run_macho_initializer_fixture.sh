@@ -82,8 +82,13 @@ build_bridge_fixture() {
     if [ "$#" -eq 4 ]; then
         guest_initializer=
         app_loop=
+        optimization=
         case $1 in
-            super_objc) guest_initializer=-DMACCOMPAT_FIXTURE_SUPER_SEND ;;
+            super_objc)
+                guest_initializer=-DMACCOMPAT_FIXTURE_SUPER_SEND
+                # Inline Clang's nil-receiver aggregate zeroing in this SDK-free image.
+                optimization=-O1
+                ;;
             guest_nswindow) guest_initializer=-DMACCOMPAT_FIXTURE_GUEST_NSWINDOW ;;
             app_loop)
                 guest_initializer=-DMACCOMPAT_FIXTURE_GUEST_NSWINDOW
@@ -91,7 +96,7 @@ build_bridge_fixture() {
                 ;;
         esac
         "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
-            ${guest_initializer:+"$guest_initializer"} ${app_loop:+"$app_loop"} \
+            ${guest_initializer:+"$guest_initializer"} ${app_loop:+"$app_loop"} ${optimization:+"$optimization"} \
             -I "$fixtures/../../include" \
             -c "$fixtures/$4" -o "$scratch/$1-extra.o"
         case $1 in
