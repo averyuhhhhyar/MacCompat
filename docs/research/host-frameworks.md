@@ -139,6 +139,46 @@ fixture's `NSObject` declaration therefore includes the `isa` ivar. Ivar
 sliding is still needed for subclasses of host classes that have ivars, and
 is not yet exercised by a compiled fixture.
 
+## AppKit on the GNU runtime
+
+With `LOGIC_GNUSTEP`, Foundation is GNUstep base (see the
+[framework strategy](framework-strategy.md)) and
+`src/appkit/gnustep_appkit.cpp` registers these classes at run time through
+the runtime's C API. Nothing else of AppKit exists on this path.
+
+| Symbol | Behavior |
+|---|---|
+| `NSApplication` | `+sharedApplication` (one instance of the receiving class), `-setDelegate:` (unretained), `-delegate`, `-run`, `-terminate:` |
+| `NSWorkspace` | `+sharedWorkspace`; `-launchApplication:` logs the path and returns `NO` |
+| `NSApp` | The shared application, set by `+sharedApplication` |
+| `NSApplicationMain` | Reads the bundle metadata, creates the principal class's shared application, loads `NSMainNibFile`, then sends `-run` |
+
+`-run` sends `applicationWillFinishLaunching:` and
+`applicationDidFinishLaunching:` to the delegate, posts both notifications
+to the default center, and returns: there is no event loop, so an
+application that does not terminate during launch ends with a failure
+status. `-terminate:` asks `applicationShouldTerminate:` (passing the
+application), sends `applicationWillTerminate:` and calls `exit(0)`.
+
+The main nib must be a single NIBArchive file in `Contents/Resources`,
+`Base.lproj` or `en.lproj`. `parse_nib_archive`
+(`include/logic_compat/appkit/nib_archive.hpp`) validates the whole file.
+The loader instantiates `NSCustomObject` and `NSClassSwapper` entries
+(`[[Class alloc] init]`; the owner and `NSApplication` proxies are the
+existing objects; a class that does not exist yields nil with a warning),
+connects outlet connectors through `set<Label>:`, and sends `awakeFromNib`.
+Menus, windows and views are not created; connections that involve them are
+skipped and counted in a warning. A substituted class that is not a subclass
+of the original, a missing setter, or a malformed file fails the load.
+The behavior follows the pinned Cocotron `nib.subproj` sources (MIT) for
+custom objects, class swapping and outlets; no code was copied.
+
+Tests: `nib-archive.unit` (parser, 17 malformed files), a libFuzzer target
+seeded with the independent launcher's nib (1,000,000 runs in 26 s, no
+finding), and `gnustep-appkit.nib-application`, which runs an SDK-free
+application bundle with a generated nib to `terminate:` and checks five
+failing nibs.
+
 ## Sources and licences
 
 The layouts are the ones already recorded from the pinned Apple objc4

@@ -2,6 +2,8 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "host_images_internal.hpp"
 
+#include "../appkit/gnustep_appkit.hpp"
+
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/runtime/bundle.hpp>
@@ -19,7 +21,6 @@ namespace logic_compat::runtime
 namespace
 {
 
-std::filesystem::path main_executable;
 ::id main_bundle;
 
 template <typename Result, typename... Arguments>
@@ -40,24 +41,6 @@ Result message(::id receiver, const char* name, Arguments... arguments)
 {
     std::fputs("dyld_stub_binder reached: a lazy pointer was not bound at load\n", stderr);
     std::abort();
-}
-
-int application_main(int, const char**)
-{
-    const auto info = bundle_info(main_executable);
-    if (!info)
-    {
-        log_error("NSApplicationMain: bundle metadata: {}", info.error());
-        return EXIT_FAILURE;
-    }
-    if (*info && (*info)->main_nib)
-    {
-        log_error("NSApplicationMain: cannot load main nib {}: nib loading is not implemented",
-                  *(*info)->main_nib);
-        return EXIT_FAILURE;
-    }
-    log_error("NSApplicationMain: no AppKit run loop is implemented");
-    return EXIT_FAILURE;
 }
 
 ::id guest_main_bundle(::id, ::SEL)
@@ -81,15 +64,7 @@ struct Tables
         {
             append_class(foundation, cls);
         }
-        // Declared only: guest references bind and messages beyond NSObject's
-        // raise GNUstep's unrecognized-selector exception.
-        for (const char* name : {"NSApplication", "NSWorkspace"})
-        {
-            const auto cls = objc_allocateClassPair(objc_lookUpClass("NSObject"), name, 0);
-            objc_registerClassPair(cls);
-            append_class(appkit, cls);
-        }
-        appkit.push_back(function("_NSApplicationMain", &application_main));
+        appkit::append_gnustep_appkit(appkit, names);
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
@@ -128,7 +103,7 @@ struct Tables
 // .app containing its executable, or else the executable's directory.
 void set_main_executable(const std::filesystem::path& path)
 {
-    main_executable = path;
+    appkit::set_application_executable(path);
     const auto info = bundle_info(path);
     const auto directory = info && *info ? (*info)->bundle_path : path.parent_path();
     const ::id text =

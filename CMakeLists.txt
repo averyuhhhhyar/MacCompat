@@ -96,6 +96,10 @@ target_link_libraries(logic_logging
     PUBLIC spdlog::spdlog
     PRIVATE logic_warnings logic_options)
 
+add_library(logic_nib src/appkit/nib_archive.cpp)
+target_include_directories(logic_nib PUBLIC include)
+target_link_libraries(logic_nib PRIVATE logic_warnings logic_options)
+
 add_library(logic_runtime
     src/runtime/bundle.cpp src/runtime/host_images.cpp src/runtime/launch.cpp)
 target_include_directories(logic_runtime PUBLIC include)
@@ -139,6 +143,12 @@ if(BUILD_TESTING)
         PRIVATE logic_warnings logic_options logic_objc_darwin GTest::gtest_main)
     add_test(NAME objc-darwin.unit COMMAND objc-darwin-unit-tests)
     set_tests_properties(objc-darwin.unit PROPERTIES LABELS "fast;unit")
+
+    add_executable(nib-archive-unit-tests tests/unit/nib_archive_test.cpp)
+    target_link_libraries(nib-archive-unit-tests
+        PRIVATE logic_warnings logic_options logic_nib GTest::gtest_main)
+    add_test(NAME nib-archive.unit COMMAND nib-archive-unit-tests)
+    set_tests_properties(nib-archive.unit PROPERTIES LABELS "fast;unit")
 
     add_executable(macho-inspector-unit-tests
         tests/unit/macho_dependencies_test.cpp tests/unit/macho_dyld_info_test.cpp
@@ -244,10 +254,11 @@ if(LOGIC_GNUSTEP)
     target_link_libraries(logic_objc_gnustep
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)
     add_library(logic_runtime_gnustep
-        src/runtime/bundle.cpp src/runtime/gnustep_images.cpp src/runtime/launch.cpp)
+        src/appkit/gnustep_appkit.cpp src/runtime/bundle.cpp src/runtime/gnustep_images.cpp
+        src/runtime/launch.cpp)
     target_include_directories(logic_runtime_gnustep PUBLIC include)
     target_link_libraries(logic_runtime_gnustep PUBLIC logic_macho
-        PRIVATE logic_warnings logic_options logic_objc_gnustep logic_logging)
+        PRIVATE logic_warnings logic_options logic_objc_gnustep logic_nib logic_logging)
     add_executable(macho-run-gnustep src/tools/macho_run/hosted_main.cpp)
     target_link_libraries(macho-run-gnustep
         PRIVATE logic_warnings logic_options logic_runtime_gnustep logic_logging)
@@ -268,6 +279,13 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_objc_darwin_fixture.sh"
                     "$<TARGET_FILE:objc-gnustep-fixture-test>" "${LOGIC_FIXTURE_CLANG}"
                     "${LOGIC_FIXTURE_LD64}" foundation)
+            add_test(NAME gnustep-appkit.nib-application
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_nib_app_fixture.sh"
+                    "$<TARGET_FILE:macho-run-gnustep>" "$<TARGET_FILE:objc-gnustep-fixture-test>"
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+            set_tests_properties(gnustep-appkit.nib-application PROPERTIES LABELS "integration"
+                TIMEOUT 30 ENVIRONMENT
+                "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan-gnu-runtime.supp:print_suppressions=0")
             # Two known leaks inside the system libobjc; see the suppression file.
             set_tests_properties(objc-gnustep.fixture PROPERTIES LABELS "integration" TIMEOUT 30
                 ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan-gnu-runtime.supp:print_suppressions=0")

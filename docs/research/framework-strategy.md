@@ -46,8 +46,52 @@ cmake --build build/gnustep-probe --target gnustep-foundation-probe
 ctest --test-dir build/gnustep-probe -R gnustep-foundation.probe
 ```
 
-This shows the host side is workable. It does not yet show a Mach-O guest
-running on it.
+## Status: the adapter exists and runs Mach-O guests
+
+Built with `-DLOGIC_GNUSTEP=ON` (off by default; it links the system
+`libgnustep-base` and GCC `libobjc`):
+
+```sh
+cmake --preset asan -B build/asan-gnustep -DLOGIC_GNUSTEP=ON -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+cmake --build build/asan-gnustep
+ctest --test-dir build/asan-gnustep
+build/asan-gnustep/bin/macho-run-gnustep PATH/TO/App.app/Contents/MacOS/App
+```
+
+* `src/objc/gnu/adapter.cpp` implements the commit seam on the GNU runtime:
+  class conversion with `objc_allocateClassPair`, ivar layout checked
+  against the compiled offsets before anything is registered, selector,
+  protocol and class reference rewriting, categories, `+load`, and the
+  libobjc entry points mapped onto GNUstep messages and GCC's property
+  helpers. Staging and the assembly messengers are shared with the
+  standalone runtime.
+* `objc-gnustep.fixture` runs the compiled ARC program
+  (`tests/fixtures/macho_objc_darwin_app.m`) on it in both fixup encodings.
+  The program additionally calls GNUstep's `NSBundle`, `NSString`, `NSArray`
+  and `NSMutableArray` and has a collection own one of its objects. The 18
+  metadata corruptions are rejected with nothing registered. 7/7 pass
+  under ASan+UBSan with leak detection.
+* The Foundation host image is generated from the runtime's class list.
+  `src/appkit/gnustep_appkit.cpp` adds the AppKit pieces listed in
+  [host-frameworks.md](host-frameworks.md#appkit-on-the-gnu-runtime).
+* The [independent launcher](independent-gui-app.md) runs to its own
+  `terminate:` and exits 0.
+
+Things learned about GCC's runtime while doing this:
+
+* `class_replaceMethod` replaces an inherited method in the superclass that
+  defines it, and crashes on a class under construction. The adapter adds a
+  method and, if the class itself already has one, sets that method's
+  implementation.
+* Protocols cannot be created at run time. The adapter builds protocol
+  objects in the runtime's module-ABI layout; conformance checks work
+  because they compare names. `objc_getProtocol` does not find them.
+* A selector registered with types is a different pointer from the untyped
+  one. Guest references are untyped; a method GNUstep calls with a typed
+  selector receives that pointer as `_cmd`.
+* Two allocations inside `libobjc` are reported by LeakSanitizer: class
+  tree nodes at library load and a copy of each added method's name.
+  `tests/lsan-gnu-runtime.supp` suppresses those two functions only.
 
 ## Decision
 
@@ -109,10 +153,12 @@ then.
 
 ## Next steps
 
-1. Implement the adapter behind the existing seam and run the compiled
-   Objective-C fixture on it, in both fixup encodings, under the sanitizers.
-2. Generate the Foundation host image from the runtime's class list and run
-   the unmodified launcher on it up to nib loading.
-3. Probe GNUstep gui and back the same way, including whether its nib
-   loading can take a NIBArchive, then decide AppKit.
-4. Vendor what is adopted and move the probe into the normal test suite.
+1. Vendor GNUstep base and the runtime under `third_party/` and make this
+   the default build, so the GNUstep tests run in every configuration.
+2. Add what the GCC runtime lacks: zeroing weak references, associated
+   objects, constant strings and blocks.
+3. Probe GNUstep gui and back, then decide whether AppKit is GNUstep's or
+   the few classes in `gnustep_appkit.cpp` grown on the project's own
+   window backend.
+4. Port ColorWindow to this path and remove the fixture registry and, if no
+   longer needed, the standalone runtime.

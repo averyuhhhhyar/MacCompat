@@ -1,8 +1,9 @@
 # Independent Intel GUI application trace · 2026-12-05
 
-This records the first application MacCompat did not build itself. Its
-`main` now runs and stops inside `NSApplicationMain`, before any of its own
-Objective-C code. Nothing from the application is stored in the repository.
+This records the first application MacCompat did not build itself. With the
+GNUstep-backed build it now runs to completion: its delegate method executes
+and it exits 0 through its own `terminate:`. Nothing from the application is
+stored in the repository.
 
 ## Artifact
 
@@ -104,7 +105,32 @@ contents were not verified.
   The delegate method has not run: nothing instantiates the delegate
   without the nib.
 
-## Gaps before this program can run
+## Complete run (2026-12-05)
+
+`build/asan-gnustep/bin/macho-run-gnustep` on the unmodified file, under
+ASan+UBSan with leak detection, exit status 0:
+
+```
+[info] Objective-C: registered 1 classes, 0 categories and 2 protocols from KeepingYouAwake Launcher
+[info] starting …/KeepingYouAwake Launcher.app/Contents/MacOS/KeepingYouAwake Launcher at LC_MAIN
+[warning] nib: class NSFontManager is not available; its object is nil
+[info] nib MainMenu: instantiated 3 objects, connected 1 outlets
+[warning] nib MainMenu: interface objects are not implemented: skipped 6 connections; not created: 4 NSMenu 14 NSMenuItem
+[warning] -[NSWorkspace launchApplication:]: starting …/KeepingYouAwake.app is not supported; reporting failure
+[info] -[NSApplication terminate:]: exiting with status 0
+```
+
+The path passed to `launchApplication:` is the enclosing
+`KeepingYouAwake.app`, four components above the helper's bundle, which is
+what the disassembly predicts. The computation ran in the application's own
+code against GNUstep's `NSBundle`, `NSString` and `NSArray`.
+
+What this run does not show: the main application is not started (the
+workspace call reports failure), the nib's menu is not built, and no window
+or event loop is involved because the helper is a background-only program.
+Nothing was compared with the same run on macOS.
+
+## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
 registration of classes with protocols and properties, and the ARC

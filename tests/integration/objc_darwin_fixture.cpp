@@ -4,6 +4,8 @@
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/runtime/launch.hpp>
 
+#include "../support/nib_builder.hpp"
+
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -290,8 +292,70 @@ INSTANTIATE_TEST_SUITE_P(Linkage, ObjcDarwinFixture, ::testing::Values("chained"
 
 } // namespace
 
+// A main nib for tests/fixtures/macho_nib_app.m: the owner, a delegate
+// substituted through NSClassSwapper, a helper, two outlets, a proxy for a
+// class that does not exist and an action from a menu item.
+std::vector<std::byte> fixture_nib(std::string_view variant)
+{
+    using logic_compat::test::NibBuilder;
+    using Reference = NibBuilder::Reference;
+    constexpr std::uint32_t data = 1, owner = 2, connections = 3, delegate = 4, helper = 5,
+                            item = 7, to_delegate = 8, to_helper = 9, action = 10,
+                            first_string = 11;
+    // Strings follow the eleven fixed objects.
+    std::vector<std::string> strings;
+    const auto text = [&](std::string value)
+    {
+        strings.push_back(std::move(value));
+        return Reference{first_string + static_cast<std::uint32_t>(strings.size() - 1)};
+    };
+    const bool wrong = variant == "wrong-substitution";
+    std::vector<NibBuilder::Field> listed{{"NSInlinedValue", true}};
+    if (variant != "unconnected")
+    {
+        listed.push_back({"UINibEncoderEmptyKey", Reference{to_delegate}});
+    }
+    listed.push_back({"UINibEncoderEmptyKey", Reference{to_helper}});
+    listed.push_back({"UINibEncoderEmptyKey", Reference{action}});
+
+    NibBuilder nib;
+    nib.add("NSObject", {{"IB.objectdata", Reference{data}}});
+    nib.add("NSIBObjectData",
+            {{"NSRoot", Reference{owner}}, {"NSConnections", Reference{connections}}});
+    nib.add("NSCustomObject", {{"NSClassName", text("NSApplication")}});
+    nib.add("NSMutableArray", listed);
+    nib.add("NSClassSwapper", {{"NSClassName", text(wrong ? "FixtureHelper" : "FixtureDelegate")},
+                               {"NSOriginalClassName", text(wrong ? "NSString" : "NSObject")},
+                               {"NSInitializeWithInit", true}});
+    nib.add("NSCustomObject", {{"NSClassName", text("FixtureHelper")}});
+    nib.add("NSCustomObject", {{"NSClassName", text("NSFontManager")}});
+    nib.add("NSMenuItem", {});
+    nib.add("NSNibOutletConnector", {{"NSSource", Reference{owner}},
+                                     {"NSDestination", Reference{delegate}},
+                                     {"NSLabel", text("delegate")}});
+    nib.add("NSNibOutletConnector",
+            {{"NSSource", Reference{delegate}},
+             {"NSDestination", Reference{helper}},
+             {"NSLabel", text(variant == "unknown-outlet" ? "missing" : "helper")}});
+    nib.add("NSNibControlConnector",
+            {{"NSSource", Reference{item}}, {"NSLabel", text("terminate:")}});
+    for (const auto& value : strings)
+    {
+        nib.add("NSString", {{"NS.bytes", value}});
+    }
+    return nib.build();
+}
+
 int main(int argc, char** argv)
 {
+    if (argc == 4 && std::strcmp(argv[1], "--write-nib") == 0)
+    {
+        const auto bytes = fixture_nib(argv[3]);
+        std::ofstream nib(argv[2], std::ios::binary);
+        nib.write(reinterpret_cast<const char*>(bytes.data()),
+                  static_cast<std::streamsize>(bytes.size()));
+        return nib ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
     if (argc == 3 && std::strcmp(argv[1], "--stubs") == 0)
     {
         for (const auto& image : logic_compat::runtime::host_images())
