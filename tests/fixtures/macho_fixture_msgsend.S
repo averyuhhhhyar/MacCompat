@@ -30,16 +30,27 @@ Lunsupported:
 _objc_msgSendSuper2:
     testq %rdi, %rdi
     je Lunsupported
-    movq _maccompat_host_lookup_super(%rip), %r11
-    testq %r11, %r11
-    je Lunsupported
     movq 8(%rdi), %r10
     movq (%rdi), %rdi
-    testq %rdi, %rdi
-    je Lunsupported
-
-    // Seven pushes align the lookup call and preserve AL's variadic vector count.
     pushq %rax
+    movq %rdi, %rax
+    movq %rsi, %r11
+    jmp LsuperLookup
+
+.globl _objc_msgSendSuper2_stret
+_objc_msgSendSuper2_stret:
+    testq %rsi, %rsi
+    je Lunsupported
+    movq 8(%rsi), %r10
+    movq (%rsi), %rsi
+    pushq %rax
+    movq %rsi, %rax
+    movq %rdx, %r11
+
+LsuperLookup:
+    // RAX/R10/R11 hold receiver, lexical class and selector; AL is saved.
+    testq %rax, %rax
+    je Lunsupported
     pushq %rdi
     pushq %rsi
     pushq %rdx
@@ -55,8 +66,12 @@ _objc_msgSendSuper2:
     movaps %xmm5, 80(%rsp)
     movaps %xmm6, 96(%rsp)
     movaps %xmm7, 112(%rsp)
-    movq %rsi, %rdx
+    movq %rax, %rdi
     movq %r10, %rsi
+    movq %r11, %rdx
+    movq _maccompat_host_lookup_super(%rip), %r11
+    testq %r11, %r11
+    je Lunsupported
     callq *%r11
     movq %rax, %r11
     movaps 0(%rsp), %xmm0
