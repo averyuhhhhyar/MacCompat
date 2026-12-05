@@ -32,7 +32,6 @@ constexpr std::size_t dylib_command_size = 56;
 constexpr std::size_t symtab_command_offset = dylib_command_offset + dylib_command_size;
 constexpr std::size_t build_version_command_offset = symtab_command_offset + 24;
 constexpr std::size_t signature_command_offset = build_version_command_offset + 24;
-constexpr std::size_t payload_offset = signature_command_offset + 16;
 constexpr std::size_t dylib_name_offset = 24;
 constexpr std::uint32_t lc_segment_64 = 0x19;
 constexpr std::uint32_t lc_symtab = 0x02;

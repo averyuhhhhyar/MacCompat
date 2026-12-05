@@ -35,7 +35,8 @@ if(MOLD_PROGRAM)
 endif()
 
 add_library(logic_warnings INTERFACE)
-target_compile_options(logic_warnings INTERFACE -Wall -Wextra -Wpedantic -Werror)
+target_compile_options(logic_warnings INTERFACE
+    -Wall -Wextra -Wpedantic -Werror -Werror=unused-variable -Werror=unused-const-variable)
 
 add_library(logic_options INTERFACE)
 set(LOGIC_SANITIZER "" CACHE STRING "Instrument the build: address,undefined or thread")
