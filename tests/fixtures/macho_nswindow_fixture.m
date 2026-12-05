@@ -8,10 +8,10 @@ extern id objc_getClass(const char*);
 extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
 #ifdef MACCOMPAT_FIXTURE_APP_LOOP
-#include "macho_window_pixels.h"
+#include "macho_window_fixture.h"
 
 extern int maccompat_fixture_nswindow_post_close(void);
-extern int maccompat_fixture_nswindow_present(const unsigned char*, size_t, size_t, int);
+extern int maccompat_fixture_nswindow_verify_frame(int);
 extern MaccompatClass objc_allocateClassPair(MaccompatClass, const char*, size_t);
 extern void objc_registerClassPair(MaccompatClass);
 extern void objc_disposeClassPair(MaccompatClass);
@@ -19,20 +19,6 @@ extern MaccompatSelector sel_registerName(const char*);
 extern signed char class_addMethod(MaccompatClass, MaccompatSelector, MaccompatObjcImp,
                                    const char*);
 #endif
-
-typedef struct CGPoint
-{
-    double x, y;
-} CGPoint;
-typedef struct CGSize
-{
-    double width, height;
-} CGSize;
-typedef struct CGRect
-{
-    CGPoint origin;
-    CGSize size;
-} CGRect;
 
 @interface NSView
 - (void)setNeedsDisplay:(signed char)flag;
@@ -67,31 +53,62 @@ typedef struct CGRect
 - (unsigned short)keyCode;
 @end
 
+@interface NSGraphicsContext
++ (NSGraphicsContext*)currentContext;
+- (CGContextRef)CGContext;
+@end
+
 static NSApplication* application;
 static NSWindow* expected_window;
+static Class graphics_class;
+static NSGraphicsContext* last_graphics;
 static int close_requests;
 static int key_events;
 static int draw_calls;
 static int inside_key_down;
 static int paint_ok;
 
+static void fill_color(CGContextRef context, CGRect rect, unsigned rgb)
+{
+    CGContextSetRGBFillColor(context, ((rgb >> 16) & 255U) / 255.0, ((rgb >> 8) & 255U) / 255.0,
+                             (rgb & 255U) / 255.0, 1);
+    CGContextFillRect(context, rect);
+}
+
 static void draw_rect(MaccompatObject self, MaccompatSelector command, CGRect rect)
 {
     (void)command;
     ++draw_calls;
     const int after_space = key_events == 1;
-    paint_ok = !inside_key_down && self == (MaccompatObject)[expected_window contentView] &&
+    last_graphics = [graphics_class currentContext];
+    const CGContextRef context = [last_graphics CGContext];
+    paint_ok = context && !inside_key_down &&
+               self == (MaccompatObject)[expected_window contentView] &&
                draw_calls == 1 + after_space && rect.origin.x == 0 && rect.origin.y == 0 &&
                rect.size.width == MACCOMPAT_FIXTURE_WINDOW_WIDTH &&
                rect.size.height == MACCOMPAT_FIXTURE_WINDOW_HEIGHT;
     if (paint_ok)
     {
-        draw_frame(after_space ? MACCOMPAT_FIXTURE_RGB_AFTER_SPACE
+        const double half_width = rect.size.width / 2;
+        const double half_height = rect.size.height / 2;
+        if (!after_space)
+        {
+            fill_color(context, (CGRect){{half_width, half_height}, {half_width, half_height}},
+                       MACCOMPAT_FIXTURE_RGB_TOP_RIGHT);
+            fill_color(context, (CGRect){{0, 0}, {half_width, half_height}},
+                       MACCOMPAT_FIXTURE_RGB_BOTTOM_LEFT);
+            fill_color(context, (CGRect){{half_width, 0}, {half_width, half_height}},
+                       MACCOMPAT_FIXTURE_RGB_BOTTOM_RIGHT);
+        }
+        fill_color(context, (CGRect){{-7, half_height}, {half_width + 7, half_height + 3}},
+                   after_space ? MACCOMPAT_FIXTURE_RGB_AFTER_SPACE
                                : MACCOMPAT_FIXTURE_RGB_TOP_LEFT);
-        paint_ok = maccompat_fixture_nswindow_present((const unsigned char*)&frame, sizeof(frame),
-                                                      frame_pitch, after_space);
+        CGContextSetRGBFillColor(context, 1, 0, 1, 0.5);
+        CGContextFillRect(context, rect);
+        CGContextSetRGBFillColor(context, 1, 0, 1, 1);
+        CGContextFillRect(context, (CGRect){{0.5, 0}, rect.size});
     }
-    if (!paint_ok)
+    if (!after_space || !paint_ok)
     {
         [application stop:expected_window];
     }
@@ -135,8 +152,10 @@ static signed char should_close(MaccompatObject self, MaccompatSelector command,
 static int run_application(NSWindow* window, id incompatible_responder)
 {
     const Class application_class = (Class)objc_getClass("NSApplication");
+    graphics_class = (Class)objc_getClass("NSGraphicsContext");
     application = [application_class sharedApplication];
-    if (!application || application != [application_class sharedApplication] || ![window isVisible])
+    if (!application || application != [application_class sharedApplication] ||
+        ![window isVisible] || !graphics_class || [graphics_class currentContext])
     {
         return 0;
     }
@@ -168,10 +187,16 @@ static int run_application(NSWindow* window, id incompatible_responder)
         ![window makeFirstResponder:incompatible_responder] && draw_calls == 0)
     {
         [application run];
+        if (draw_calls == 1 && paint_ok && ![graphics_class currentContext] &&
+            ![last_graphics CGContext] && maccompat_fixture_nswindow_verify_frame(0))
+        {
+            [application run];
+        }
         [view setNeedsDisplay:1];
         [view setNeedsDisplay:0];
-        if (key_events == 1 && draw_calls == 2 && paint_ok && [window isVisible] &&
-            maccompat_fixture_nswindow_post_close())
+        if (key_events == 1 && draw_calls == 2 && paint_ok && ![graphics_class currentContext] &&
+            ![last_graphics CGContext] && maccompat_fixture_nswindow_verify_frame(1) &&
+            [window isVisible] && maccompat_fixture_nswindow_post_close())
         {
             [application run];
             if (close_requests == 1 && [window isVisible] &&

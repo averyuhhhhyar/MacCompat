@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <logic_compat/coregraphics/context.h>
 #include <logic_compat/gui/window.h>
 #include <logic_compat/objc/runtime.h>
 
+#include <memory>
 #include <string>
 
 namespace logic_compat::appkit
@@ -31,17 +33,10 @@ class Window
   private:
     friend class Application;
 
-    struct ContentRect
-    {
-        double x;
-        double y;
-        double width;
-        double height;
-    };
     void register_class();
     bool register_view_class();
     static MaccompatObject allocate(MaccompatObject self, MaccompatSelector);
-    static MaccompatObject initialize(MaccompatObject self, MaccompatSelector, ContentRect rect,
+    static MaccompatObject initialize(MaccompatObject self, MaccompatSelector, CGRect rect,
                                       unsigned long style, unsigned long backing,
                                       signed char defer);
     static void release(MaccompatObject self, MaccompatSelector);
@@ -68,6 +63,8 @@ class Window
     MaccompatObject first_responder_ = nullptr;
     MaccompatObject content_view_ = nullptr; // Guest owns the attached view.
     MaccompatWindow* native_ = nullptr;
+    std::unique_ptr<unsigned char[]> backing_;
+    bool drawing_ = false;
     bool dispatching_close_ = false;
     bool needs_display_ = false;
 };

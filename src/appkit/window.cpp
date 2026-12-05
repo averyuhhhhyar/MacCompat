@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/appkit/window.hpp>
 
+#include "../coregraphics/draw_context.hpp"
+
+#include <new>
 #include <utility>
 
 namespace logic_compat::appkit
@@ -9,6 +12,7 @@ namespace
 {
 
 Window* active_window = nullptr;
+constexpr int max_content_dimension = 8192;
 
 } // namespace
 
@@ -157,30 +161,30 @@ MaccompatObject Window::allocate(MaccompatObject self, MaccompatSelector)
     return active_window->receiver_;
 }
 
-MaccompatObject Window::initialize(MaccompatObject self, MaccompatSelector, ContentRect rect,
+MaccompatObject Window::initialize(MaccompatObject self, MaccompatSelector, CGRect rect,
                                    unsigned long style, unsigned long backing, signed char defer)
 {
-    static_assert(sizeof(ContentRect) == 32 && sizeof(unsigned long) == 8);
+    static_assert(sizeof(CGRect) == 32 && sizeof(unsigned long) == 8);
     if (!active_window || !self || active_window->receiver_ != self || active_window->width_ != 0)
     {
         return nullptr;
     }
     constexpr unsigned long titled_closable = 3;
     constexpr unsigned long buffered = 2;
-    constexpr double max_dimension = 8192;
     const auto valid_dimension = [](double value)
     {
-        return value >= 1 && value <= max_dimension &&
+        return value >= 1 && value <= max_content_dimension &&
                value == static_cast<double>(static_cast<int>(value));
     };
-    if (style != titled_closable || backing != buffered || defer != 1 || rect.x != 0 ||
-        rect.y != 0 || !valid_dimension(rect.width) || !valid_dimension(rect.height))
+    if (style != titled_closable || backing != buffered || defer != 1 || rect.origin.x != 0 ||
+        rect.origin.y != 0 || !valid_dimension(rect.size.width) ||
+        !valid_dimension(rect.size.height))
     {
         release(self, nullptr);
         return nullptr;
     }
-    active_window->width_ = static_cast<int>(rect.width);
-    active_window->height_ = static_cast<int>(rect.height);
+    active_window->width_ = static_cast<int>(rect.size.width);
+    active_window->height_ = static_cast<int>(rect.size.height);
     return self;
 }
 
@@ -251,6 +255,8 @@ void Window::set_content_view(MaccompatObject self, MaccompatSelector, Maccompat
     }
     window->content_view_ = view;
     window->needs_display_ = view != nullptr;
+    window->drawing_ = false;
+    window->backing_.reset();
 }
 
 void Window::set_needs_display(MaccompatObject self, MaccompatSelector, signed char flag)
@@ -263,17 +269,45 @@ void Window::set_needs_display(MaccompatObject self, MaccompatSelector, signed c
 
 void Window::display_if_needed()
 {
-    if (!native_ || !std::exchange(needs_display_, false))
+    if (!native_ || !std::exchange(needs_display_, false) || width_ > max_content_dimension ||
+        height_ > max_content_dimension)
     {
         return;
     }
-    using DrawRect = void (*)(MaccompatObject, MaccompatSelector, ContentRect);
+    using DrawRect = void (*)(MaccompatObject, MaccompatSelector, CGRect);
     const auto selector = logic_compat_objc_selector("drawRect:");
-    if (const auto draw = reinterpret_cast<DrawRect>(logic_compat_objc_lookup_typed_imp(
-            content_view_, selector, "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")))
+    const auto draw = reinterpret_cast<DrawRect>(logic_compat_objc_lookup_typed_imp(
+        content_view_, selector, "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"));
+    if (!draw)
     {
+        return;
+    }
+    const auto pitch = static_cast<std::size_t>(width_) * 4;
+    const auto bytes = pitch * static_cast<std::size_t>(height_);
+    // The callback can close the window or replace its content view.
+    auto pixels = std::move(backing_);
+    if (!pixels)
+    {
+        pixels.reset(new (std::nothrow) unsigned char[bytes]{});
+        if (!pixels)
+        {
+            return;
+        }
+        for (std::size_t alpha = 3; alpha < bytes; alpha += 4)
+        {
+            pixels[alpha] = 255;
+        }
+    }
+    drawing_ = true;
+    {
+        const coregraphics::DrawContext context(pixels.get(), width_, height_);
         draw(content_view_, selector,
-             {0, 0, static_cast<double>(width_), static_cast<double>(height_)});
+             {{0, 0}, {static_cast<double>(width_), static_cast<double>(height_)}});
+    }
+    if (std::exchange(drawing_, false))
+    {
+        (void)present_rgba(pixels.get(), bytes, pitch);
+        backing_ = std::move(pixels);
     }
 }
 
@@ -312,6 +346,8 @@ void Window::close(MaccompatObject self, MaccompatSelector)
     if (active_window && active_window->receiver_ == self && active_window->native_)
     {
         active_window->dispatching_close_ = false;
+        active_window->drawing_ = false;
+        active_window->backing_.reset();
         logic_compat_window_destroy(std::exchange(active_window->native_, nullptr));
     }
 }

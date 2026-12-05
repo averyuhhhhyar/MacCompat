@@ -636,13 +636,40 @@ pixels of each frame, delivers the two close requests, and reports
 `DestroyNotify`. The guest detaches and disposes the view and exits with `73`.
 
 This subset borrows one attached view that inherits `setNeedsDisplay:`.
-It has no default content view, retain semantics, subviews, partial redraw,
-layout, or drawing context. The callback presents pixels through the fixture
-bridge; the draw lifecycle does not provide AppKit or CoreGraphics drawing APIs.
+It has no default content view, retain semantics, subviews, partial
+invalidation, or layout.
 
 The GUI ASan incremental build took 3.72 s; a no-op build took 0.01 s.
 All five Xvfb CTest targets passed with ASan+UBSan and leak detection.
 The Mach-O fixture took 1.19 s and passed three consecutive Xvfb reruns.
+
+#### Scoped graphics context and CoreGraphics repaint
+
+Inside `drawRect:`, the Intel guest obtains `+[NSGraphicsContext currentContext]`
+and `-[NSGraphicsContext CGContext]`. The guest calls `CGContextSetRGBFillColor`
+and `CGContextFillRect` through Mach-O imports. AppKit clears the current context
+and presents its own backing buffer when the callback returns. The observer
+reads the presented window and sends test input; the fixture no longer has a
+raw pixel submission callback on this path.
+
+The guest draws four quadrants on the initial frame and repaints only the
+upper-left quadrant after Space. The two fills of that quadrant extend past
+the left and top edges to test clipping. Translucent and fractional fills
+leave the frame unchanged. The guest also checks that no context is current
+before the first draw or after either draw, and that a borrowed wrapper has
+no backing context outside the callback. Xvfb reads all 64,000 pixels of
+each frame, confirming the other three quadrants survive the repaint,
+then reports `DestroyNotify`; the child exits with `73`.
+
+The context uses lower-left coordinates and supports only opaque RGB fills of
+positive integral rectangles, clipped to the client area. It does not expose
+color management, blending, transforms, paths, graphics-state stacks, or
+offscreen contexts. No comparison against an Intel macOS runtime was run.
+
+The GUI ASan incremental build took 4.14 s including reconfiguration; a
+no-op build took 0.01 s. All five Xvfb CTest targets passed with ASan+UBSan
+and leak detection enabled. The Mach-O fixture took 1.10 s and passed three
+consecutive reruns.
 
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.

@@ -196,6 +196,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   and verifies the resulting guest repaint through X11 readback.
   The [content-view fixture](research/loader-baseline.md#content-view-redraw)
   verifies deferred `drawRect:` calls after invalidation.
+  The [CoreGraphics repaint](research/loader-baseline.md#scoped-graphics-context-and-coregraphics-repaint)
+  uses opaque rectangle fills inside a callback-scoped context.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.

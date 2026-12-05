@@ -425,3 +425,18 @@ client rect. The Cocotron draw path depends on the view hierarchy,
 coordinate conversion, layer and graphics-context machinery. The subset
 uses the existing project window presenter for fixture pixels. No upstream
 implementation was imported.
+
+### Scoped graphics context and rectangle fills
+
+At the same Cocotron pin, MIT-licensed `AppKit/NSGraphicsContext.m` keeps
+the current context in a thread dictionary and exposes its drawing port
+through `CGContext`. `AppKit/NSView.m` installs the context when locking
+focus and restores it when unlocking. The MIT-licensed
+`CoreGraphics/CGContext.m` forwards RGB state and rectangle fills to
+`Onyx2D/O2Context.m` (MIT), which constructs a color in device RGB and
+builds and fills a path through the Onyx2D graphics state.
+
+MacCompat uses the same scope and call boundary with an existing window
+surface and a narrow opaque-rectangle implementation. Reusing the fill
+implementation directly would require Onyx2D's color, path, graphics
+state, rasterizer and Objective-C dependencies. No upstream code was copied.

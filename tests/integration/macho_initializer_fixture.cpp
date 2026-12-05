@@ -1021,7 +1021,9 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
                                    .context = &window,
                                    .wait_for_close = nullptr,
                                    .post_close = nullptr,
-                                   .present = nullptr};
+                                   .verify_frame = nullptr,
+                                   .set_rgb_fill_color = nullptr,
+                                   .fill_rect = nullptr};
     if constexpr (RunApp)
     {
         if (!application.emplace(window).registered())
@@ -1032,15 +1034,12 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
         {
             return request_fixture_window_close(width, height, title) ? 1 : 0;
         };
-        bridge.present = [](void* context, const unsigned char* pixels, size_t byte_count,
-                            size_t row_bytes, int after_space)
+        bridge.verify_frame = [](int after_space)
         {
-            const auto* const window_owner = static_cast<logic_compat::appkit::Window*>(context);
-            return window_owner->present_rgba(pixels, byte_count, row_bytes) &&
-                           verify_app_fixture_frame(after_space != 0)
-                       ? 1
-                       : 0;
+            return verify_app_fixture_frame(after_space != 0) ? 1 : 0;
         };
+        bridge.set_rgb_fill_color = CGContextSetRGBFillColor;
+        bridge.fill_rect = CGContextFillRect;
     }
     else
     {
@@ -1101,8 +1100,9 @@ TEST(MachOInitializerFixtureDeathTest, GuestNSViewDrawsAfterSpaceAndHandlesNativ
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::exit((run_nswindow_case<true, true>())), ::testing::ExitedWithCode(73),
                 "Guest NSView drawRect: repainted after Space and both closes were handled");
-    std::cout << "Mach-O NSView drew twice through drawRect:; guest vetoed the first close, "
-                 "accepted the second and exited with 73\n";
+    std::cout
+        << "Mach-O NSView drew both frames with CGContextFillRect; guest vetoed the first close, "
+           "accepted the second and exited with 73\n";
 }
 #endif
 

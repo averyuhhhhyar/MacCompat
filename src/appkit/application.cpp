@@ -2,6 +2,8 @@
 #include <logic_compat/appkit/application.hpp>
 #include <logic_compat/appkit/window.hpp>
 
+#include "../coregraphics/draw_context.hpp"
+
 #include <utility>
 
 namespace logic_compat::appkit
@@ -41,7 +43,7 @@ Application::Application(Window& window) : window_(window)
                                      reinterpret_cast<MaccompatObjcImp>(run), "v16@0:8") &&
         logic_compat_objc_add_method(class_, logic_compat_objc_selector("stop:"),
                                      reinterpret_cast<MaccompatObjcImp>(stop), "v24@0:8@16") &&
-        register_key_event())
+        register_key_event() && register_graphics_context())
     {
         logic_compat_objc_register(class_);
         receiver_ = logic_compat_objc_create_instance(class_, 0);
@@ -52,6 +54,8 @@ Application::Application(Window& window) : window_(window)
     }
     else
     {
+        logic_compat_objc_dispose_object(std::exchange(graphics_receiver_, nullptr));
+        logic_compat_objc_dispose_class(std::exchange(graphics_class_, nullptr));
         logic_compat_objc_dispose_class(std::exchange(event_class_, nullptr));
         logic_compat_objc_dispose_class(std::exchange(class_, nullptr));
     }
@@ -65,7 +69,43 @@ Application::~Application()
         logic_compat_objc_dispose_object(receiver_);
         logic_compat_objc_dispose_class(class_);
         logic_compat_objc_dispose_class(event_class_);
+        logic_compat_objc_dispose_object(graphics_receiver_);
+        logic_compat_objc_dispose_class(graphics_class_);
     }
+}
+
+bool Application::register_graphics_context()
+{
+    graphics_class_ = logic_compat_objc_allocate(nullptr, "NSGraphicsContext", 0);
+    if (!graphics_class_ ||
+        !logic_compat_objc_add_class_method(
+            graphics_class_, logic_compat_objc_selector("currentContext"),
+            reinterpret_cast<MaccompatObjcImp>(current_graphics_context), "@16@0:8") ||
+        !logic_compat_objc_add_method(graphics_class_, logic_compat_objc_selector("CGContext"),
+                                      reinterpret_cast<MaccompatObjcImp>(cg_context),
+                                      "^{CGContext=}16@0:8"))
+    {
+        return false;
+    }
+    logic_compat_objc_register(graphics_class_);
+    graphics_receiver_ = logic_compat_objc_create_instance(graphics_class_, 0);
+    return graphics_receiver_ != nullptr;
+}
+
+MaccompatObject Application::current_graphics_context(MaccompatObject self, MaccompatSelector)
+{
+    return active_application &&
+                   reinterpret_cast<MaccompatClass>(self) == active_application->graphics_class_ &&
+                   coregraphics::DrawContext::current()
+               ? active_application->graphics_receiver_
+               : nullptr;
+}
+
+CGContextRef Application::cg_context(MaccompatObject self, MaccompatSelector)
+{
+    return active_application && self == active_application->graphics_receiver_
+               ? coregraphics::DrawContext::current()
+               : nullptr;
 }
 
 bool Application::register_key_event()
