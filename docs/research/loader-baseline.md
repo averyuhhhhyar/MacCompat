@@ -159,8 +159,10 @@ The operation reads at most 64 MiB per image and caps images at 64, depth at
 8,192. Canonical files must be within the supplied root. This checks
 containment for a stable on-disk fixture, not hostile concurrent filesystem
 changes. The discovery subset handles regular and weak loads, absolute
-paths, `@loader_path`, and `@rpath`; it does not implement
-`@executable_path`, re-export and upward edges, environment overrides, or
+paths, `@loader_path`, and `@rpath`. For an executable graph, `@executable_path`
+anchors both load names and run paths to the canonical main image's directory,
+including references declared in its dependencies. Dylib-only inspection has
+no main executable. The resolver does not implement re-export and upward edges, environment overrides, or
 the shared cache. Discovery by itself does not map or bind images.
 
 The SDK-free three-dylib fixture uses `tests/fixtures/macho_probe.c` as the
@@ -845,6 +847,25 @@ file-empty `__PAGEZERO` range. Run paths are `@loader_path/../Frameworks` and
 the executable and the two named samples were analyzed as Mach-O.
 
 ### Compatibility checklist
+
+Intel chained import records and bind sites (Ubuntu LLVM 21.1.8):
+
+| Link-time provider | Logic Pro X records / sites | MAApplication records / sites |
+|---|---:|---:|
+| AppKit | 359 / 988 | 1 / 1 |
+| libobjc | 62 / 8,044 | 8 / 78 |
+| CoreGraphics | 176 / 176 | 0 / 0 |
+| Foundation | 246 / 804 | 31 / 31 |
+| SwiftUI | 377 / 377 | 337 / 337 |
+
+Read with `llvm-objdump-21 --macho --arch=x86_64 --chained-fixups IMAGE`
+(group imports by `lib_ordinal`) and `--dyld-info` (group bind slots by provider).
+The main has 77 provider labels, including `_NSApplicationMain` from AppKit,
+`_objc_msgSendSuper2` and structure-return sends from libobjc, and 64
+`_CGContext…` imports, including save/restore state and image drawing. Its
+AppKit imports include 122 class and 42 metaclass symbols. MAApplication's
+sole direct AppKit import is the `NSColor` class. These counts identify binding
+requirements across two images, not startup call order or rendering frequency.
 
 - [x] Select and inspect the actual Intel executable, a bundled framework,
   and a plug-in. No proprietary bytes are fixtures.

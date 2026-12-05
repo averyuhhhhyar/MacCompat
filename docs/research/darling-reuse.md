@@ -111,6 +111,12 @@ code was imported.
 
 ## Dependency discovery and run paths
 
+At the same dyld pin, `ClosureBuilder::expandAtExecutablePath` uses the
+main program load path, including for dependent images' `LC_RPATH` entries.
+MacCompat resolves this relative to its canonical main image and retains
+its own candidate containment checks. It does not port the APSL 2.0 source or
+implement Darling's policy for restricted processes.
+
 The pinned Apple-origin `dyld3/ClosureBuilder.cpp` (APSL 2.0;
 `expandAtLoaderPath`, `forEachResolvedPathVar`, `recursiveLoadDependents`)
 expands `@loader_path` relative to the image that owns the reference and
