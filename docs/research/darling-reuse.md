@@ -129,3 +129,14 @@ chained slots. Both are Apple APSL 2.0 sources. MacCompat reuses its own
 path discovery, decoders, export lookup and mapping owner for an acyclic
 subset, without importing closure serialization, shared-cache logic or
 upstream code.
+
+## Initializer discovery
+
+The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation
+(`forEachInitializer`, `forEachInitializerPointerSection`) checks section
+extents, alignment and executable targets. It visits `LC_ROUTINES` first,
+then pointer tables, then offset tables. The pinned `ClosureBuilder.cpp`
+records initializer offsets for later use. MacCompat uses its already-bound
+image graph, validates the two modern section formats with byte reads, and
+preserves dependency-first order. `LC_ROUTINES` is reported as unsupported.
+No startup code or upstream source was imported.

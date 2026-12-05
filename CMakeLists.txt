@@ -60,7 +60,7 @@ add_subdirectory(third_party)
 
 add_library(logic_macho
     src/loader/macho_dependencies.cpp src/loader/macho_exports.cpp
-    src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
+    src/loader/macho_initializers.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 

@@ -9,6 +9,21 @@ namespace logic_compat::macho
 
 class BoundImage;
 
+enum class InitializerKind
+{
+    function_pointer,
+    image_offset
+};
+
+struct Initializer
+{
+    std::size_t image_index;
+    std::uint64_t target_offset;
+    InitializerKind kind;
+};
+
+using InitializerPlan = std::expected<std::vector<Initializer>, ParseError>;
+
 class BoundGraph
 {
   public:
@@ -23,14 +38,23 @@ class BoundGraph
     {
         return mappings_;
     }
+    // Snapshot of validated metadata at bind time, in dependency-first order.
+    // Each target is relative to its mapping. A plan error does not invalidate
+    // the mappings; no initializer is called by this API.
+    [[nodiscard]] const InitializerPlan& initializers() const noexcept
+    {
+        return initializers_;
+    }
 
   private:
     friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
                                                             const std::filesystem::path&);
-    BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings) noexcept;
+    BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
+               InitializerPlan initializers) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
+    InitializerPlan initializers_;
 };
 
 // Discovers and stages the supported acyclic graph. Mapping indices match graph

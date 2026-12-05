@@ -36,6 +36,8 @@ constexpr std::uint32_t lc_symtab = 0x02;
 constexpr std::uint32_t lc_load_dylib = 0x0c;
 constexpr std::uint32_t lc_id_dylib = 0x0d;
 constexpr std::uint32_t lc_load_dylinker = 0x0e;
+constexpr std::uint32_t lc_routines = 0x11;
+constexpr std::uint32_t lc_routines_64 = 0x1a;
 constexpr std::uint32_t lc_load_weak_dylib = 0x80000018;
 constexpr std::uint32_t lc_reexport_dylib = 0x8000001f;
 constexpr std::uint32_t lc_load_upward_dylib = 0x80000023;
@@ -795,6 +797,10 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             }
             inspection.has_main_entry_point = true;
             inspection.main_entry_point = read_u64(command_view, 8, ByteOrder::little);
+            break;
+        case lc_routines:
+        case lc_routines_64:
+            inspection.has_legacy_initializer = true;
             break;
         case lc_uuid:
             if (command_size < 24)

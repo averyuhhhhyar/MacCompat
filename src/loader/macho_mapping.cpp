@@ -6,6 +6,7 @@
 
 #include "macho_dependencies_internal.hpp"
 #include "macho_exports_internal.hpp"
+#include "macho_initializers_internal.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -844,8 +845,10 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     return BoundImage(std::move(provider.mapping_), std::move(*consumer));
 }
 
-BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings) noexcept
-    : graph_(std::move(graph)), mappings_(std::move(mappings))
+BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
+                       InitializerPlan initializers) noexcept
+    : graph_(std::move(graph)), mappings_(std::move(mappings)),
+      initializers_(std::move(initializers))
 {
 }
 
@@ -859,6 +862,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         return std::unexpected(std::move(graph.error()));
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
+    InitializerPlan initializers;
     std::uint64_t remaining_span = max_image_span;
     for (const auto index : sources.staging_order)
     {
@@ -902,6 +906,14 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         {
             return with_path(std::move(mapping.error()));
         }
+        if (initializers)
+        {
+            auto plan = detail::append_initializers(*initializers, index, image, *mapping, *fixups);
+            if (!plan)
+            {
+                initializers = with_path(std::move(plan.error()));
+            }
+        }
         remaining_span -= mapping->size();
         staged[index].emplace(std::move(*mapping));
     }
@@ -911,7 +923,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     {
         mappings.push_back(std::move(*mapping));
     }
-    return BoundGraph(std::move(*graph), std::move(mappings));
+    return BoundGraph(std::move(*graph), std::move(mappings), std::move(initializers));
 }
 
 } // namespace logic_compat::macho

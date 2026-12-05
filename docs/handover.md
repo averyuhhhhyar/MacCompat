@@ -157,7 +157,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   follows bounded `@loader_path` and `@rpath` edges.
   [`bind_graph`](research/loader-baseline.md#graph-binding) snapshots and
   stages the supported graph, applies direct imports by ordinal, and owns
-  all mappings. It does not run initializers or guest code.
+  all mappings. Its [initializer plan](research/loader-baseline.md#initializer-discovery)
+  reports validated targets in dependency-first order. It does not run them.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

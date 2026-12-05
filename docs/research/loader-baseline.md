@@ -217,6 +217,38 @@ regular exports and the existing missing-weak-symbol behavior. Initializer
 ordering and execution, special ordinals, missing weak dylibs, re-exports,
 and OS runtime services are outside this stage.
 
+### Initializer discovery
+
+`BoundGraph::initializers()` returns a metadata plan captured at bind time,
+ordered dependency-first with each image visited once. It reads sections of
+type `S_MOD_INIT_FUNC_POINTERS` (`__mod_init_func`) before
+`S_INIT_FUNC_OFFSETS` (`__init_offsets`), preserving order within each table
+and section type. The plan contains image indices and image-relative offsets.
+Pointer slots must have local chained rebases and match their mapped pointer
+values. Offset tables must be read-only with no overlapping fixups. Section
+bytes must be aligned, readable and file-backed; targets must point inside
+file-backed executable ranges. The graph plan is capped at 65,536 entries.
+Malformed or unsupported initializer metadata returns a plan error without
+invalidating the already-bound mappings.
+
+Compile the three SDK-free graph fixture sources with
+`-DMACCOMPAT_GRAPH_INITIALIZERS` and link as above with `-fixup_chains`.
+LLD 21.1.8 automatically emits initializer offset tables when chained
+fixups are enabled. An ASan+UBSan probe matched the planned offsets against
+LLVM's reported sections and the initializer symbols, in this order:
+
+| Image | Initializer offset |
+|---|---:|
+| Tail | `0x3c0` |
+| Middle | `0x490` |
+| Root | `0x4e0` |
+
+The fixture's side-effect sentinels stayed at `42`, `17` and `19`.
+Deterministic unit fixtures additionally exercise rebased pointer tables,
+a shared dependency, a pointer without a local rebase, invalid file offsets,
+writable offset tables and non-executable targets. Legacy `LC_ROUTINES`,
+Objective-C `+load`, and invocation remain unsupported.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -228,7 +260,8 @@ the fuzzer modifies that directory. The ordinary GCC build remains unchanged.
 clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror -Iinclude \
     -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
     src/loader/macho_dependencies.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp \
-    src/loader/macho_exports.cpp tests/fuzz/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
+    src/loader/macho_exports.cpp src/loader/macho_initializers.cpp \
+    tests/fuzz/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
 "$scratch/fuzz" -runs=20000 -max_len=16384 -seed=42 \
     -artifact_prefix="$scratch/" "$scratch/corpus"
 ```
@@ -301,6 +334,7 @@ the executable and the two named samples were analyzed as Mach-O.
   bind slots on the SDK-free fixture.
 - [x] Discover a transitive three-dylib graph using `@loader_path` and `@rpath`.
 - [x] Apply ordinal-based binds across a controlled acyclic graph.
+- [x] Discover dependency-first initializer metadata for the controlled graph.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

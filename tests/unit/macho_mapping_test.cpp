@@ -585,6 +585,56 @@ namespace
 
 constexpr std::size_t graph_exports = fixup_payload + 160;
 
+void add_initializer_section(std::vector<std::byte>& bytes, std::size_t segment,
+                             std::uint64_t address, std::uint32_t file_offset, std::uint64_t size,
+                             bool pointer)
+{
+    constexpr std::size_t section_size = 80;
+    std::uint32_t command_size = 0;
+    std::memcpy(&command_size, bytes.data() + 20, sizeof(command_size));
+    const auto end = 32 + command_size;
+    const auto section = segment + segment_size;
+    std::move_backward(bytes.data() + section, bytes.data() + end,
+                       bytes.data() + end + section_size);
+    std::fill_n(bytes.data() + section, section_size, std::byte{0});
+    put_le(bytes, 20, command_size + section_size);
+    put_le(bytes, segment + 4, segment_size + section_size);
+    put_le(bytes, segment + 64, 1);
+    const std::string_view section_name = pointer ? "__mod_init_func" : "__init_offsets";
+    const std::string_view segment_name = segment == data ? "__DATA" : "__TEXT";
+    for (std::size_t index = 0; index < section_name.size(); ++index)
+    {
+        bytes[section + index] = static_cast<std::byte>(section_name[index]);
+    }
+    for (std::size_t index = 0; index < segment_name.size(); ++index)
+    {
+        bytes[section + 16 + index] = static_cast<std::byte>(segment_name[index]);
+    }
+    put_le(bytes, section + 32, address, 8);
+    put_le(bytes, section + 40, size, 8);
+    put_le(bytes, section + 48, file_offset);
+    put_le(bytes, section + 64, pointer ? 9 : 0x16);
+}
+
+void add_init_offset(std::vector<std::byte>& bytes, std::uint32_t target)
+{
+    constexpr std::uint32_t offset = 516;
+    put_le(bytes, text + 48, offset + 4, 8);
+    add_initializer_section(bytes, text, image_base + offset, offset, 4, false);
+    put_le(bytes, offset, target);
+}
+
+std::vector<std::byte> graph_tail(std::uint64_t initializer_target)
+{
+    auto bytes = binding_provider(true);
+    put_le(bytes, starts + 12, 20);
+    put_le(bytes, data_starts + 22, 8, 2);
+    constexpr std::uint32_t slot = data_file_offset + 8;
+    put_le(bytes, slot, initializer_target, 8);
+    add_initializer_section(bytes, data, image_base + 3 * page + 8, slot, 8, true);
+    return bytes;
+}
+
 void graph_dependency_commands(std::vector<std::byte>& bytes,
                                std::initializer_list<std::string_view> dependencies,
                                bool has_exports)
@@ -648,6 +698,7 @@ class MachOGraph : public ::testing::Test
         {
             entry[fixup_payload + 96] = std::byte{'x'};
         }
+        add_init_offset(entry, 0x110);
         write("entry", entry);
 
         auto middle = binding_provider(true);
@@ -656,8 +707,9 @@ class MachOGraph : public ::testing::Test
         std::copy_n(consumer.begin() + first_fixup, 20, middle.begin() + first_fixup);
         put_le(middle, fixups_command + 12, 111);
         graph_dependency_commands(middle, {"@loader_path/tail"}, true);
+        add_init_offset(middle, 0x108);
         write("middle", middle);
-        write("tail", binding_provider(true));
+        write("tail", graph_tail(0x100));
     }
 
     void write(const char* name, const std::vector<std::byte>& bytes)
@@ -689,6 +741,70 @@ TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 32 + 257 + 255));
     EXPECT_EQ(pointer_at(middle + 3 * page + 16),
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, PlansRebasedPointersAndOffsetsInDependencyOrder)
+{
+    using logic_compat::macho::InitializerKind;
+    write_images(false);
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto& plan = bound->initializers();
+    ASSERT_TRUE(plan) << plan.error().message;
+    ASSERT_EQ(plan->size(), 3);
+    EXPECT_EQ((*plan)[0].image_index, 1);
+    EXPECT_EQ((*plan)[0].target_offset, 0x100);
+    EXPECT_EQ((*plan)[0].kind, InitializerKind::function_pointer);
+    EXPECT_EQ((*plan)[1].image_index, 2);
+    EXPECT_EQ((*plan)[1].target_offset, 0x108);
+    EXPECT_EQ((*plan)[1].kind, InitializerKind::image_offset);
+    EXPECT_EQ((*plan)[2].image_index, 0);
+    EXPECT_EQ((*plan)[2].target_offset, 0x110);
+    EXPECT_EQ((*plan)[2].kind, InitializerKind::image_offset);
+}
+
+TEST_F(MachOGraph, ReportsMalformedInitializerTargetsAndSectionsWithoutReadingOutsideMapping)
+{
+    write_images(false);
+    const auto check = [&](const std::vector<std::byte>& bytes, std::string_view message)
+    {
+        write("tail", bytes);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        ASSERT_TRUE(bound) << bound.error().message;
+        ASSERT_FALSE(bound->initializers());
+        EXPECT_EQ(bound->initializers().error().code, ErrorCode::malformed);
+        EXPECT_NE(bound->initializers().error().message.find(message), std::string::npos);
+    };
+    check(graph_tail(3 * page), "executable");
+
+    auto bad_layout = graph_tail(0x100);
+    put_le(bad_layout, data + segment_size + 48, data_file_offset + 9);
+    check(bad_layout, "file-backed segment");
+
+    auto raw_pointer = graph_tail(0x100);
+    put_le(raw_pointer, starts + 12, 0);
+    check(raw_pointer, "no local chained rebase");
+}
+
+TEST_F(MachOGraph, RejectsOffsetTableInWritableDataAndOffsetsOutsideCode)
+{
+    auto bytes = binding_provider(true);
+    const auto check = [&](std::string_view message)
+    {
+        write("entry", bytes);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        ASSERT_TRUE(bound) << bound.error().message;
+        ASSERT_FALSE(bound->initializers());
+        EXPECT_EQ(bound->initializers().error().code, ErrorCode::malformed);
+        EXPECT_NE(bound->initializers().error().message.find(message), std::string::npos);
+    };
+    add_init_offset(bytes, 3 * page);
+    check("executable");
+
+    bytes = binding_provider(true);
+    put_le(bytes, data + 60, 3);
+    add_initializer_section(bytes, data, image_base + 3 * page + 4, data_file_offset + 4, 4, false);
+    check("protection");
 }
 
 TEST_F(MachOGraph, ReleasesBothStagedProvidersWhenTheRootHasAMissingStrongImport)
