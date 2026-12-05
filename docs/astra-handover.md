@@ -92,9 +92,10 @@ and its other provider requirements remain outside this tested subset.
    boundary. Stage metadata and validate every reference before publishing
    new classes. Do not confuse an exported provider address with a live
    Darwin metaclass.
-4. Extend [graphics state](research/loader-baseline.md#rectangular-clip)
-   beyond fill RGBA and integral rectangular clips: test coordinate transforms on a known view before
-   advancing to image drawing. Trace an independent GUI application's actual
+4. [Integral translations](research/loader-baseline.md#integral-ctm-translation)
+   and device-space rectangular clips now pass pixel readback. Use a separate
+   pixel test for scaling or matrix concatenation before advancing to image
+   drawing. Trace an independent GUI application's actual
    import and call sequence before expanding provider coverage. Audio, MIDI,
    Audio Units and Logic-specific work remain downstream.
 

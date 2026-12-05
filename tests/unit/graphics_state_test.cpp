@@ -29,6 +29,7 @@ TEST(GraphicsState, RestoresOnlyTheActiveContext)
         CGContextRestoreGState(inner);
         CGContextRestoreGState(outer);
         CGContextClipToRect(outer, {{1, 1}, {1, 1}});
+        CGContextTranslateCTM(outer, 1, 1);
         CGContextFillRect(inner, unit_rect);
     }
     EXPECT_EQ(inner_pixel, (Pixel{0, 0, 255, 255}));
@@ -93,6 +94,54 @@ TEST(GraphicsState, EmptyOrUnsupportedClipsStayEmptyUntilRestore)
         CGContextRestoreGState(context);
     }
     CGContextFillRect(context, unit_rect);
+    EXPECT_EQ(pixel, (Pixel{255, 0, 0, 255}));
+}
+
+TEST(GraphicsState, TranslatesNewGeometryAndRestoresTheDeviceClipAndOffset)
+{
+    using Row = std::array<Pixel, 5>;
+    std::array<Row, 4> pixels{};
+    DrawContext draw(reinterpret_cast<unsigned char*>(&pixels), 5, 4);
+    const auto context = DrawContext::current();
+    constexpr CGRect client{{0, 0}, {5, 4}};
+    CGContextSetRGBFillColor(context, 0, 0, 1, 1);
+    CGContextFillRect(context, client);
+
+    CGContextTranslateCTM(context, 1, 1);
+    CGContextClipToRect(context, {{0, 0}, {3, 2}});
+    CGContextSaveGState(context);
+    CGContextTranslateCTM(context, 2, -1);
+    CGContextSetRGBFillColor(context, 0, 1, 0, 1);
+    CGContextFillRect(context, {{-1, 0}, {3, 4}});
+    CGContextClipToRect(context, {{-1, 1}, {1, 2}});
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextFillRect(context, {{-3, 0}, client.size});
+
+    CGContextRestoreGState(context);
+    CGContextSetRGBFillColor(context, 1, 1, 0, 1);
+    CGContextFillRect(context, {{-1, 0}, {2, 1}});
+
+    constexpr Pixel blue{0, 0, 255, 255}, red{255, 0, 0, 255}, green{0, 255, 0, 255},
+        yellow{255, 255, 0, 255};
+    const std::array expected{Row{blue, blue, blue, blue, blue}, Row{blue, blue, red, green, blue},
+                              Row{blue, yellow, red, green, blue},
+                              Row{blue, blue, blue, blue, blue}};
+    EXPECT_EQ(pixels, expected);
+}
+
+TEST(GraphicsState, InvalidTranslationLeavesBothCoordinatesUnchanged)
+{
+    Pixel pixel{0, 0, 0, 255};
+    DrawContext draw(pixel.data(), 1, 1);
+    const auto context = DrawContext::current();
+    constexpr double large = std::numeric_limits<double>::max();
+    CGContextTranslateCTM(context, large, 0);
+    CGContextTranslateCTM(context, large, 1);
+    CGContextTranslateCTM(context, 0.5, 1);
+    CGContextTranslateCTM(context, -large, std::numeric_limits<double>::quiet_NaN());
+    CGContextTranslateCTM(context, -std::numeric_limits<double>::infinity(), 1);
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextFillRect(context, {{-large, 0}, {1, 1}});
     EXPECT_EQ(pixel, (Pixel{255, 0, 0, 255}));
 }
 

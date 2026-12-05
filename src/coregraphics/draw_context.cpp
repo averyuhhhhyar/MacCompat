@@ -18,7 +18,7 @@ bool integral(double value)
     return std::isfinite(value) && std::trunc(value) == value;
 }
 
-CGContext::Clip intersect_rect(CGContext::Clip clip, CGRect rect)
+CGContext::Clip intersect_rect(const CGContext::State& state, CGRect rect)
 {
     if (!integral(rect.origin.x) || !integral(rect.origin.y) || !integral(rect.size.width) ||
         !integral(rect.size.height))
@@ -30,12 +30,15 @@ CGContext::Clip intersect_rect(CGContext::Clip clip, CGRect rect)
         return static_cast<int>(
             std::clamp(value, static_cast<double>(lower), static_cast<double>(upper)));
     };
-    const double x2 = rect.origin.x + rect.size.width;
-    const double y2 = rect.origin.y + rect.size.height;
-    return {edge(std::min(rect.origin.x, x2), clip.left, clip.right),
-            edge(std::min(rect.origin.y, y2), clip.bottom, clip.top),
-            edge(std::max(rect.origin.x, x2), clip.left, clip.right),
-            edge(std::max(rect.origin.y, y2), clip.bottom, clip.top)};
+    const double x1 = rect.origin.x + state.translation.x;
+    const double y1 = rect.origin.y + state.translation.y;
+    const double x2 = x1 + rect.size.width;
+    const double y2 = y1 + rect.size.height;
+    const auto& clip = state.clip;
+    return {edge(std::min(x1, x2), clip.left, clip.right),
+            edge(std::min(y1, y2), clip.bottom, clip.top),
+            edge(std::max(x1, x2), clip.left, clip.right),
+            edge(std::max(y1, y2), clip.bottom, clip.top)};
 }
 
 } // namespace
@@ -87,7 +90,20 @@ void CGContextClipToRect(CGContextRef context, CGRect rect)
 {
     if (context && context == current_context)
     {
-        context->state.clip = intersect_rect(context->state.clip, rect);
+        context->state.clip = intersect_rect(context->state, rect);
+    }
+}
+
+void CGContextTranslateCTM(CGContextRef context, double tx, double ty)
+{
+    if (!context || context != current_context || !integral(tx) || !integral(ty))
+    {
+        return;
+    }
+    const CGPoint next{context->state.translation.x + tx, context->state.translation.y + ty};
+    if (std::isfinite(next.x) && std::isfinite(next.y))
+    {
+        context->state.translation = next;
     }
 }
 
@@ -121,7 +137,7 @@ void CGContextFillRect(CGContextRef context, CGRect rect)
     {
         return;
     }
-    const auto [left, bottom, right, top] = intersect_rect(context->state.clip, rect);
+    const auto [left, bottom, right, top] = intersect_rect(context->state, rect);
     if (left == right || bottom == top)
     {
         return;

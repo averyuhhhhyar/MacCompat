@@ -897,11 +897,12 @@ then reports `DestroyNotify`; the child exits with `73`.
 
 The context uses lower-left coordinates and supports normal source-over fills of
 positive integral rectangles, clipped to opaque RGBA8 backing. It does not expose
-color management, other blend modes, transforms, paths, or
+color management, other blend modes, general affine transforms, paths, or
 offscreen contexts. No comparison against an Intel macOS runtime was run.
 
 `CGContextSaveGState` and `CGContextRestoreGState` operate on the current
-draw's fill color, including alpha, and its rectangular clip. Each save takes an independent copy,
+draw's fill color, including alpha, its rectangular clip and its translation.
+Each save takes an independent copy,
 and each restore pops one in last-in-first-out order. Pixels already drawn
 are unchanged by restoration. The subset supports 64 outstanding saves
 per draw; a 65th aborts. An unmatched restore is a no-op. These limits
@@ -948,6 +949,37 @@ The GUI ASan incremental build took 4.14 s including reconfiguration; a
 no-op build took 0.01 s. All five Xvfb CTest targets passed with ASan+UBSan
 and leak detection enabled. The Mach-O fixture took 1.10 s and passed three
 consecutive reruns.
+
+##### Integral CTM translation
+
+`CGContextTranslateCTM` adds its two offsets to the current user-to-device
+translation. Fills and new clips use that translation at call time; an
+installed clip remains in device coordinates. Each `drawRect:` starts at
+identity. Fractional or non-finite offsets and additions that overflow
+`double` leave both components unchanged. Scaling, rotation, and general
+matrix concatenation are unsupported. This behavior has not been compared
+against a native Intel macOS runtime.
+
+After Space, ColorWindow translates by `(20, 60)` and installs a clip on
+the left 80 device columns. Adding `(-30, -40)` moves the origin to
+`(-10, 20)`; a new clip covers the top 50 rows and intersects those same
+80 columns. The first restore recovers `(20, 60)` and the wider clip,
+letting the guest fill the next strip. The second restores identity and the
+full client area, letting it complete the cyan quadrant. `llvm-nm-21`
+reports `_CGContextTranslateCTM` imported from CoreGraphics.
+
+Four scratch renderers independently ignored fill translation, moved an
+existing clip, failed to restore the offset, or failed to restore the clip.
+Each passed the initial X11 frame and exited zero after native close;
+each failed the observer's repaint check (status 1). This distinguishes
+geometry and state restoration from merely running the guest successfully.
+
+The integrated GUI ASan+UBSan suite passed 8/8 with leak detection. The
+`BUILD_TESTING=OFF` launcher also passed both full pixel readbacks and the
+`DestroyNotify`/exit checks. A scratch model using per-pixel membership in
+user coordinates matched 32,000 fill, clip, translate, save and restore
+operations under the sanitizers (seed 82357). The incremental GCC GUI build
+took 5.26 s; the no-op build took 0.01 s.
 
 #### Separately linked Intel GUI application
 

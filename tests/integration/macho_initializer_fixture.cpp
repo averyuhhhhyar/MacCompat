@@ -1075,13 +1075,17 @@ bool install_coregraphics_bridge(const BoundGraph& bound, std::size_t index)
     const auto clip = &CGContextClipToRect;
     auto* const clip_slot =
         writable_fixture_slot(bound, index, "_maccompat_host_clip_to_rect", sizeof(decltype(clip)));
-    if (!slot || !state_slot || !clip_slot)
+    const auto translate = &CGContextTranslateCTM;
+    auto* const translation_slot = writable_fixture_slot(
+        bound, index, "_maccompat_host_translate_ctm", sizeof(decltype(translate)));
+    if (!slot || !state_slot || !clip_slot || !translation_slot)
     {
         return false;
     }
     std::memcpy(slot, &bridge, sizeof(bridge));
     std::memcpy(state_slot, &state, sizeof(state));
     std::memcpy(clip_slot, &clip, sizeof(decltype(clip)));
+    std::memcpy(translation_slot, &translate, sizeof(decltype(translate)));
     return true;
 }
 

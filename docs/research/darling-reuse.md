@@ -511,7 +511,7 @@ and `CGContextRestoreGState` to Onyx2D. Both this file and `Onyx2D/O2Context.m`
 at the same Cocotron pin have MIT notices. `O2ContextSaveGState` copies the
 current state onto a stack; restore selects the previous state, marks cached
 color/font state dirty, and reapplies clipping. MacCompat saves and restores
-the state its renderer supports (fill RGBA and the rectangular clip) within the active draw.
+the state its renderer supports (fill RGBA, device-space clip and translation) within the active draw.
 It does not import Onyx2D's state objects or implement their other fields.
 
 For `CGContextClipToRect`, the same `CGContext.m` forwards the context and
@@ -521,6 +521,14 @@ rectangular clip with the new one (`O2RectIntersection`); it has no file-local
 license notice (repository MIT license). MacCompat intersects half-open
 integer bounds directly in the renderer's current coordinate system, without
 importing the path, transform, or mask machinery.
+
+For `CGContextTranslateCTM`, the same MIT-licensed `CGContext.m` forwards
+two `CGFloat` offsets to `O2ContextTranslateCTM`. `O2Context.m` concatenates
+a translation matrix into the graphics state; `O2ContextClip` applies the
+device-space transform when installing the clip. MacCompat needs only the
+two accumulated offsets for this subset. Subsequent operations transform
+their own geometry without moving the installed clip. No Onyx2D matrix
+or path implementation was imported.
 
 For normal source-over, the same Onyx2D pin's `O2Paint_color.m` premultiplies
 the source; `O2Context_builtin.m` selects the blend path. These files have
