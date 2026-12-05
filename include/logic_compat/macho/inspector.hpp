@@ -23,7 +23,9 @@ enum class ErrorCode
     unsupported_mapping,
     mapping_failed,
     unsupported_fixups,
-    unsupported_exports
+    unsupported_exports,
+    unsupported_binding,
+    unresolved_symbol
 };
 
 struct ParseError

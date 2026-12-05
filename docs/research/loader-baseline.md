@@ -113,6 +113,35 @@ fixture against `llvm-objdump-21 --macho --exports-trie`:
 | Consumer | `_maccompat_table_bind` | `0x1008` |
 | Consumer | `_maccompat_weak_bind` | `0x1010` |
 
+### Explicit-provider binding
+
+`map_provider` and `bind_image` in `include/logic_compat/macho/binding.hpp`
+stage the controlled two-dylib case. The provider must have an install name,
+no dependencies or chained imports, and a modern export trie. The consumer
+must have one regular or weak dependency whose name matches that install name.
+Binding resolves ordinal 1 against the provider's trie, then applies the
+table and inline addends within the export's mapped segment. The binder
+resolves imports before staging the consumer, writes bind slots alongside
+rebases, and applies the original segment protections afterward. The result
+owns both mappings, and a failed bind leaves the supplied provider available.
+
+ASan+UBSan verified the existing SDK-free consumer against the original
+provider and against two replacements with the same install name. The
+replacements were built from the same source by omitting the definition of
+one exported array at a time:
+
+| Provider variant | Observed result |
+|---|---|
+| Both symbols | Consumer slots `0x1000` and `0x1008` point at provider `0x1000` plus `7` and `300`; slot `0x1010` points at provider `0x1400`. |
+| Weak symbol omitted | The two strong slots still resolve; slot `0x1010` is null. |
+| Strong symbol omitted | Returns `unresolved_symbol` for `_maccompat_strong_data`. |
+
+Additional tests cover a negative table addend, an out-of-segment result,
+provider identity mismatch and retry after a missing strong symbol. The scope
+is direct, regular exports. Special ordinals, dependency path search, recursive
+loading, re-exports, thread-local exports, resolvers, weak coalescing, and
+addends on missing weak symbols remain unsupported. No guest code ran.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -192,8 +221,9 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Decode and apply bounded 64-bit chained rebases for import-free images.
 - [x] Decode chained imports and Intel 64-bit bind slots.
 - [x] Look up exports in the modern export trie.
-- [ ] Resolve regular/weak imports, apply binds,
-  and test the observed run-path tokens across an image graph. System paths
+- [x] Resolve regular and weak imports against one explicit provider and apply
+  bind slots on the SDK-free fixture.
+- [ ] Resolve run-path tokens and bind across an image graph. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.
 - [ ] Establish Darwin entry, thread and process contracts and initialization

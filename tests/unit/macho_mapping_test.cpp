@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/mapping.hpp>
 
+#include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
 
 #include <algorithm>
@@ -34,6 +35,10 @@ constexpr std::size_t starts = fixup_payload + 32;
 constexpr std::size_t data_starts = starts + 20;
 constexpr std::size_t first_fixup = data_file_offset + 4;
 constexpr std::size_t second_fixup = data_file_offset + 16;
+constexpr std::size_t linkedit = data + segment_size;
+constexpr std::size_t fixups_command = linkedit + segment_size;
+constexpr std::size_t first_library = fixups_command + 16;
+constexpr std::size_t dylib_command_size = 32;
 
 thread_local int calls_before_failure = -1;
 thread_local void* failed_address = nullptr;
@@ -109,8 +114,6 @@ std::vector<std::byte> universal_image()
 std::vector<std::byte> chained_image(unsigned format, unsigned chain_page_size)
 {
     auto bytes = image_bytes();
-    constexpr auto linkedit = data + segment_size;
-    constexpr auto fixups_command = linkedit + segment_size;
     put_le(bytes, 16, 5);
     put_le(bytes, 20, 4 * segment_size + 16);
     put_le(bytes, text + 32, page, 8);
@@ -158,10 +161,6 @@ std::vector<std::byte> chained_image(unsigned format, unsigned chain_page_size)
 std::vector<std::byte> binding_image(unsigned format)
 {
     auto bytes = chained_image(6, 4096);
-    constexpr auto linkedit = data + segment_size;
-    constexpr auto fixups_command = linkedit + segment_size;
-    constexpr auto first_library = fixups_command + 16;
-    constexpr auto dylib_command_size = 32;
     put_le(bytes, 16, 8);
     put_le(bytes, 20, 4 * segment_size + 16 + 3 * dylib_command_size);
     put_le(bytes, text + 48, 480, 8);
@@ -210,6 +209,54 @@ std::vector<std::byte> binding_image(unsigned format)
            (std::uint64_t{1} << 63) | (std::uint64_t{255} << 24) | (std::uint64_t{3} << 51), 8);
     put_le(bytes, second_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{7} << 24) | 1, 8);
     return bytes;
+}
+
+std::vector<std::byte> single_dependency_consumer()
+{
+    auto bytes = binding_image(2);
+    put_le(bytes, 12, 6);
+    put_le(bytes, 16, 7);
+    put_le(bytes, 20, 4 * segment_size + 16 + 2 * dylib_command_size);
+    put_le(bytes, fixup_payload + 80, 1);
+    put_le(bytes, fixup_payload + 88, 1 | (1U << 8) | (7U << 9));
+    put_le(bytes, fixup_payload + 92, 0);
+    put_le(bytes, second_fixup, (std::uint64_t{1} << 63) | 1, 8);
+    put_le(bytes, data + 60, 1);
+    return bytes;
+}
+
+std::vector<std::byte> binding_provider(bool has_weak_symbol)
+{
+    auto bytes = single_dependency_consumer();
+    bytes[first_library + 24] = std::byte{'b'};
+    put_le(bytes, fixup_payload + 12, 80);
+    put_le(bytes, fixup_payload + 16, 0);
+    put_le(bytes, starts + 12, 0);
+    put_le(bytes, linkedit + 48, 256, 8);
+    constexpr std::size_t export_command = first_library + dylib_command_size;
+    constexpr std::size_t export_payload = fixup_payload + 160;
+    const std::vector<unsigned char> trie =
+        has_weak_symbol
+            ? std::vector<unsigned char>{0,   2,    '_',  'f', 'i', 'r', 's',  't',  0,  19,
+                                         '_', 's',  'e',  'c', 'o', 'n', 'd',  0,    24, 3,
+                                         0,   0xa0, 0x60, 0,   3,   0,   0xc0, 0x60, 0}
+            : std::vector<unsigned char>{0, 1,  '_', 'f', 'i',  'r',  's', 't',
+                                         0, 10, 3,   0,   0xa0, 0x60, 0};
+    put_le(bytes, export_command, 0x80000033);
+    put_le(bytes, export_command + 8, export_payload);
+    put_le(bytes, export_command + 12, trie.size());
+    for (std::size_t index = 0; index < trie.size(); ++index)
+    {
+        bytes[export_payload + index] = static_cast<std::byte>(trie[index]);
+    }
+    return bytes;
+}
+
+std::uintptr_t pointer_at(const std::byte* location)
+{
+    std::uintptr_t pointer = 0;
+    std::memcpy(&pointer, location, sizeof(pointer));
+    return pointer;
 }
 
 std::string permissions_at(std::uintptr_t target)
@@ -373,12 +420,6 @@ TEST(MachOMapping, AppliesChainedRebasesBeforeSealingReadOnlyPages)
         ASSERT_TRUE(result) << result.error().message;
         const auto* base = result->host_base();
         EXPECT_EQ(permissions_at(reinterpret_cast<std::uintptr_t>(base + 3 * page)), "r--p");
-        const auto pointer_at = [](const std::byte* location)
-        {
-            std::uintptr_t pointer = 0;
-            std::memcpy(&pointer, location, sizeof(pointer));
-            return pointer;
-        };
         EXPECT_EQ(pointer_at(base + 3 * page + 4), reinterpret_cast<std::uintptr_t>(base + 0x100));
         EXPECT_EQ(pointer_at(base + 3 * page + 16),
                   reinterpret_cast<std::uintptr_t>(base + 4 * page));
@@ -465,4 +506,66 @@ TEST(MachOFixups, RejectsMalformedImportTablesAndBindSlots)
     rejects(fixup_payload + 112 + 14, 'x', 1);
     rejects(second_fixup, (std::uint64_t{1} << 63) | 2, 8);
     rejects(second_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{1} << 32), 8);
+}
+
+TEST(MachOBinding, WritesBothAddendsAndKeepsProviderAlive)
+{
+    using logic_compat::macho::bind_image;
+    using logic_compat::macho::map_provider;
+    auto provider = map_provider(binding_provider(true));
+    ASSERT_TRUE(provider) << provider.error().message;
+    const auto image = bind_image(single_dependency_consumer(), std::move(*provider));
+    ASSERT_TRUE(image) << image.error().message;
+    const auto* consumer_base = image->consumer().host_base();
+    const auto* provider_base = image->provider().host_base();
+    EXPECT_EQ(pointer_at(consumer_base + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(provider_base + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(consumer_base + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(provider_base + 3 * page + 64));
+    EXPECT_EQ(permissions_at(reinterpret_cast<std::uintptr_t>(consumer_base + 3 * page)), "r--p");
+}
+
+TEST(MachOBinding, MissingStrongImportLeavesProviderAvailableForWeakRetry)
+{
+    using logic_compat::macho::bind_image;
+    using logic_compat::macho::map_provider;
+    auto provider = map_provider(binding_provider(false));
+    ASSERT_TRUE(provider) << provider.error().message;
+    auto bytes = single_dependency_consumer();
+    put_le(bytes, fixup_payload + 88, 1 | (7U << 9));
+    const auto error = bind_image(bytes, std::move(*provider));
+    ASSERT_FALSE(error);
+    EXPECT_EQ(error.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(error.error().message.find("_second"), std::string::npos);
+
+    put_le(bytes, fixup_payload + 88, 1 | (1U << 8) | (7U << 9));
+    const auto image = bind_image(bytes, std::move(*provider));
+    ASSERT_TRUE(image) << image.error().message;
+    EXPECT_EQ(pointer_at(image->consumer().host_base() + 3 * page + 16), 0);
+}
+
+TEST(MachOBinding, RejectsWrongInstallNameAndOutOfRangeAddend)
+{
+    using logic_compat::macho::bind_image;
+    using logic_compat::macho::map_provider;
+    auto provider = map_provider(binding_provider(true));
+    ASSERT_TRUE(provider) << provider.error().message;
+    auto bytes = single_dependency_consumer();
+    constexpr auto dependency_name = first_library + dylib_command_size + 24;
+    bytes[dependency_name] = std::byte{'c'};
+    const auto wrong_library = bind_image(bytes, std::move(*provider));
+    ASSERT_FALSE(wrong_library);
+    EXPECT_EQ(wrong_library.error().code, ErrorCode::unsupported_binding);
+
+    bytes[dependency_name] = std::byte{'b'};
+    put_le(bytes, fixup_payload + 84, 4096);
+    const auto bad_addend = bind_image(bytes, std::move(*provider));
+    ASSERT_FALSE(bad_addend);
+    EXPECT_EQ(bad_addend.error().code, ErrorCode::unsupported_binding);
+
+    put_le(bytes, fixup_payload + 84, static_cast<std::uint32_t>(-256));
+    const auto bound = bind_image(bytes, std::move(*provider));
+    ASSERT_TRUE(bound) << bound.error().message;
+    EXPECT_EQ(pointer_at(bound->consumer().host_base() + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(bound->provider().host_base() + 3 * page + 31));
 }

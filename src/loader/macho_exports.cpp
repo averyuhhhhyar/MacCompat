@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/exports.hpp>
 
+#include "macho_exports_internal.hpp"
+
 #include <algorithm>
 #include <array>
 #include <span>
@@ -210,6 +212,22 @@ std::expected<std::optional<Export>, ParseError> walk_trie(Bytes trie, std::stri
 
 } // namespace
 
+std::expected<std::optional<Export>, ParseError>
+detail::lookup_export_in_trie(Bytes trie, std::string_view symbol, std::size_t dependency_count,
+                              std::uint64_t file_offset)
+{
+    if (symbol.size() > max_name_length || symbol.find('\0') != std::string_view::npos)
+    {
+        return std::unexpected(
+            ParseError{ErrorCode::unsupported_exports, file_offset, "invalid export lookup name"});
+    }
+    if (symbol.empty())
+    {
+        return std::nullopt;
+    }
+    return walk_trie(trie, symbol, dependency_count, file_offset);
+}
+
 std::expected<std::optional<Export>, ParseError> lookup_export(const std::vector<std::byte>& bytes,
                                                                std::string_view symbol)
 {
@@ -225,21 +243,13 @@ std::expected<std::optional<Export>, ParseError> lookup_export(const std::vector
     }
     const auto [offset, size] = *image->exports_trie;
     const auto file_offset = image->slice_offset + offset;
-    if (symbol.size() > max_name_length || symbol.find('\0') != std::string_view::npos)
-    {
-        return std::unexpected(
-            ParseError{ErrorCode::unsupported_exports, file_offset, "invalid export lookup name"});
-    }
-    if (symbol.empty())
-    {
-        return std::nullopt;
-    }
     const auto dependencies = std::ranges::count_if(image->dynamic_libraries,
                                                     [](const DynamicLibrary& library)
                                                     {
                                                         return library.kind != "id";
                                                     });
-    return walk_trie(Bytes(bytes).subspan(file_offset, size), symbol, dependencies, file_offset);
+    return detail::lookup_export_in_trie(Bytes(bytes).subspan(file_offset, size), symbol,
+                                         dependencies, file_offset);
 }
 
 } // namespace logic_compat::macho

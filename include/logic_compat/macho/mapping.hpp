@@ -6,6 +6,11 @@
 namespace logic_compat::macho
 {
 
+namespace detail
+{
+class ImageStager;
+}
+
 enum class MappingMode
 {
     raw,
@@ -37,8 +42,7 @@ class MappedImage
     }
 
   private:
-    friend std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& bytes,
-                                                            MappingMode mode);
+    friend class detail::ImageStager;
     MappedImage(std::byte* base, std::uint64_t guest_base, std::size_t size) noexcept;
     void unmap() noexcept;
 

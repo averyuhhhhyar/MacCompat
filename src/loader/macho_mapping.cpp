@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/mapping.hpp>
 
+#include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
+
+#include "macho_exports_internal.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -31,6 +34,12 @@ struct Region
 {
     const Segment* segment;
     std::uint64_t end;
+};
+
+struct ResolvedBind
+{
+    std::uint64_t location;
+    std::uintptr_t value;
 };
 
 using Bytes = std::span<const std::byte>;
@@ -401,6 +410,15 @@ std::unexpected<ParseError> os_failure(std::uint64_t offset, const char* operati
 
 } // namespace
 
+class detail::ImageStager
+{
+  public:
+    static std::expected<MappedImage, ParseError> stage(const std::vector<std::byte>& bytes,
+                                                        const Inspection& image,
+                                                        std::span<const ChainedRebase> rebases,
+                                                        std::span<const ResolvedBind> binds);
+};
+
 std::expected<ChainedFixups, ParseError> inspect_chained_fixups(const std::vector<std::byte>& bytes)
 {
     auto image = inspect_bytes(bytes);
@@ -461,13 +479,31 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
     {
         return std::unexpected(image.error());
     }
+    if (mode == MappingMode::chained_rebases)
+    {
+        auto decoded = decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size),
+                                     *image, true);
+        if (!decoded)
+        {
+            return std::unexpected(std::move(decoded.error()));
+        }
+        return detail::ImageStager::stage(bytes, *image, decoded->rebases, {});
+    }
+    return detail::ImageStager::stage(bytes, *image, {}, {});
+}
+
+std::expected<MappedImage, ParseError>
+detail::ImageStager::stage(const std::vector<std::byte>& bytes, const Inspection& image,
+                           std::span<const ChainedRebase> rebases,
+                           std::span<const ResolvedBind> binds)
+{
     const auto reject = [&](std::string message)
     {
         return std::unexpected(
-            ParseError{ErrorCode::unsupported_mapping, image->slice_offset, std::move(message)});
+            ParseError{ErrorCode::unsupported_mapping, image.slice_offset, std::move(message)});
     };
-    if (image->file_type != "executable" && image->file_type != "dynamic library" &&
-        image->file_type != "bundle")
+    if (image.file_type != "executable" && image.file_type != "dynamic library" &&
+        image.file_type != "bundle")
     {
         return reject("only executable, dylib and bundle images can be mapped");
     }
@@ -475,13 +511,13 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
     const long host_page_size = sysconf(_SC_PAGESIZE);
     if (host_page_size <= 0)
     {
-        return std::unexpected(ParseError{ErrorCode::mapping_failed, image->slice_offset,
+        return std::unexpected(ParseError{ErrorCode::mapping_failed, image.slice_offset,
                                           "cannot query host page size"});
     }
     const auto page_size = static_cast<std::uint64_t>(host_page_size);
     std::uint64_t page_zero_end = 0;
     std::vector<Region> regions;
-    for (const auto& segment : image->segments)
+    for (const auto& segment : image.segments)
     {
         if (segment.name == "__PAGEZERO")
         {
@@ -544,30 +580,19 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
         return reject("virtual image span exceeds the 512 MiB mapping limit");
     }
 
-    std::vector<ChainedRebase> rebases;
-    if (mode == MappingMode::chained_rebases)
-    {
-        auto decoded = decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size),
-                                     *image, true);
-        if (!decoded)
-        {
-            return std::unexpected(std::move(decoded.error()));
-        }
-        rebases = std::move(decoded->rebases);
-    }
-
     const auto size = static_cast<std::size_t>(guest_end - guest_base);
     void* reservation = mmap(nullptr, size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (reservation == MAP_FAILED)
     {
-        return os_failure(image->slice_offset, "cannot reserve segment address space", errno);
+        return os_failure(image.slice_offset, "cannot reserve segment address space", errno);
     }
     MappedImage mapping(static_cast<std::byte*>(reservation), guest_base, size);
     auto rebase = rebases.begin();
+    auto bind = binds.begin();
     for (const auto& region : regions)
     {
         const auto& segment = *region.segment;
-        const auto file_offset = image->slice_offset + segment.file_offset;
+        const auto file_offset = image.slice_offset + segment.file_offset;
         auto* destination = mapping.host_base() + (segment.virtual_address - guest_base);
         const auto length = static_cast<std::size_t>(region.end - segment.virtual_address);
         if (segment.file_size != 0)
@@ -585,6 +610,12 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
                 std::memcpy(mapping.host_base() + rebase->location, &pointer, sizeof(pointer));
                 ++rebase;
             }
+            while (bind != binds.end() && bind->location < region.end - guest_base)
+            {
+                std::memcpy(mapping.host_base() + bind->location, &bind->value,
+                            sizeof(bind->value));
+                ++bind;
+            }
         }
         if (mprotect(destination, length, native_protection(segment.initial_protection)) != 0)
         {
@@ -592,6 +623,185 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
         }
     }
     return mapping;
+}
+
+MappedProvider::MappedProvider(MappedImage mapping, Inspection inspection,
+                               std::vector<std::byte> trie)
+    : mapping_(std::move(mapping)), inspection_(std::move(inspection)), trie_(std::move(trie))
+{
+}
+
+BoundImage::BoundImage(MappedImage provider, MappedImage consumer) noexcept
+    : provider_(std::move(provider)), consumer_(std::move(consumer))
+{
+}
+
+std::expected<MappedProvider, ParseError> map_provider(const std::vector<std::byte>& bytes)
+{
+    auto image = inspect_bytes(bytes);
+    if (!image)
+    {
+        return std::unexpected(std::move(image.error()));
+    }
+    constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
+    if (image->file_type != "dynamic library" || image->dynamic_libraries.size() != 1 ||
+        image->dynamic_libraries.front().kind != "id" ||
+        image->dynamic_libraries.front().path.empty() || !image->exports_trie ||
+        image->exports_trie->size > max_provider_trie_size)
+    {
+        return std::unexpected(ParseError{
+            ErrorCode::unsupported_binding, image->slice_offset,
+            "provider needs an install name, no dependencies and a bounded export trie"});
+    }
+    const auto slice = Bytes(bytes).subspan(image->slice_offset, image->slice_size);
+    const auto fixups = decode_fixups(slice, *image, true);
+    if (!fixups)
+    {
+        return std::unexpected(fixups.error());
+    }
+    auto mapping = detail::ImageStager::stage(bytes, *image, fixups->rebases, {});
+    if (!mapping)
+    {
+        return std::unexpected(std::move(mapping.error()));
+    }
+    const auto trie = slice.subspan(image->exports_trie->file_offset, image->exports_trie->size);
+    return MappedProvider(std::move(*mapping), std::move(*image),
+                          std::vector<std::byte>(trie.begin(), trie.end()));
+}
+
+std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& bytes,
+                                                 MappedProvider&& provider)
+{
+    auto image = inspect_bytes(bytes);
+    if (!image)
+    {
+        return std::unexpected(std::move(image.error()));
+    }
+    const auto failure = [&](ErrorCode code, std::string message)
+    {
+        return std::unexpected(ParseError{code, image->slice_offset, std::move(message)});
+    };
+    const auto unsupported = [&](std::string message)
+    {
+        return failure(ErrorCode::unsupported_binding, std::move(message));
+    };
+    if (provider.mapping_.size() == 0)
+    {
+        return unsupported("provider has no mapping");
+    }
+    const auto& dependency_name = provider.inspection_.dynamic_libraries.front().path;
+    const DynamicLibrary* dependency = nullptr;
+    for (const auto& library : image->dynamic_libraries)
+    {
+        if (library.kind == "id")
+        {
+            continue;
+        }
+        if (dependency || (library.kind != "load" && library.kind != "weak load"))
+        {
+            return unsupported("consumer needs exactly one regular or weak dependency");
+        }
+        dependency = &library;
+    }
+    if (image->file_type != "dynamic library" || !dependency || dependency->path != dependency_name)
+    {
+        return unsupported("consumer dependency does not match provider install name");
+    }
+    auto fixups =
+        decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size), *image, false);
+    if (!fixups)
+    {
+        return std::unexpected(std::move(fixups.error()));
+    }
+
+    struct Target
+    {
+        std::uint64_t offset;
+        std::uint64_t begin;
+        std::uint64_t end;
+    };
+    std::vector<std::optional<Target>> targets;
+    targets.reserve(fixups->imports.size());
+    const auto provider_base = provider.mapping_.guest_base();
+    const auto trie_file_offset =
+        provider.inspection_.slice_offset + provider.inspection_.exports_trie->file_offset;
+    for (const auto& import : fixups->imports)
+    {
+        if (import.library_ordinal != 1)
+        {
+            return unsupported("unsupported library ordinal for " + import.symbol);
+        }
+        auto exported =
+            detail::lookup_export_in_trie(provider.trie_, import.symbol, 0, trie_file_offset);
+        if (!exported)
+        {
+            return std::unexpected(std::move(exported.error()));
+        }
+        if (!*exported)
+        {
+            if (!import.weak_import)
+            {
+                return failure(ErrorCode::unresolved_symbol,
+                               "missing strong import " + import.symbol);
+            }
+            targets.push_back(std::nullopt);
+            continue;
+        }
+        const auto& symbol = **exported;
+        if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
+        {
+            return unsupported("unsupported export kind for " + import.symbol);
+        }
+        const auto segment = std::ranges::find_if(
+            provider.inspection_.segments,
+            [&](const Segment& candidate)
+            {
+                if (candidate.virtual_address < provider_base || candidate.initial_protection == 0)
+                {
+                    return false;
+                }
+                const auto begin = candidate.virtual_address - provider_base;
+                return symbol.value >= begin && symbol.value - begin < candidate.virtual_size;
+            });
+        if (segment == provider.inspection_.segments.end())
+        {
+            return unsupported("export is outside accessible provider segments: " + import.symbol);
+        }
+        const auto begin = segment->virtual_address - provider_base;
+        targets.push_back(Target{symbol.value, begin, begin + segment->virtual_size});
+    }
+
+    std::vector<ResolvedBind> binds;
+    binds.reserve(fixups->binds.size());
+    for (const auto& bind : fixups->binds)
+    {
+        const auto& target = targets[bind.import_index];
+        const auto& import = fixups->imports[bind.import_index];
+        if (!target)
+        {
+            if (import.addend != 0 || bind.inline_addend != 0)
+            {
+                return unsupported("missing weak import has an addend: " + import.symbol);
+            }
+            binds.push_back({bind.location, 0});
+            continue;
+        }
+        // Mapping spans are bounded, so the offsets and differences fit in int64_t.
+        const auto offset = static_cast<std::int64_t>(target->offset + bind.inline_addend);
+        if (import.addend < static_cast<std::int64_t>(target->begin) - offset ||
+            import.addend >= static_cast<std::int64_t>(target->end) - offset)
+        {
+            return unsupported("bind addend leaves provider segment: " + import.symbol);
+        }
+        const auto* address = provider.mapping_.host_base() + (offset + import.addend);
+        binds.push_back({bind.location, reinterpret_cast<std::uintptr_t>(address)});
+    }
+    auto consumer = detail::ImageStager::stage(bytes, *image, fixups->rebases, binds);
+    if (!consumer)
+    {
+        return std::unexpected(std::move(consumer.error()));
+    }
+    return BoundImage(std::move(provider.mapping_), std::move(*consumer));
 }
 
 } // namespace logic_compat::macho

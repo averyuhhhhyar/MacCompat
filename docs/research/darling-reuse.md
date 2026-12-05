@@ -96,3 +96,15 @@ diagnostics and recursive dependency resolution. MacCompat uses it as a
 format reference and independently bounds every node, terminal and edge
 against byte spans; no upstream code was copied. Export flags were checked
 against the pinned XNU `loader.h` above.
+
+## Explicit-provider binding
+
+At the same Darling dyld pin,
+[`dyld3/ClosureBuilder.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/ClosureBuilder.cpp)
+(`addChainedFixupInfo`, `wmo_missingSymbolResolver`) builds import targets
+and uses a null target for missing weak imports. `MachOLoaded.cpp`
+(`fixupAllChainedFixups`) indexes that target table and adds the slot addend.
+Both carry Apple APSL 2.0 notices. The implementation depends on Clang blocks,
+dyld closures and shared-cache state. MacCompat uses the observed two-stage
+binding semantics with its own bounded decoder and mapping owner. No upstream
+code was imported.

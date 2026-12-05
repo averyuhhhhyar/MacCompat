@@ -136,8 +136,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   big-endian and non-Intel slices are not parsed. Universal container entries for
   other CPU types are listed/validated structurally but only the Intel slice is
   inspected.
-- Chained fixups and exports trie are reported as bounded extents only. No
-  fixup or trie decoding, dynamic bind opcodes, relocations listing,
+- The CLI reports chained-fixup and exports-trie extents; library APIs decode
+  supported chained fixups and export terminals. No dynamic bind opcodes, relocation listing,
   disassembly, fat nested containers, code-signature verification or byte-swapped
   universal support. Relocation ranges are bounds-checked only.
 - The whole file is read into RAM. There is no configurable size ceiling other
@@ -148,7 +148,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   checked against real supported binaries before relaxing or expanding policy.
 - The [segment mapper](research/loader-baseline.md#segment-mapping) prepares
   owned, protected raw images or applies the supported chained rebases on
-  import-free images. It cannot bind imports or transfer control.
+  import-free images. The [explicit binder](research/loader-baseline.md#explicit-provider-binding)
+  applies direct imports for one mapped provider. Neither transfers control.
   `inspect_chained_fixups` decodes imports and bind sites without resolving them.
   `lookup_export` reads modern export tries, including re-export and resolver
   metadata. It does not yet follow the dependency graph.
