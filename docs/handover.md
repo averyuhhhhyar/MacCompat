@@ -200,6 +200,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   uses opaque rectangle fills inside a callback-scoped context.
   The [separately linked GUI app](research/loader-baseline.md#separately-linked-intel-gui-application)
   binds standard framework install names and runs with an out-of-process X11 observer.
+  [`macho-run`](research/loader-baseline.md#standalone-launcher) now owns this startup path;
+  the executable and compatibility root are separate CLI inputs.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.

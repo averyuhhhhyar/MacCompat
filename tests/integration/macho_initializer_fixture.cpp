@@ -3,6 +3,7 @@
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/objc/image.hpp>
+#include <logic_compat/runtime/objc_provider.h>
 
 #include "../fixtures/macho_cfstring_fixture.h"
 #include "../fixtures/macho_objc_fixture.h"
@@ -13,15 +14,11 @@
 #include <logic_compat/appkit/application.hpp>
 #include <logic_compat/appkit/window.hpp>
 
-#include "../fixtures/macho_coregraphics_bridge.h"
 #include "../fixtures/macho_nswindow_fixture.h"
 #include "../fixtures/macho_window_fixture.h"
 #include "sdl_window_fixture.hpp"
-
+#include <logic_compat/runtime/coregraphics_provider.h>
 #include <optional>
-#endif
-#ifdef LOGIC_TEST_X11_CLOSE
-#include <sys/wait.h>
 #endif
 
 #include <algorithm>
@@ -30,7 +27,6 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
-#include <span>
 #include <string_view>
 
 #include <fcntl.h>
@@ -553,17 +549,11 @@ TEST(DarwinWriteAdapter, DoesNotOverwriteHostErrno)
     EXPECT_EQ(guest_error, 9);
 }
 
-constexpr MaccompatObjcFixtureBridge objc_bridge{
-    logic_compat_objc_allocate,       logic_compat_objc_register,
-    logic_compat_objc_get_class,      logic_compat_objc_selector,
-    logic_compat_objc_add_method,     logic_compat_objc_create_instance,
-    logic_compat_objc_dispose_object, logic_compat_objc_dispose_class,
-    logic_compat_objc_try_send_word,  logic_compat_objc_lookup_imp};
-
-bool install_objc_bridge(const BoundGraph& bound, std::size_t index = provider_index)
+bool install_objc_bridge(const BoundGraph& bound)
 {
-    auto* const slot =
-        writable_fixture_slot(bound, index, "_maccompat_fixture_host_objc", sizeof(objc_bridge));
+    const auto& objc_bridge = logic_compat::objc_provider;
+    auto* const slot = writable_fixture_slot(bound, provider_index, "_maccompat_fixture_host_objc",
+                                             sizeof(objc_bridge));
     if (!slot)
     {
         return false;
@@ -1127,12 +1117,16 @@ TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePubl
     ASSERT_NE(directory, nullptr);
     const auto root = std::filesystem::path(directory) / "standalone_gui";
     const auto bound = logic_compat::macho::bind_graph(
-        root / "ColorWindow", root, logic_compat::macho::AbsoluteInstallNames::under_allowed_root);
+        root / "ColorWindow", root / "root",
+        logic_compat::macho::AbsoluteInstallNames::under_provider_root);
     ASSERT_TRUE(bound) << bound.error().message;
     const auto& imports = bound->class_imports();
     ASSERT_EQ(imports.size(), 2U);
     ASSERT_EQ(imports[0].provider_index, imports[1].provider_index);
     const auto provider = imports[0].provider_index;
+    EXPECT_FALSE(bound->writable_export(provider, "_NSApp", bound->mappings()[provider].size()));
+    EXPECT_FALSE(bound->writable_export(provider, "_nonexistent", sizeof(MaccompatObject)));
+    EXPECT_FALSE(bound->writable_export(0, "_main", sizeof(MaccompatObject)));
     const std::array allowed{ImportedClass{provider, "NSApplication"},
                              ImportedClass{provider, "NSWindow"}};
 
@@ -1162,136 +1156,16 @@ TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePubl
     std::memcpy(slot, &imports[0].target, sizeof(std::uintptr_t));
     const auto registered = logic_compat::objc::register_image(*bound, 0, allowed);
     ASSERT_TRUE(registered) << registered.error().message;
+    for (const auto& imported : imports)
+    {
+        MaccompatClass handle{};
+        std::memcpy(&handle, bound->mappings().front().host_base() + imported.slot_offset,
+                    sizeof(MaccompatClass));
+        EXPECT_EQ(handle, logic_compat_objc_get_class(imported.class_name.c_str()));
+    }
     logic_compat_objc_dispose_class(*registered);
 }
 
-#ifdef LOGIC_TEST_X11_CLOSE
-int run_standalone_gui()
-{
-    using logic_compat::macho::AbsoluteInstallNames;
-    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
-    if (!directory)
-    {
-        return EXIT_FAILURE;
-    }
-    const auto root = std::filesystem::path(directory) / "standalone_gui";
-    const auto bound = logic_compat::macho::bind_graph(root / "ColorWindow", root,
-                                                       AbsoluteInstallNames::under_allowed_root);
-    if (!bound)
-    {
-        std::cerr << bound.error().message << '\n';
-        return EXIT_FAILURE;
-    }
-    const auto& entry = bound->main_entry();
-    const auto& edges = bound->graph().images.front().dependencies;
-    const auto provider = [&edges](std::string_view name) -> std::optional<std::size_t>
-    {
-        const auto edge =
-            std::ranges::find(edges, name, &logic_compat::macho::DependencyEdge::load_path);
-        return edge == edges.end() ? std::nullopt : std::optional(edge->image_index);
-    };
-    const auto appkit = provider("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit");
-    const auto graphics =
-        provider("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics");
-    const auto objc = provider("/usr/lib/libobjc.A.dylib");
-    if (!entry || !*entry || (*entry)->stack_size || !bound->initializers() ||
-        !bound->initializers()->empty() || edges.size() != 3 || !appkit || !graphics || !objc ||
-        !install_objc_bridge(*bound, *objc) || !install_coregraphics_bridge(*bound, *graphics))
-    {
-        return EXIT_FAILURE;
-    }
-    logic_compat::appkit::Window window;
-    logic_compat::appkit::Application application(window);
-    const auto app = application.receiver();
-    const auto app_data = std::as_bytes(std::span(&app, 1));
-    auto* const app_slot = writable_fixture_slot(*bound, *appkit, "_NSApp", app_data.size());
-    if (!app || !app_slot)
-    {
-        return EXIT_FAILURE;
-    }
-    std::memcpy(app_slot, app_data.data(), app_data.size());
-    using logic_compat::objc::ImportedClass;
-    const std::array imported{ImportedClass{*appkit, "NSApplication"},
-                              ImportedClass{*appkit, "NSWindow"}};
-    const auto cls = logic_compat::objc::register_image(*bound, 0, imported);
-    if (!cls)
-    {
-        std::cerr << cls.error().message << '\n';
-        return EXIT_FAILURE;
-    }
-    for (const auto& expected : imported)
-    {
-        const auto& imports = bound->class_imports();
-        const auto slot =
-            std::ranges::find_if(imports,
-                                 [&](const auto& binding)
-                                 {
-                                     return binding.image_index == 0 &&
-                                            binding.provider_index == expected.provider_index &&
-                                            binding.class_name == expected.name;
-                                 });
-        if (slot == imports.end())
-        {
-            return EXIT_FAILURE;
-        }
-        MaccompatClass handle{};
-        std::memcpy(&handle, bound->mappings().front().host_base() + slot->slot_offset,
-                    sizeof(MaccompatClass));
-        if (!handle || handle != logic_compat_objc_get_class(slot->class_name.c_str()))
-        {
-            return EXIT_FAILURE;
-        }
-        std::cout << "ColorWindow class reference resolved: " << slot->class_name << '\n';
-    }
-    for (const auto& edge : edges)
-    {
-        std::cout << "ColorWindow bound " << edge.load_path << '\n';
-    }
-    std::cout << std::flush;
-    const auto guest_pid = static_cast<unsigned long>(getpid());
-    const auto observer_pid = fork();
-    if (observer_pid == 0)
-    {
-        std::exit(observe_standalone_gui(guest_pid) ? EXIT_SUCCESS : EXIT_FAILURE);
-    }
-    int status = EXIT_FAILURE;
-    if (observer_pid > 0)
-    {
-        using Entry = int (*)(int, const char**, const char**, const char**);
-        const char* args[] = {"ColorWindow", nullptr};
-        const char* empty[] = {nullptr};
-        auto* const target = bound->mappings().front().host_base() + (*entry)->target_offset;
-        status = reinterpret_cast<Entry>(target)(1, args, empty, empty);
-        std::cerr << "ColorWindow main returned " << status << '\n';
-        int observer_status = 0;
-        pid_t waited;
-        do
-        {
-            waited = waitpid(observer_pid, &observer_status, 0);
-        } while (waited < 0 && errno == EINTR);
-        if (waited != observer_pid || !WIFEXITED(observer_status) ||
-            WEXITSTATUS(observer_status) != EXIT_SUCCESS || window.receiver())
-        {
-            status = EXIT_FAILURE;
-        }
-    }
-    logic_compat_objc_dispose_class(*cls);
-    return status;
-}
-
-TEST(MachOInitializerFixtureDeathTest, StandaloneGuiUsesStandardFrameworkImports)
-{
-    const auto* driver = std::getenv("SDL_VIDEO_DRIVER");
-    if (!driver || std::string_view(driver) != "x11")
-    {
-        GTEST_SKIP() << "Standalone GUI acceptance test requires an X11 display";
-    }
-    GTEST_FLAG_SET(death_test_style, "threadsafe");
-    ASSERT_EXIT(std::exit(run_standalone_gui()), ::testing::ExitedWithCode(EXIT_SUCCESS),
-                "ColorWindow main returned 0");
-    std::cout << "Standalone Intel Mach-O GUI app returned 0 after external X11 verification\n";
-}
-#endif
 #endif
 
 } // namespace

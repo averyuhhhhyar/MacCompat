@@ -77,6 +77,9 @@ class BoundGraph
     {
         return class_imports_;
     }
+    // Resolve a regular data export in the mapped image and bound the whole write.
+    [[nodiscard]] std::expected<std::byte*, ParseError>
+    writable_export(std::size_t image_index, std::string_view name, std::size_t width) const;
 
   private:
     friend std::expected<BoundGraph, ParseError>

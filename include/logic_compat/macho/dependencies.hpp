@@ -28,7 +28,9 @@ struct DependencyGraph
 enum class AbsoluteInstallNames
 {
     host_paths,
-    under_allowed_root
+    under_allowed_root,
+    // Dependencies stay under the root; the explicitly named entry may live elsewhere.
+    under_provider_root
 };
 
 // Discovers regular and weak dylib edges without mapping or executing images.

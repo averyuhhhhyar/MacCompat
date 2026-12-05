@@ -466,3 +466,12 @@ live identity. MacCompat uses its existing registration pass and a snapshot
 from its own binder to identify authorized `NSApplication` and `NSWindow`
 references. It does not import the upstream runtime's remapping table or
 implement weak class imports, superclass remapping or class realization.
+
+### Standalone launcher
+
+The `mldr/loader.c` and dyld entry paths documented above were rechecked for
+the CLI boundary. Darling resolves and starts the guest dynamic linker; its
+Intel dyld start glue arranges the argument vectors and propagates `main`'s
+return. `macho-run` reuses MacCompat's validated binding, Objective-C class
+registration and direct entry call instead of importing a Darwin process
+bootstrap. The standalone path introduces no upstream code or dependencies.

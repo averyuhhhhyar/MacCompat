@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "macho_objc_fixture.h"
+#include <logic_compat/runtime/objc_provider.h>
 
-struct MaccompatObjcFixtureBridge maccompat_fixture_host_objc;
+struct MaccompatObjcProvider maccompat_fixture_host_objc;
 unsigned long _objc_empty_cache[2];
 
 MaccompatClass objc_allocateClassPair(MaccompatClass superclass, const char* name, size_t extra)

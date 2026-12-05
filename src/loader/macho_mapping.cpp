@@ -911,6 +911,67 @@ BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
 {
 }
 
+std::expected<std::byte*, ParseError>
+BoundGraph::writable_export(std::size_t image_index, std::string_view name, std::size_t width) const
+{
+    const auto failure = [&](std::string_view reason)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
+                                          std::string(name) + ": " + std::string(reason)});
+    };
+    if (image_index >= mappings_.size() || width == 0)
+    {
+        return failure("invalid image index or write size");
+    }
+    const auto& image = inspections_[image_index];
+    const auto& mapping = mappings_[image_index];
+    const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
+    if (!image.exports_trie || linkedit == image.segments.end() ||
+        !(linkedit->initial_protection & vm_read) ||
+        linkedit->virtual_address < mapping.guest_base())
+    {
+        return failure("missing readable export trie");
+    }
+    const auto [offset, size] = *image.exports_trie;
+    if (size > max_provider_trie_size || offset < linkedit->file_offset ||
+        !fits(linkedit->file_size, offset - linkedit->file_offset, size))
+    {
+        return failure("export trie is outside mapped __LINKEDIT");
+    }
+    const auto trie_offset =
+        linkedit->virtual_address - mapping.guest_base() + (offset - linkedit->file_offset);
+    if (!fits(mapping.size(), trie_offset, size))
+    {
+        return failure("export trie exceeds mapping");
+    }
+    auto symbol = detail::lookup_export_in_trie(
+        Bytes(mapping.host_base() + trie_offset, size), name,
+        graph_.images[image_index].dependencies.size(), image.slice_offset + offset);
+    if (!symbol)
+    {
+        return std::unexpected(std::move(symbol.error()));
+    }
+    if (!*symbol || (*symbol)->kind != ExportKind::regular || (*symbol)->resolver_offset)
+    {
+        return failure("missing regular data export");
+    }
+    const auto target = (*symbol)->value;
+    for (const auto& segment : image.segments)
+    {
+        if ((segment.initial_protection & (vm_read | vm_write)) != (vm_read | vm_write) ||
+            segment.virtual_address < mapping.guest_base())
+        {
+            continue;
+        }
+        const auto start = segment.virtual_address - mapping.guest_base();
+        if (target >= start && fits(segment.virtual_size, target - start, width))
+        {
+            return mapping.host_base() + target;
+        }
+    }
+    return failure("provider slot does not fit in writable data");
+}
+
 std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
                                                  const std::filesystem::path& allowed_root)
 {

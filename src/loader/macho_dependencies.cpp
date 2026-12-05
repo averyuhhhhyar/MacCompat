@@ -131,7 +131,8 @@ class Discovery
 
     std::expected<DependencyGraph, ParseError> discover(const fs::path& entry)
     {
-        auto canonical = candidate(entry);
+        auto canonical =
+            candidate(entry, absolute_names_ != AbsoluteInstallNames::under_provider_root);
         if (!canonical)
         {
             return std::unexpected(std::move(canonical.error()));
@@ -154,14 +155,15 @@ class Discovery
     {
         auto expanded = expand_path(path, image, run_path);
         if (expanded && path.starts_with('/') &&
-            absolute_names_ == AbsoluteInstallNames::under_allowed_root)
+            absolute_names_ != AbsoluteInstallNames::host_paths)
         {
             *expanded = root_ / expanded->relative_path();
         }
         return expanded;
     }
 
-    std::expected<std::optional<fs::path>, ParseError> candidate(const fs::path& path)
+    std::expected<std::optional<fs::path>, ParseError> candidate(const fs::path& path,
+                                                                 bool require_root = true)
     {
         if (++candidates_ > max_candidates || path.native().size() > max_path_bytes)
         {
@@ -178,7 +180,7 @@ class Discovery
             return error(ErrorCode::io, path, status.message());
         }
         const auto relative = resolved.lexically_relative(root_);
-        if (relative.empty() || *relative.begin() == "..")
+        if (require_root && (relative.empty() || *relative.begin() == ".."))
         {
             return error(ErrorCode::unsupported_dependency, resolved,
                          "path is outside the dependency root");

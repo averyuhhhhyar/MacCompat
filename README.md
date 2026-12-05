@@ -2,8 +2,10 @@
 
 An experimental x86_64 Linux project targeting Logic Pro 10.8. `macho-inspect` inspects
 little-endian 64-bit Intel Mach-O files and universal binaries without executing them.
-Runtime loading and macOS compatibility behavior are not implemented. The project is
-licensed under GPL-3.0-or-later; vendored components retain their upstream licenses.
+With `LOGIC_BUILD_SDL=ON`, the experimental [`macho-run` launcher](docs/research/loader-baseline.md#standalone-launcher)
+runs the SDK-free ColorWindow executable against an explicit compatibility root.
+Logic Pro startup is unverified. The project is licensed under GPL-3.0-or-later;
+vendored components retain their upstream licenses.
 
 ## Start developing
 

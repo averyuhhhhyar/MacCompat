@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/appkit/application.hpp>
+#include <logic_compat/appkit/window.hpp>
+#include <logic_compat/logging.hpp>
+#include <logic_compat/macho/binding.hpp>
+#include <logic_compat/objc/image.hpp>
+#include <logic_compat/platform.hpp>
+#include <logic_compat/runtime/coregraphics_provider.h>
+#include <logic_compat/runtime/objc_provider.h>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <cstring>
+#include <iostream>
+#include <span>
+
+namespace
+{
+
+using logic_compat::macho::BoundGraph;
+
+bool install(const BoundGraph& bound, std::size_t index, std::string_view name, const auto& value)
+{
+    const auto bytes = std::as_bytes(std::span(&value, 1));
+    const auto slot = bound.writable_export(index, name, bytes.size());
+    if (!slot)
+    {
+        logic_compat::log_error("provider {}: {}", bound.graph().images[index].path.string(),
+                                slot.error().message);
+        return false;
+    }
+    std::memcpy(*slot, bytes.data(), bytes.size());
+    return true;
+}
+
+int launch(const char* root, int argc, char** argv)
+{
+    using namespace logic_compat;
+    const auto bound =
+        macho::bind_graph(argv[0], root, macho::AbsoluteInstallNames::under_provider_root);
+    if (!bound)
+    {
+        log_error("cannot load {}: {}", argv[0], bound.error().message);
+        return EXIT_FAILURE;
+    }
+    const auto& entry = bound->main_entry();
+    if (!entry || !*entry || (*entry)->stack_size != 0)
+    {
+        log_error("expected an Intel executable with a validated LC_MAIN and default stack size");
+        return EXIT_FAILURE;
+    }
+    if (!bound->initializers() || !bound->initializers()->empty())
+    {
+        log_error("launcher requires an empty, valid initializer plan");
+        return EXIT_FAILURE;
+    }
+    const auto& images = bound->graph().images;
+    const auto& edges = images.front().dependencies;
+    const auto provider = [&](std::string_view name) -> std::optional<std::size_t>
+    {
+        const auto edge = std::ranges::find(edges, name, &macho::DependencyEdge::load_path);
+        if (edge == edges.end() || edge->weak || !images[edge->image_index].dependencies.empty())
+        {
+            return std::nullopt;
+        }
+        return edge->image_index;
+    };
+    const auto appkit = provider("/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit");
+    const auto graphics =
+        provider("/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics");
+    const auto objc = provider("/usr/lib/libobjc.A.dylib");
+    if (images.size() != 4 || edges.size() != 3 || !appkit || !graphics || !objc)
+    {
+        log_error("unsupported graph: expected direct AppKit, CoreGraphics and libobjc "
+                  "compatibility providers");
+        return EXIT_FAILURE;
+    }
+    appkit::Window window;
+    appkit::Application application(window);
+    if (!application.registered())
+    {
+        log_error("could not register AppKit runtime classes");
+        return EXIT_FAILURE;
+    }
+    constexpr MaccompatCoreGraphicsBridge coregraphics{CGContextSetRGBFillColor, CGContextFillRect};
+    if (!install(*bound, *objc, "_maccompat_fixture_host_objc", objc_provider) ||
+        !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics) ||
+        !install(*bound, *appkit, "_NSApp", application.receiver()))
+    {
+        return EXIT_FAILURE;
+    }
+    using objc::ImportedClass;
+    const std::array imported{ImportedClass{*appkit, "NSApplication"},
+                              ImportedClass{*appkit, "NSWindow"}};
+    const auto cls = objc::register_image(*bound, 0, imported);
+    if (!cls)
+    {
+        log_error("Objective-C registration failed: {}", cls.error().message);
+        return EXIT_FAILURE;
+    }
+    using Entry = int (*)(int, char**, const char**, const char**);
+    const char* empty[] = {nullptr};
+    auto* const target = bound->mappings().front().host_base() + (*entry)->target_offset;
+    log_info("starting {} at LC_MAIN", argv[0]);
+    const int status = reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
+    logic_compat_objc_dispose_class(*cls);
+    log_info("guest main returned {}", status);
+    return status;
+}
+
+void usage(std::ostream& out)
+{
+    out << "Usage: macho-run --root COMPATIBILITY_ROOT EXECUTABLE [ARG ...]\n";
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && std::string_view(argv[1]) == "--help")
+    {
+        usage(std::cout);
+        return EXIT_SUCCESS;
+    }
+    if (argc < 4 || std::string_view(argv[1]) != "--root" || !*argv[2] || !*argv[3])
+    {
+        usage(std::cerr);
+        return EXIT_FAILURE;
+    }
+    logic_compat::initialize_logging();
+    if constexpr (logic_compat::host_os_name() != "Linux" ||
+                  logic_compat::host_architecture_name() != "x86_64")
+    {
+        logic_compat::log_error("guest execution requires an x86_64 Linux host");
+        return EXIT_FAILURE;
+    }
+    return launch(argv[2], argc - 3, argv + 3);
+}

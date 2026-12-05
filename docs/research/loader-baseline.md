@@ -685,7 +685,7 @@ The binder resolves these absolute install names inside a temporary root:
 
 These are project-built compatibility providers. Clang emits class-reference
 slots for `[NSApplication sharedApplication]` and `[NSWindow alloc]`; `NSView`
-and `NSGraphicsContext` still use runtime lookup. The harness
+and `NSGraphicsContext` still use runtime lookup. The launcher
 populates the provider data, registers the executable's compiler-emitted
 delegate, and calls the validated entry on the host stack. A separate
 observer process finds the viewable 320 × 200 window by `_NET_WM_PID`,
@@ -711,6 +711,42 @@ The incremental GUI ASan build took 5.43 s and the no-op build took 0.01 s.
 All five Xvfb CTest targets passed with ASan+UBSan and leak detection;
 the Mach-O fixture took 1.23 s and passed three consecutive reruns.
 
+#### Standalone launcher
+
+`macho-run --root COMPATIBILITY_ROOT EXECUTABLE [ARG ...]` runs the validated
+Intel `LC_MAIN` on x86_64 Linux and returns the guest's exit status. The entry
+can be outside the root; all dependencies must resolve inside it. Provider
+slots are resolved from the mapped export trie and checked against writable
+segment bounds. This launcher supports the three leaf providers listed above,
+a default stack size, and an empty initializer plan. It supplies guest `argv`
+with empty environment and Apple vectors. There is no Darwin bootstrap stack
+or system dyld. Only run trusted guest code and providers: execution uses the
+launcher's address space and permissions.
+
+To build and run the example on an X11 display, use a new output directory
+and the installed Intel Mach-O cross-linker:
+
+```sh
+cmake --preset dev -B build/gui -DLOGIC_BUILD_SDL=ON -DSDL_X11=ON -DBUILD_TESTING=OFF
+cmake --build build/gui --target macho-run
+sh tests/fixtures/build_color_window.sh build/color-example clang-21 ld64.lld-21
+SDL_VIDEO_DRIVER=x11 build/gui/bin/macho-run --root build/color-example/root build/color-example/ColorWindow
+```
+
+Press Space and close the window for the successful guest exit. With the
+GUI sanitizer configuration below, `macho-run.color-window` runs the same CLI
+as a shell child and starts `color-window-observer` separately with its PID.
+Neither executable uses GoogleTest. The test requires the observer to verify
+both full frames and `DestroyNotify` and the launcher to exit with zero.
+It also checks missing-provider diagnostics and propagation of the guest's
+nonzero return on an unexpected argument.
+
+All six GUI ASan+UBSan CTest targets passed with leak detection. The launcher
+test took 0.20 s and passed three consecutive reruns. A clean `BUILD_TESTING=OFF`
+ASan build of `macho-run` took 33.59 s with ccache enabled and passed the same
+external Xvfb check when invoked directly. The incremental GUI sanitizer build
+took 8.06 s; a no-op build took 0.01 s.
+
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.
 The subsequent Ninja no-op build took 0.01 s; the Xvfb fixture test,
@@ -729,7 +765,7 @@ cmake --build build/asan-gui-fixture
 SDL_VIDEO_DRIVER=x11 ASAN_OPTIONS=exitcode=86:detect_leaks=1 \
     UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
     xvfb-run -a -s '-screen 0 1024x768x24' \
-    ctest --test-dir build/asan-gui-fixture -V -R '^macho-initializer.fixture$'
+    ctest --test-dir build/asan-gui-fixture -V -R '^(macho-initializer.fixture|macho-run.color-window)$'
 ```
 
 With SDL's dlopen-based X11 configuration, the lifecycle completed but

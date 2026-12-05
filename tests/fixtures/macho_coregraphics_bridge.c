@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "macho_coregraphics_bridge.h"
+#include <logic_compat/runtime/coregraphics_provider.h>
 
 struct MaccompatCoreGraphicsBridge maccompat_host_coregraphics;
 
