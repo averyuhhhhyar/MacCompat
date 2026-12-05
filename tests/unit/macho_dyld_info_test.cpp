@@ -9,6 +9,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -620,6 +621,90 @@ TEST_F(MachODyldInfoGraph, AppliesRebasesBindsAndLazyBindsAgainstDyldInfoExports
     EXPECT_EQ(slot(mapping, 2), image_base + 0x10);
     EXPECT_EQ(slot(mapping, 12), provider_base + 0x1040 + 5);
     EXPECT_EQ(slot(mapping, 13), 0);
+}
+
+TEST_F(MachODyldInfoGraph, BindsToHostImageSymbolsWhenNoFileProvidesTheInstallName)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::HostSymbol;
+    static std::array<char, 16> first{};
+    static const char second = 0;
+    const auto address = [](const auto& object)
+    {
+        return reinterpret_cast<std::uintptr_t>(&object);
+    };
+    const std::array symbols{HostSymbol{"_first", address(first), sizeof(first)},
+                             HostSymbol{"_second", address(second)}};
+    constexpr std::string_view host_name = "/maccompat-test/libhost.dylib";
+    const std::array hosts{HostImage{host_name, symbols},
+                           HostImage{"/maccompat-test/unused.dylib", {}}};
+    auto image = consumer();
+    image.dependencies = {std::string(host_name)};
+    write("consumer", image);
+    const auto bind = [&](std::span<const HostImage> images)
+    {
+        return logic_compat::macho::bind_graph(root_ / "consumer", root_,
+                                               AbsoluteInstallNames::host_paths, images);
+    };
+    const auto bound = bind(hosts);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->graph().images.size(), 2);
+    EXPECT_FALSE(bound->graph().images[0].host_provided);
+    EXPECT_TRUE(bound->graph().images[1].host_provided);
+    EXPECT_EQ(bound->graph().images[1].path, host_name);
+    EXPECT_EQ(bound->mappings()[1].size(), 0);
+    EXPECT_FALSE(bound->writable_export(1, "_first", 1));
+    ASSERT_TRUE(bound->initializers());
+    EXPECT_TRUE(bound->initializers()->empty());
+    const auto& mapping = bound->mappings()[0];
+    EXPECT_EQ(slot(mapping, 0), address(second));
+    EXPECT_EQ(slot(mapping, 12), address(first) + 5);
+    EXPECT_EQ(slot(mapping, 13), 0);
+
+    const auto missing = bind({});
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::missing_dependency);
+
+    const std::array without_second{HostImage{host_name, std::span(symbols).first(1)}};
+    const auto unresolved = bind(without_second);
+    ASSERT_FALSE(unresolved);
+    EXPECT_EQ(unresolved.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(unresolved.error().message.find("_second from host image " + std::string(host_name)),
+              std::string::npos)
+        << unresolved.error().message;
+
+    // _second has no size, so the addend of 5 that _first accepts is refused.
+    const std::array swapped{HostSymbol{"_first", address(second)},
+                             HostSymbol{"_second", address(first)}};
+    const std::array swapped_hosts{HostImage{host_name, swapped}};
+    const auto addend = bind(swapped_hosts);
+    ASSERT_FALSE(addend);
+    EXPECT_EQ(addend.error().code, ErrorCode::unsupported_binding);
+
+    const std::array duplicate{hosts[0], hosts[0]};
+    const auto repeated = bind(duplicate);
+    ASSERT_FALSE(repeated);
+    EXPECT_EQ(repeated.error().code, ErrorCode::unsupported_binding);
+}
+
+TEST_F(MachODyldInfoGraph, AFileUnderTheRootTakesPrecedenceOverAHostImage)
+{
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::HostSymbol;
+    static const char unused = 0;
+    const std::array symbols{HostSymbol{"_first", reinterpret_cast<std::uintptr_t>(&unused), 16},
+                             HostSymbol{"_second", reinterpret_cast<std::uintptr_t>(&unused)}};
+    const std::array hosts{HostImage{"@loader_path/provider", symbols}};
+    write("provider", provider());
+    write("consumer", consumer());
+    const auto bound = logic_compat::macho::bind_graph(
+        root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->graph().images.size(), 2);
+    EXPECT_FALSE(bound->graph().images[1].host_provided);
+    EXPECT_EQ(slot(bound->mappings()[0], 0),
+              reinterpret_cast<std::uintptr_t>(bound->mappings()[1].host_base()) + 0x1048);
 }
 
 TEST_F(MachODyldInfoGraph, ReportsAMissingStrongImportFromEitherBindTable)

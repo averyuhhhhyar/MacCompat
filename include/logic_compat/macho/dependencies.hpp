@@ -15,8 +15,10 @@ struct DependencyEdge
 
 struct DependencyImage
 {
+    // For a host-provided image this is its install name, not a file.
     std::filesystem::path path;
     std::vector<DependencyEdge> dependencies;
+    bool host_provided = false;
 };
 
 struct DependencyGraph

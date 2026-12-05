@@ -127,8 +127,9 @@ class Discovery
 {
   public:
     Discovery(fs::path root, detail::DependencySources* sources,
-              AbsoluteInstallNames absolute_names)
-        : root_(std::move(root)), sources_(sources), absolute_names_(absolute_names)
+              AbsoluteInstallNames absolute_names, std::span<const std::string_view> host_names)
+        : root_(std::move(root)), sources_(sources), absolute_names_(absolute_names),
+          host_names_(host_names)
     {
     }
 
@@ -271,7 +272,12 @@ class Discovery
     std::expected<std::size_t, ParseError> visit(const fs::path& path, const RunPathFrame* parent,
                                                  std::size_t depth)
     {
-        const auto existing = std::ranges::find(graph_.images, path, &DependencyImage::path);
+        const auto existing =
+            std::ranges::find_if(graph_.images,
+                                 [&](const DependencyImage& image)
+                                 {
+                                     return !image.host_provided && image.path == path;
+                                 });
         if (existing != graph_.images.end())
         {
             const auto index = static_cast<std::size_t>(existing - graph_.images.begin());
@@ -315,11 +321,15 @@ class Discovery
                              "unsupported dependency load kind for " + library.path);
             }
             auto dependency = resolve(library.path, frame);
-            if (!dependency)
+            const bool host_provided =
+                !dependency && dependency.error().code == ErrorCode::missing_dependency &&
+                std::ranges::find(host_names_, library.path) != host_names_.end();
+            if (!dependency && !host_provided)
             {
                 return std::unexpected(std::move(dependency.error()));
             }
-            auto target = visit(*dependency, &frame, depth + 1);
+            auto target =
+                host_provided ? visit_host(library.path) : visit(*dependency, &frame, depth + 1);
             if (!target)
             {
                 return std::unexpected(std::move(target.error()));
@@ -335,10 +345,38 @@ class Discovery
         return index;
     }
 
+    std::expected<std::size_t, ParseError> visit_host(const std::string& install_name)
+    {
+        const auto existing =
+            std::ranges::find_if(graph_.images,
+                                 [&](const DependencyImage& image)
+                                 {
+                                     return image.host_provided && image.path == install_name;
+                                 });
+        if (existing != graph_.images.end())
+        {
+            return static_cast<std::size_t>(existing - graph_.images.begin());
+        }
+        const auto index = graph_.images.size();
+        if (index >= max_images)
+        {
+            return error(ErrorCode::dependency_limit, install_name,
+                         "dependency graph size exceeds limit");
+        }
+        graph_.images.push_back({install_name, {}, true});
+        if (sources_)
+        {
+            sources_->images.emplace_back();
+            sources_->staging_order.push_back(index);
+        }
+        return index;
+    }
+
     fs::path root_;
     fs::path executable_directory_;
     detail::DependencySources* sources_;
     AbsoluteInstallNames absolute_names_;
+    std::span<const std::string_view> host_names_;
     DependencyGraph graph_;
     std::array<bool, max_images> active_{};
     std::size_t edges_ = 0;
@@ -346,10 +384,9 @@ class Discovery
     std::uint64_t remaining_bytes_ = max_source_bytes;
 };
 
-std::expected<DependencyGraph, ParseError> discover(const fs::path& entry,
-                                                    const fs::path& allowed_root,
-                                                    detail::DependencySources* sources,
-                                                    AbsoluteInstallNames absolute_names)
+std::expected<DependencyGraph, ParseError>
+discover(const fs::path& entry, const fs::path& allowed_root, detail::DependencySources* sources,
+         AbsoluteInstallNames absolute_names, std::span<const std::string_view> host_names)
 {
     if (!valid_path(entry.native()) || !valid_path(allowed_root.native()))
     {
@@ -362,7 +399,7 @@ std::expected<DependencyGraph, ParseError> discover(const fs::path& entry,
         return error(ErrorCode::io, allowed_root,
                      status ? status.message() : "dependency root is not a directory");
     }
-    return Discovery(std::move(root), sources, absolute_names).discover(entry);
+    return Discovery(std::move(root), sources, absolute_names, host_names).discover(entry);
 }
 
 } // namespace
@@ -370,14 +407,15 @@ std::expected<DependencyGraph, ParseError> discover(const fs::path& entry,
 std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path& entry,
                                                                  const fs::path& allowed_root)
 {
-    return discover(entry, allowed_root, nullptr, AbsoluteInstallNames::host_paths);
+    return discover(entry, allowed_root, nullptr, AbsoluteInstallNames::host_paths, {});
 }
 
 std::expected<DependencyGraph, ParseError>
 detail::discover_dependency_sources(const fs::path& entry, const fs::path& allowed_root,
-                                    DependencySources& sources, AbsoluteInstallNames absolute_names)
+                                    DependencySources& sources, AbsoluteInstallNames absolute_names,
+                                    std::span<const std::string_view> host_install_names)
 {
-    return discover(entry, allowed_root, &sources, absolute_names);
+    return discover(entry, allowed_root, &sources, absolute_names, host_install_names);
 }
 
 } // namespace logic_compat::macho

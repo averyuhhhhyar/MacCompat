@@ -16,6 +16,7 @@
 #include <limits>
 #include <span>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 
 #include <sys/mman.h>
@@ -443,6 +444,10 @@ class detail::ImageStager
                                                         std::span<const ChainedRebase> rebases,
                                                         std::span<const ResolvedBind> binds,
                                                         std::uint64_t span_limit = max_image_span);
+    static MappedImage host_placeholder() noexcept
+    {
+        return MappedImage(nullptr, 0, 0);
+    }
 };
 
 std::expected<ChainedFixups, ParseError> inspect_chained_fixups(const std::vector<std::byte>& bytes)
@@ -708,12 +713,16 @@ std::expected<MappedProvider, ParseError> map_provider(const std::vector<std::by
 namespace
 {
 
+using HostSymbols = std::unordered_map<std::string_view, const HostSymbol*>;
+
 struct ProviderView
 {
     const MappedImage& mapping;
     const Inspection& inspection;
     Bytes trie;
     std::size_t dependency_count;
+    const HostSymbols* host = nullptr;
+    std::string_view host_name = {};
 };
 
 std::expected<std::vector<ResolvedBind>, ParseError>
@@ -745,6 +754,28 @@ resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> provide
             return unsupported("unsupported library ordinal for " + import.symbol);
         }
         const auto& provider = providers[import.library_ordinal - 1];
+        if (provider.host)
+        {
+            const auto symbol = provider.host->find(import.symbol);
+            if (symbol != provider.host->end())
+            {
+                const auto* const address =
+                    reinterpret_cast<const std::byte*>(symbol->second->address);
+                const auto size = std::max<std::uint64_t>(symbol->second->size, 1);
+                targets.push_back(Target{address, 0, 0, size});
+            }
+            else if (import.weak_import)
+            {
+                targets.push_back(std::nullopt);
+            }
+            else
+            {
+                return failure(ErrorCode::unresolved_symbol,
+                               "missing strong import " + import.symbol + " from host image " +
+                                   std::string(provider.host_name));
+            }
+            continue;
+        }
         if (!provider.inspection.exports_trie || provider.trie.size() > max_provider_trie_size)
         {
             return unsupported("provider needs a bounded export trie for " + import.symbol);
@@ -1021,8 +1052,36 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                                                  const std::filesystem::path& allowed_root,
                                                  AbsoluteInstallNames absolute_names)
 {
+    return bind_graph(entry, allowed_root, absolute_names, {});
+}
+
+std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
+                                                 const std::filesystem::path& allowed_root,
+                                                 AbsoluteInstallNames absolute_names,
+                                                 std::span<const HostImage> host_images)
+{
+    std::vector<std::string_view> host_names;
+    std::unordered_map<std::string_view, HostSymbols> host_symbols;
+    for (const auto& host : host_images)
+    {
+        auto [entry_symbols, inserted] = host_symbols.try_emplace(host.install_name);
+        bool valid = inserted && !host.install_name.empty();
+        for (const auto& symbol : host.symbols)
+        {
+            valid = valid && !symbol.name.empty() && symbol.address != 0 &&
+                    entry_symbols->second.try_emplace(symbol.name, &symbol).second;
+        }
+        if (!valid)
+        {
+            return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
+                                              "invalid or duplicate host image or symbol: " +
+                                                  std::string(host.install_name)});
+        }
+        host_names.push_back(host.install_name);
+    }
     detail::DependencySources sources;
-    auto graph = detail::discover_dependency_sources(entry, allowed_root, sources, absolute_names);
+    auto graph = detail::discover_dependency_sources(entry, allowed_root, sources, absolute_names,
+                                                     host_names);
     if (!graph)
     {
         return std::unexpected(std::move(graph.error()));
@@ -1038,6 +1097,11 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         const auto& node = graph->images[index];
         const auto& source = sources.images[index];
         const auto& image = source.inspection;
+        if (node.host_provided)
+        {
+            staged[index].emplace(detail::ImageStager::host_placeholder());
+            continue;
+        }
         const auto with_path = [&](ParseError error)
         {
             error.message = node.path.string() + ": " + error.message;
@@ -1055,14 +1119,20 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         {
             const auto& provider = sources.images[edge.image_index];
             const auto& info = provider.inspection;
+            const auto& provider_node = graph->images[edge.image_index];
             Bytes trie;
             if (info.exports_trie)
             {
                 const auto [offset, size] = *info.exports_trie;
                 trie = Bytes(provider.bytes).subspan(info.slice_offset + offset, size);
             }
-            providers.push_back({*staged[edge.image_index], info, trie,
-                                 graph->images[edge.image_index].dependencies.size()});
+            providers.push_back(
+                {*staged[edge.image_index], info, trie, provider_node.dependencies.size()});
+            if (provider_node.host_provided)
+            {
+                providers.back().host_name = edge.load_path;
+                providers.back().host = &host_symbols.find(edge.load_path)->second;
+            }
         }
         auto binds = resolve_binds(*fixups, providers, image.slice_offset);
         if (!binds)

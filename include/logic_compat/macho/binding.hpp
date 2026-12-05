@@ -4,6 +4,9 @@
 #include <logic_compat/macho/dependencies.hpp>
 #include <logic_compat/macho/mapping.hpp>
 
+#include <span>
+#include <string_view>
+
 namespace logic_compat::macho
 {
 
@@ -57,6 +60,26 @@ struct BoundObjcDataImport
     std::uintptr_t target;
 };
 
+struct HostSymbol
+{
+    // Mach-O spelling, including the leading underscore of C symbols.
+    std::string_view name;
+    std::uintptr_t address;
+    // Bytes a bind addend may address. Zero permits only a zero addend.
+    std::size_t size = 0;
+};
+
+// A dependency implemented by the embedding process instead of a Mach-O file.
+// It satisfies a regular or weak load command whose path equals install_name
+// when no file for that path exists under the dependency root. Names and
+// symbol storage are borrowed for the duration of bind_graph; the addresses
+// must stay valid while the bound images can run.
+struct HostImage
+{
+    std::string_view install_name;
+    std::span<const HostSymbol> symbols;
+};
+
 class BoundGraph
 {
   public:
@@ -105,8 +128,10 @@ class BoundGraph
     writable_export(std::size_t image_index, std::string_view name, std::size_t width) const;
 
   private:
-    friend std::expected<BoundGraph, ParseError>
-    bind_graph(const std::filesystem::path&, const std::filesystem::path&, AbsoluteInstallNames);
+    friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
+                                                            const std::filesystem::path&,
+                                                            AbsoluteInstallNames,
+                                                            std::span<const HostImage>);
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                std::vector<Inspection> inspections, InitializerPlan initializers,
                MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
@@ -129,6 +154,11 @@ bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allo
 [[nodiscard]] std::expected<BoundGraph, ParseError>
 bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root,
            AbsoluteInstallNames absolute_names);
+// Host images have an empty mapping and inspection at their graph index, no
+// dependencies and no initializers. Duplicate install names are rejected.
+[[nodiscard]] std::expected<BoundGraph, ParseError>
+bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root,
+           AbsoluteInstallNames absolute_names, std::span<const HostImage> host_images);
 
 class MappedProvider
 {
