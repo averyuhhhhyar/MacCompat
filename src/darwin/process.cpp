@@ -8,9 +8,6 @@
 
 static_assert(std::is_same_v<pid_t, i32>);
 static_assert(std::is_same_v<uid_t, u32>);
-static_assert(sizeof(LogicCompatMachTimebaseInfo) == 8 &&
-              alignof(LogicCompatMachTimebaseInfo) == 4);
-static_assert(offsetof(LogicCompatMachTimebaseInfo, denom) == 4);
 
 auto logic_compat_darwin_getpid() noexcept -> i32
 {
@@ -22,7 +19,13 @@ auto logic_compat_darwin_geteuid() noexcept -> u32
     return ::geteuid();
 }
 
-auto logic_compat_darwin_mach_absolute_time() noexcept -> u64
+namespace logic_compat::darwin
+{
+
+static_assert(sizeof(MachTimebaseInfo) == 8 && alignof(MachTimebaseInfo) == 4);
+static_assert(offsetof(MachTimebaseInfo, denom) == 4);
+
+auto mach_absolute_time() noexcept -> u64
 {
     constexpr u64 nanoseconds_per_second = 1'000'000'000;
     timespec now{};
@@ -34,7 +37,7 @@ auto logic_compat_darwin_mach_absolute_time() noexcept -> u64
     return static_cast<u64>(now.tv_sec) * nanoseconds_per_second + static_cast<u64>(now.tv_nsec);
 }
 
-auto logic_compat_darwin_mach_timebase_info(LogicCompatMachTimebaseInfo* info) noexcept -> i32
+auto mach_timebase_info(MachTimebaseInfo* info) noexcept -> i32
 {
     constexpr i32 kern_invalid_argument = 4;
     if (!info)
@@ -45,3 +48,5 @@ auto logic_compat_darwin_mach_timebase_info(LogicCompatMachTimebaseInfo* info) n
     *info = {1, 1};
     return 0;
 }
+
+} // namespace logic_compat::darwin
