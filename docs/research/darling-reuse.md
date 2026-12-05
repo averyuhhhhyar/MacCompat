@@ -108,3 +108,14 @@ Both carry Apple APSL 2.0 notices. The implementation depends on Clang blocks,
 dyld closures and shared-cache state. MacCompat uses the observed two-stage
 binding semantics with its own bounded decoder and mapping owner. No upstream
 code was imported.
+
+## Dependency discovery and run paths
+
+The pinned Apple-origin `dyld3/ClosureBuilder.cpp` (APSL 2.0;
+`expandAtLoaderPath`, `forEachResolvedPathVar`, `recursiveLoadDependents`)
+expands `@loader_path` relative to the image that owns the reference and
+searches `LC_RPATH` from the requesting image back through its loaders.
+The implementation also handles shared-cache state, environment overrides,
+upward dependencies and closures. MacCompat implements the bounded
+filesystem discovery subset against the existing inspector instead of
+importing the closure builder or its dependencies.

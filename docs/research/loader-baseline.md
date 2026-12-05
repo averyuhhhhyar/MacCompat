@@ -142,6 +142,45 @@ is direct, regular exports. Special ordinals, dependency path search, recursive
 loading, re-exports, thread-local exports, resolvers, weak coalescing, and
 addends on missing weak symbols remain unsupported. No guest code ran.
 
+### Dependency discovery
+
+`discover_dependencies(entry, allowed_root)` in
+`include/logic_compat/macho/dependencies.hpp` reads the Intel metadata of
+each reachable dylib. `@loader_path` uses the owning image's directory.
+`@rpath` searches the requester's run paths before its ancestors', preserving
+load-command order. A run-path entry with `@loader_path` uses the directory of
+the image that declared it. The graph returns one node per canonical file and
+an ordered edge list for each image, including each edge's original path and
+weak flag. Active cycles and missing dependencies (including weak loads)
+produce distinct errors; an incomplete graph is never returned.
+
+The operation reads at most 64 MiB per image and caps images at 64, depth at
+32 images, edges at 1,024, run paths at 64 per image, and candidate probes at
+8,192. Canonical files must be within the supplied root. This checks
+containment for a stable on-disk fixture, not hostile concurrent filesystem
+changes. The discovery subset handles regular and weak loads, absolute
+paths, `@loader_path`, and `@rpath`; it does not implement
+`@executable_path`, re-export and upward edges, environment overrides, or
+the shared cache. It neither maps nor binds the discovered images.
+
+The SDK-free three-dylib fixture uses `tests/fixtures/macho_probe.c` as the
+object for all three dylibs. Build with the same Clang/LLD target and platform
+options as above. Link from leaf to root, using `-needed_library` with each
+child's file path and the following install names and run paths:
+
+| File relative to bundle | Install name | Run path | Child |
+|---|---|---|---|
+| `lib/libtail.dylib` | `@rpath/libtail.dylib` | — | — |
+| `sub/libmiddle.dylib` | `@loader_path/sub/libmiddle.dylib` | `@loader_path/missing` | Tail |
+| `libroot.dylib` | `@loader_path/../libroot.dylib` | `@loader_path/lib` | Middle |
+
+LLVM verified the declared dependencies. An ASan+UBSan probe discovered all
+three files, finding the tail via the root's inherited run path after the
+middle path missed. Removing the tail returned `missing_dependency` at the
+middle image. Relinking the middle with the root as its child returned
+`dependency_cycle`. Focused tests also verify requester-first precedence,
+canonical alias deduplication, out-of-root symlink rejection, and the bounds.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -223,7 +262,8 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Look up exports in the modern export trie.
 - [x] Resolve regular and weak imports against one explicit provider and apply
   bind slots on the SDK-free fixture.
-- [ ] Resolve run-path tokens and bind across an image graph. System paths
+- [x] Discover a transitive three-dylib graph using `@loader_path` and `@rpath`.
+- [ ] Bind across the discovered graph and implement additional path policies. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.
 - [ ] Establish Darwin entry, thread and process contracts and initialization

@@ -25,7 +25,11 @@ enum class ErrorCode
     unsupported_fixups,
     unsupported_exports,
     unsupported_binding,
-    unresolved_symbol
+    unresolved_symbol,
+    missing_dependency,
+    unsupported_dependency,
+    dependency_cycle,
+    dependency_limit
 };
 
 struct ParseError
@@ -145,6 +149,7 @@ struct Options
 {
     bool collect_symbols = false;
     std::size_t maximum_symbols = 1000;
+    std::optional<std::uint64_t> maximum_file_bytes = std::nullopt;
 };
 
 [[nodiscard]] std::expected<Inspection, ParseError>

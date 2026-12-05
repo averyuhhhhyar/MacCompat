@@ -59,7 +59,8 @@ include(CTest)
 add_subdirectory(third_party)
 
 add_library(logic_macho
-    src/loader/macho_exports.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
+    src/loader/macho_dependencies.cpp src/loader/macho_exports.cpp
+    src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 
@@ -82,7 +83,8 @@ target_link_libraries(macho-inspect
 
 if(BUILD_TESTING)
     add_executable(macho-inspector-unit-tests
-        tests/unit/macho_inspector_test.cpp tests/unit/macho_mapping_test.cpp)
+        tests/unit/macho_dependencies_test.cpp tests/unit/macho_inspector_test.cpp
+        tests/unit/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests
         PRIVATE logic_warnings logic_options logic_macho GTest::gtest_main)
     if(BUILD_SHARED_LIBS)

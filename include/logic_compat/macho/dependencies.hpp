@@ -1,0 +1,35 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <logic_compat/macho/inspector.hpp>
+
+namespace logic_compat::macho
+{
+
+struct DependencyEdge
+{
+    std::string load_path;
+    std::size_t image_index;
+    bool weak;
+};
+
+struct DependencyImage
+{
+    std::filesystem::path path;
+    std::vector<DependencyEdge> dependencies;
+};
+
+struct DependencyGraph
+{
+    // The entry is first. Edges are in dependency load-command order.
+    std::vector<DependencyImage> images;
+};
+
+// Discovers regular and weak dylib edges without mapping or executing images.
+// Canonical files must be inside allowed_root. This is not a filesystem sandbox.
+// An absent weak dependency is also reported as an incomplete graph.
+[[nodiscard]] std::expected<DependencyGraph, ParseError>
+discover_dependencies(const std::filesystem::path& entry,
+                      const std::filesystem::path& allowed_root);
+
+} // namespace logic_compat::macho

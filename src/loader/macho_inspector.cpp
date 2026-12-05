@@ -878,13 +878,18 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     return inspection;
 }
 
-std::expected<std::vector<std::byte>, ParseError> read_file(const std::filesystem::path& path)
+std::expected<std::vector<std::byte>, ParseError> read_file(const std::filesystem::path& path,
+                                                            const Options& options)
 {
     std::error_code error;
     const auto file_size = std::filesystem::file_size(path, error);
     if (error)
     {
         return failure(ErrorCode::io, 0, "cannot determine file size: " + error.message());
+    }
+    if (options.maximum_file_bytes && file_size > *options.maximum_file_bytes)
+    {
+        return failure(ErrorCode::io, 0, "file exceeds the inspection size limit");
     }
     if (file_size > std::vector<std::byte>().max_size() ||
         file_size > static_cast<std::uint64_t>(std::numeric_limits<std::streamsize>::max()))
@@ -930,7 +935,7 @@ std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>
 std::expected<Inspection, ParseError> inspect_file(const std::filesystem::path& path,
                                                    Options options)
 {
-    auto bytes = read_file(path);
+    auto bytes = read_file(path, options);
     if (!bytes)
     {
         return std::unexpected(bytes.error());

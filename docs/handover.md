@@ -153,6 +153,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   `inspect_chained_fixups` decodes imports and bind sites without resolving them.
   `lookup_export` reads modern export tries, including re-export and resolver
   metadata. It does not yet follow the dependency graph.
+  [`discover_dependencies`](research/loader-baseline.md#dependency-discovery)
+  follows bounded `@loader_path` and `@rpath` edges. Its graph is not yet
+  connected to multi-image mapping or binding.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

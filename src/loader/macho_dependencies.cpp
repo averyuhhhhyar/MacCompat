@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/macho/dependencies.hpp>
+
+#include <algorithm>
+#include <array>
+#include <string_view>
+#include <system_error>
+#include <utility>
+
+namespace logic_compat::macho
+{
+namespace
+{
+
+namespace fs = std::filesystem;
+
+constexpr std::size_t max_images = 64;
+constexpr std::size_t max_depth = 32;
+constexpr std::size_t max_edges = 1024;
+constexpr std::size_t max_run_paths = 64;
+constexpr std::size_t max_candidates = 8192;
+constexpr std::size_t max_path_bytes = 4095;
+constexpr std::uint64_t max_file_bytes = 64 * 1024 * 1024;
+constexpr std::string_view loader_prefix = "@loader_path/";
+constexpr std::string_view run_path_prefix = "@rpath/";
+
+struct RunPathFrame
+{
+    const fs::path& image;
+    const std::vector<std::string>& run_paths;
+    const RunPathFrame* parent;
+};
+
+struct ImagePaths
+{
+    std::vector<std::string> run_paths;
+    std::vector<DynamicLibrary> libraries;
+};
+
+std::unexpected<ParseError> error(ErrorCode code, const fs::path& path, std::string message)
+{
+    return std::unexpected(ParseError{code, 0, path.string() + ": " + std::move(message)});
+}
+
+bool valid_path(std::string_view path)
+{
+    return !path.empty() && path.size() <= max_path_bytes &&
+           path.find('\0') == std::string_view::npos;
+}
+
+std::expected<fs::path, ParseError> expand_path(std::string_view path, const fs::path& image,
+                                                bool run_path)
+{
+    if (valid_path(path))
+    {
+        if (path.front() == '/')
+        {
+            return fs::path(path);
+        }
+        if (run_path && path == "@loader_path")
+        {
+            return image.parent_path();
+        }
+        if (path.starts_with(loader_prefix))
+        {
+            const auto tail = path.substr(loader_prefix.size());
+            if (!tail.empty() && tail.front() != '/')
+            {
+                return image.parent_path() / fs::path(tail);
+            }
+        }
+    }
+    return error(ErrorCode::unsupported_dependency, image,
+                 "unsupported dependency path: " + std::string(path.substr(0, max_path_bytes)));
+}
+
+std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, bool dependency)
+{
+    auto image = inspect_file(path, {.maximum_file_bytes = max_file_bytes});
+    if (!image)
+    {
+        return std::unexpected(ParseError{image.error().code, image.error().offset,
+                                          path.string() + ": " + image.error().message});
+    }
+    if (image->file_type != "dynamic library" &&
+        (dependency || (image->file_type != "executable" && image->file_type != "bundle")))
+    {
+        return error(ErrorCode::unsupported_dependency, path, "unexpected dependency image type");
+    }
+    if (image->run_paths.size() > max_run_paths || image->dynamic_libraries.size() > max_edges + 1)
+    {
+        return error(ErrorCode::dependency_limit, path, "too many run paths or dylib commands");
+    }
+    if (!std::ranges::all_of(image->run_paths, valid_path) ||
+        !std::ranges::all_of(image->dynamic_libraries, valid_path, &DynamicLibrary::path))
+    {
+        return error(ErrorCode::unsupported_dependency, path, "invalid run path or dylib name");
+    }
+    return ImagePaths{std::move(image->run_paths), std::move(image->dynamic_libraries)};
+}
+
+class Discovery
+{
+  public:
+    explicit Discovery(fs::path root) : root_(std::move(root))
+    {
+    }
+
+    std::expected<DependencyGraph, ParseError> discover(const fs::path& entry)
+    {
+        auto canonical = candidate(entry);
+        if (!canonical)
+        {
+            return std::unexpected(std::move(canonical.error()));
+        }
+        if (!*canonical)
+        {
+            return error(ErrorCode::missing_dependency, entry, "entry image is missing");
+        }
+        auto index = visit(**canonical, nullptr, 0);
+        if (!index)
+        {
+            return std::unexpected(std::move(index.error()));
+        }
+        return std::move(graph_);
+    }
+
+  private:
+    std::expected<std::optional<fs::path>, ParseError> candidate(const fs::path& path)
+    {
+        if (++candidates_ > max_candidates || path.native().size() > max_path_bytes)
+        {
+            return error(ErrorCode::dependency_limit, path, "dependency search limit exceeded");
+        }
+        std::error_code status;
+        auto resolved = fs::canonical(path, status);
+        if (status == std::errc::no_such_file_or_directory || status == std::errc::not_a_directory)
+        {
+            return std::nullopt;
+        }
+        if (status)
+        {
+            return error(ErrorCode::io, path, status.message());
+        }
+        const auto relative = resolved.lexically_relative(root_);
+        if (relative.empty() || *relative.begin() == "..")
+        {
+            return error(ErrorCode::unsupported_dependency, resolved,
+                         "path is outside the dependency root");
+        }
+        if (!fs::is_regular_file(resolved, status))
+        {
+            return error(ErrorCode::io, resolved,
+                         status ? status.message() : "dependency is not a regular file");
+        }
+        return resolved;
+    }
+
+    std::expected<fs::path, ParseError> resolve(std::string_view load_path,
+                                                const RunPathFrame& frame)
+    {
+        if (!valid_path(load_path))
+        {
+            return error(ErrorCode::unsupported_dependency, frame.image, "invalid dependency path");
+        }
+        if (load_path.starts_with(run_path_prefix))
+        {
+            const auto tail = load_path.substr(run_path_prefix.size());
+            if (tail.empty() || tail.front() == '/')
+            {
+                return error(ErrorCode::unsupported_dependency, frame.image,
+                             "invalid @rpath suffix");
+            }
+            for (auto owner = &frame; owner; owner = owner->parent)
+            {
+                for (const auto& run_path : owner->run_paths)
+                {
+                    auto directory = expand_path(run_path, owner->image, true);
+                    if (!directory)
+                    {
+                        return std::unexpected(std::move(directory.error()));
+                    }
+                    auto resolved = candidate(*directory / fs::path(tail));
+                    if (!resolved)
+                    {
+                        return std::unexpected(std::move(resolved.error()));
+                    }
+                    if (*resolved)
+                    {
+                        return std::move(**resolved);
+                    }
+                }
+            }
+        }
+        else
+        {
+            auto expanded = expand_path(load_path, frame.image, false);
+            if (!expanded)
+            {
+                return std::unexpected(std::move(expanded.error()));
+            }
+            auto resolved = candidate(*expanded);
+            if (!resolved)
+            {
+                return std::unexpected(std::move(resolved.error()));
+            }
+            if (*resolved)
+            {
+                return std::move(**resolved);
+            }
+        }
+        return error(ErrorCode::missing_dependency, frame.image,
+                     "missing dependency " + std::string(load_path));
+    }
+
+    std::expected<std::size_t, ParseError> visit(const fs::path& path, const RunPathFrame* parent,
+                                                 std::size_t depth)
+    {
+        const auto existing = std::ranges::find(graph_.images, path, &DependencyImage::path);
+        if (existing != graph_.images.end())
+        {
+            const auto index = static_cast<std::size_t>(existing - graph_.images.begin());
+            if (active_[index])
+            {
+                return error(ErrorCode::dependency_cycle, path, "dependency cycle is unsupported");
+            }
+            return index;
+        }
+        const auto index = graph_.images.size();
+        if (depth >= max_depth || index >= max_images)
+        {
+            return error(ErrorCode::dependency_limit, path,
+                         "dependency graph size or depth exceeds limit");
+        }
+        auto image = read_image_paths(path, parent != nullptr);
+        if (!image)
+        {
+            return std::unexpected(std::move(image.error()));
+        }
+        graph_.images.push_back({path, {}});
+        active_[index] = true;
+        const RunPathFrame frame{path, image->run_paths, parent};
+        for (const auto& library : image->libraries)
+        {
+            if (library.kind == "id")
+            {
+                continue;
+            }
+            if (++edges_ > max_edges)
+            {
+                return error(ErrorCode::dependency_limit, path, "too many dependency edges");
+            }
+            if (library.kind != "load" && library.kind != "weak load")
+            {
+                return error(ErrorCode::unsupported_dependency, path,
+                             "unsupported dependency load kind for " + library.path);
+            }
+            auto dependency = resolve(library.path, frame);
+            if (!dependency)
+            {
+                return std::unexpected(std::move(dependency.error()));
+            }
+            auto target = visit(*dependency, &frame, depth + 1);
+            if (!target)
+            {
+                return std::unexpected(std::move(target.error()));
+            }
+            graph_.images[index].dependencies.push_back(
+                {library.path, *target, library.kind == "weak load"});
+        }
+        active_[index] = false;
+        return index;
+    }
+
+    fs::path root_;
+    DependencyGraph graph_;
+    std::array<bool, max_images> active_{};
+    std::size_t edges_ = 0;
+    std::size_t candidates_ = 0;
+};
+
+} // namespace
+
+std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path& entry,
+                                                                 const fs::path& allowed_root)
+{
+    if (!valid_path(entry.native()) || !valid_path(allowed_root.native()))
+    {
+        return error(ErrorCode::unsupported_dependency, entry, "invalid entry or dependency root");
+    }
+    std::error_code status;
+    auto root = fs::canonical(allowed_root, status);
+    if (status || !fs::is_directory(root, status))
+    {
+        return error(ErrorCode::io, allowed_root,
+                     status ? status.message() : "dependency root is not a directory");
+    }
+    return Discovery(std::move(root)).discover(entry);
+}
+
+} // namespace logic_compat::macho
