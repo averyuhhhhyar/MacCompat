@@ -11,11 +11,90 @@
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_video.h>
 
+#ifdef LOGIC_TEST_X11_CLOSE
+#include <memory>
+
+#include <SDL3/SDL_properties.h>
+#include <X11/Xlib.h>
+#endif
+
 namespace
 {
 
 SDL_WindowID fixture_id = 0;
 bool destroyed = false;
+
+#ifdef LOGIC_TEST_X11_CLOSE
+std::unique_ptr<Display, decltype(&XCloseDisplay)> observer(nullptr, XCloseDisplay);
+Window x11_window = None;
+
+bool send_x11_close(SDL_Window* window)
+{
+    const auto properties = SDL_GetWindowProperties(window);
+    const auto xid = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
+    auto* const owner = static_cast<Display*>(
+        SDL_GetPointerProperty(properties, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr));
+    if (!owner || xid <= 0)
+    {
+        return false;
+    }
+    XSync(owner, False);
+    observer.reset(XOpenDisplay(DisplayString(owner)));
+    if (!observer)
+    {
+        return false;
+    }
+    auto* const sender = observer.get();
+    x11_window = static_cast<Window>(xid);
+    XWindowAttributes attributes{};
+    if (!XGetWindowAttributes(sender, x11_window, &attributes) ||
+        attributes.map_state != IsViewable)
+    {
+        return false;
+    }
+    XSelectInput(sender, x11_window, StructureNotifyMask);
+    const auto protocols = XInternAtom(sender, "WM_PROTOCOLS", True);
+    const auto delete_window = XInternAtom(sender, "WM_DELETE_WINDOW", True);
+    if (protocols == None || delete_window == None)
+    {
+        return false;
+    }
+    XEvent event{};
+    event.xclient.type = ClientMessage;
+    event.xclient.window = x11_window;
+    event.xclient.message_type = protocols;
+    event.xclient.format = 32;
+    event.xclient.data.l[0] = static_cast<long>(delete_window);
+    event.xclient.data.l[1] = CurrentTime;
+    if (!XSendEvent(sender, x11_window, False, NoEventMask, &event))
+    {
+        return false;
+    }
+    XSync(sender, False);
+    std::cout << "Independent X11 connection sent WM_DELETE_WINDOW through the X server\n"
+              << std::flush;
+    return true;
+}
+#endif
+
+bool request_close(SDL_Window* native, std::string_view driver)
+{
+    if (driver == "x11")
+    {
+#ifdef LOGIC_TEST_X11_CLOSE
+        return send_x11_close(native);
+#else
+        std::cerr << "Native X11 fixture requires an SDL_X11 build\n";
+        return false;
+#endif
+    }
+    SDL_Event unrelated{};
+    unrelated.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    SDL_Event close{};
+    close.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    close.window.windowID = SDL_GetWindowID(native);
+    return SDL_PushEvent(&unrelated) && SDL_PushEvent(&close);
+}
 
 } // namespace
 
@@ -42,18 +121,14 @@ MaccompatWindow* open_and_queue_fixture_close(const char* title, int width, int 
         return nullptr;
     }
     fixture_id = SDL_GetWindowID(native);
-    SDL_Event unrelated{};
-    unrelated.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-    SDL_Event close{};
-    close.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
-    close.window.windowID = fixture_id;
-    if (fixture_id == 0 || !SDL_PushEvent(&unrelated) || !SDL_PushEvent(&close))
+    const std::string_view driver(SDL_GetCurrentVideoDriver());
+    if (fixture_id == 0 || !request_close(native, driver))
     {
         logic_compat_window_destroy(window);
         return nullptr;
     }
-    std::cout << "SDL " << SDL_GetCurrentVideoDriver() << " created the Mach-O fixture's shown "
-              << actual_width << 'x' << actual_height << " window\n"
+    std::cout << "SDL " << driver << " created the Mach-O fixture's shown " << actual_width << 'x'
+              << actual_height << " window\n"
               << std::flush;
     return window;
 }
@@ -63,6 +138,21 @@ void destroy_fixture_window(MaccompatWindow* window)
     const bool still_open = fixture_id != 0 && SDL_GetWindowFromID(fixture_id) != nullptr;
     logic_compat_window_destroy(window);
     destroyed = still_open && (SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0;
+#ifdef LOGIC_TEST_X11_CLOSE
+    if (observer)
+    {
+        XEvent event{};
+        XSync(observer.get(), False);
+        const bool notified =
+            XCheckTypedWindowEvent(observer.get(), x11_window, DestroyNotify, &event) != 0;
+        destroyed = destroyed && notified;
+        observer.reset();
+        if (notified)
+        {
+            std::cout << "X server delivered DestroyNotify for the fixture window\n" << std::flush;
+        }
+    }
+#endif
 }
 
 bool fixture_window_destroyed()

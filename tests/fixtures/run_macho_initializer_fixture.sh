@@ -43,9 +43,16 @@ build_bridge_fixture() {
     cp -R -- "$bundle/lib" "$bundle/sub" "$bridge_bundle/"
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
         -I "$fixtures/../../include" -c "$fixtures/$2" -o "$scratch/$1-shim.o"
+    extra_shim=
+    if [ "$1" = window ]; then
+        extra_shim=$scratch/window-objc.o
+        "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+            -I "$fixtures/../../include" -c "$fixtures/macho_objc_bridge.c" -o "$extra_shim"
+    fi
     shim_name=libmaccompat_$1.dylib
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
-        -install_name "@rpath/$shim_name" -o "$bridge_bundle/lib/$shim_name" "$scratch/$1-shim.o"
+        -install_name "@rpath/$shim_name" -o "$bridge_bundle/lib/$shim_name" \
+        "$scratch/$1-shim.o" ${extra_shim:+"$extra_shim"}
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
         -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE "-D$3" \
         -c "$fixtures/macho_graph_root.c" -o "$scratch/$1-main.o"
@@ -53,7 +60,7 @@ build_bridge_fixture() {
         "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
             -I "$fixtures/../../include" -c "$fixtures/$4" -o "$scratch/$1-extra.o"
         case $1 in
-            relative_objc) method_format=-objc_relative_method_lists ;;
+            relative_objc|window) method_format=-objc_relative_method_lists ;;
             *_objc|objc) method_format=-no_objc_relative_method_lists ;;
             *) method_format= ;;
         esac
@@ -74,7 +81,7 @@ build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC mach
 build_bridge_fixture cfstring macho_cfstring_bridge.c MACCOMPAT_GRAPH_CFSTRING macho_cfstring_fixture.c
 build_bridge_fixture runloop macho_run_loop_bridge.c MACCOMPAT_GRAPH_RUN_LOOP macho_run_loop_fixture.c
 if [ "$build_window" = ON ]; then
-    build_bridge_fixture window macho_window_bridge.c MACCOMPAT_GRAPH_WINDOW macho_window_fixture.c
+    build_bridge_fixture window macho_window_bridge.c MACCOMPAT_GRAPH_WINDOW macho_window_fixture.m
 fi
 
 cp -R -- "$bundle" "$scratch/invalid"

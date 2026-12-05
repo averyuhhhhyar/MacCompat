@@ -183,8 +183,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   The [run-loop fixture](research/loader-baseline.md#corefoundation-run-loop-source-fixture)
   delivers one signaled source callback and stops from that callback.
   The optional [window fixture](research/loader-baseline.md#intel-window-lifecycle-fixture)
-  opens a Linux-backed window from Mach-O code and exits after handling its
-  close request. It uses a project-owned interface, not AppKit classes.
+  opens a Linux-backed window from a compiler-generated Mach-O Objective-C
+  method, handles a native X11 close request, and verifies `DestroyNotify`.
+  It uses a project-owned interface, not AppKit classes.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.

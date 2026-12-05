@@ -454,21 +454,29 @@ and GUI integration are tracked in [DEFECTS.md](../../DEFECTS.md).
 
 ### Intel window lifecycle fixture
 
-An SDK-free Intel Mach-O fixture calls the project-owned window interface
-through a fixture dylib. `logic_window` implements that interface with SDL
-inside `src/platform/linux/`. The test observes a shown **320 × 200**
-window with the requested title, then queues SDL close requests with an
-unrelated ID and with the real window ID. The guest gets only the matching
-request, verifies a subsequent wait times out, destroys the still-live
-window, and returns `73`. The child verifies video shutdown and exit status.
-The injected events exercise backend translation, not a window manager or
-user input.
+An SDK-free Intel Mach-O fixture runs Clang's generated
+`[controller runWindow]` message on `MaccompatFixtureWindowController`.
+The method calls the project-owned window interface through a fixture
+dylib. `logic_window` implements that interface with SDL inside
+`src/platform/linux/`; neither SDL nor X11 types appear at the guest boundary.
+
+In the X11 configuration, the harness confirms a viewable **320 × 200**
+window and uses an independent X11 connection to send the `WM_PROTOCOLS`
+message with `WM_DELETE_WINDOW` to that window through Xvfb. SDL receives
+the message from the server, and the guest gets one close request, verifies
+that a second wait times out, then destroys the still-live window. The
+observer connection receives `DestroyNotify`; the child verifies SDL video
+shutdown and exits with the guest's status `73`. There is no SDL queue
+injection on this path. The dummy-driver test still queues an unrelated
+and a matching SDL event to cover the headless lifecycle.
 
 Turn on both `LOGIC_BUILD_SDL` and `LOGIC_TEST_GUEST_INITIALIZERS` to build
 this test. It defaults to SDL's dummy video driver for headless runs; set
-`SDL_VIDEO_DRIVER=x11` under a display server to exercise a real X window.
-The project-owned API does not expose SDL handles or event types. AppKit
-classes, event-loop integration, input and rendering remain unimplemented.
+`SDL_VIDEO_DRIVER=x11` under a display server to exercise the native
+protocol path. Only the optional X11 test links directly to Xlib.
+The fixture class uses the project interface; it is not an AppKit `NSWindow`.
+AppKit classes, event-loop integration, input and rendering remain
+unimplemented.
 
 The X11 lifecycle passed under ASan+UBSan with leak detection on Xvfb.
 Reproduction on the development host (set `LOGIC_FIXTURE_LD64` if `ld64.lld`

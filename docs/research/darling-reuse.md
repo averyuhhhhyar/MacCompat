@@ -318,3 +318,12 @@ window server interfaces. The first MacCompat fixture reuses the boundary
 between a close request and the decision to destroy the window, with the
 existing vendored SDL 3.4.22 Linux backend. No Cocotron source was imported;
 this interface does not implement `NSWindow` or `NSApplication`.
+
+At the same pin, `CoreGraphics/X11.backend/CGSConnectionX11.m` handles
+the X11 `WM_DELETE_WINDOW` client message and calls
+`windowSystemDidRequestClose` in `CGSWindowX11.m`. Both CoreGraphics files
+carry GPL-3.0-or-later notices. This identifies the native event that reaches
+the MIT-licensed AppKit path above. The fixture sends the same X11 protocol
+message through a separate connection. SDL's existing X11 backend translates
+it to a window close request; there is no imported Darling code or replacement
+CoreGraphics window server.

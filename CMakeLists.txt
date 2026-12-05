@@ -149,6 +149,11 @@ if(BUILD_TESTING)
             target_sources(macho-initializer-fixture-test PRIVATE tests/integration/sdl_window_fixture.cpp)
             target_link_libraries(macho-initializer-fixture-test PRIVATE logic_window SDL3::SDL3)
             target_compile_definitions(macho-initializer-fixture-test PRIVATE LOGIC_TEST_WINDOW_FIXTURE)
+            if(SDL_X11)
+                find_package(X11 REQUIRED)
+                target_link_libraries(macho-initializer-fixture-test PRIVATE X11::X11)
+                target_compile_definitions(macho-initializer-fixture-test PRIVATE LOGIC_TEST_X11_CLOSE)
+            endif()
         endif()
         add_test(NAME macho-initializer.fixture
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_macho_initializer_fixture.sh"
