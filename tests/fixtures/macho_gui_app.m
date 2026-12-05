@@ -168,17 +168,15 @@ static int open_window(void)
 }
 
 #ifdef MACCOMPAT_COLOR_BUNDLE
-static int launched;
+static int singleton_was_nil;
 
 static void finish_launching(NSApplication* self, SEL selector)
 {
-    if (selector == @selector(finishLaunching) && self && self == NSApp &&
+    if (singleton_was_nil && selector == @selector(finishLaunching) && self && self == NSApp &&
         self == [NSApplication sharedApplication] && !window && open_window())
     {
-        launched = 1;
         return;
     }
-    launched = 0;
     [self stop:(id)0];
 }
 #endif
@@ -199,11 +197,13 @@ int main(int argc, const char** argv)
         return 1;
     }
     objc_registerClassPair(principal);
-    int status = NSApplicationMain(argc, argv);
-    if (!status && !launched)
-    {
-        status = 3;
-    }
+    // A configured bundle publishes NSApp when NSApplicationMain selects
+    // the principal, not while the launcher registers the base class.
+    singleton_was_nil = NSApp == (id)0;
+    // The configured AppKit entry terminates the process. A missing host
+    // bridge returns an error; returning a successful result is a regression.
+    const int result = NSApplicationMain(argc, argv);
+    return result ? result : 5;
 #else
     NSApplication* application = [NSApplication sharedApplication];
     if (!application || NSApp != application)
@@ -216,7 +216,6 @@ int main(int argc, const char** argv)
         [NSApp run];
         status = 0;
     }
-#endif
     if (!status && (draws != 2 || !space_pressed || [window isVisible]))
     {
         status = 4;
@@ -225,4 +224,5 @@ int main(int argc, const char** argv)
     object_dispose(delegate);
     object_dispose(view);
     return status;
+#endif
 }

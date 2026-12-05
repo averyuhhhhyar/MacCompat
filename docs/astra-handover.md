@@ -72,6 +72,11 @@ configurations remains. TSan did not exercise guest GUI code.
 
 ## Engineering priorities
 
+The subsequent no-nib [bundle entry milestone](research/loader-baseline.md#intel-bundle-entry)
+verified the `_NSApplicationMain` import, principal subclass selection,
+`finishLaunching` and process exit on Xvfb. Logic's `CLgApplication` metadata
+and its other provider requirements remain outside this tested subset.
+
 1. Preserve the external GUI oracle whenever changing startup, class
    registration, event delivery or presentation. Exercise bad metadata as
    well as successful class sends; retain the first-frame constructor test.

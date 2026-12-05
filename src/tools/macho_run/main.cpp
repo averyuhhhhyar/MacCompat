@@ -8,6 +8,8 @@
 #include <logic_compat/runtime/coregraphics_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 
+#include "bundle.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstdlib>
@@ -19,6 +21,13 @@ namespace
 {
 
 using logic_compat::macho::BoundGraph;
+
+int bundle_application_main(int argc, const char** argv)
+{
+    const int status = logic_compat::appkit::Application::application_main(argc, argv);
+    logic_compat::log_info("NSApplicationMain exiting with status {}", status);
+    std::exit(status);
+}
 struct ProgramVars;
 
 bool install(const BoundGraph& bound, std::size_t index, std::string_view name, const auto& value)
@@ -78,17 +87,49 @@ int launch(const char* root, int argc, char** argv)
                   "compatibility providers");
         return EXIT_FAILURE;
     }
+    const auto principal = bundle_principal_class(images.front().path);
+    if (!principal)
+    {
+        log_error("bundle metadata: {}", principal.error());
+        return EXIT_FAILURE;
+    }
     appkit::Window window;
-    appkit::Application application(window);
-    if (!application.registered())
+    std::optional<appkit::Application> application;
+    if (*principal)
+    {
+        application.emplace(window, **principal);
+    }
+    else
+    {
+        application.emplace(window);
+    }
+    if (!application->registered())
     {
         log_error("could not register AppKit runtime classes");
         return EXIT_FAILURE;
     }
     constexpr MaccompatCoreGraphicsBridge coregraphics{CGContextSetRGBFillColor, CGContextFillRect};
     if (!install(*bound, *objc, "_maccompat_fixture_host_objc", objc_provider) ||
-        !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics) ||
-        !install(*bound, *appkit, "_NSApp", application.receiver()))
+        !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics))
+    {
+        return EXIT_FAILURE;
+    }
+    if (*principal)
+    {
+        const auto slot = bound->writable_export(*appkit, "_NSApp", sizeof(MaccompatObject));
+        if (!slot || reinterpret_cast<std::uintptr_t>(*slot) % alignof(MaccompatObject) != 0)
+        {
+            log_error("invalid NSApp publication slot");
+            return EXIT_FAILURE;
+        }
+        application->bind_nsapp_slot(reinterpret_cast<MaccompatObject*>(*slot));
+        if (!install(*bound, *appkit, "_maccompat_host_application_main", &bundle_application_main))
+        {
+            return EXIT_FAILURE;
+        }
+        log_info("bundle principal class: {}", **principal);
+    }
+    else if (!install(*bound, *appkit, "_NSApp", application->receiver()))
     {
         return EXIT_FAILURE;
     }

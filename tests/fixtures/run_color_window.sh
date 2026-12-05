@@ -56,7 +56,7 @@ test "$status" -eq 1
 grep -F "invalid initializer plan: $scratch/invalid/ColorWindow: initializer target is outside file-backed executable segments" "$scratch/error"
 
 sh "$fixtures/build_color_window.sh" "$scratch/bundle" "$3" "$4" bundle
-run_window "$scratch/bundle" ColorWindow.app
+run_window "$scratch/bundle" ColorWindow.app/Contents/MacOS/ColorWindow
 
 bundle=$scratch/bundle/ColorWindow.app
 cp "$bundle/Contents/MacOS/ColorWindow" "$scratch/bundle/ColorWindow"
@@ -71,15 +71,18 @@ cp "$plist" "$scratch/original.plist"
 reject_bundle() {
     sed "$1" "$scratch/original.plist" > "$plist"
     status=0
-    timeout 10s "$launcher" --root "$scratch/bundle/root" "$bundle" \
+    timeout 10s "$launcher" --root "$scratch/bundle/root" "$bundle/Contents/MacOS/ColorWindow" \
         > "$scratch/error" 2>&1 || status=$?
     if [ "$status" -ne 1 ]; then
         echo "Expected launcher status 1 for $2, got $status" >&2
         cat "$scratch/error" >&2
         exit 1
     fi
+    grep -F "$3" "$scratch/error"
 }
-reject_bundle 's/ColorApplication/MissingApplication/' 'missing principal class'
-reject_bundle 's/ColorApplication/ColorView/' 'principal outside NSApplication hierarchy'
-reject_bundle 's/>ColorWindow</>OtherExecutable</' 'executable mismatch'
-reject_bundle 's@</dict>@<key>NSMainNibFile</key><string>MainMenu</string></dict>@' 'unsupported nib'
+reject_bundle 's/ColorApplication/MissingApplication/' 'missing principal class' "'MissingApplication' is not a registered NSApplication class"
+reject_bundle 's/ColorApplication/ColorView/' 'principal outside NSApplication hierarchy' "'ColorView' is not a registered NSApplication class"
+reject_bundle 's/>ColorWindow</>OtherExecutable</' 'executable mismatch' 'CFBundleExecutable does not match'
+reject_bundle 's@</dict>@<key>NSMainNibFile</key><string>MainMenu</string></dict>@' 'unsupported nib' 'unsupported Info.plist startup resource'
+reject_bundle 's@</dict>@<key>NSPrincipalClass</key><string>NSApplication</string></dict>@' 'duplicate principal' 'duplicate Info.plist key'
+reject_bundle '/<key>NSPrincipalClass<\/key>/d' 'default principal without a window' 'bundle principal class: NSApplication'

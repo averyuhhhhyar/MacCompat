@@ -502,3 +502,20 @@ Intel dyld start glue arranges the argument vectors and propagates `main`'s
 return. `macho-run` reuses MacCompat's validated binding, Objective-C class
 registration and direct entry call instead of importing a Darwin process
 bootstrap. The standalone path introduces no upstream code or dependencies.
+
+### Bundle principal class and `NSApplicationMain`
+
+The pinned Cocotron `AppKit/include/AppKit/NSApplication.h` and
+`AppKit/NSApplication.m` carry Christopher J. W. Lloyd's MIT notice. The
+implementation obtains the main bundle's principal class, sends it
+`sharedApplication`, optionally loads a storyboard or nib, then sends `run`
+to `NSApp`. `run` sends `finishLaunching` before fetching events. Darling's
+Foundation pin `fda45432816b6eb92c868c4ac64f169339a38490` implements
+`-[NSBundle principalClass]` in `src/NSBundle.m` via `NSPrincipalClass`
+and `NSClassFromString` (Apportable copyright; project LGPL 2.1).
+
+The subset uses the existing class registry and a bounded XML metadata
+reader; it does not copy Foundation or Cocotron code or load UI resources.
+Cocotron returns zero after `run`; the configured Mach-O provider instead
+terminates the launcher process, matching Apple's documented non-return
+contract.

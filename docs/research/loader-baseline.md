@@ -729,6 +729,42 @@ the Mach-O fixture took 1.23 s and passed three consecutive reruns.
 
 #### Standalone launcher
 
+##### Intel bundle entry
+
+Apple documents [`NSApplicationMain`](https://developer.apple.com/documentation/appkit/nsapplicationmain(_:_:))
+as a main-thread function called by guest `main`: it creates and runs the app
+and exits the process rather than returning to its caller. Its formal `argc`
+and `argv` are ignored by Cocoa. [`NSPrincipalClass`](https://developer.apple.com/documentation/bundleresources/information-property-list/nsprincipalclass)
+names the bundle's main class. An SDK-free Clang 21 Intel Mach-O call probe
+for `int NSApplicationMain(int, const char **)` emitted `_NSApplicationMain`
+with `argc` in `%edi` and `argv` in `%rsi`. This verifies the compiler ABI;
+no native Intel macOS execution was available.
+
+For the `bundle` variant of `tests/fixtures/build_color_window.sh`, pass
+`ColorWindow.app/Contents/MacOS/ColorWindow` to the launcher. `llvm-nm-21
+--arch=x86_64 -um` reports `_NSApplicationMain` and `_NSApp` imported from
+AppKit. The executable dynamically registers `ColorApplication`, which is
+named in `Contents/Info.plist`. Its inherited `sharedApplication` creates
+the singleton and publishes `NSApp`; its `finishLaunching` override opens
+the view and window. The configured provider calls process `exit` after
+the app loop finishes. The guest treats a successful return to its `main`
+as failure. Raw executables retain the previous direct `LC_MAIN` return path.
+
+The bundle reader supports up to 256 KiB of flat XML string dictionaries.
+It defaults an absent principal key to `NSApplication`, rejects an explicitly
+unknown or non-application class, and checks `CFBundleExecutable` when
+present. Duplicate keys, binary plists, entity expansion, nibs and
+storyboards are unsupported. The host process exit path is not a Darwin
+`atexit` implementation. Launch notifications, general `NSBundle` and
+`crt_externs` remain unimplemented.
+
+The `BUILD_TESTING=OFF` launcher ran the bundled executable directly with
+ASan+UBSan and leak detection. X11 verified both 64,000-pixel frames and
+`DestroyNotify`; the process exited 0 from `NSApplicationMain`. The
+combined GUI configuration passed 6/6 CTest targets.
+
+##### Running the launcher
+
 `macho-run --root COMPATIBILITY_ROOT EXECUTABLE [ARG ...]` runs the validated
 Intel `LC_MAIN` on x86_64 Linux and returns the guest's exit status. The entry
 can be outside the root; all dependencies must resolve inside it. Provider

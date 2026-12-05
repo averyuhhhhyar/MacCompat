@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/appkit/application.hpp>
 #include <logic_compat/appkit/window.hpp>
+#include <logic_compat/logging.hpp>
 
 #include "../coregraphics/draw_context.hpp"
 
@@ -212,6 +213,8 @@ int Application::application_main(int, const char**)
     const auto principal = logic_compat_objc_get_class(app->principal_name_->c_str());
     if (!logic_compat_objc_is_subclass(principal, app->class_))
     {
+        log_error("NSPrincipalClass '{}' is not a registered NSApplication class",
+                  *app->principal_name_);
         return EXIT_FAILURE;
     }
     using Shared = MaccompatObject (*)(MaccompatObject, MaccompatSelector);
@@ -223,6 +226,8 @@ int Application::application_main(int, const char**)
     if (!singleton || singleton != app->receiver_ || singleton != *app->nsapp_slot_ ||
         !send_void(singleton, "run") || app->run_failed_)
     {
+        log_error("NSApplicationMain failed to run the principal singleton '{}'",
+                  *app->principal_name_);
         return EXIT_FAILURE;
     }
     return EXIT_SUCCESS;
