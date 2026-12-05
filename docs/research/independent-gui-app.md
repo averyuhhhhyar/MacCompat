@@ -877,6 +877,26 @@ The SDK-free descriptor fixture exercises the behavior observed in
 ShortcutRecorder's binding-option metadata. KeyCastr's corresponding
 code did not run and no window opened.
 
+KCVisualizer also imports the distributed-center getter and observer
+removal. Its Intel registration passes
+`kTISNotifySelectedKeyboardInputSourceChanged`, a null object filter,
+and suspension behavior `4`. The existing XKB layout snapshot supplies
+the name and current layout; it does not yet deliver change callbacks.
+
+### Sloth after the Mach time exports
+
+After the [Mach time exports](host-frameworks.md#mach-absolute-time-and-timebase),
+unmodified Sloth 3.6 (392) under private Xvfb exited 1 before `LC_MAIN`:
+
+```text
+Sparkle: missing strong import _objc_exception_throw from host image /usr/lib/libobjc.A.dylib
+```
+
+The export is a strong lazy import in Sparkle, which the loader binds
+before executing guest code. This does not establish that Sloth would
+throw at startup. The Mach time functions ran in the SDK-free fixture
+in both fixup formats; Sloth did not open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

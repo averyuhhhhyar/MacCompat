@@ -380,6 +380,8 @@ struct Tables
         // The process and descriptors are the host's; errno is Darwin's.
         system.push_back(function("_getpid", &logic_compat_darwin_getpid));
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
+        system.push_back(function("_mach_absolute_time", &logic_compat_darwin_mach_absolute_time));
+        system.push_back(function("_mach_timebase_info", &logic_compat_darwin_mach_timebase_info));
         system.push_back(function("_write", &logic_compat_darwin_write));
         system.push_back(function("_close", &darwin::close_descriptor));
         system.push_back(function("_fchown", &darwin::change_descriptor_owner));

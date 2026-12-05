@@ -388,6 +388,17 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## Mach absolute time and timebase
+
+`mach_absolute_time` returns unsigned 64-bit Linux monotonic nanosecond
+ticks. The host epoch is local to the boot/clock namespace and excludes
+suspend. `mach_timebase_info` writes two adjacent 32-bit fields (both
+one) and returns Mach status rather than errno. Passing null returns
+`KERN_INVALID_ARGUMENT` (4). If the host clock cannot be read, the
+no-error-return time function terminates rather than fabricating ticks.
+The fixture checks the monotonic result, layout, scale, and error
+contract in both fixup formats.
+
 ## CoreData binding descriptors
 
 The CoreData host image provides `NSAttributeDescription`, a subclass
@@ -825,6 +836,7 @@ and some contracts:
 | `geteuid` | [Host effective UID](#libsystem-effective-user-id) |
 | `getxattr`, `removexattr` | [Path-based user extended attributes](#libsystem-extended-attributes) |
 | `mkdtemp`, `mkstemps` | [Six-placeholder temporary paths and suffixes](#libsystem-temporary-paths) |
+| `mach_absolute_time`, `mach_timebase_info` | [Monotonic ticks and their conversion](#mach-absolute-time-and-timebase) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

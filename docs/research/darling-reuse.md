@@ -569,6 +569,18 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### Mach absolute time and timebase
+
+At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
+`darling/src/libsystem_kernel/emulation/src/other/mach/lkm.c` reads
+`CLOCK_MONOTONIC`, and `emulation/src/xnu_syscall/mach/impl/mach_time.c`
+provides a 1:1 tick-to-nanosecond trap. These files have no file-local
+notices. Apple's Intel `rtclock.c` and `libsyscall/wrappers/mach_timebase_info.c`
+carry APSL 2.0 notices. MacCompat uses the same host-clock approach as
+Darling and the local draft. It returns `KERN_INVALID_ARGUMENT` for
+null timebase storage as a compatibility-layer extension; the inspected
+Apple wrapper does not check null. No upstream source was copied.
+
 ### CoreData binding descriptors
 
 At Darling's [parent pin](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/dev-stubs/CoreData/src/classes.m),
