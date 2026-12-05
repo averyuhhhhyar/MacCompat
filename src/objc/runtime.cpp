@@ -115,13 +115,22 @@ bool add_method(MethodTable& methods, MaccompatSelector selector, MaccompatObjcI
     return true;
 }
 
-const Method* find_method(MaccompatObject object, MaccompatSelector selector)
+const Method* find_method(MaccompatObject object, MaccompatSelector selector,
+                          MaccompatClass lexical_class = nullptr)
 {
     auto cls = reinterpret_cast<MaccompatClass>(object);
     const bool class_send = valid_class(cls) && cls->registered;
     if (!class_send)
     {
         cls = contains_handle(objects, object) ? object->cls : nullptr;
+    }
+    if (lexical_class)
+    {
+        if (!logic_compat_objc_is_subclass(cls, lexical_class))
+        {
+            return nullptr;
+        }
+        cls = lexical_class->superclass;
     }
     for (; cls; cls = cls->superclass)
     {
@@ -307,6 +316,15 @@ MaccompatObjcImp logic_compat_objc_lookup_imp(MaccompatObject object, MaccompatS
 {
     const auto* method =
         object && valid_selector(selector) ? find_method(object, selector) : nullptr;
+    return method ? method->implementation : nullptr;
+}
+
+MaccompatObjcImp logic_compat_objc_lookup_super_imp(MaccompatObject receiver,
+                                                    MaccompatClass current,
+                                                    MaccompatSelector selector)
+{
+    const auto* method =
+        current && valid_selector(selector) ? find_method(receiver, selector, current) : nullptr;
     return method ? method->implementation : nullptr;
 }
 
