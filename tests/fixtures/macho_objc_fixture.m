@@ -13,6 +13,7 @@ extern void objc_disposeClassPair(MaccompatClass);
 extern id objc_autorelease(id);
 extern id objc_retain(id);
 extern void objc_release(id);
+extern void maccompat_assign_strong(id* slot, id value);
 extern signed char maccompat_fixture_try_send(MaccompatObject, MaccompatSelector,
                                               MaccompatObjcWord*);
 extern MaccompatObjcWord send_word(id receiver, SEL selector) __asm__("_objc_msgSend");
@@ -115,6 +116,89 @@ static int run_counted_case(void)
     return maccompat_fixture_objc_result.counted_class_removed;
 }
 
+static id strong_slot;
+static id old_object;
+static id replacement_object;
+
+static void strong_dealloc(MaccompatObject self, MaccompatSelector command)
+{
+    struct MaccompatStrongSlotResult* result = &maccompat_fixture_objc_result.strong_slot;
+    if (self && (id)self == old_object && command == dealloc_selector)
+    {
+        old_object = NULL;
+        ++result->old_deallocs;
+        result->old_saw_replacement = replacement_object && strong_slot == replacement_object;
+        if (result->old_saw_replacement)
+        {
+            // Drop the creation reference while the replacement store is still in progress.
+            objc_release(strong_slot);
+        }
+    }
+    else if (self && (id)self == replacement_object && command == dealloc_selector)
+    {
+        replacement_object = NULL;
+        ++result->replacement_deallocs;
+        result->replacement_saw_nil = !strong_slot;
+    }
+    else
+    {
+        ++result->unexpected_deallocs;
+    }
+}
+
+static MaccompatObjcWord strong_answer(MaccompatObject self, MaccompatSelector command)
+{
+    return (id)self == replacement_object && command == expected_cmd ? MACCOMPAT_FIXTURE_OBJC_VALUE
+                                                                     : 0;
+}
+
+static MaccompatObjcWord live_replacement_value(void)
+{
+    const struct MaccompatStrongSlotResult* result = &maccompat_fixture_objc_result.strong_slot;
+    if (result->old_deallocs != 1 || !result->old_saw_replacement || result->unexpected_deallocs ||
+        !replacement_object || strong_slot != replacement_object)
+    {
+        return 0;
+    }
+    return send_word(strong_slot, (SEL)expected_cmd);
+}
+
+static int run_strong_slot_case(void)
+{
+    static const char name[] = "MaccompatFixtureStrongSlot";
+    const MaccompatClass cls = objc_allocateClassPair(NULL, name, 0);
+    if (!cls ||
+        !class_addMethod(cls, dealloc_selector, (MaccompatObjcImp)strong_dealloc, "v16@0:8") ||
+        !class_addMethod(cls, expected_cmd, (MaccompatObjcImp)strong_answer, "Q16@0:8"))
+    {
+        return 0;
+    }
+    objc_registerClassPair(cls);
+    old_object = (id)class_createInstance(cls, 0);
+    replacement_object = (id)class_createInstance(cls, 0);
+    if (!old_object || !replacement_object || old_object == replacement_object)
+    {
+        return 0;
+    }
+    strong_slot = old_object; // Transfer the creation reference to the slot.
+    struct MaccompatStrongSlotResult* result = &maccompat_fixture_objc_result.strong_slot;
+    maccompat_assign_strong(&strong_slot, replacement_object);
+    result->value_after_replacement = live_replacement_value();
+    if (!result->value_after_replacement)
+    {
+        return 0;
+    }
+    maccompat_assign_strong(&strong_slot, strong_slot);
+    result->value_after_self_assignment = live_replacement_value();
+    if (!result->value_after_self_assignment)
+    {
+        return 0;
+    }
+    maccompat_assign_strong(&strong_slot, (id)0);
+    objc_disposeClassPair(cls);
+    return !strong_slot && !objc_getClass(name);
+}
+
 int maccompat_fixture_objc_run(void)
 {
     static const char name[] = "MaccompatFixtureRoot";
@@ -175,5 +259,5 @@ int maccompat_fixture_objc_run(void)
         }
     }
     objc_disposeClassPair(cls);
-    return !objc_getClass(name) && run_counted_case();
+    return !objc_getClass(name) && run_counted_case() && run_strong_slot_case();
 }

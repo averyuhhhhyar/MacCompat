@@ -624,7 +624,7 @@ int run_objc_case()
         std::cerr << '\n';
         return EXIT_FAILURE;
     }
-    if (status != 73 || result.retain_identity != 1 || result.counted_autorelease_identity != 1 ||
+    if (result.retain_identity != 1 || result.counted_autorelease_identity != 1 ||
         result.deallocs_after_pop != 0 || result.counted_class_survived != 1 ||
         result.retained_value != MACCOMPAT_FIXTURE_OBJC_VALUE || result.dealloc_count != 1 ||
         result.dealloc_arguments_matched != 1 || result.counted_class_removed != 1 ||
@@ -641,10 +641,30 @@ int run_objc_case()
                   << result.counted_class_removed << '\n';
         return EXIT_FAILURE;
     }
+    const auto& strong = result.strong_slot;
+    if (status != 73 || strong.old_deallocs != 1 || strong.replacement_deallocs != 1 ||
+        strong.unexpected_deallocs != 0 || strong.old_saw_replacement != 1 ||
+        strong.replacement_saw_nil != 1 ||
+        strong.value_after_replacement != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+        strong.value_after_self_assignment != MACCOMPAT_FIXTURE_OBJC_VALUE ||
+        logic_compat_objc_get_class("MaccompatFixtureStrongSlot"))
+    {
+        std::cerr << "strong slot fixture: status=" << status.value_or(-1)
+                  << ", old/replacement/unexpected deallocs=" << strong.old_deallocs << '/'
+                  << strong.replacement_deallocs << '/' << strong.unexpected_deallocs
+                  << ", old saw replacement=" << strong.old_saw_replacement
+                  << ", replacement saw nil=" << strong.replacement_saw_nil
+                  << ", answers after replacement/self-assignment=0x" << std::hex
+                  << strong.value_after_replacement << "/0x" << strong.value_after_self_assignment
+                  << std::dec << '\n';
+        return EXIT_FAILURE;
+    }
     std::cout << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
               << "; inner pool released second, reentrant, first; outer answered before its "
                  "release; retained object answered after pop and deallocated once on final "
                  "release; both classes removed\n"
+              << "Mach-O strong slot: replacement survived reentrant release and self-assignment; "
+                 "each object deallocated once, final dealloc observed nil\n"
               << std::flush;
     std::cerr << "Objective-C fixture dispatch matched\n";
     return EXIT_SUCCESS;

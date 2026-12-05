@@ -17,6 +17,17 @@ enum MaccompatPoolObject
     MaccompatPoolObjectCount
 };
 
+struct MaccompatStrongSlotResult
+{
+    int old_deallocs;
+    int replacement_deallocs;
+    int unexpected_deallocs;
+    int old_saw_replacement;
+    int replacement_saw_nil;
+    MaccompatObjcWord value_after_replacement;
+    MaccompatObjcWord value_after_self_assignment;
+};
+
 struct MaccompatObjcFixtureResult
 {
     MaccompatObjcWord value;
@@ -36,4 +47,5 @@ struct MaccompatObjcFixtureResult
     int dealloc_count;
     int dealloc_arguments_matched;
     int counted_class_removed;
+    struct MaccompatStrongSlotResult strong_slot;
 };
