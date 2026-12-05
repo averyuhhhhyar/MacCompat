@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/macho/exports.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/platform.hpp>
 
@@ -7,6 +8,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -223,6 +225,130 @@ void expect_error(const std::vector<std::byte>& bytes, ErrorCode code)
     const auto result = inspect_bytes(bytes);
     ASSERT_FALSE(result);
     EXPECT_EQ(result.error().code, code);
+}
+
+Fixture with_export_trie(std::initializer_list<unsigned char> trie)
+{
+    auto fixture = make_thin();
+    const auto offset = static_cast<std::uint32_t>(fixture.bytes.size());
+    put_u32(fixture.bytes, signature_command_offset, lc_dyld_exports_trie);
+    put_u32(fixture.bytes, signature_command_offset + 8, offset);
+    put_u32(fixture.bytes, signature_command_offset + 12, static_cast<std::uint32_t>(trie.size()));
+    for (const auto byte : trie)
+    {
+        fixture.bytes.push_back(static_cast<std::byte>(byte));
+    }
+    return fixture;
+}
+
+TEST(MachOExports, FindsExactSymbolsAndPrefixTerminalsInUniversalSlice)
+{
+    using logic_compat::macho::ExportKind;
+    using logic_compat::macho::lookup_export;
+    const auto bytes = make_fat64(with_export_trie({
+        0,
+        1,
+        '_',
+        'a',
+        0,
+        6, // Root.
+        2,
+        4,
+        0x20,
+        1,
+        'b',
+        0,
+        13, // Weak _a, with a child.
+        3,
+        0,
+        0x80,
+        1,
+        0, // Regular _ab at image offset 128.
+    }));
+    const auto prefix = lookup_export(bytes, "_a");
+    ASSERT_TRUE(prefix) << prefix.error().message;
+    ASSERT_TRUE(*prefix);
+    EXPECT_EQ((*prefix)->kind, ExportKind::regular);
+    EXPECT_TRUE((*prefix)->weak_definition);
+    EXPECT_EQ((*prefix)->value, 32);
+
+    const auto child = lookup_export(bytes, "_ab");
+    ASSERT_TRUE(child) << child.error().message;
+    ASSERT_TRUE(*child);
+    EXPECT_FALSE((*child)->weak_definition);
+    EXPECT_EQ((*child)->value, 128);
+
+    for (const auto absent : {"_ax", "_", "_abc", ""})
+    {
+        const auto result = lookup_export(bytes, absent);
+        ASSERT_TRUE(result) << result.error().message;
+        EXPECT_FALSE(*result);
+    }
+}
+
+TEST(MachOExports, ReportsReexportsResolverAbsoluteAndThreadLocalMetadata)
+{
+    using logic_compat::macho::ExportKind;
+    using logic_compat::macho::lookup_export;
+    const auto absolute = lookup_export(with_export_trie({0, 1, 'x', 0, 5, 11, 2, 0xff, 0xff, 0xff,
+                                                          0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 1, 0})
+                                            .bytes,
+                                        "x");
+    ASSERT_TRUE(absolute) << absolute.error().message;
+    ASSERT_TRUE(*absolute);
+    EXPECT_EQ((*absolute)->kind, ExportKind::absolute);
+    EXPECT_EQ((*absolute)->value, UINT64_MAX);
+
+    const auto thread_local_export =
+        lookup_export(with_export_trie({0, 1, 'x', 0, 5, 2, 1, 7, 0}).bytes, "x");
+    ASSERT_TRUE(thread_local_export) << thread_local_export.error().message;
+    ASSERT_TRUE(*thread_local_export);
+    EXPECT_EQ((*thread_local_export)->kind, ExportKind::thread_local_symbol);
+    EXPECT_EQ((*thread_local_export)->value, 7);
+
+    const auto resolver =
+        lookup_export(with_export_trie({0, 1, 'x', 0, 5, 3, 0x10, 7, 9, 0}).bytes, "x");
+    ASSERT_TRUE(resolver) << resolver.error().message;
+    ASSERT_TRUE(*resolver);
+    EXPECT_EQ((*resolver)->value, 7);
+    EXPECT_EQ((*resolver)->resolver_offset, 9);
+
+    for (const auto renamed : {false, true})
+    {
+        const auto fixture = renamed ? with_export_trie({0, 1, 'x', 0, 5, 4, 8, 1, 'y', 0, 0})
+                                     : with_export_trie({0, 1, 'x', 0, 5, 3, 8, 1, 0, 0});
+        const auto forwarded = lookup_export(fixture.bytes, "x");
+        ASSERT_TRUE(forwarded) << forwarded.error().message;
+        ASSERT_TRUE(*forwarded);
+        EXPECT_EQ((*forwarded)->kind, ExportKind::reexport);
+        EXPECT_EQ((*forwarded)->library_ordinal, 1);
+        EXPECT_EQ((*forwarded)->imported_name, renamed ? "y" : "x");
+    }
+}
+
+TEST(MachOExports, RejectsMalformedTrieNodesAndTerminals)
+{
+    using logic_compat::macho::lookup_export;
+    const auto rejects = [](std::initializer_list<unsigned char> trie, std::string_view name)
+    {
+        const auto result = lookup_export(with_export_trie(trie).bytes, name);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().code, ErrorCode::malformed) << result.error().message;
+    };
+    rejects({0x80}, "x");
+    rejects({0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2}, "x");
+    rejects({2, 0, 1}, "x"); // Missing child count.
+    rejects({0, 1, 'x'}, "x");
+    rejects({0, 1, 'x', 0, 5}, "x"); // Child offset equals trie size.
+    rejects({0, 1, 'x', 0, 0, 0, 0}, "x");
+    rejects({0, 1, 'x', 0, 4, 0, 0}, "x"); // A child points into its own node.
+    rejects({0, 1, 'x', 0, 5, 0, 1, 'y', 0, 10, 0, 1, 'z', 0, 5}, "xyz");
+    rejects({0, 2, 'x', 0, 8, 'x', 0, 8, 0, 0}, "x");
+    rejects({0, 1, 'x', 0, 5, 1, 0, 0}, "x"); // Address cannot read the child count.
+    rejects({0, 1, 'x', 0, 5, 2, 0x10, 7, 0}, "x");
+    rejects({0, 1, 'x', 0, 5, 3, 8, 2, 0, 0}, "x");
+    rejects({0, 1, 'x', 0, 5, 3, 8, 1, 'y', 0}, "x"); // NUL outside terminal.
+    rejects({0, 1, 'x', 0, 5, 3, 0, 7, 8, 0}, "x");
 }
 
 TEST(MachOInspector, ParsesThinX86_64HeaderCommandsSegmentsSectionsAndSymbols)

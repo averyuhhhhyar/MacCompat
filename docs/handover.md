@@ -150,6 +150,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   owned, protected raw images or applies the supported chained rebases on
   import-free images. It cannot bind imports or transfer control.
   `inspect_chained_fixups` decodes imports and bind sites without resolving them.
+  `lookup_export` reads modern export tries, including re-export and resolver
+  metadata. It does not yet follow the dependency graph.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

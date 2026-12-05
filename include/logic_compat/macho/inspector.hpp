@@ -22,7 +22,8 @@ enum class ErrorCode
     unsupported_byte_order,
     unsupported_mapping,
     mapping_failed,
-    unsupported_fixups
+    unsupported_fixups,
+    unsupported_exports
 };
 
 struct ParseError

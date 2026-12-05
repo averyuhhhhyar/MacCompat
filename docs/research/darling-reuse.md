@@ -86,3 +86,13 @@ through 65520. The on-disk header specifies the unsigned 8-bit bind-slot
 addend, independently of the import-table addend. MacCompat uses those
 layouts with explicit bounds, library-count and NUL-termination checks;
 no Darling or Apple code was imported.
+
+## Export lookup
+
+The pinned Apple-origin `dyld3/MachOLoaded.cpp` (`trieWalk`,
+`findExportedSymbol`) and `dyld3/MachOFile.cpp` (`read_uleb128`) are APSL 2.0.
+The lookup code combines trie walking with dyld image state, private
+diagnostics and recursive dependency resolution. MacCompat uses it as a
+format reference and independently bounds every node, terminal and edge
+against byte spans; no upstream code was copied. Export flags were checked
+against the pinned XNU `loader.h` above.

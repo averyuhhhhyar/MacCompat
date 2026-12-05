@@ -6,8 +6,8 @@ The inspector reports the image UUID, dynamic-linker path, ordered `LC_RPATH`
 strings, dylib timestamps and packed versions, and slice-relative extents of
 `LC_DYLD_CHAINED_FIXUPS` and `LC_DYLD_EXPORTS_TRIE`. Embedded path strings must
 start outside the fixed command fields and terminate inside the command.
-The dyld data extents are checked against the selected slice; their contents
-are not decoded. The inspector does not resolve paths, relocate, or execute code.
+The inspector CLI checks dyld data extents against the selected slice.
+The library APIs below decode fixups and look up exports separately.
 
 ### Segment mapping
 
@@ -91,6 +91,47 @@ special library ordinals and malformed table and string cases. The same
 ASan+UBSan probe decoded the Intel Logic executable to 5,773 imports,
 46,730 binds and 337,391 rebases without resolving or writing any pointers.
 
+### Export lookup
+
+`lookup_export` in `include/logic_compat/macho/exports.hpp` looks up exact
+symbol names in `LC_DYLD_EXPORTS_TRIE`. It parses bounded ULEB128 values and
+NUL-terminated edges, validates visited node extents, rejects cycles and
+ambiguous matches, and decodes terminal metadata within each terminal's
+declared size. It distinguishes an absent symbol from malformed or unsupported
+data. It reports a re-export's ordinal and imported name without traversing
+dependencies. Legacy dyld-info tries, target-address checks, resolver invocation
+and whole-trie validation are outside this API.
+
+An ASan+UBSan probe compared all exported names and values in the two-dylib
+fixture against `llvm-objdump-21 --macho --exports-trie`:
+
+| Image | Symbol | Image offset |
+|---|---|---:|
+| Provider | `_maccompat_strong_data` | `0x1000` |
+| Provider | `_maccompat_weak_data` | `0x1400` |
+| Consumer | `_maccompat_inline_bind` | `0x1000` |
+| Consumer | `_maccompat_table_bind` | `0x1008` |
+| Consumer | `_maccompat_weak_bind` | `0x1010` |
+
+### Metadata fuzzing
+
+`tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
+export lookup on arbitrary images. The two SDK-free dylibs above supply
+valid starts, binds and exports. Put copies in a scratch corpus directory;
+the fuzzer modifies that directory. The ordinary GCC build remains unchanged.
+
+```sh
+clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror -Iinclude \
+    -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
+    src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp \
+    src/loader/macho_exports.cpp tests/fuzz/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
+"$scratch/fuzz" -runs=20000 -max_len=16384 -seed=42 \
+    -artifact_prefix="$scratch/" "$scratch/corpus"
+```
+
+Clang 21.1.8 completed 20,000 runs in 35 seconds without a sanitizer finding
+on this corpus. This is a bounded smoke run, not exhaustive coverage.
+
 ### Independent fixture
 
 From the repository root, with LLVM 21.1.8 tools available:
@@ -150,7 +191,8 @@ the executable and the two named samples were analyzed as Mach-O.
   Controlled fixtures cover partial-failure cleanup.
 - [x] Decode and apply bounded 64-bit chained rebases for import-free images.
 - [x] Decode chained imports and Intel 64-bit bind slots.
-- [ ] Decode exports, resolve regular/weak imports, apply binds,
+- [x] Look up exports in the modern export trie.
+- [ ] Resolve regular/weak imports, apply binds,
   and test the observed run-path tokens across an image graph. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

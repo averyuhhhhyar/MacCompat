@@ -58,7 +58,8 @@ option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
 add_subdirectory(third_party)
 
-add_library(logic_macho src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
+add_library(logic_macho
+    src/loader/macho_exports.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 
