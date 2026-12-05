@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -71,6 +73,9 @@ struct DynamicLibrary
 {
     std::string path;
     std::string kind;
+    std::uint32_t timestamp = 0;
+    std::uint32_t current_version = 0;
+    std::uint32_t compatibility_version = 0;
 };
 
 struct Symbol
@@ -90,6 +95,12 @@ struct BuildVersion
 };
 
 struct CodeSignature
+{
+    std::uint32_t file_offset;
+    std::uint32_t size;
+};
+
+struct LinkEditData
 {
     std::uint32_t file_offset;
     std::uint32_t size;
@@ -116,6 +127,11 @@ struct Inspection
     std::uint64_t main_entry_point;
     bool has_code_signature;
     CodeSignature code_signature;
+    std::optional<std::array<std::byte, 16>> uuid;
+    std::vector<std::string> run_paths;
+    std::optional<LinkEditData> chained_fixups;
+    std::optional<LinkEditData> exports_trie;
+    std::optional<std::string> dynamic_linker;
 };
 
 struct Options

@@ -128,14 +128,16 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
 
 ## Known limits and technical debt
 
-- No real binary fixture was available without using the proprietary local DMG.
-  Current valid fixtures are programmatically synthesized; no claims against
-  macOS `otool` or actual Logic metadata have been verified.
+- The [loader baseline](research/loader-baseline.md) supersedes the initial
+  synthetic-only baseline. An SDK-free linked fixture and three images from
+  the user-supplied Logic DMG were compared with LLVM's Mach-O reader. Unit
+  fixtures remain redistributable; the Logic files remain outside the repo.
 - Little-endian 64-bit Intel x86_64 and x86_64h thin slices are accepted. 32-bit,
   big-endian and non-Intel slices are not parsed. Universal container entries for
   other CPU types are listed/validated structurally but only the Intel slice is
   inspected.
-- No chained fixups, export trie, dynamic bind opcodes, relocations listing,
+- Chained fixups and exports trie are reported as bounded extents only. No
+  fixup or trie decoding, dynamic bind opcodes, relocations listing,
   disassembly, fat nested containers, code-signature verification or byte-swapped
   universal support. Relocation ranges are bounds-checked only.
 - The whole file is read into RAM. There is no configurable size ceiling other

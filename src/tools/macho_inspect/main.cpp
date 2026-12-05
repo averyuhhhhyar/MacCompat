@@ -53,6 +53,20 @@ void print_inspection(const logic_compat::macho::Inspection& inspection)
                   << std::dec << '\n';
     }
 
+    if (inspection.uuid)
+    {
+        std::cout << "UUID: " << std::hex << std::setfill('0');
+        for (std::size_t index = 0; index < inspection.uuid->size(); ++index)
+        {
+            if (index == 4 || index == 6 || index == 8 || index == 10)
+            {
+                std::cout << '-';
+            }
+            std::cout << std::setw(2) << std::to_integer<unsigned>((*inspection.uuid)[index]);
+        }
+        std::cout << std::dec << std::setfill(' ') << '\n';
+    }
+
     if (!inspection.unknown_required_commands.empty())
     {
         std::cout << "Unknown required load commands:";
@@ -82,10 +96,24 @@ void print_inspection(const logic_compat::macho::Inspection& inspection)
         }
     }
 
+    if (inspection.dynamic_linker)
+    {
+        std::cout << "Dynamic linker: " << *inspection.dynamic_linker << '\n';
+    }
     std::cout << "Dynamic libraries:\n";
     for (const auto& library : inspection.dynamic_libraries)
     {
-        std::cout << "  " << library.kind << ": " << library.path << '\n';
+        std::cout << "  " << library.kind << ": " << library.path << " (current 0x" << std::hex
+                  << library.current_version << ", compatibility 0x"
+                  << library.compatibility_version << std::dec << ")\n";
+    }
+    if (!inspection.run_paths.empty())
+    {
+        std::cout << "Run paths:\n";
+        for (const auto& path : inspection.run_paths)
+        {
+            std::cout << "  " << path << '\n';
+        }
     }
 
     std::cout << "Symbols: " << inspection.symbol_count;
@@ -106,6 +134,16 @@ void print_inspection(const logic_compat::macho::Inspection& inspection)
     {
         std::cout << "Code-signature metadata: offset " << inspection.code_signature.file_offset
                   << ", size " << inspection.code_signature.size << " bytes (not verified)\n";
+    }
+    if (inspection.chained_fixups)
+    {
+        std::cout << "Chained fixups: offset " << inspection.chained_fixups->file_offset
+                  << ", size " << inspection.chained_fixups->size << " bytes\n";
+    }
+    if (inspection.exports_trie)
+    {
+        std::cout << "Exports trie: offset " << inspection.exports_trie->file_offset << ", size "
+                  << inspection.exports_trie->size << " bytes\n";
     }
 }
 

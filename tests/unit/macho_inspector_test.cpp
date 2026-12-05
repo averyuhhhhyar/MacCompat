@@ -37,8 +37,13 @@ constexpr std::size_t dylib_name_offset = 24;
 constexpr std::uint32_t lc_segment_64 = 0x19;
 constexpr std::uint32_t lc_symtab = 0x02;
 constexpr std::uint32_t lc_load_dylib = 0x0c;
+constexpr std::uint32_t lc_load_dylinker = 0x0e;
 constexpr std::uint32_t lc_build_version = 0x32;
 constexpr std::uint32_t lc_code_signature = 0x1d;
+constexpr std::uint32_t lc_uuid = 0x1b;
+constexpr std::uint32_t lc_rpath = 0x8000001c;
+constexpr std::uint32_t lc_dyld_exports_trie = 0x80000033;
+constexpr std::uint32_t lc_dyld_chained_fixups = 0x80000034;
 constexpr std::uint32_t section_zero_fill = 0x01;
 constexpr std::string_view fixture_symbol_names{"\0_main\0_undefined\0", 18};
 
@@ -238,6 +243,11 @@ TEST(MachOInspector, ParsesThinX86_64HeaderCommandsSegmentsSectionsAndSymbols)
     ASSERT_EQ(result->dynamic_libraries.size(), 1);
     EXPECT_EQ(result->dynamic_libraries[0].path, "/usr/lib/libSystem.B.dylib");
     EXPECT_EQ(result->dynamic_libraries[0].kind, "load");
+    EXPECT_EQ(result->dynamic_libraries[0].timestamp, 1);
+    EXPECT_EQ(result->dynamic_libraries[0].current_version, 0x10000);
+    EXPECT_EQ(result->dynamic_libraries[0].compatibility_version, 0x10000);
+    EXPECT_FALSE(result->uuid);
+    EXPECT_TRUE(result->run_paths.empty());
     ASSERT_EQ(result->build_versions.size(), 1);
     EXPECT_EQ(result->build_versions[0].minimum_os, 0x000d0000);
     EXPECT_EQ(result->symbol_count, 2);
@@ -382,6 +392,93 @@ TEST(MachOInspector, RejectsMalformedDynamicLibraryStrings)
     fixture = make_thin();
     put_u32(fixture.bytes, dylib_command_offset + 8, dylib_command_size - 1);
     fixture.bytes[dylib_command_offset + dylib_command_size - 1] = std::byte{'x'};
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, ReportsUuidAndRunPaths)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, segment_command_offset, lc_uuid);
+    for (unsigned index = 0; index < 16; ++index)
+    {
+        fixture.bytes[segment_command_offset + 8 + index] = static_cast<std::byte>(index);
+    }
+    put_u32(fixture.bytes, dylib_command_offset, lc_rpath);
+    put_u32(fixture.bytes, dylib_command_offset + 8, 24);
+    constexpr std::string_view run_path = "@loader_path/../lib";
+    put_text(fixture.bytes, dylib_command_offset + 24, run_path);
+    fixture.bytes[dylib_command_offset + 24 + run_path.size()] = std::byte{0};
+    put_u32(fixture.bytes, build_version_command_offset, lc_rpath);
+    put_u32(fixture.bytes, build_version_command_offset + 8, 12);
+    put_text(fixture.bytes, build_version_command_offset + 12, "/opt/lib");
+
+    const auto result = inspect_bytes(fixture.bytes);
+    ASSERT_TRUE(result) << result.error().message;
+    ASSERT_TRUE(result->uuid);
+    for (unsigned index = 0; index < 16; ++index)
+    {
+        EXPECT_EQ((*result->uuid)[index], static_cast<std::byte>(index));
+    }
+    EXPECT_EQ(result->run_paths, (std::vector<std::string>{"@loader_path/../lib", "/opt/lib"}));
+    EXPECT_TRUE(result->unknown_required_commands.empty());
+}
+
+TEST(MachOInspector, RejectsInvalidRunPathOffsetsAndTermination)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, dylib_command_offset, lc_rpath);
+    for (const auto offset : {8U, static_cast<unsigned>(dylib_command_size)})
+    {
+        put_u32(fixture.bytes, dylib_command_offset + 8, offset);
+        expect_error(fixture.bytes, ErrorCode::malformed);
+    }
+
+    put_u32(fixture.bytes, dylib_command_offset + 8, dylib_command_size - 1);
+    fixture.bytes[dylib_command_offset + dylib_command_size - 1] = std::byte{'x'};
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, ReportsAndValidatesDynamicLinkerPath)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, dylib_command_offset, lc_load_dylinker);
+    put_u32(fixture.bytes, dylib_command_offset + 8, 24);
+    constexpr std::string_view linker = "/usr/lib/dyld";
+    put_text(fixture.bytes, dylib_command_offset + 24, linker);
+    fixture.bytes[dylib_command_offset + 24 + linker.size()] = std::byte{0};
+
+    const auto result = inspect_bytes(fixture.bytes);
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_EQ(result->dynamic_linker, std::string(linker));
+    EXPECT_TRUE(result->dynamic_libraries.empty());
+
+    put_u32(fixture.bytes, dylib_command_offset + 8, 8);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+}
+
+TEST(MachOInspector, ValidatesAndReportsDyldLinkEditExtents)
+{
+    auto fixture = make_thin();
+    put_u32(fixture.bytes, signature_command_offset, lc_dyld_chained_fixups);
+    put_u32(fixture.bytes, build_version_command_offset, lc_dyld_exports_trie);
+    put_u32(fixture.bytes, build_version_command_offset + 8, fixture.string_offset);
+    put_u32(fixture.bytes, build_version_command_offset + 12, fixture_symbol_names.size());
+
+    const auto result = inspect_bytes(fixture.bytes);
+    ASSERT_TRUE(result) << result.error().message;
+    ASSERT_TRUE(result->chained_fixups);
+    EXPECT_EQ(result->chained_fixups->file_offset, fixture.signature_offset);
+    EXPECT_EQ(result->chained_fixups->size, 12);
+    ASSERT_TRUE(result->exports_trie);
+    EXPECT_EQ(result->exports_trie->file_offset, fixture.string_offset);
+    EXPECT_EQ(result->exports_trie->size, fixture_symbol_names.size());
+    EXPECT_TRUE(result->unknown_required_commands.empty());
+
+    put_u32(fixture.bytes, signature_command_offset + 12, 13);
+    expect_error(fixture.bytes, ErrorCode::malformed);
+
+    put_u32(fixture.bytes, signature_command_offset + 12, 12);
+    put_u32(fixture.bytes, signature_command_offset, lc_dyld_exports_trie);
     expect_error(fixture.bytes, ErrorCode::malformed);
 }
 

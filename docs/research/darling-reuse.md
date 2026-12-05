@@ -34,3 +34,15 @@ Darling file was imported, so no Darling notice was copied into project source.
 If later reuse occurs, pin the file-level commit and transitive dependencies,
 retain the original headers, add exact license/patch records, and run the upstream
 behavioral test through the project's boundary.
+
+## Loader metadata follow-up
+
+At the same dyld submodule pin, [`dyld3/MachOFile.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/MachOFile.cpp)
+implements UUID extraction and the install-name/version queries on an already
+validated image. [`dyld3/MachOAnalyzer.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/MachOAnalyzer.cpp)
+validates embedded paths and interprets chained fixups in a larger loaded-image
+context. Both files are Apple-origin APSL 2.0 and rely on private dyld types,
+Apple Mach-O layouts and Clang blocks. They were used as behavioral references;
+no code or headers were imported. The inspector extends its existing bounded
+byte readers instead. See the [loader baseline](loader-baseline.md) for
+independent comparisons with real images.

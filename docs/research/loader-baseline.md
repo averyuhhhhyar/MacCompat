@@ -1,0 +1,93 @@
+# Intel Mach-O loader baseline
+
+## What the inspector proves
+
+The inspector reports the image UUID, dynamic-linker path, ordered `LC_RPATH`
+strings, dylib timestamps and packed versions, and slice-relative extents of
+`LC_DYLD_CHAINED_FIXUPS` and `LC_DYLD_EXPORTS_TRIE`. Embedded path strings must
+start outside the fixed command fields and terminate inside the command.
+The dyld data extents are checked against the selected slice; their contents
+are not decoded. The inspector does not resolve paths, relocate, or execute code.
+
+### Independent fixture
+
+From the repository root, with LLVM 21.1.8 tools available:
+
+```sh
+clang -target x86_64-apple-macos13 -c tests/fixtures/macho_probe.c -o /tmp/probe.o
+ld64.lld -arch x86_64 -platform_version macos 13.0 13.0 -dylib \
+    -install_name @rpath/libprobe.dylib -current_version 2.3.4 \
+    -compatibility_version 1.2.0 -rpath @loader_path/lib \
+    -o /tmp/libprobe.dylib /tmp/probe.o
+llvm-otool-21 -h -l /tmp/libprobe.dylib
+build/dev/bin/macho-inspect --symbols /tmp/libprobe.dylib
+```
+
+The locally linked fixture used Ubuntu LLD 21.1.8 and no Apple SDK. Both tools
+reported x86_64, 12 commands, `__LINKEDIT` at 8192 (128 bytes), run path
+`@loader_path/lib`, install name `@rpath/libprobe.dylib`, and versions 2.3.4 /
+1.2.0. Chained-fixup and export-trie extents were 8192+48 and 8240+32. The
+inspector listed `_maccompat_probe` at `0x2f0`. UUID comparison is
+case-insensitive and the generated UUID can vary with link inputs.
+
+## Logic Pro 10.8 static observations
+
+The user-supplied DMG (SHA-256
+`22db10d9b2d01d5c1baa13347fd228dfb68901cffb3d158e8375a32d71606029`)
+contains a nested DMG. 7-Zip 26.00 extracted selected files to a private
+temporary directory. No bundled scripts, installers, or binaries were run.
+The application plist declares `com.apple.logic10`, version 10.8, build 5895,
+minimum macOS 13.5, and principal class `CLgApplication`. This identifies the
+supplied artifact; its publisher signature was not authenticated.
+
+On Linux x86_64, LLVM 21.1.8 `llvm-otool -arch x86_64 -h -l` independently
+matched the inspector on command counts, run paths, and dyld data extents:
+
+| Image | Kind | Commands | Chained fixups (offset+size) | Exports trie (offset+size) |
+|---|---|---:|---:|---:|
+| Logic Pro X | Executable | 120 | 39960576+230400 | 40190976+32 |
+| MAApplication | Dylib | 44 | 606208+36536 | 642744+49056 |
+| es2 | Bundle | 17 | 32768+1144 | 33912+520 |
+
+The executable is universal. Its generic Intel slice starts at 16384 and spans
+41121648 bytes; the arm64 slice starts at 41140224. The Intel slice declares
+macOS 13.5 and SDK 14.0, `/usr/lib/dyld`, `LC_MAIN` entry offset `0xacf270`,
+and 92 regular plus 9 weak direct library loads. Its `__TEXT` starts at
+guest VM address `0x100000000` and slice file offset zero, following a 4 GiB
+file-empty `__PAGEZERO` range. Run paths are `@loader_path/../Frameworks` and
+`@executable_path/../Frameworks`. The archive lists 49 immediate entries under
+`Frameworks` and 18 under `PlugIns` (including a MIDI plug-in directory); only
+the executable and the two named samples were analyzed as Mach-O.
+
+### Compatibility checklist
+
+- [x] Select and inspect the actual Intel executable, a bundled framework,
+  and a plug-in. No proprietary bytes are fixtures.
+- [ ] Map verified guest ranges with distinct VM and file offsets, a no-access
+  page-zero region, host page rounding, zero-fill and final permissions. Verify
+  this first on controlled inputs, including failure/cleanup paths.
+- [ ] Decode x86_64 chained fixups and exports, resolve regular/weak imports,
+  and test the observed run-path tokens across an image graph. System paths
+  including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
+  to compatible implementations before running this application.
+- [ ] Establish Darwin entry, thread and process contracts and initialization
+  order. The executable contains `__init_offsets`, Swift metadata and direct
+  dependencies on AppKit, Foundation, CoreFoundation, and CoreGraphics.
+- [ ] Prove a smaller GUI application's startup, window, event processing and
+  rendering first. Logic also directly imports Metal and MetalKit; imports
+  alone do not establish which APIs the startup path calls. Runtime tracing is
+  needed to identify that subset.
+- [ ] Establish the plug-in and audio requirements after GUI execution.
+  CoreAudio and AudioToolbox appear in static imports; nothing here establishes
+  working audio, plug-in initialization, or Logic startup.
+
+## Build and inspection measurements
+
+Single wall-clock samples on the development host (GCC 15.2, Ninja, mold, four
+build jobs): fresh Debug configure 0.21 s; build with ccache disabled 4.95 s;
+tests 3.56 s; CLI-only relink 0.02 s; no-op build below 0.01 s timer resolution.
+The incremental rebuild after changes to the public inspector header and its
+consumers took 1.56 s with the normal preset. Release inspection of the
+77 MB universal application executable took 0.01 s with about 78 MiB maximum
+RSS, including whole-file reading and report generation. This is a baseline
+for inspection, not a measurement of guest runtime overhead.

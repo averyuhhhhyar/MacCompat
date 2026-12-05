@@ -33,15 +33,19 @@ constexpr std::uint32_t lc_segment_64 = 0x19;
 constexpr std::uint32_t lc_symtab = 0x02;
 constexpr std::uint32_t lc_load_dylib = 0x0c;
 constexpr std::uint32_t lc_id_dylib = 0x0d;
+constexpr std::uint32_t lc_load_dylinker = 0x0e;
 constexpr std::uint32_t lc_load_weak_dylib = 0x80000018;
 constexpr std::uint32_t lc_reexport_dylib = 0x8000001f;
 constexpr std::uint32_t lc_load_upward_dylib = 0x80000023;
 constexpr std::uint32_t lc_lazy_load_dylib = 0x20;
 constexpr std::uint32_t lc_uuid = 0x1b;
+constexpr std::uint32_t lc_rpath = 0x8000001c;
 constexpr std::uint32_t lc_code_signature = 0x1d;
 constexpr std::uint32_t lc_version_min_macosx = 0x24;
 constexpr std::uint32_t lc_main = 0x80000028;
 constexpr std::uint32_t lc_build_version = 0x32;
+constexpr std::uint32_t lc_dyld_exports_trie = 0x80000033;
+constexpr std::uint32_t lc_dyld_chained_fixups = 0x80000034;
 constexpr std::uint32_t cpu_subtype_capability_mask = 0xff000000;
 constexpr std::uint32_t section_type_mask = 0x000000ff;
 constexpr std::uint32_t section_zero_fill = 0x01;
@@ -704,7 +708,47 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             {
                 kind = "lazy load";
             }
-            inspection.dynamic_libraries.push_back({std::move(*name), std::move(kind)});
+            inspection.dynamic_libraries.push_back({
+                .path = std::move(*name),
+                .kind = std::move(kind),
+                .timestamp = read_u32(command_view, 12, ByteOrder::little),
+                .current_version = read_u32(command_view, 16, ByteOrder::little),
+                .compatibility_version = read_u32(command_view, 20, ByteOrder::little),
+            });
+            break;
+        }
+        case lc_rpath:
+        case lc_load_dylinker:
+        {
+            constexpr auto path_header_size = 12;
+            const auto absolute_offset = slice_file_offset + command_offset;
+            const bool is_run_path = command_id == lc_rpath;
+            if (command_size < path_header_size)
+            {
+                return std::unexpected(malformed(is_run_path ? "truncated run-path command"
+                                                             : "truncated dynamic linker command",
+                                                 absolute_offset));
+            }
+            auto path = command_string(command_view, read_u32(command_view, 8, ByteOrder::little),
+                                       absolute_offset, is_run_path ? "run-path" : "dynamic linker",
+                                       path_header_size);
+            if (!path)
+            {
+                return std::unexpected(std::move(path.error()));
+            }
+            if (is_run_path)
+            {
+                inspection.run_paths.push_back(std::move(*path));
+            }
+            else
+            {
+                if (inspection.dynamic_linker)
+                {
+                    return std::unexpected(
+                        malformed("duplicate dynamic linker command", absolute_offset));
+                }
+                inspection.dynamic_linker = std::move(*path);
+            }
             break;
         }
         case lc_build_version:
@@ -755,6 +799,10 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 return std::unexpected(
                     malformed("truncated UUID command", slice_file_offset + command_offset));
             }
+            if (!inspection.uuid)
+            {
+                std::ranges::copy(command_view.subspan(8, 16), inspection.uuid.emplace().begin());
+            }
             break;
         case lc_code_signature:
             if (command_size < 16)
@@ -774,6 +822,34 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             }
             inspection.has_code_signature = true;
             break;
+        case lc_dyld_exports_trie:
+        case lc_dyld_chained_fixups:
+        {
+            const auto absolute_offset = slice_file_offset + command_offset;
+            if (command_size < 16)
+            {
+                return std::unexpected(
+                    malformed("truncated dyld link-edit command", absolute_offset));
+            }
+            const LinkEditData data{
+                read_u32(command_view, 8, ByteOrder::little),
+                read_u32(command_view, 12, ByteOrder::little),
+            };
+            if (!contains(slice.size(), data.file_offset, data.size))
+            {
+                return std::unexpected(
+                    malformed("dyld link-edit data exceeds slice bounds", absolute_offset + 8));
+            }
+            auto& destination = command_id == lc_dyld_exports_trie ? inspection.exports_trie
+                                                                   : inspection.chained_fixups;
+            if (destination)
+            {
+                return std::unexpected(
+                    malformed("duplicate dyld link-edit command", absolute_offset));
+            }
+            destination = data;
+            break;
+        }
         default:
             if ((command_id & 0x80000000) != 0)
             {
