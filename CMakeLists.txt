@@ -176,7 +176,7 @@ if(LOGIC_GNUSTEP)
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)
     add_library(logic_runtime
         src/runtime/bundle.cpp src/runtime/elf_exports.cpp src/runtime/gnustep_images.cpp
-        src/runtime/launch.cpp)
+        src/runtime/launch.cpp src/runtime/security_image.cpp)
     target_include_directories(logic_runtime PUBLIC include)
     target_link_libraries(logic_runtime PUBLIC logic_macho
         PRIVATE logic_warnings logic_options logic_objc logic_darwin logic_logging)
@@ -257,7 +257,11 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_launch_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
-            set_tests_properties(objc.fixture launch.fixture
+            add_test(NAME security.fixture
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_security_fixture.sh"
+                    "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+            set_tests_properties(objc.fixture launch.fixture security.fixture
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_GUI)

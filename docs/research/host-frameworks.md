@@ -25,6 +25,7 @@ the symbols the launcher provides.
 | `/usr/lib/libcompression.dylib` | [Deferred dependency](#deferred-libcompression-load); all symbol imports are rejected |
 | IOKit | `IOPMCopyAssertionsByProcess` with the [missing power service behavior](#iokit-power-assertions) |
 | ImageIO | With AppKit enabled, [PNG-backed icon sources and PNG destinations](#imageio-icon-export) |
+| Security | [Failure-only adapter](#security-failure-behavior) for the Intel Sparkle imports in Sloth and KeyCastr |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -111,6 +112,30 @@ The scanner's GoogleTest suite covers bounds and budgets, and the format
 fuzzer completed 300,000 ASan+UBSan iterations. This is not a general
 ImageIO implementation; metadata beyond dimensions, non-PNG formats,
 image conversion options and multiple-image destinations are unavailable.
+
+## Security failure behavior
+
+`src/runtime/security_image.cpp` supplies the confirmed Intel imports from
+Sparkle 2.7.0 and 2.9.6 with or without AppKit. There is no authorization
+daemon or policy database: `AuthorizationCreate` and `AuthorizationRightGet`
+return `errAuthorizationInternal` (`-60008`); operations on authorization
+references return `errAuthorizationInvalidRef` (`-60002`).
+
+`SecStaticCodeCreateWithPath`, `SecCodeCopyDesignatedRequirement` and
+`SecItemImport` return `errSecUnimplemented` (`-4`). This is distinct from
+`errSecCSUnsigned` and preserves the distinction between unavailability and
+a determination about the signature. These and the authorization functions
+clear nonnull object output slots on failure; key import leaves its format
+and item-type inputs unchanged. All six transform functions return null;
+the four with an error parameter return a retained, Foundation-backed
+`NSOSStatusErrorDomain` error with code `-4` when requested.
+
+`security.fixture` exercises the 14 functions, releases the returned errors
+through `CFRelease`, and reads the three pointer-sized transform constants
+in both Mach-O fixup formats. A separate guest with a strong
+`SecStaticCodeCheckValidity` import was rejected during binding in both
+formats. This tests MacCompat's failure contract. No native macOS comparison
+or end-to-end Sparkle update was run.
 
 ## QuartzCore shape overlays
 

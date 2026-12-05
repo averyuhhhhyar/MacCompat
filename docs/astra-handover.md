@@ -62,6 +62,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `appkit.imageio`: selects an icon representation by its pixel size and
   writes a PNG, independently checked by the fixture. The same program
   also exported a 32×32 frame from Sloth's unmodified icon.
+* `security.fixture`: verifies explicit authorization, key import,
+  code-signing and transform failures for the Intel Sparkle imports in
+  both fixup formats, including the retained error outputs.
 * `appkit.carbon-layout`: `KCVisualizer`'s five Carbon imports read an XKB
   keyboard-layout snapshot as Intel `uchr` data, then CoreServices
   `UCKeyTranslate` translates the live buffer. Tests cover ownership,
@@ -80,8 +83,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
-  exits 0. It is a background helper; no unmodified application with a
-  window has been run.
+  exits 0. It is a background helper; neither Sloth nor KeyCastr has
+  reached `LC_MAIN`.
 * Logic Pro 10.8 build 5895 has only been inspected. Its Intel main has
   5,773 chained import records across 77 providers, including SwiftUI and
   Metal. See the [counts and checklist](research/loader-baseline.md#logic-pro-108-static-observations).
@@ -105,11 +108,19 @@ with Clang ASan+UBSan instrumentation. A network-isolated dev build
 without ccache took 36.55 s at four jobs; the no-op build took under
 0.01 s and all 13 tests passed under Xvfb in 17.42 s.
 
+At the Security checkpoint, the ASan+UBSan (with leak detection), TSan
+and Release suites each passed 17/17 under Xvfb. The clean network-isolated
+dev build took 37.47 s at four jobs without ccache; its no-op rebuild took
+under 0.01 s and its 17/17 tests took 22.69 s. The incremental ASan build
+took 3.57 s. With GUI support disabled, `objc.fixture`, `launch.fixture`
+and `security.fixture` passed without `DISPLAY`.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
-   past binding. Both now stop at the Security dependency of their
-   bundled Sparkle.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-security)
+   past binding. Both now stop at the ServiceManagement dependency of
+   their bundled Sparkle, which imports two job functions and two domain
+   constants.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

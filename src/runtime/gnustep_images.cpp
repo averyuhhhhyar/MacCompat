@@ -63,11 +63,6 @@ using objc::gnu::message;
     std::abort();
 }
 
-template <typename Function> macho::HostSymbol function(std::string_view name, Function* target)
-{
-    return {name, reinterpret_cast<std::uintptr_t>(target), 0};
-}
-
 void* darwin_realloc(void* pointer, std::size_t size) noexcept
 {
     // Darwin returns a minimum-sized block where glibc frees and returns null.
@@ -322,6 +317,7 @@ struct Tables
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
+            security_image(),
             // Sparkle's in-process framework links this library, but its
             // compression calls are in the separate delta-update helper.
             macho::HostImage{

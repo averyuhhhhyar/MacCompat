@@ -302,6 +302,41 @@ That is also KeyCastr's first missing dependency. Neither original app
 reached `LC_MAIN`, and the standalone icon export does not verify the
 full Sparkle installer or its authorization behavior.
 
+### Sparkle after Security
+
+`llvm-objdump-21 --macho --arch=x86_64 --bind --lazy-bind --weak-bind --chained-fixups`
+reports these imports from the versioned Security framework:
+
+| Sparkle build | Confirmed Security imports |
+|---|---|
+| Sloth, 2.7.0; also present in KeyCastr, 2.9.6 | `AuthorizationCreate`, `AuthorizationCopyRights`, `AuthorizationFree`, `AuthorizationRightGet`, `AuthorizationRightSet`, `SecStaticCodeCreateWithPath`, `SecCodeCopyDesignatedRequirement` |
+| KeyCastr, 2.9.6 only | `SecItemImport`, `SecDigestTransformCreate`, `SecVerifyTransformCreate`, `SecTransformCreateGroupTransform`, `SecTransformCreateReadTransformWithReadStream`, `SecTransformConnectTransforms`, `SecTransformExecute`, `kSecDigestSHA1`, `kSecTransformInputAttributeName`, `kSecTransformOutputAttributeName` |
+
+The sorted union of these imports exactly matched the 17 symbols in
+the generated `Security.tbd`.
+
+In the pinned Sparkle versions above, `InstallerLauncher/SUInstallerLauncher.m`
+checks Security's authorization return values before privileged operations.
+`Autoupdate/SUCodeSigningVerifier.m` needs actual code objects and requirements;
+the DSA path in `Autoupdate/SUSignatureVerifier.m` needs a real imported key
+and transform results. The
+[Security fixture](host-frameworks.md#security-failure-behavior) exercises
+these imports as unavailable in both fixup formats. The statuses cannot
+grant rights or produce a successful verification result.
+
+Both unmodified apps exited 1 under Xvfb, with the same result in
+ASan+UBSan (with leak detection) and Release. The first missing dependency
+for both is now:
+
+```text
+Sparkle: missing dependency /System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement
+```
+
+Both Intel Sparkle builds import `SMJobRemove`, `SMJobSubmit`,
+`kSMDomainSystemLaunchd` and `kSMDomainUserLaunchd` from it. Discovery stopped
+before full graph binding or `LC_MAIN`, so only the fixture exercised the
+Security entry points.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

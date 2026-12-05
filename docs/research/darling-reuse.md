@@ -265,6 +265,22 @@ those additional dependencies was imported. MacCompat uses the existing
 GNUstep GUI PNG codec, plus an independent bounds-checked scanner for
 the PNG records in Sloth's ICNS icon.
 
+### Security imports in Sparkle
+
+The pinned Darling parent points `src/external/security` to
+[`darling-security@0c5fa107`](https://github.com/darlinghq/darling-security/tree/0c5fa10702cf4e9c2ab541d0db6517d199060e9d).
+The paths below are relative to that revision.
+
+| Source | Implementation and reuse decision |
+|---|---|
+| `OSX/libsecurity_authorization/lib/Authorization.c`, `Authorization.h`, `AuthorizationDB.h` | The C implementation carries an Apple copyright notice without an in-file license grant; the headers carry APSL 2.0 notices. The client sends synchronous XPC requests to `authd`, returning `errAuthorizationInternal` when that connection is unavailable. MacCompat uses the status and signatures as references; an authorization service requires the missing XPC/Mach stack. |
+| `OSX/libsecurity_codesigning/lib/SecStaticCode.cpp`, `SecCode.cpp` and `OSX/sec/Security/SecImportExport.c` | The Apple-origin APSL 2.0 sources use `DiskRep`, Security's CF runtime types, requirement evaluation, and the Security key/keychain import machinery. None is a standalone verifier or key parser. |
+| `OSX/libsecurity_transform/lib/SecTransform.cpp`, `SecDigestTransform.cpp` | Neither file carries an in-file license notice. They use Security's transform graph, CoreFoundation and digest implementation. Only the ABI and the three string values were used. |
+
+No Darling code, headers, or dependencies were imported. The adapter reports
+the unsupported operations with Darwin failure values and creates error
+objects with the existing GNUstep Foundation provider.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation
