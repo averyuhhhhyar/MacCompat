@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
@@ -67,6 +68,14 @@ static_assert(sizeof(MaccompatObjcWord) == 8);
 constinit std::array<MaccompatObjcClass, 16> classes{};
 constinit std::array<MaccompatObjcSelector, 64> selectors{};
 constinit std::array<MaccompatObjcObject, 64> objects{};
+
+struct WeakReferrer
+{
+    MaccompatObject* slot;
+    MaccompatObject referent;
+};
+
+constinit std::array<WeakReferrer, 256> weak_referrers{};
 
 template <typename Record, std::size_t Count>
 bool contains_handle(const std::array<Record, Count>& table, const Record* handle)
@@ -194,6 +203,90 @@ void invoke_ownership_method(MaccompatObject object, const Method& method) noexc
     reinterpret_cast<VoidMethod>(method.implementation)(object, method.selector);
 }
 
+enum class WeakStorage
+{
+    fresh,
+    initialized
+};
+
+auto find_weak_referrer(MaccompatObject* slot, WeakStorage storage = WeakStorage::initialized)
+{
+    if (!slot || reinterpret_cast<std::uintptr_t>(slot) % alignof(MaccompatObject) != 0)
+    {
+        ownership_error("null or misaligned weak slot");
+    }
+    const auto entry = std::ranges::find(weak_referrers, slot, &WeakReferrer::slot);
+    if (storage == WeakStorage::fresh)
+    {
+        if (entry != weak_referrers.end())
+        {
+            ownership_error("weak slot already registered");
+        }
+    }
+    else if (*slot != (entry == weak_referrers.end() ? nullptr : entry->referent))
+    {
+        ownership_error("weak slot value does not match registration");
+    }
+    return entry;
+}
+
+void require_default_weak_ownership(MaccompatObject object)
+{
+    for (const auto* name : {"retain", "release", "autorelease", "retainCount", "_tryRetain",
+                             "_isDeallocating", "allowsWeakReference", "retainWeakReference"})
+    {
+        if (ownership_method(object, name))
+        {
+            ownership_error("weak reference unsupported for custom ownership");
+        }
+    }
+}
+
+MaccompatObject assign_weak(MaccompatObject* slot, MaccompatObject value, WeakStorage storage)
+{
+    auto entry = find_weak_referrer(slot, storage);
+    if (value)
+    {
+        if (!counted_instance(value))
+        {
+            ownership_error("weak reference requires an instance");
+        }
+        require_default_weak_ownership(value);
+        if (entry == weak_referrers.end())
+        {
+            entry = std::ranges::find(weak_referrers, nullptr, &WeakReferrer::slot);
+            if (entry == weak_referrers.end())
+            {
+                ownership_error("weak referrer capacity exhausted");
+            }
+        }
+        *entry = {slot, value};
+    }
+    else if (entry != weak_referrers.end())
+    {
+        *entry = {};
+    }
+    *slot = value;
+    return value;
+}
+
+void recycle_instance(MaccompatObject object)
+{
+    for (auto& entry : weak_referrers)
+    {
+        if (entry.referent == object)
+        {
+            if (*entry.slot != object)
+            {
+                ownership_error("weak slot value does not match registration");
+            }
+            *entry.slot = nullptr;
+            entry = {};
+        }
+    }
+    *object = {};
+}
+
 } // namespace
 
 MaccompatClass logic_compat_objc_allocate(MaccompatClass superclass, const char* name,
@@ -310,7 +403,7 @@ MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object)
 {
     if (contains_handle(objects, object) && object->owners != 0)
     {
-        *object = {};
+        recycle_instance(object);
     }
     return nullptr;
 }
@@ -354,8 +447,38 @@ void logic_compat_objc_release(MaccompatObject object)
         {
             invoke_ownership_method(object, *dealloc);
         }
-        *object = {};
+        recycle_instance(object);
     }
+}
+
+MaccompatObject logic_compat_objc_store_weak(MaccompatObject* slot, MaccompatObject value)
+{
+    return assign_weak(slot, value, WeakStorage::initialized);
+}
+
+MaccompatObject logic_compat_objc_init_weak(MaccompatObject* slot, MaccompatObject value)
+{
+    return assign_weak(slot, value, WeakStorage::fresh);
+}
+
+void logic_compat_objc_destroy_weak(MaccompatObject* slot)
+{
+    const auto entry = find_weak_referrer(slot);
+    if (entry != weak_referrers.end())
+    {
+        *entry = {};
+    }
+}
+
+MaccompatObject logic_compat_objc_load_weak_retained(MaccompatObject* slot)
+{
+    const auto entry = find_weak_referrer(slot);
+    if (entry == weak_referrers.end() || entry->referent->owners == 0)
+    {
+        return nullptr;
+    }
+    require_default_weak_ownership(entry->referent);
+    return logic_compat_objc_retain(entry->referent);
 }
 
 void logic_compat_objc_dispose_class(MaccompatClass cls)
