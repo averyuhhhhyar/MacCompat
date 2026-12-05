@@ -14,10 +14,12 @@ does not require building its reverse dependencies.
 | `compat/darwin` | `logic_darwin` | Host-backed Darwin process, descriptor, and stream adapters with guest errno |
 | `compat/bundle` | `logic_bundle` | Bounded executable-bundle metadata shared by the launcher and AppKit |
 | `compat/corefoundation` | `logic_cf_encoding`, `logic_corefoundation_build` | Standalone string-encoding conversions; GNUstep-backed guest bundle dictionaries and preferences |
+| `compat/coredata` | `logic_coredata_build` | Core Data descriptor classes and their class handles |
+| `compat/dispatch` | `logic_dispatch_build` | Guest main-queue and timer adapters over native libdispatch and the GNUstep run loop |
 | `compat/objc` | `logic_objc`, `logic_objc_host` (headers) | Intel Objective-C metadata and dispatch; scoped access to libobjc2 |
 | `compat/appkit/nib` | `logic_nib` | Standalone NIBArchive parsing |
 | `compat/appkit` | `logic_appkit`, `logic_appkit_support_build` | AppKit lifecycle and GNUstep glue for nibs, events, images, and drawing |
-| `compat/runtime` | `logic_runtime`, `logic_runtime_support_build` | Guest launch, host-image exports, and the Objective-C framework glue used by them |
+| `compat/runtime` | `logic_runtime` | Guest launch and host-image assembly |
 | `tools/macho-inspect`, `tools/macho-run` | `macho-inspect`, `macho-run` | CLI entry points |
 
 Each library's CMake interface exports only its own include directory
@@ -39,6 +41,10 @@ in the table on the command line.
   and preferences. That bridge uses GNUstep Base and libobjc2; it has no
   dependency on AppKit, the launcher, or libdispatch. The string-encoding
   target is available even with `LOGIC_GNUSTEP=OFF`.
+- `MacCompat::coredata` provides class handles directly to the runtime's
+  Core Data host image. `MacCompat::dispatch` provides the main-queue and
+  timer functions for the libSystem host image. Both use GNUstep Base
+  and libobjc2; only the dispatch bridge needs libdispatch.
 - AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
   interface, and the X11 keyboard and input-idle backends. Xlib and XKB
   calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
@@ -97,4 +103,12 @@ To build and test the GNUstep CoreFoundation bridge by itself:
 cmake --preset dev -B build/corefoundation -DLOGIC_GNUSTEP_GUI=OFF
 cmake --build build/corefoundation --target corefoundation-gnustep-unit-tests
 ctest --test-dir build/corefoundation --output-on-failure -R '^corefoundation\.gnustep-unit$'
+```
+
+From the same headless configuration, build and test the Core Data and
+dispatch bridges without building the guest runtime:
+
+```sh
+cmake --build build/corefoundation --target coredata-unit-tests dispatch-unit-tests
+ctest --test-dir build/corefoundation --output-on-failure -R '^(coredata|dispatch)\.unit$'
 ```

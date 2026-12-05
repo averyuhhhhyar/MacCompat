@@ -6,7 +6,7 @@
 #include <stdlib.h>
 #include <sys/eventfd.h>
 
-#include "dispatch_bridge.h"
+#include <logic_compat/dispatch/dispatch_bridge.h>
 
 // Linux libdispatch's run-loop SPI, used by GNUstep's native dispatch integration.
 extern int _dispatch_get_main_queue_handle_4CF(void);

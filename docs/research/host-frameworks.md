@@ -463,8 +463,9 @@ contract in both fixup formats.
 
 ## CoreData binding descriptors
 
-The CoreData host image provides `NSAttributeDescription`, a subclass
-of `NSPropertyDescription` backed by GNUstep Foundation. It supports a
+The CoreData host image exposes `NSAttributeDescription` from
+`compat/coredata/`, a subclass of `NSPropertyDescription` backed by
+GNUstep Foundation. It supports a
 copied `name`, retained `defaultValue` and a native unsigned 64-bit
 `attributeType` in the Intel guest ABI. ShortcutRecorder imports the
 attribute class to describe the two transformer binding options,
@@ -569,7 +570,8 @@ with core dumps disabled for the fixture process only.
 ## libSystem main-queue dispatch
 
 The explicit libSystem image supplies the Intel main-queue and timer
-type data symbols and the dispatch functions imported by Sparkle 2.7.0.
+type data symbols and the dispatch functions imported by Sparkle 2.7.0
+through `compat/dispatch/`.
 The vendored Linux libdispatch schedules async blocks, delayed work
 and timer sources. A descriptor watcher drains the queue on GNUstep's
 main thread in the default, modal and event-tracking modes; nested

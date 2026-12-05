@@ -2,15 +2,16 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "host_images_internal.hpp"
 
-#include "dispatch_bridge.h"
 #include "elf_exports.hpp"
 
+#include <logic_compat/coredata/descriptors.h>
 #include <logic_compat/corefoundation/cf_bundle.h>
 #include <logic_compat/corefoundation/cf_preferences.h>
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/process.hpp>
+#include <logic_compat/dispatch/dispatch_bridge.h>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
@@ -337,18 +338,24 @@ void append_native_exports(const NativeLibrary& library, std::vector<std::string
 }
 
 void append_class(std::vector<macho::HostSymbol>& exports, std::string_view symbol,
-                  std::string_view metaclass_symbol)
+                  std::string_view metaclass_symbol, Class cls)
 {
-    const std::string name(symbol.substr(class_prefix.size()));
-    const auto cls = objc::gnu::lookup_class(name.c_str());
     if (!cls)
     {
+        const std::string name(symbol.substr(class_prefix.size()));
         std::fprintf(stderr, "host image class %s is not registered\n", name.c_str());
         std::abort();
     }
     exports.push_back({symbol, reinterpret_cast<std::uintptr_t>(cls)});
     exports.push_back({metaclass_symbol, reinterpret_cast<std::uintptr_t>(
                                              object_getClass(objc::gnu::as_object(cls)))});
+}
+
+void append_class(std::vector<macho::HostSymbol>& exports, std::string_view symbol,
+                  std::string_view metaclass_symbol)
+{
+    const std::string name(symbol.substr(class_prefix.size()));
+    append_class(exports, symbol, metaclass_symbol, objc::gnu::lookup_class(name.c_str()));
 }
 
 void append_core_foundation_classes(std::vector<macho::HostSymbol>& exports)
@@ -464,9 +471,11 @@ struct Tables
                      &logic_compat_cf_bundle_copy_info_dictionary_in_directory));
         append_core_foundation_classes(core_foundation);
         append_class(core_data, "_OBJC_CLASS_$_NSPropertyDescription",
-                     "_OBJC_METACLASS_$_NSPropertyDescription");
+                     "_OBJC_METACLASS_$_NSPropertyDescription",
+                     static_cast<Class>(logic_compat_coredata_property_description_class()));
         append_class(core_data, "_OBJC_CLASS_$_NSAttributeDescription",
-                     "_OBJC_METACLASS_$_NSAttributeDescription");
+                     "_OBJC_METACLASS_$_NSAttributeDescription",
+                     static_cast<Class>(logic_compat_coredata_attribute_description_class()));
         core_foundation.push_back(
             {"___NSArray0__", reinterpret_cast<std::uintptr_t>(&empty_array), sizeof(empty_array)});
         core_foundation.push_back({"___NSDictionary0__",
