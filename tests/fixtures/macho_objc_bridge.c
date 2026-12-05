@@ -52,6 +52,8 @@ signed char maccompat_fixture_try_send(MaccompatObject object, MaccompatSelector
 }
 
 #ifdef MACCOMPAT_FIXTURE_LOOKUP_MESSENGER
+MaccompatObjcImp (*maccompat_host_lookup_super)(MaccompatObject, MaccompatClass, MaccompatSelector);
+
 MaccompatObjcImp maccompat_fixture_lookup_imp(MaccompatObject object, MaccompatSelector selector)
 {
     return maccompat_fixture_host_objc.lookup_imp(object, selector);

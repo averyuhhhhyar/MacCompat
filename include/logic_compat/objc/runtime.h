@@ -40,6 +40,11 @@ extern "C"
     // must use the method's actual calling convention.
     MaccompatObjcImp logic_compat_objc_lookup_imp(MaccompatObject object,
                                                   MaccompatSelector selector);
+    // current is the owning live class for a class or metaclass superref. Lookup starts
+    // at its superclass; nil, invalid ancestry and missing methods return null.
+    MaccompatObjcImp logic_compat_objc_lookup_super_imp(MaccompatObject receiver,
+                                                        MaccompatClass current,
+                                                        MaccompatSelector selector);
     // Requires an exact match with the registered method type encoding.
     MaccompatObjcImp logic_compat_objc_lookup_typed_imp(MaccompatObject object,
                                                         MaccompatSelector selector,
