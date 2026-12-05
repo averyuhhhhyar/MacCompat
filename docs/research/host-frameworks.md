@@ -24,6 +24,7 @@ the symbols the launcher provides.
 | `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus the project's `NSApplicationMain` and seven CoreGraphics functions |
+| Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
 calls `runtime::run_main`, which registers each image's Objective-C metadata
@@ -33,6 +34,15 @@ the file dependency search so both `MacOS` and `Frameworks` are reachable.
 A standalone executable uses its containing directory. `launch.fixture`
 checks internal framework symlinks, both `@executable_path` and `@rpath`
 loads, and rejection of a framework symlink to a file outside `Contents`.
+
+The Cocoa-linked `appkit.window` fixture calls Foundation's `NSHomeDirectory`
+and `NSString`, and loads its nib through the AppKit `NSApplicationMain`
+override. Under Xvfb the external observer checks the window lifecycle in
+both fixup formats. Three strong imports are rejected at bind time when
+linked specifically to Cocoa: the libSystem function `getpid`, libobjc's
+`Protocol` class and the unsupported Core Data class `NSPersistentContainer`.
+This fixed host image does not implement re-export traversal for Mach-O
+libraries.
 
 ## Objective-C
 

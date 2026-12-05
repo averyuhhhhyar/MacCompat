@@ -50,7 +50,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   CoreGraphics, repaints after a key press and terminates on close. A
   separate X11 client checks all 64,000 pixels before and after and the
   window's destruction. The window can be constructed by guest code or
-  loaded from a nib, where the repaint goes through a decoded menu action.
+   loaded from a nib through the Cocoa umbrella, where the repaint goes
+   through a decoded menu action. Imports outside Cocoa's providers
+   are rejected before guest execution.
 * `appkit.nib-application`: a bundle with a NIBArchive main nib, outlet
   connection, principal-class selection and `Info.plist` errors.
 * `objc.fixture`: a compiled ARC program covering dispatch of every Intel
@@ -90,9 +92,9 @@ without ccache took 36.55 s at four jobs; the no-op build took under
 
 ## Engineering priorities
 
-1. Resolve Sloth's or KeyCastr's Cocoa umbrella imports to the appropriate
-   framework, then trace the next import failure. Follow that path to an
-   independent application that shows a window.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
+   past binding. Cocoa is available; Sloth first needs Sparkle's
+   `libcompression.dylib` dependency and KeyCastr first needs `Quartz.framework`.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

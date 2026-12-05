@@ -191,9 +191,10 @@ Evidence, all in the default build:
 
 ## Next steps
 
-1. Trace a windowed independent app past binding. Sloth and KeyCastr first
-   need the Cocoa umbrella framework; the full KeepingYouAwake app first
-   needs `libc++.1.dylib`.
+1. Trace a windowed independent app past binding. Cocoa resolves supported
+   Foundation and AppKit symbols. [The next observed dependencies](independent-gui-app.md#windowed-application-bind-attempts)
+   are `libcompression.dylib` in Sloth's Sparkle and `Quartz.framework` in
+   KeyCastr. The full KeepingYouAwake app first needs `libc++.1.dylib`.
 2. A window manager in the test display, so focus, decorations and
    `_NET_WM_PID` are exercised; contain `gpbs`.
 3. Try Opal for CoreGraphics breadth.

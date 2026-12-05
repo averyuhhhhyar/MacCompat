@@ -167,6 +167,15 @@ path discovery, decoders, export lookup and mapping owner for an acyclic
 subset, without importing closure serialization, shared-cache logic or
 upstream code.
 
+### Cocoa host image
+
+At the Darling parent pin above, [`src/frameworks/dev-stubs/Cocoa`](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/dev-stubs/Cocoa)
+builds a Mach-O development stub linked to `system` and Foundation.
+`src/main.m` and `src/classes.m` carry the Darling GPL-3.0-or-later notice.
+This stub does not provide the existing GNUstep AppKit and Foundation symbols
+or MacCompat's AppKit overrides. MacCompat routes the Cocoa install name to
+its existing providers and takes no Darling code for this image.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

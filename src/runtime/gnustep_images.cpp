@@ -199,31 +199,60 @@ struct NativeLibrary
 
 constexpr std::string_view class_prefix = "_OBJC_CLASS_$_";
 constexpr std::string_view metaclass_prefix = "_OBJC_METACLASS_$_";
+constexpr std::string_view native_class_prefix = "._OBJC_CLASS_";
 
-std::uintptr_t resolve_native(std::string_view name, void* context)
+std::uintptr_t native_export(const NativeLibrary& library, const std::string& name)
 {
-    const auto& library = *static_cast<const NativeLibrary*>(context);
-    const bool metaclass = name.starts_with(metaclass_prefix);
-    if (metaclass || name.starts_with(class_prefix))
-    {
-        const std::string class_name(
-            name.substr(metaclass ? metaclass_prefix.size() : class_prefix.size()));
-        const auto cls = objc::gnu::lookup_class(class_name.c_str());
-        return reinterpret_cast<std::uintptr_t>(
-            cls && metaclass ? object_getClass(reinterpret_cast<::id>(cls)) : cls);
-    }
-    if (!name.starts_with('_'))
-    {
-        return 0;
-    }
     // dlsym also searches the library's dependencies; accept only its own symbols.
-    const std::string native(name.substr(1));
-    void* const address = dlsym(library.handle, native.c_str());
+    void* const address = dlsym(library.handle, name.c_str());
     Dl_info info{};
     return address && dladdr(address, &info) != 0 &&
                    reinterpret_cast<std::uintptr_t>(info.dli_fbase) == library.base
                ? reinterpret_cast<std::uintptr_t>(address)
                : 0;
+}
+
+std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& library,
+                                 bool require_class_export)
+{
+    const bool metaclass = name.starts_with(metaclass_prefix);
+    if (metaclass || name.starts_with(class_prefix))
+    {
+        const std::string class_name(
+            name.substr(metaclass ? metaclass_prefix.size() : class_prefix.size()));
+        if (require_class_export &&
+            !native_export(library, std::string(native_class_prefix) + class_name))
+        {
+            return 0;
+        }
+        const auto cls = objc::gnu::lookup_class(class_name.c_str());
+        return reinterpret_cast<std::uintptr_t>(
+            cls && metaclass ? object_getClass(reinterpret_cast<::id>(cls)) : cls);
+    }
+    return name.starts_with('_') ? native_export(library, std::string(name.substr(1))) : 0;
+}
+
+std::uintptr_t resolve_native(std::string_view name, void* context)
+{
+    return resolve_framework(name, *static_cast<const NativeLibrary*>(context), false);
+}
+
+void append_native_exports(const NativeLibrary& library, std::vector<std::string>& names)
+{
+    for (const auto& name : elf_exported_symbols(library.path))
+    {
+        if (name.starts_with(native_class_prefix))
+        {
+            const auto cls = name.substr(native_class_prefix.size());
+            names.push_back(std::string(class_prefix) + cls);
+            names.push_back(std::string(metaclass_prefix) + cls);
+        }
+        else if (!name.starts_with('.') && !name.starts_with("_OBJC_") &&
+                 !name.starts_with("__objc_"))
+        {
+            names.push_back("_" + name);
+        }
+    }
 }
 
 struct Tables
@@ -279,16 +308,37 @@ struct Tables
         };
         images.push_back({"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", appkit,
                           &resolve_native, &*appkit_library});
+        images.push_back({"/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa", appkit,
+                          &resolve_cocoa, this});
         images.push_back(
             {"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
              core_graphics});
 #endif
     }
 
-    // The library behind an image, if it has one.
-    [[nodiscard]] const NativeLibrary* library(const macho::HostImage& image) const
+#ifdef LOGIC_GNUSTEP_GUI
+    static std::uintptr_t resolve_cocoa(std::string_view name, void* context)
     {
-        return image.resolve ? static_cast<const NativeLibrary*>(image.context) : nullptr;
+        const auto& tables = *static_cast<const Tables*>(context);
+        // A class registered by another library is not a Cocoa re-export.
+        const auto address = resolve_framework(name, *tables.appkit_library, true);
+        return address ? address : resolve_framework(name, tables.foundation_library, true);
+    }
+#endif
+
+    void append_stub_exports(const macho::HostImage& image, std::vector<std::string>& names) const
+    {
+        if (image.resolve == &resolve_native)
+        {
+            append_native_exports(*static_cast<const NativeLibrary*>(image.context), names);
+        }
+#ifdef LOGIC_GNUSTEP_GUI
+        else if (image.resolve == &resolve_cocoa)
+        {
+            append_native_exports(*appkit_library, names);
+            append_native_exports(foundation_library, names);
+        }
+#endif
     }
 
     NativeLibrary foundation_library{"libgnustep-base.so.1.32"};
@@ -394,24 +444,7 @@ std::vector<std::pair<std::string, std::string>> host_image_stubs()
         {
             names.emplace_back(symbol.name);
         }
-        if (const auto* const library = tables().library(image))
-        {
-            constexpr std::string_view native_class = "._OBJC_CLASS_";
-            for (const auto& name : elf_exported_symbols(library->path))
-            {
-                if (name.starts_with(native_class))
-                {
-                    const auto cls = name.substr(native_class.size());
-                    names.push_back(std::string(class_prefix) + cls);
-                    names.push_back(std::string(metaclass_prefix) + cls);
-                }
-                else if (!name.starts_with('.') && !name.starts_with("_OBJC_") &&
-                         !name.starts_with("__objc_"))
-                {
-                    names.push_back("_" + name);
-                }
-            }
-        }
+        tables().append_stub_exports(image, names);
         std::ranges::sort(names);
         names.erase(std::ranges::unique(names).begin(), names.end());
         std::vector<macho::HostSymbol> symbols;

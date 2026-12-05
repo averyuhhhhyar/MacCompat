@@ -49,8 +49,10 @@ __attribute__((objc_root_class))
 @end
 
 @interface NSString : NSObject
++ (instancetype)stringWithUTF8String:(const char*)text;
 - (const char*)UTF8String;
 @end
+extern NSString* NSHomeDirectory(void);
 
 @interface NSArray : NSObject
 - (unsigned long)count;
@@ -366,6 +368,11 @@ static BOOL same(NSString* text, const char* expected)
 #ifdef MACCOMPAT_FROM_NIB
 int main(int argc, const char** argv)
 {
+    const char* home = [NSHomeDirectory() UTF8String];
+    if (!home || home[0] != '/' || !same([NSString stringWithUTF8String:"Cocoa"], "Cocoa"))
+    {
+        return 32;
+    }
     return NSApplicationMain(argc, argv);
 }
 #else

@@ -134,18 +134,28 @@ background-only program. Its workspace call reports failure, so it does
 not start the main application. Nothing was compared with the same run on
 macOS.
 
-## Next application bind attempts
+## Windowed application bind attempts
 
-The local unmodified Sloth and KeyCastr executables both stop at the
-`Cocoa.framework/Versions/A/Cocoa` dependency. The main KeepingYouAwake
-executable stops at `/usr/lib/libc++.1.dylib`. Each exited 1 before
-`LC_MAIN`. These are the first reported missing dependencies, not complete
-lists of what the applications need.
+Sloth and KeyCastr initially stopped at `Cocoa.framework`. After adding the
+[Cocoa host image](host-frameworks.md), both unmodified executables advanced
+to the following errors under Xvfb with ASan+UBSan and leak detection:
 
-Static fixup inspection found no direct binds to Cocoa's load ordinal in
-the Intel slice of either executable. Both link Foundation and AppKit
-directly and also depend on Sparkle and other system frameworks. The Cocoa
-load failure therefore does not identify the first missing GUI API.
+| App | First missing dependency | Requester |
+|---|---|---|
+| Sloth 3.6 (392) | `/usr/lib/libcompression.dylib` | Bundled `Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle` |
+| KeyCastr 0.11.1 | `/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz` | KeyCastr main executable |
+
+Both exited 1 before `LC_MAIN`. Static inspection found no binds to the
+Cocoa load ordinal in either Intel main image; both also load Foundation
+and AppKit directly. The run verifies dependency discovery past Cocoa,
+while the Cocoa-linked window fixture exercises the re-export lookups
+themselves. The inspector and LLVM's bind dumps also found no static
+imports from the newly reported dependencies in their respective
+requesters. This does not establish whether the applications need their
+runtime registration or dynamically looked-up symbols.
+
+The full KeepingYouAwake executable previously stopped at
+`/usr/lib/libc++.1.dylib`; its small login-item helper passes as above.
 
 ## Gaps as recorded before that run
 
