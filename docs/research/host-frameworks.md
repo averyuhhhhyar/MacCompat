@@ -157,7 +157,8 @@ terms must be verified before anything is imported):
 | [darling-foundation](https://github.com/darlinghq/darling-foundation), [darling-cocotron](https://github.com/darlinghq/darling-cocotron) | LGPL-2.1; MIT | Already built as Mach-O for Darling on top of Apple's runtime and libSystem. |
 | [darling-objc4](https://github.com/darlinghq/darling-objc4), darling-corefoundation | APSL 2.0 | Usable as separately loaded guest libraries. The FSF lists APSL 2.0 as incompatible with the GPL, so they cannot be linked into the GPL-3 launcher itself. |
 
-Every one of the guest-library options needs the same thing first: a
-libSystem host image with a real C library surface, and Darwin headers to
-compile against. That makes libSystem the next enabling piece whichever
-Foundation is chosen.
+Every guest-library option needs a libSystem host image with a real C
+library surface and Darwin headers first. A later probe found a cheaper
+route: [use GNUstep natively behind an adapter](framework-strategy.md).
+That is now the plan, and the declared Foundation classes above will not be
+extended by hand.

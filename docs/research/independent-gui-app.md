@@ -115,7 +115,10 @@ Still open, in the order the program reaches them:
 
 2. **Foundation behavior**: `+[NSBundle mainBundle]`, `-bundlePath`,
    `-pathComponents`, `-[NSArray count]`, `-subarrayWithRange:` and
-   `+[NSString pathWithComponents:]` on real objects.
+   `+[NSString pathWithComponents:]` on real objects. A probe showed
+   GNUstep base answering this exact sequence through the GNU runtime's C
+   API; see the [framework strategy](framework-strategy.md). The adapter
+   that lets this Mach-O image reach it is not written yet.
 5. **Nib loading**: a `NIBArchive` reader, `NSCustomObject` and
    `NSClassSwapper` instantiation, outlet connection, and at least inert
    `NSMenu`/`NSMenuItem` decoding. `macho-run` currently rejects

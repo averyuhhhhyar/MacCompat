@@ -111,12 +111,12 @@ and its other provider requirements remain outside this tested subset.
    helper with twelve imports and a ten-message delegate method. Its `main`
    runs and stops in `NSApplicationMain`. Remaining gaps: Foundation
    behavior, nib loading, `NSWorkspace` and `terminate:`.
-6. Decide how Foundation and AppKit get their breadth. The owner allows
-   any open-source licence. The [candidate sources](research/host-frameworks.md#sources-and-licences)
-   are host-written classes (current, slow to widen) or existing
-   Objective-C frameworks (GNUstep, Darling's Foundation and Cocotron)
-   compiled as guest Mach-O libraries. The second needs a libSystem host
-   image with a real C library surface and Darwin headers first.
+6. Foundation breadth is [decided](research/framework-strategy.md): GNUstep
+   base on the GNU runtime, reached through an adapter behind the existing
+   `commit_image` seam. An opt-in probe proves the host side; the adapter,
+   vendoring and the AppKit decision (GNUstep gui versus the project's own)
+   are the next steps listed there. Do not hand-write more Foundation
+   classes.
 7. Port the ColorWindow fixtures and `src/appkit/` to the Darwin-layout
    runtime, then delete the fixture registry and its Mach-O thunk providers.
 

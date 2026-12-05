@@ -228,6 +228,19 @@ if(BUILD_TESTING)
     endif()
 endif()
 
+option(LOGIC_GNUSTEP_PROBE
+    "Test the system GNUstep Foundation through the GNU Objective-C runtime C API" OFF)
+if(BUILD_TESTING AND LOGIC_GNUSTEP_PROBE)
+    # Not a product dependency: see docs/research/framework-strategy.md.
+    find_library(LOGIC_GNUSTEP_BASE NAMES gnustep-base libgnustep-base.so.1.31 REQUIRED)
+    add_executable(gnustep-foundation-probe tests/integration/gnustep_foundation_probe.cpp)
+    # Nothing references the library's symbols directly; its classes register on load.
+    target_link_libraries(gnustep-foundation-probe PRIVATE logic_warnings logic_options
+        GTest::gtest_main "LINKER:--no-as-needed" "${LOGIC_GNUSTEP_BASE}" objc)
+    add_test(NAME gnustep-foundation.probe COMMAND gnustep-foundation-probe)
+    set_tests_properties(gnustep-foundation.probe PROPERTIES LABELS "integration")
+endif()
+
 option(LOGIC_BUILD_BENCHMARKS "Build standalone logging performance benchmarks" OFF)
 if(LOGIC_BUILD_BENCHMARKS)
     add_executable(logging-bench benchmarks/logging_bench.cpp)
