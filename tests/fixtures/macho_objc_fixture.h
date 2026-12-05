@@ -41,6 +41,15 @@ struct MaccompatWeakSlotResult
     int disposed_pair_cleared;
 };
 
+struct MaccompatWeakTransferResult
+{
+    int copy_preserved_source;
+    int copy_survived_reassignment;
+    int move_cleared_source;
+    int disposal_cleared_only_moved;
+    int release_cleared_copy_and_reused_source;
+};
+
 struct MaccompatObjcFixtureResult
 {
     MaccompatObjcWord value;
@@ -62,4 +71,5 @@ struct MaccompatObjcFixtureResult
     int counted_class_removed;
     struct MaccompatStrongSlotResult strong_slot;
     struct MaccompatWeakSlotResult weak_slot;
+    struct MaccompatWeakTransferResult weak_transfer;
 };

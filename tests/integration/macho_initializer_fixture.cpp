@@ -598,12 +598,17 @@ int run_objc_case()
     constexpr auto& weak_provider = logic_compat::objc_weak_provider;
     auto* const weak_slot = writable_fixture_slot(
         *bound, provider_index, "_maccompat_host_objc_weak", sizeof(weak_provider));
-    if (!pool_slot || !weak_slot || !result_slot || !install_objc_bridge(*bound))
+    using MoveWeak = void (*)(MaccompatObject*, MaccompatObject*);
+    constexpr MoveWeak move_weak = &logic_compat_objc_move_weak;
+    auto* const move_slot = writable_fixture_slot(*bound, provider_index,
+                                                  "_maccompat_host_move_weak", sizeof(move_weak));
+    if (!pool_slot || !weak_slot || !move_slot || !result_slot || !install_objc_bridge(*bound))
     {
         return EXIT_FAILURE;
     }
     std::memcpy(pool_slot, &pool, sizeof(pool));
     std::memcpy(weak_slot, &weak_provider, sizeof(weak_provider));
+    std::memcpy(move_slot, &move_weak, sizeof(move_weak));
     const auto status = invoke_fixture_main(*bound, sentinels, offsets);
     std::memcpy(&result, result_slot, sizeof(result));
     constexpr std::array order{MaccompatPoolSecond, MaccompatPoolReentrant, MaccompatPoolFirst,
@@ -665,7 +670,7 @@ int run_objc_case()
         return EXIT_FAILURE;
     }
     const auto& weak = result.weak_slot;
-    if (status != 73 || weak.both_saw_old != 1 || weak.deallocs_after_old_release != 1 ||
+    if (weak.both_saw_old != 1 || weak.deallocs_after_old_release != 1 ||
         weak.witness_cleared != 1 || weak.loaded_replacement != 1 ||
         weak.retained_load_kept_replacement != 1 || weak.replacement_cleared != 1 ||
         weak.deallocs != 2 || weak.unexpected_deallocs != 0 || weak.disposed_pair_cleared != 1 ||
@@ -682,15 +687,36 @@ int run_objc_case()
                   << ", both nil after disposal=" << weak.disposed_pair_cleared << '\n';
         return EXIT_FAILURE;
     }
-    std::cout << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
-              << "; inner pool released second, reentrant, first; outer answered before its "
-                 "release; retained object answered after pop and deallocated once on final "
-                 "release; both classes removed\n"
-              << "Mach-O strong slot: replacement survived reentrant release and self-assignment; "
-                 "each object deallocated once, final dealloc observed nil\n"
-              << "Mach-O weak slot: final release cleared the old witness, then the reassigned "
-                 "slot; direct disposal cleared both reused slots\n"
-              << std::flush;
+    const auto& transfer = result.weak_transfer;
+    if (status != 73 || transfer.copy_preserved_source != 1 ||
+        transfer.copy_survived_reassignment != 1 || transfer.move_cleared_source != 1 ||
+        transfer.disposal_cleared_only_moved != 1 ||
+        transfer.release_cleared_copy_and_reused_source != 1 ||
+        logic_compat_objc_get_class("MaccompatFixtureWeakTransfer"))
+    {
+        std::cerr << "weak transfer fixture: status=" << status.value_or(-1)
+                  << ", copy preserved source/survived reassignment="
+                  << transfer.copy_preserved_source << '/' << transfer.copy_survived_reassignment
+                  << ", move cleared source=" << transfer.move_cleared_source
+                  << ", disposal cleared only move destination="
+                  << transfer.disposal_cleared_only_moved
+                  << ", release cleared copy and reused source="
+                  << transfer.release_cleared_copy_and_reused_source << '\n';
+        return EXIT_FAILURE;
+    }
+    std::cout
+        << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
+        << "; inner pool released second, reentrant, first; outer answered before its "
+           "release; retained object answered after pop and deallocated once on final "
+           "release; both classes removed\n"
+        << "Mach-O strong slot: replacement survived reentrant release and self-assignment; "
+           "each object deallocated once, final dealloc observed nil\n"
+        << "Mach-O weak slot: final release cleared the old witness, then the reassigned "
+           "slot; direct disposal cleared both reused slots\n"
+        << "Mach-O objc_copyWeak: copy survived reassignment and cleared on final release\n"
+        << "Mach-O objc_moveWeak: source became nil and was reused; disposal cleared only the "
+           "destination; final release cleared the reused source\n"
+        << std::flush;
     std::cerr << "Objective-C fixture dispatch matched\n";
     return EXIT_SUCCESS;
 }
