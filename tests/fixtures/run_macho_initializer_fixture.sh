@@ -51,11 +51,12 @@ build_bridge_fixture() {
     if [ "$#" -eq 4 ]; then
         "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
             -I "$fixtures/../../include" -c "$fixtures/$4" -o "$scratch/$1-extra.o"
-        method_format=-no_objc_relative_method_lists
-        if [ "$1" = relative_objc ]; then
-            method_format=-objc_relative_method_lists
-        fi
-        set -- "$method_format" "$scratch/$1-main.o" "$scratch/$1-extra.o"
+        case $1 in
+            relative_objc) method_format=-objc_relative_method_lists ;;
+            *_objc|objc) method_format=-no_objc_relative_method_lists ;;
+            *) method_format= ;;
+        esac
+        set -- ${method_format:+"$method_format"} "$scratch/$1-main.o" "$scratch/$1-extra.o"
     else
         set -- "$scratch/$1-main.o"
     fi
@@ -69,6 +70,7 @@ build_bridge_fixture write macho_darwin_write.c MACCOMPAT_GRAPH_WRITE
 build_bridge_fixture objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_fixture.m
 build_bridge_fixture static_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
+build_bridge_fixture cfstring macho_cfstring_bridge.c MACCOMPAT_GRAPH_CFSTRING macho_cfstring_fixture.c
 
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"

@@ -52,6 +52,10 @@ static void maccompat_check_write(void)
 extern int maccompat_fixture_objc_run(void);
 #endif
 
+#ifdef MACCOMPAT_GRAPH_CFSTRING
+extern int maccompat_fixture_cf_run(void);
+#endif
+
 int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], const char* apple[])
 {
     if (argc != 2 || !argv || !argv[0] || argv[0][0] != 'f' || !argv[1] || argv[1][0] != 'e' ||
@@ -75,6 +79,12 @@ int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], con
     if (!maccompat_fixture_objc_run())
     {
         return 3;
+    }
+#endif
+#ifdef MACCOMPAT_GRAPH_CFSTRING
+    if (!maccompat_fixture_cf_run())
+    {
+        return 4;
     }
 #endif
     maccompat_root_state = 21;

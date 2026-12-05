@@ -4,6 +4,7 @@
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/objc/image.hpp>
 
+#include "../fixtures/macho_cfstring_fixture.h"
 #include "../fixtures/macho_objc_fixture.h"
 #include "../fixtures/macho_write_fixture.h"
 
@@ -759,6 +760,67 @@ TEST(MachOInitializerFixtureDeathTest, RejectsCyclicSuperclassLinksBeforeRegistr
                 "malformed Objective-C metadata rejected before registration");
     std::cout << "Child rejected self-referential class and metaclass superclass links "
                  "before publishing either class\n";
+}
+
+int run_cfstring_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "cfstring";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_cfstring.dylib", sentinels, offsets))
+    {
+        return EXIT_FAILURE;
+    }
+    const MaccompatCFStringBridge bridge{logic_compat_cf_string_create_with_c_string,
+                                         logic_compat_cf_string_get_length,
+                                         logic_compat_cf_release};
+    auto* const bridge_slot = writable_fixture_slot(
+        *bound, provider_index, "_maccompat_fixture_host_cfstring", sizeof(bridge));
+    const auto* const mixed_slot =
+        writable_fixture_slot(*bound, 0, "_maccompat_fixture_cf_length", sizeof(MaccompatCFIndex));
+    const auto* const empty_slot = writable_fixture_slot(
+        *bound, 0, "_maccompat_fixture_cf_empty_length", sizeof(MaccompatCFIndex));
+    if (!bridge_slot || !mixed_slot || !empty_slot)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(bridge_slot, &bridge, sizeof(bridge));
+    if (invoke_fixture_main(*bound, sentinels, offsets) != 73)
+    {
+        return EXIT_FAILURE;
+    }
+    MaccompatCFIndex mixed = 0;
+    MaccompatCFIndex empty = 0;
+    std::memcpy(&mixed, mixed_slot, sizeof(mixed));
+    std::memcpy(&empty, empty_slot, sizeof(empty));
+    if (mixed != 4 || empty != 0)
+    {
+        std::cerr << "unexpected guest CFString lengths: " << mixed << ", " << empty << '\n';
+        return EXIT_FAILURE;
+    }
+    std::cerr << "guest CFString lengths and invalid-input checks matched\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, CoreFoundationCreatesMeasuresAndReleasesUtf8Strings)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    // Normal process exit allows LeakSanitizer to check unreleased CFStrings.
+    ASSERT_EXIT(std::exit(run_cfstring_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "guest CFString lengths and invalid-input checks matched");
+    std::cout << "Mach-O CFString: UTF-16 lengths 4 and 0; released both strings; "
+                 "rejected malformed UTF-8 and unsupported encoding\n";
 }
 
 } // namespace

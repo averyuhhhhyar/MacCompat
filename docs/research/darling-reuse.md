@@ -262,3 +262,27 @@ call. MacCompat validates the two local class pairs before publishing either,
 then walks its own instance or class method tables up the superclass chain.
 It does not import upstream code or implement method caches, initialization
 hooks, or forwarding.
+
+## CoreFoundation string creation and lifetime
+
+Darling pins [`darling-corefoundation`](https://github.com/darlinghq/darling-corefoundation/tree/5e72ecad5758ed2cd78338312e0e88760fb31e27)
+at `5e72ecad5758ed2cd78338312e0e88760fb31e27`. Its `CFString.c` routes
+`CFStringCreateWithCString` through the immutable creation funnel, and
+`CFStringGetLength` supports both native strings and Objective-C dispatch.
+`CFRuntime.c` implements `CFRelease`, including reference-count handling
+and object finalization. Both implementation files carry Apple APSL 2.0
+notices; the repository's fallback license for files without their own
+terms is MPL 2.0.
+
+The exposed headers point into Darling's
+[`swift-corelibs-foundation` pin](https://github.com/darlinghq/darling-swift-corelibs-foundation/tree/bec43f6507ca3f8373b51e97b1cfb80b58ce8845),
+`bec43f6507ca3f8373b51e97b1cfb80b58ce8845`. The resolved `CFBase.h` and
+`CFString.h` have Apache 2.0 with Runtime Library Exception notices. They
+provide the Intel LP64 type declarations, UTF-8 encoding value, and length
+contract used for this fixture.
+
+The full Darling framework links against Darwin `objc`, `system`, and
+`icucore`, with CoreFoundation runtime initialization and Unicode resources.
+MacCompat implements an independent UTF-8/default-allocator string subset
+using owned UTF-16 storage. No upstream source, headers, or Unicode resources
+were imported.

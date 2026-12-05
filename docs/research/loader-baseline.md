@@ -418,6 +418,24 @@ objects, cross-image or deeper static hierarchies, protocols, categories,
 `+load`, and read-only reference
 slots are outside the subset.
 
+### CoreFoundation string fixture
+
+The SDK-free Intel fixture binds `CFStringCreateWithCString`,
+`CFStringGetLength`, and `CFRelease` to an explicit provider backed by
+`logic_corefoundation`. It creates an immutable owned copy with the
+default allocator and UTF-8 encoding. The mixed input `A`, `é`, `🙂`
+has seven UTF-8 bytes, three Unicode scalars and four UTF-16 code units;
+the guest received length **4**. An empty string returned length **0**.
+The guest released both strings, and the child exited normally with
+LeakSanitizer enabled. It also verified rejection of invalid UTF-8
+(overlong forms, a surrogate, an out-of-range scalar, a bad continuation
+byte and truncation) and of an unsupported encoding.
+
+This subset only supports live string handles from this adapter and
+one owned reference per creation. Custom allocators, other encodings,
+`CFRetain`, generic CF object lifetime, constant strings and Objective-C
+bridging remain unsupported. Inputs are capped at 1 MiB.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
