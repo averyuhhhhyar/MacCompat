@@ -411,3 +411,17 @@ MacCompat reuses its existing backend key translation and implements only
 Space dispatch to a borrowed first responder and two event accessors.
 Direct reuse would require Cocotron's event objects, view hierarchy, focus
 and text-input machinery. No upstream implementation was imported.
+
+### Content-view invalidation and drawing
+
+At the same Cocotron pin, MIT-licensed `AppKit/NSView.m` implements
+`setNeedsDisplay:` as whole-view invalidation or cancellation. Its display
+pass uses the invalid region and calls `drawRect:` with a graphics context.
+`AppKit/NSWindow.m` retains its content view, displays visible dirty windows
+and flushes the result; `AppKit/NSApplication.m` updates windows from `run`.
+
+MacCompat uses that ordering with one guest-owned content view and a full
+client rect. The Cocotron draw path depends on the view hierarchy,
+coordinate conversion, layer and graphics-context machinery. The subset
+uses the existing project window presenter for fixture pixels. No upstream
+implementation was imported.

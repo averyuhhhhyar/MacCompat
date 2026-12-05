@@ -34,6 +34,11 @@ typedef struct CGRect
     CGSize size;
 } CGRect;
 
+@interface NSView
+- (void)setNeedsDisplay:(signed char)flag;
+- (void)drawRect:(CGRect)rect;
+@end
+
 @interface NSWindow
 + (instancetype)alloc;
 - (instancetype)initWithContentRect:(CGRect)rect
@@ -43,6 +48,8 @@ typedef struct CGRect
 - (void)orderFront:(id)sender;
 - (signed char)makeFirstResponder:(id)responder;
 - (void)setDelegate:(id)delegate;
+- (NSView*)contentView;
+- (void)setContentView:(NSView*)view;
 - (signed char)isVisible;
 - (void)close;
 - (void)release;
@@ -64,19 +71,49 @@ static NSApplication* application;
 static NSWindow* expected_window;
 static int close_requests;
 static int key_events;
-static int repainted;
+static int draw_calls;
+static int inside_key_down;
+static int paint_ok;
+
+static void draw_rect(MaccompatObject self, MaccompatSelector command, CGRect rect)
+{
+    (void)command;
+    ++draw_calls;
+    const int after_space = key_events == 1;
+    paint_ok = !inside_key_down && self == (MaccompatObject)[expected_window contentView] &&
+               draw_calls == 1 + after_space && rect.origin.x == 0 && rect.origin.y == 0 &&
+               rect.size.width == MACCOMPAT_FIXTURE_WINDOW_WIDTH &&
+               rect.size.height == MACCOMPAT_FIXTURE_WINDOW_HEIGHT;
+    if (paint_ok)
+    {
+        draw_frame(after_space ? MACCOMPAT_FIXTURE_RGB_AFTER_SPACE
+                               : MACCOMPAT_FIXTURE_RGB_TOP_LEFT);
+        paint_ok = maccompat_fixture_nswindow_present((const unsigned char*)&frame, sizeof(frame),
+                                                      frame_pitch, after_space);
+    }
+    if (!paint_ok)
+    {
+        [application stop:expected_window];
+    }
+}
 
 static void key_down(MaccompatObject self, MaccompatSelector command, MaccompatObject event)
 {
-    (void)self;
     (void)command;
-    ++key_events;
     NSEvent* key_event = (NSEvent*)event;
-    if ([key_event type] == 10 && [key_event keyCode] == 0x31 && [expected_window isVisible])
+    if ([key_event type] == 10 && [key_event keyCode] == 0x31 && [expected_window isVisible] &&
+        key_events == 0 && draw_calls == 1 && paint_ok)
     {
-        draw_frame(MACCOMPAT_FIXTURE_RGB_AFTER_SPACE);
-        repainted = maccompat_fixture_nswindow_present((const unsigned char*)&frame, sizeof(frame),
-                                                       frame_pitch, 1);
+        key_events = 1;
+        inside_key_down = 1;
+        NSView* view = (NSView*)self;
+        [view setNeedsDisplay:1];
+        [view setNeedsDisplay:1];
+        inside_key_down = 0;
+    }
+    else
+    {
+        key_events = -1;
     }
     [application stop:expected_window];
 }
@@ -103,29 +140,37 @@ static int run_application(NSWindow* window, id incompatible_responder)
     {
         return 0;
     }
-    const MaccompatClass delegate_class = objc_allocateClassPair(0, "MaccompatCloseDelegate", 0);
-    if (!delegate_class ||
-        !class_addMethod(delegate_class, sel_registerName("windowShouldClose:"),
-                         (MaccompatObjcImp)should_close, "c24@0:8@16") ||
-        !class_addMethod(delegate_class, sel_registerName("keyDown:"), (MaccompatObjcImp)key_down,
-                         "v24@0:8@16"))
+    const MaccompatClass view_class = (MaccompatClass)objc_getClass("NSView");
+    if (!view_class)
     {
-        objc_disposeClassPair(delegate_class);
         return 0;
     }
-    objc_registerClassPair(delegate_class);
-    const MaccompatObject delegate = class_createInstance(delegate_class, 0);
+    const MaccompatClass content_class =
+        objc_allocateClassPair(view_class, "MaccompatContentView", 0);
+    if (!content_class ||
+        !class_addMethod(content_class, sel_registerName("windowShouldClose:"),
+                         (MaccompatObjcImp)should_close, "c24@0:8@16") ||
+        !class_addMethod(content_class, sel_registerName("keyDown:"), (MaccompatObjcImp)key_down,
+                         "v24@0:8@16") ||
+        !class_addMethod(content_class, sel_registerName("drawRect:"), (MaccompatObjcImp)draw_rect,
+                         "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16"))
+    {
+        objc_disposeClassPair(content_class);
+        return 0;
+    }
+    objc_registerClassPair(content_class);
+    NSView* const view = (NSView*)class_createInstance(content_class, 0);
     expected_window = window;
-    [window setDelegate:(id)delegate];
-    draw_frame(MACCOMPAT_FIXTURE_RGB_TOP_LEFT);
+    [window setDelegate:view];
+    [window setContentView:view];
     int completed = 0;
-    if (delegate && [window makeFirstResponder:(id)delegate] &&
-        ![window makeFirstResponder:incompatible_responder] &&
-        maccompat_fixture_nswindow_present((const unsigned char*)&frame, sizeof(frame), frame_pitch,
-                                           0))
+    if (view && [window contentView] == view && [window makeFirstResponder:view] &&
+        ![window makeFirstResponder:incompatible_responder] && draw_calls == 0)
     {
         [application run];
-        if (key_events == 1 && repainted && [window isVisible] &&
+        [view setNeedsDisplay:1];
+        [view setNeedsDisplay:0];
+        if (key_events == 1 && draw_calls == 2 && paint_ok && [window isVisible] &&
             maccompat_fixture_nswindow_post_close())
         {
             [application run];
@@ -133,15 +178,16 @@ static int run_application(NSWindow* window, id incompatible_responder)
                 maccompat_fixture_nswindow_post_close())
             {
                 [application run];
-                completed = close_requests == 2 && key_events == 1 && ![window isVisible];
+                completed = close_requests == 2 && key_events == 1 && draw_calls == 2 && paint_ok &&
+                            ![window isVisible];
             }
         }
     }
-    [window makeFirstResponder:(id)0];
     [window setDelegate:(id)0];
-    object_dispose(delegate);
-    objc_disposeClassPair(delegate_class);
-    return completed;
+    [window setContentView:(NSView*)0];
+    object_dispose((MaccompatObject)view);
+    objc_disposeClassPair(content_class);
+    return completed && ![window contentView];
 }
 #endif
 

@@ -39,6 +39,7 @@ class Window
         double height;
     };
     void register_class();
+    bool register_view_class();
     static MaccompatObject allocate(MaccompatObject self, MaccompatSelector);
     static MaccompatObject initialize(MaccompatObject self, MaccompatSelector, ContentRect rect,
                                       unsigned long style, unsigned long backing,
@@ -49,6 +50,10 @@ class Window
     static signed char make_first_responder(MaccompatObject self, MaccompatSelector,
                                             MaccompatObject responder);
     void key_down(MaccompatObject event);
+    static MaccompatObject content_view(MaccompatObject self, MaccompatSelector);
+    static void set_content_view(MaccompatObject self, MaccompatSelector, MaccompatObject view);
+    static void set_needs_display(MaccompatObject self, MaccompatSelector, signed char flag);
+    void display_if_needed();
     static void set_delegate(MaccompatObject self, MaccompatSelector, MaccompatObject delegate);
     static void perform_close(MaccompatObject self, MaccompatSelector, MaccompatObject sender);
     static void close(MaccompatObject self, MaccompatSelector);
@@ -57,11 +62,14 @@ class Window
     int width_ = 0;
     int height_ = 0;
     MaccompatClass class_ = nullptr;
+    MaccompatClass view_class_ = nullptr;
     MaccompatObject receiver_ = nullptr;
     MaccompatObject delegate_ = nullptr;
     MaccompatObject first_responder_ = nullptr;
+    MaccompatObject content_view_ = nullptr; // Guest owns the attached view.
     MaccompatWindow* native_ = nullptr;
     bool dispatching_close_ = false;
+    bool needs_display_ = false;
 };
 
 } // namespace logic_compat::appkit

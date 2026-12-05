@@ -116,6 +116,7 @@ void Application::run(MaccompatObject self, MaccompatSelector)
     }
     app->running_ = true;
     app->stop_requested_ = false;
+    app->window_.display_if_needed();
     while (!app->stop_requested_)
     {
         MaccompatWindowKey key{};
@@ -132,6 +133,7 @@ void Application::run(MaccompatObject self, MaccompatSelector)
         {
             app->dispatch_space();
         }
+        app->window_.display_if_needed();
     }
     app->running_ = false;
 }

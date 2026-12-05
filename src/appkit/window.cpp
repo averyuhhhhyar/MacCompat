@@ -42,6 +42,12 @@ void Window::register_class()
                                       "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("isVisible"),
                                       reinterpret_cast<MaccompatObjcImp>(is_visible), "c16@0:8") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("contentView"),
+                                      reinterpret_cast<MaccompatObjcImp>(content_view),
+                                      "@16@0:8") ||
+        !logic_compat_objc_add_method(class_, logic_compat_objc_selector("setContentView:"),
+                                      reinterpret_cast<MaccompatObjcImp>(set_content_view),
+                                      "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("makeFirstResponder:"),
                                       reinterpret_cast<MaccompatObjcImp>(make_first_responder),
                                       "c24@0:8@16") ||
@@ -52,13 +58,28 @@ void Window::register_class()
                                       reinterpret_cast<MaccompatObjcImp>(perform_close),
                                       "v24@0:8@16") ||
         !logic_compat_objc_add_method(class_, logic_compat_objc_selector("close"),
-                                      reinterpret_cast<MaccompatObjcImp>(close), "v16@0:8"))
+                                      reinterpret_cast<MaccompatObjcImp>(close), "v16@0:8") ||
+        !register_view_class())
     {
+        logic_compat_objc_dispose_class(std::exchange(view_class_, nullptr));
         logic_compat_objc_dispose_class(std::exchange(class_, nullptr));
         return;
     }
     logic_compat_objc_register(class_);
     active_window = this;
+}
+
+bool Window::register_view_class()
+{
+    view_class_ = logic_compat_objc_allocate(nullptr, "NSView", 0);
+    if (!view_class_ || !logic_compat_objc_add_method(
+                            view_class_, logic_compat_objc_selector("setNeedsDisplay:"),
+                            reinterpret_cast<MaccompatObjcImp>(set_needs_display), "v20@0:8c16"))
+    {
+        return false;
+    }
+    logic_compat_objc_register(view_class_);
+    return true;
 }
 
 Window::Window(std::string title, int width, int height) : title_(std::move(title))
@@ -74,6 +95,7 @@ Window::Window(std::string title, int width, int height) : title_(std::move(titl
     }
     if (!allocate(reinterpret_cast<MaccompatObject>(class_), nullptr))
     {
+        logic_compat_objc_dispose_class(std::exchange(view_class_, nullptr));
         logic_compat_objc_dispose_class(std::exchange(class_, nullptr));
         active_window = nullptr;
         return;
@@ -90,6 +112,7 @@ Window::~Window()
         active_window = nullptr;
     }
     logic_compat_objc_dispose_class(class_);
+    logic_compat_objc_dispose_class(view_class_);
 }
 
 MaccompatObject Window::receiver() const noexcept
@@ -119,6 +142,7 @@ void Window::order_front(MaccompatObject self, MaccompatSelector, MaccompatObjec
     {
         active_window->native_ = logic_compat_window_open(
             active_window->title_.c_str(), active_window->width_, active_window->height_);
+        active_window->needs_display_ = active_window->content_view_ != nullptr;
     }
 }
 
@@ -167,6 +191,8 @@ void Window::release(MaccompatObject self, MaccompatSelector)
         close(self, nullptr);
         active_window->delegate_ = nullptr;
         active_window->first_responder_ = nullptr;
+        active_window->content_view_ = nullptr;
+        active_window->needs_display_ = false;
         logic_compat_objc_dispose_object(std::exchange(active_window->receiver_, nullptr));
         active_window->width_ = 0;
         active_window->height_ = 0;
@@ -200,6 +226,54 @@ void Window::key_down(MaccompatObject event)
             logic_compat_objc_lookup_typed_imp(first_responder_, selector, "v24@0:8@16")))
     {
         method(first_responder_, selector, event);
+    }
+}
+
+MaccompatObject Window::content_view(MaccompatObject self, MaccompatSelector)
+{
+    return active_window && self == active_window->receiver_ ? active_window->content_view_
+                                                             : nullptr;
+}
+
+void Window::set_content_view(MaccompatObject self, MaccompatSelector, MaccompatObject view)
+{
+    auto* const window = active_window;
+    if (!window || !self || self != window->receiver_ || view == window->content_view_ ||
+        (view && logic_compat_objc_lookup_typed_imp(
+                     view, logic_compat_objc_selector("setNeedsDisplay:"), "v20@0:8c16") !=
+                     reinterpret_cast<MaccompatObjcImp>(set_needs_display)))
+    {
+        return;
+    }
+    if (window->first_responder_ == window->content_view_)
+    {
+        window->first_responder_ = nullptr;
+    }
+    window->content_view_ = view;
+    window->needs_display_ = view != nullptr;
+}
+
+void Window::set_needs_display(MaccompatObject self, MaccompatSelector, signed char flag)
+{
+    if (active_window && self && self == active_window->content_view_)
+    {
+        active_window->needs_display_ = flag != 0;
+    }
+}
+
+void Window::display_if_needed()
+{
+    if (!native_ || !std::exchange(needs_display_, false))
+    {
+        return;
+    }
+    using DrawRect = void (*)(MaccompatObject, MaccompatSelector, ContentRect);
+    const auto selector = logic_compat_objc_selector("drawRect:");
+    if (const auto draw = reinterpret_cast<DrawRect>(logic_compat_objc_lookup_typed_imp(
+            content_view_, selector, "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")))
+    {
+        draw(content_view_, selector,
+             {0, 0, static_cast<double>(width_), static_cast<double>(height_)});
     }
 }
 

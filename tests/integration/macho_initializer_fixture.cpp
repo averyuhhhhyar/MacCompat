@@ -1072,11 +1072,11 @@ template <bool GuestAllocates, bool RunApp = false> int run_nswindow_case()
     {
         return EXIT_FAILURE;
     }
-    std::cerr << (RunApp
-                      ? "Guest NSApplication dispatched Space, repainted, and handled both closes\n"
-                  : GuestAllocates
-                      ? "Guest NSWindow allocation, initialization, close and release matched\n"
-                      : "NSWindow orderFront:, isVisible and close matched\n");
+    std::cerr
+        << (RunApp ? "Guest NSView drawRect: repainted after Space and both closes were handled\n"
+            : GuestAllocates
+                ? "Guest NSWindow allocation, initialization, close and release matched\n"
+                : "NSWindow orderFront:, isVisible and close matched\n");
     return *status;
 }
 
@@ -1096,12 +1096,12 @@ TEST(MachOInitializerFixtureDeathTest, GuestNSWindowInitializesContentRectAndRel
     std::cout << "Mach-O guest initialized, showed, closed and released its NSWindow; exit 73\n";
 }
 
-TEST(MachOInitializerFixtureDeathTest, GuestNSApplicationDispatchesSpaceAndNativeClose)
+TEST(MachOInitializerFixtureDeathTest, GuestNSViewDrawsAfterSpaceAndHandlesNativeClose)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::exit((run_nswindow_case<true, true>())), ::testing::ExitedWithCode(73),
-                "Guest NSApplication dispatched Space, repainted, and handled both closes");
-    std::cout << "Mach-O first responder repainted after Space; guest vetoed the first close, "
+                "Guest NSView drawRect: repainted after Space and both closes were handled");
+    std::cout << "Mach-O NSView drew twice through drawRect:; guest vetoed the first close, "
                  "accepted the second and exited with 73\n";
 }
 #endif

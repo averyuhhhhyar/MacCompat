@@ -619,6 +619,31 @@ The incremental GUI ASan build took 3.80 s; a no-op build took 0.01 s.
 With leak detection enabled, the full Xvfb suite passed all five CTest
 targets. The Mach-O fixture took 1.10 s and passed three consecutive reruns.
 
+#### Content-view redraw
+
+The current fixture installs a guest-owned `NSView` subclass with
+`setContentView:`. `NSApplication` updates the window on entry to `run` and
+after event dispatch. Both frames are painted from the view's `drawRect:`
+callback. The guest verifies that the rect arrives by value with origin
+`(0, 0)` and size `320 × 200`. An Intel Mach-O Clang method probe produced
+`v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16` for the callback.
+
+The Space handler calls `setNeedsDisplay:YES` twice and stops the loop.
+The fixture checks that neither invalidation draws inline and that the
+update pass calls `drawRect:` only once before `run` returns. It then checks
+that `setNeedsDisplay:NO` cancels a pending redraw. X11 verifies all 64,000
+pixels of each frame, delivers the two close requests, and reports
+`DestroyNotify`. The guest detaches and disposes the view and exits with `73`.
+
+This subset borrows one attached view that inherits `setNeedsDisplay:`.
+It has no default content view, retain semantics, subviews, partial redraw,
+layout, or drawing context. The callback presents pixels through the fixture
+bridge; the draw lifecycle does not provide AppKit or CoreGraphics drawing APIs.
+
+The GUI ASan incremental build took 3.72 s; a no-op build took 0.01 s.
+All five Xvfb CTest targets passed with ASan+UBSan and leak detection.
+The Mach-O fixture took 1.19 s and passed three consecutive Xvfb reruns.
+
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.
 The subsequent Ninja no-op build took 0.01 s; the Xvfb fixture test,
