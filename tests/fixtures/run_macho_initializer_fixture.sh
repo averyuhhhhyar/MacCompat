@@ -148,6 +148,30 @@ def sections_named(image, name):
                 if image[section:section + 16].rstrip(b"\0") == name:
                     yield struct.unpack_from("<QI", image, section + 40)
 
+gui = pathlib.Path(sys.argv[4]) / "standalone_gui"
+if gui.exists():
+    image = (gui / "ColorWindow").read_bytes()
+    meta_symbol = b"_OBJC_METACLASS_$_NSView\0"
+    class_symbol = b"_OBJC_CLASS_$_NSView\0"
+    assert meta_symbol in image
+    (gui / "wrong-kind").write_bytes(image.replace(meta_symbol, class_symbol.ljust(len(meta_symbol), b"\0")))
+
+    mutated = bytearray(image)
+    [(size, offset)] = sections_named(mutated, b"__objc_methlist")
+    end = offset + size
+    while offset < end:
+        layout, count = struct.unpack_from("<II", mutated, offset)
+        assert layout == 0x8000000c and count in (1, 2)
+        if count == 2:
+            # Give the second selector the first method's otherwise valid encoding.
+            types = offset + 8 + 4
+            displacement, = struct.unpack_from("<i", mutated, types)
+            struct.pack_into("<i", mutated, types + 12, displacement - 12)
+            break
+        offset += 8 + count * 12
+    assert offset < end
+    (gui / "wrong-second-method").write_bytes(mutated)
+
 # Mutate only the freshly linked images, one field in each.
 file = pathlib.Path(sys.argv[1])
 image = bytearray(file.read_bytes())

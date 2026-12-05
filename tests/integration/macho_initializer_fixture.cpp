@@ -1128,7 +1128,8 @@ TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePubl
     EXPECT_FALSE(bound->writable_export(provider, "_nonexistent", sizeof(MaccompatObject)));
     EXPECT_FALSE(bound->writable_export(0, "_main", sizeof(MaccompatObject)));
     const std::array allowed{ImportedClass{provider, "NSApplication"},
-                             ImportedClass{provider, "NSWindow"}};
+                             ImportedClass{provider, "NSWindow"},
+                             ImportedClass{provider, "NSView"}};
 
     logic_compat::appkit::Window window;
     ASSERT_TRUE(window.registered());
@@ -1139,8 +1140,8 @@ TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePubl
 
     logic_compat::appkit::Application application(window);
     ASSERT_TRUE(application.registered());
-    const std::array wrong_provider{ImportedClass{0, "NSApplication"},
-                                    ImportedClass{0, "NSWindow"}};
+    const std::array wrong_provider{ImportedClass{0, "NSApplication"}, ImportedClass{0, "NSWindow"},
+                                    ImportedClass{provider, "NSView"}};
     const auto unauthorized = logic_compat::objc::register_image(*bound, 0, wrong_provider);
     ASSERT_FALSE(unauthorized);
     EXPECT_EQ(unauthorized.error().code, ErrorCode::unsupported_objc_metadata);
@@ -1154,7 +1155,63 @@ TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePubl
     EXPECT_EQ(logic_compat_objc_get_class("WindowDelegate"), nullptr);
 
     std::memcpy(slot, &imports[0].target, sizeof(std::uintptr_t));
-    const auto registered = logic_compat::objc::register_image(*bound, 0, allowed);
+    const auto host_view = logic_compat_objc_get_class("NSView");
+    ASSERT_NE(host_view, nullptr);
+    const auto expect_unpublished = [&]
+    {
+        EXPECT_EQ(logic_compat_objc_get_class("WindowDelegate"), nullptr);
+        EXPECT_EQ(logic_compat_objc_get_class("ColorView"), nullptr);
+        EXPECT_EQ(logic_compat_objc_get_class("NSView"), host_view);
+    };
+    auto wrong_view_provider = allowed;
+    wrong_view_provider.back().provider_index = 0;
+    EXPECT_FALSE(logic_compat::objc::register_image_classes(*bound, 0, wrong_view_provider));
+    expect_unpublished();
+
+    const auto& links = bound->objc_data_imports();
+    ASSERT_EQ(links.size(), 3U);
+    for (const auto& link : links)
+    {
+        ASSERT_EQ(link.image_index, 0U);
+        ASSERT_EQ(link.provider_index, provider);
+        auto* const field = bound->mappings().front().host_base() + link.slot_offset;
+        std::memset(field, 0, sizeof(link.target));
+        EXPECT_FALSE(logic_compat::objc::register_image_classes(*bound, 0, allowed));
+        expect_unpublished();
+        std::memcpy(field, &link.target, sizeof(link.target));
+    }
+    const auto superclass_bind =
+        std::ranges::find(links, logic_compat::macho::ObjcDataBindKind::class_object,
+                          &logic_compat::macho::BoundObjcDataImport::kind);
+    ASSERT_NE(superclass_bind, links.end());
+    ASSERT_GE(superclass_bind->slot_offset, sizeof(std::uintptr_t));
+    auto* const local_isa = bound->mappings().front().host_base() + superclass_bind->slot_offset -
+                            sizeof(std::uintptr_t);
+    std::uintptr_t saved_isa;
+    std::memcpy(&saved_isa, local_isa, sizeof(saved_isa));
+    std::memcpy(local_isa, &superclass_bind->target, sizeof(saved_isa));
+    EXPECT_FALSE(logic_compat::objc::register_image_classes(*bound, 0, allowed));
+    expect_unpublished();
+    std::memcpy(local_isa, &saved_isa, sizeof(saved_isa));
+    for (const auto& [fixture, diagnostic] : {std::pair{"wrong-kind", "NSView inheritance bind"},
+                                              std::pair{"wrong-second-method", "method encoding"}})
+    {
+        const auto invalid = logic_compat::macho::bind_graph(
+            root / fixture, root / "root",
+            logic_compat::macho::AbsoluteInstallNames::under_provider_root);
+        ASSERT_TRUE(invalid) << invalid.error().message;
+        const auto rejected = logic_compat::objc::register_image_classes(*invalid, 0, allowed);
+        ASSERT_FALSE(rejected);
+        EXPECT_NE(rejected.error().message.find(diagnostic), std::string::npos);
+        expect_unpublished();
+    }
+    // Fail the second allocation after the independent delegate has been staged.
+    const auto reserved = logic_compat_objc_allocate(host_view, "ColorView", 0);
+    ASSERT_NE(reserved, nullptr);
+    EXPECT_FALSE(logic_compat::objc::register_image_classes(*bound, 0, allowed));
+    expect_unpublished();
+    logic_compat_objc_dispose_class(reserved);
+    const auto registered = logic_compat::objc::register_image_classes(*bound, 0, allowed);
     ASSERT_TRUE(registered) << registered.error().message;
     for (const auto& imported : imports)
     {
@@ -1163,7 +1220,10 @@ TEST(MachOInitializerFixture, RejectsUnverifiedImportedClassReferencesBeforePubl
                     sizeof(MaccompatClass));
         EXPECT_EQ(handle, logic_compat_objc_get_class(imported.class_name.c_str()));
     }
-    logic_compat_objc_dispose_class(*registered);
+    EXPECT_EQ(registered->front(), logic_compat_objc_get_class("WindowDelegate"));
+    EXPECT_EQ(registered->back(), logic_compat_objc_get_class("ColorView"));
+    logic_compat::objc::dispose_image_classes(*registered);
+    expect_unpublished();
 }
 
 #endif

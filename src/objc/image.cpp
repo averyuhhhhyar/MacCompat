@@ -136,6 +136,18 @@ std::expected<MaccompatClass, ParseError>
 register_image(const macho::BoundGraph& bound, std::size_t image_index,
                std::span<const ImportedClass> imported_classes)
 {
+    const auto classes = register_image_classes(bound, image_index, imported_classes);
+    if (!classes)
+    {
+        return std::unexpected(classes.error());
+    }
+    return classes->front();
+}
+
+std::expected<ImageClasses, ParseError>
+register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
+                       std::span<const ImportedClass> imported_classes)
+{
     if (image_index >= bound.mappings().size())
     {
         return std::unexpected(ParseError{ErrorCode::unsupported_objc_metadata, 0,
@@ -180,7 +192,7 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
     };
     const auto code = section_view(image, mapping, "__text", read | execute);
     const auto selrefs = section_view(image, mapping, "__objc_selrefs", read | write);
-    constexpr std::size_t max_classes = 2;
+    constexpr auto max_classes = ImageClasses{}.size();
     if ((classlist.size() != pointer_size && classlist.size() != max_classes * pointer_size) ||
         selrefs.empty() || selrefs.size() % pointer_size != 0 ||
         selrefs.size() / pointer_size > max_selrefs)
@@ -193,32 +205,9 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
         std::string_view encoding;
         MaccompatObjcImp imp;
     };
-    const auto decode_method =
-        [&](std::uint64_t method_list_address) -> std::expected<DecodedMethod, ParseError>
+    const auto decode_entry = [&](Bytes entry,
+                                  bool relative) -> std::expected<DecodedMethod, ParseError>
     {
-        constexpr std::size_t method_header_size = 8;
-        const auto method_pool = at(relative_lists, method_list_address, method_header_size).empty()
-                                     ? constants
-                                     : relative_lists;
-        const auto header = at(method_pool, method_list_address, method_header_size);
-        if (header.empty())
-        {
-            return malformed("Objective-C method list is outside its section");
-        }
-        const auto layout = field<std::uint32_t>(header, 0);
-        const bool relative = layout == (relative_method_flag | relative_method_size);
-        if (!relative && layout != absolute_method_size)
-        {
-            return reject(ErrorCode::unsupported_objc_metadata,
-                          "unsupported Objective-C method list flags or stride");
-        }
-        const auto method_size = relative ? relative_method_size : absolute_method_size;
-        const auto methods = at(method_pool, method_list_address, method_header_size + method_size);
-        if (methods.empty() || field<std::uint32_t>(header, 4) != 1)
-        {
-            return malformed("expected exactly one Objective-C method entry");
-        }
-        const auto entry = methods.subspan(method_header_size);
         std::uint64_t name_address = 0;
         std::uint64_t encoding_address = 0;
         std::uint64_t imp_address = 0;
@@ -264,13 +253,57 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
         {
             return malformed("invalid Objective-C method name, encoding or implementation");
         }
-        if (encoding != "Q@:" && encoding != "Q16@0:8" && encoding != "c24@0:8@16")
-        {
-            return reject(ErrorCode::unsupported_objc_metadata,
-                          "unsupported Objective-C method encoding");
-        }
         return DecodedMethod{method_name, encoding,
                              reinterpret_cast<MaccompatObjcImp>(target.data())};
+    };
+    const auto decode_list = [&](std::uint64_t address, std::span<DecodedMethod> destination,
+                                 bool view_methods) -> std::expected<void, ParseError>
+    {
+        constexpr std::size_t header_size = 8;
+        const auto pool =
+            at(relative_lists, address, header_size).empty() ? constants : relative_lists;
+        const auto header = at(pool, address, header_size);
+        if (header.empty())
+        {
+            return malformed("Objective-C method list is outside its section");
+        }
+        const auto layout = field<std::uint32_t>(header, 0);
+        const bool relative = layout == (relative_method_flag | relative_method_size);
+        if (!relative && (view_methods || layout != absolute_method_size))
+        {
+            return reject(ErrorCode::unsupported_objc_metadata,
+                          "unsupported Objective-C method list flags or stride");
+        }
+        const auto stride = relative ? relative_method_size : absolute_method_size;
+        const auto list = at(pool, address, header_size + destination.size() * stride);
+        if (list.empty() || field<std::uint32_t>(header, 4) != destination.size())
+        {
+            return malformed(view_methods ? "expected exactly two NSView method entries"
+                                          : "expected exactly one Objective-C method entry");
+        }
+        for (std::size_t i = 0; i < destination.size(); ++i)
+        {
+            const auto method =
+                decode_entry(list.subspan(header_size + i * stride, stride), relative);
+            if (!method)
+            {
+                return std::unexpected(method.error());
+            }
+            const auto encoding = method->encoding;
+            const bool supported =
+                view_methods
+                    ? ((method->name == "drawRect:" &&
+                        encoding == "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16") ||
+                       (method->name == "keyDown:" && encoding == "v24@0:8@16"))
+                    : (encoding == "Q@:" || encoding == "Q16@0:8" || encoding == "c24@0:8@16");
+            if (!supported || (i && method->name == destination.front().name))
+            {
+                return reject(ErrorCode::unsupported_objc_metadata,
+                              "unsupported Objective-C method encoding or duplicate selector");
+            }
+            destination[i] = *method;
+        }
+        return {};
     };
     struct ClassRecord
     {
@@ -279,8 +312,9 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
         Bytes cls;
         Bytes meta;
         std::string_view name;
-        std::optional<DecodedMethod> instance_method;
-        std::optional<DecodedMethod> class_method;
+        std::array<DecodedMethod, 2> instance_methods{};
+        DecodedMethod class_method{};
+        MaccompatClass imported_parent = nullptr;
         MaccompatClass handle = nullptr;
     };
     std::array<ClassRecord, max_classes> records{};
@@ -310,8 +344,7 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
         std::swap(classes[0], classes[1]);
     }
     const auto& root = classes.front();
-    if (!no_superclass(root) ||
-        (classes.size() == 2 && field<std::uint64_t>(classes[1].cls, 8) != root.address))
+    if (!no_superclass(root))
     {
         return malformed("invalid Objective-C superclass link");
     }
@@ -330,11 +363,52 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
             return malformed("overlapping Objective-C class or metaclass records");
         }
     }
+    const auto& data_imports = bound.objc_data_imports();
+    const auto import_count =
+        std::ranges::count(data_imports, image_index, &macho::BoundObjcDataImport::image_index);
+    const auto view_authority = std::ranges::find(imported_classes, "NSView", &ImportedClass::name);
+    const auto authorized_view_slot =
+        [&](Bytes record, std::size_t field_offset, macho::ObjcDataBindKind kind)
+    {
+        const auto offset =
+            static_cast<std::uint64_t>(record.data() - mapping.host_base()) + field_offset;
+        return std::ranges::any_of(
+            data_imports,
+            [&](const auto& binding)
+            {
+                return binding.image_index == image_index && binding.slot_offset == offset &&
+                       binding.kind == kind && binding.class_name == "NSView" &&
+                       binding.target == field<std::uint64_t>(record, field_offset) &&
+                       view_authority != imported_classes.end() &&
+                       binding.provider_index == view_authority->provider_index;
+            });
+    };
     for (auto& record : classes)
     {
         const bool is_root = &record == &root;
-        if (field<std::uint64_t>(record.meta, 0) != root.meta_address ||
-            field<std::uint64_t>(record.meta, 8) != (is_root ? root.address : root.meta_address))
+        if (!is_root && field<std::uint64_t>(record.cls, 8) != root.address)
+        {
+            if (import_count == 0)
+            {
+                return malformed("invalid Objective-C superclass link");
+            }
+            using Kind = macho::ObjcDataBindKind;
+            if (!authorized_view_slot(record.cls, 8, Kind::class_object) ||
+                !authorized_view_slot(record.meta, 0, Kind::metaclass) ||
+                !authorized_view_slot(record.meta, 8, Kind::metaclass))
+            {
+                return reject(ErrorCode::unsupported_objc_metadata,
+                              "invalid or unauthorized Objective-C NSView inheritance bind");
+            }
+            record.imported_parent = logic_compat_objc_get_class("NSView");
+            if (!record.imported_parent)
+            {
+                return reject(ErrorCode::unsupported_objc_metadata, "NSView is not registered");
+            }
+        }
+        else if (field<std::uint64_t>(record.meta, 0) != root.meta_address ||
+                 field<std::uint64_t>(record.meta, 8) !=
+                     (is_root ? root.address : root.meta_address))
         {
             return malformed("invalid Objective-C metaclass superclass or isa link");
         }
@@ -373,24 +447,36 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
         {
             return malformed("invalid or duplicate Objective-C class name");
         }
-        if (const auto methods = field<std::uint64_t>(ro, 32); methods != 0)
+        const auto methods = field<std::uint64_t>(ro, 32);
+        const auto meta_methods = field<std::uint64_t>(meta_ro, 32);
+        if (record.imported_parent && (!methods || meta_methods))
         {
-            const auto method = decode_method(methods);
-            if (!method)
-            {
-                return std::unexpected(method.error());
-            }
-            record.instance_method = *method;
+            return malformed("expected NSView instance methods only");
         }
-        if (const auto methods = field<std::uint64_t>(meta_ro, 32); methods != 0)
+        if (methods)
         {
-            const auto method = decode_method(methods);
-            if (!method)
+            auto destination =
+                std::span(record.instance_methods).first(record.imported_parent ? 2 : 1);
+            const auto result =
+                decode_list(methods, destination, record.imported_parent != nullptr);
+            if (!result)
             {
-                return std::unexpected(method.error());
+                return std::unexpected(result.error());
             }
-            record.class_method = *method;
         }
+        if (meta_methods)
+        {
+            const auto result =
+                decode_list(meta_methods, std::span(&record.class_method, 1), false);
+            if (!result)
+            {
+                return std::unexpected(result.error());
+            }
+        }
+    }
+    if (import_count != (classes.back().imported_parent ? 3 : 0))
+    {
+        return malformed("unexpected Objective-C data bind outside inheritance links");
     }
 
     const auto classrefs = section_view(image, mapping, "__objc_classrefs", read | write);
@@ -494,24 +580,26 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
                           "Objective-C selector table is full");
         }
     }
-    for (auto& record : classes)
+    ImageClasses handles{};
+    for (std::size_t i = 0; i < classes.size(); ++i)
     {
-        record.handle = logic_compat_objc_allocate(&record == &root ? nullptr : root.handle,
-                                                   record.name.data(), 0);
-        const auto& instance = record.instance_method;
-        const auto& meta = record.class_method;
-        if (!record.handle ||
-            (instance && !logic_compat_objc_add_method(
-                             record.handle, logic_compat_objc_selector(instance->name.data()),
-                             instance->imp, instance->encoding.data())) ||
-            (meta && !logic_compat_objc_add_class_method(
-                         record.handle, logic_compat_objc_selector(meta->name.data()), meta->imp,
-                         meta->encoding.data())))
+        auto& record = classes[i];
+        const auto parent = record.imported_parent ? record.imported_parent : handles.front();
+        record.handle = logic_compat_objc_allocate(parent, record.name.data(), 0);
+        handles[i] = record.handle;
+        const auto install = [&](const DecodedMethod& method)
         {
-            for (std::size_t index = classes.size(); index > 0; --index)
-            {
-                logic_compat_objc_dispose_class(classes[index - 1].handle);
-            }
+            return !method.imp || logic_compat_objc_add_method(
+                                      record.handle, logic_compat_objc_selector(method.name.data()),
+                                      method.imp, method.encoding.data());
+        };
+        const auto& meta = record.class_method;
+        if (!record.handle || !std::ranges::all_of(record.instance_methods, install) ||
+            (meta.imp && !logic_compat_objc_add_class_method(
+                             record.handle, logic_compat_objc_selector(meta.name.data()), meta.imp,
+                             meta.encoding.data())))
+        {
+            dispose_image_classes(handles);
             return reject(ErrorCode::unsupported_objc_metadata,
                           "cannot allocate the Objective-C class or install its method");
         }
@@ -530,7 +618,15 @@ register_image(const macho::BoundGraph& bound, std::size_t image_index,
     {
         logic_compat_objc_register(record.handle);
     }
-    return root.handle;
+    return handles;
+}
+
+void dispose_image_classes(const ImageClasses& classes)
+{
+    for (auto it = classes.rbegin(); it != classes.rend(); ++it)
+    {
+        logic_compat_objc_dispose_class(*it);
+    }
 }
 
 } // namespace logic_compat::objc

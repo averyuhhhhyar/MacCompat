@@ -22,3 +22,5 @@ __attribute__((constructor)) static void initialize_color(void)
 // Symbol identities for the binder; these are replaced before guest messaging.
 unsigned long ns_application_class __asm__("_OBJC_CLASS_$_NSApplication");
 unsigned long ns_window_class __asm__("_OBJC_CLASS_$_NSWindow");
+unsigned long ns_view_class __asm__("_OBJC_CLASS_$_NSView");
+unsigned long ns_view_metaclass __asm__("_OBJC_METACLASS_$_NSView");

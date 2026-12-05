@@ -18,16 +18,10 @@ typedef struct CGRect
     CGSize size;
 } CGRect;
 typedef struct CGContext* CGContextRef;
-typedef void (*IMP)(void);
 
 extern id objc_getClass(const char*);
-extern Class objc_allocateClassPair(Class, const char*, __SIZE_TYPE__);
-extern void objc_registerClassPair(Class);
-extern void objc_disposeClassPair(Class);
 extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
-extern signed char class_addMethod(Class, SEL, IMP, const char*);
-extern SEL sel_registerName(const char*);
 extern void CGContextSetRGBFillColor(CGContextRef, double, double, double, double);
 extern void CGContextFillRect(CGContextRef, CGRect);
 
@@ -52,6 +46,7 @@ extern NSApplication* NSApp;
 - (void)release;
 @end
 
+__attribute__((objc_root_class))
 @interface NSView
 - (void)setNeedsDisplay:(signed char)flag;
 @end
@@ -101,16 +96,6 @@ static unsigned* const invalid_initializer
 static const unsigned first_color = 0xe02145U;
 #endif
 
-static void key_down(NSView* view, SEL command, NSEvent* event)
-{
-    (void)command;
-    if ([event keyCode] == 49)
-    {
-        space_pressed = 1;
-        [view setNeedsDisplay:1];
-    }
-}
-
 static void fill(CGContextRef context, double x, double y, unsigned rgb)
 {
     CGContextSetRGBFillColor(context, ((rgb >> 16) & 255U) / 255.0, ((rgb >> 8) & 255U) / 255.0,
@@ -118,10 +103,14 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
     CGContextFillRect(context, (CGRect){{x, y}, {160, 100}});
 }
 
-static void draw_rect(id view, SEL command, CGRect rect)
+@interface ColorView : NSView
+- (void)drawRect:(CGRect)rect;
+- (void)keyDown:(NSEvent*)event;
+@end
+
+@implementation ColorView
+- (void)drawRect:(CGRect)rect
 {
-    (void)view;
-    (void)command;
     const Class graphics_class = (Class)objc_getClass("NSGraphicsContext");
     CGContextRef context = [[graphics_class currentContext] CGContext];
     if (!context || rect.size.width != 320 || rect.size.height != 200)
@@ -139,24 +128,24 @@ static void draw_rect(id view, SEL command, CGRect rect)
     ++draws;
 }
 
+- (void)keyDown:(NSEvent*)event
+{
+    if ([event keyCode] == 49)
+    {
+        space_pressed = 1;
+        [self setNeedsDisplay:1];
+    }
+}
+@end
+
 int main(int argc, const char** argv)
 {
-    const Class view_base = (Class)objc_getClass("NSView");
+    const Class view_class = (Class)objc_getClass("ColorView");
     NSApplication* application = [NSApplication sharedApplication];
-    if (argc != 1 || !argv[0] || !application || NSApp != application || !view_base)
+    if (argc != 1 || !argv[0] || !application || NSApp != application || !view_class)
     {
         return 1;
     }
-    const Class view_class = objc_allocateClassPair(view_base, "ColorView", 0);
-    if (!view_class ||
-        !class_addMethod(view_class, sel_registerName("drawRect:"), (IMP)draw_rect,
-                         "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16") ||
-        !class_addMethod(view_class, sel_registerName("keyDown:"), (IMP)key_down, "v24@0:8@16"))
-    {
-        objc_disposeClassPair(view_class);
-        return 2;
-    }
-    objc_registerClassPair(view_class);
     id view = class_createInstance(view_class, 0);
     id delegate = class_createInstance((Class)objc_getClass("WindowDelegate"), 0);
     NSWindow* window = [[NSWindow alloc] initWithContentRect:(CGRect) { {0, 0}, {320, 200} }
@@ -178,6 +167,5 @@ int main(int argc, const char** argv)
     [window release];
     object_dispose(delegate);
     object_dispose(view);
-    objc_disposeClassPair(view_class);
     return status;
 }

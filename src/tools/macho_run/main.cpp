@@ -94,11 +94,11 @@ int launch(const char* root, int argc, char** argv)
     }
     using objc::ImportedClass;
     const std::array imported{ImportedClass{*appkit, "NSApplication"},
-                              ImportedClass{*appkit, "NSWindow"}};
-    const auto cls = objc::register_image(*bound, 0, imported);
-    if (!cls)
+                              ImportedClass{*appkit, "NSWindow"}, ImportedClass{*appkit, "NSView"}};
+    const auto classes = objc::register_image_classes(*bound, 0, imported);
+    if (!classes)
     {
-        log_error("Objective-C registration failed: {}", cls.error().message);
+        log_error("Objective-C registration failed: {}", classes.error().message);
         return EXIT_FAILURE;
     }
     using Entry = int (*)(int, char**, const char**, const char**);
@@ -114,7 +114,7 @@ int launch(const char* root, int argc, char** argv)
     auto* const target = bound->mappings().front().host_base() + (*entry)->target_offset;
     log_info("starting {} at LC_MAIN", argv[0]);
     const int status = reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
-    logic_compat_objc_dispose_class(*cls);
+    objc::dispose_image_classes(*classes);
     log_info("guest main returned {}", status);
     return status;
 }
