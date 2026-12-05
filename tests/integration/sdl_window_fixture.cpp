@@ -214,7 +214,22 @@ bool guest_owns_window(Display* display, Window window, Atom pid_atom, unsigned 
            remaining == 0 && *reinterpret_cast<const unsigned long*>(property.get()) == guest_pid;
 }
 
-Window find_guest_window(Display* display, Window root, Atom pid_atom, unsigned long guest_pid)
+// For clients that publish _NET_WM_PID only when a window manager asks for it.
+bool window_has_class(Display* display, Window window, std::string_view instance)
+{
+    XClassHint hint{};
+    if (!XGetClassHint(display, window, &hint))
+    {
+        return false;
+    }
+    const bool matches = hint.res_name && instance == hint.res_name;
+    XFree(hint.res_name);
+    XFree(hint.res_class);
+    return matches;
+}
+
+Window find_guest_window(Display* display, Window root, Atom pid_atom, unsigned long guest_pid,
+                         std::string_view window_class)
 {
     Window reported_root = None;
     Window parent = None;
@@ -227,7 +242,8 @@ Window find_guest_window(Display* display, Window root, Atom pid_atom, unsigned 
         for (unsigned i = 0; i < count; ++i)
         {
             XWindowAttributes attributes{};
-            if (guest_owns_window(display, children[i], pid_atom, guest_pid) &&
+            if ((window_class.empty() ? guest_owns_window(display, children[i], pid_atom, guest_pid)
+                                      : window_has_class(display, children[i], window_class)) &&
                 XGetWindowAttributes(display, children[i], &attributes) &&
                 attributes.map_state == IsViewable && attributes.width == frame_width &&
                 attributes.height == frame_height)
@@ -351,7 +367,8 @@ SDL_Window* observe_fixture_window(int width, int height, const char* title)
 } // namespace
 
 #ifdef LOGIC_TEST_X11_CLOSE
-bool observe_standalone_gui(unsigned long guest_pid, bool check_drawn_pid)
+bool observe_standalone_gui(unsigned long guest_pid, bool check_drawn_pid,
+                            std::string_view window_class)
 {
     const std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),
                                                                      XCloseDisplay);
@@ -364,7 +381,8 @@ bool observe_standalone_gui(unsigned long guest_pid, bool check_drawn_pid)
     if (!wait_for_observation(
             [&]
             {
-                x11_window = find_guest_window(display.get(), root, pid_atom, guest_pid);
+                x11_window =
+                    find_guest_window(display.get(), root, pid_atom, guest_pid, window_class);
                 return x11_window != None;
             }))
     {

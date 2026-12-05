@@ -1,0 +1,6 @@
+# Fontconfig patterns that the vendored gnustep-back holds in its font face
+# objects are reported as leaked when a GUI process exits (FCFontEnumerator.m
+# and FCFaceInfo.m). They are upstream's and are listed in DEFECTS.md. Only
+# allocations made under these two methods are suppressed.
+leak:enumerateFontsAndFamilies
+leak:matchedPattern

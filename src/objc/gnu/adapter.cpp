@@ -47,6 +47,14 @@ GnuId gnu(Id object)
 
 using gnu::message;
 
+// A guest method reached through a selector typed by the framework, with a
+// differently spelled encoding and no inherited method to copy it from, is
+// still the right method: guests and frameworks agree on the C signature.
+IMP accept_type_mismatch(GnuClass, GnuSel, struct objc_slot2* slot)
+{
+    return slot->method;
+}
+
 struct Adapter
 {
     Adapter()
@@ -57,6 +65,7 @@ struct Adapter
         {
             fatal("GNUstep base is not loaded: NSObject or NSAutoreleasePool is missing");
         }
+        _objc_selector_type_mismatch2 = &accept_type_mismatch;
     }
 
     // The runtime class for a guest record, or the pointer itself.
@@ -148,12 +157,20 @@ Protocol* ensure_protocol(const detail::StagedImage& image, std::string_view nam
     return protocol;
 }
 
-void add_methods(GnuClass cls, std::span<const detail::MethodRecord> methods)
+// The runtime dispatches on selector name and type encoding together, and
+// Apple's compiler spells some encodings differently (BOOL, struct names). A
+// method that overrides one the class already has or inherits is therefore
+// registered with the existing encoding; otherwise a typed send from the
+// framework would keep reaching the method it was meant to replace.
+// `existing` is the class to consult: the superclass while cls is being built.
+void add_methods(GnuClass cls, GnuClass existing, std::span<const detail::MethodRecord> methods)
 {
     for (const auto& method : methods)
     {
-        class_replaceMethod(cls, selector(method.selector), reinterpret_cast<IMP>(method.imp),
-                            method.types);
+        const auto name = selector(method.selector);
+        const auto overridden = existing ? class_getInstanceMethod(existing, name) : nullptr;
+        class_replaceMethod(cls, name, reinterpret_cast<IMP>(method.imp),
+                            overridden ? method_getTypeEncoding(overridden) : method.types);
     }
 }
 
@@ -288,8 +305,10 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
             class_addIvar(cls, "$padding", size - current, 0, "?");
         }
         const auto meta = object_getClass(reinterpret_cast<GnuId>(cls));
-        add_methods(cls, record.instance_methods);
-        add_methods(meta, record.class_methods);
+        const auto parent = class_getSuperclass(cls);
+        add_methods(cls, parent, record.instance_methods);
+        add_methods(meta, parent ? object_getClass(reinterpret_cast<GnuId>(parent)) : nullptr,
+                    record.class_methods);
         for (const auto adopted : record.protocols)
         {
             if (auto* const protocol = ensure_protocol(image, adopted, 0))
@@ -317,8 +336,9 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
     for (const auto& category : image.categories)
     {
         const auto cls = state.resolve(category.cls);
-        add_methods(cls, category.instance_methods);
-        add_methods(object_getClass(reinterpret_cast<GnuId>(cls)), category.class_methods);
+        const auto meta = object_getClass(reinterpret_cast<GnuId>(cls));
+        add_methods(cls, cls, category.instance_methods);
+        add_methods(meta, meta, category.class_methods);
         for (const auto adopted : category.protocols)
         {
             if (auto* const protocol = ensure_protocol(image, adopted, 0))

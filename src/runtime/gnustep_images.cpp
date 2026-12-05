@@ -4,15 +4,26 @@
 
 #include "../appkit/gnustep_appkit.hpp"
 #include "../objc/gnu/runtime_api.hpp"
+#include "elf_exports.hpp"
 
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/runtime/bundle.hpp>
 #include <logic_compat/runtime/launch.hpp>
 
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
-#include <deque>
+#include <optional>
+
+#include <dlfcn.h>
+#include <link.h>
+#include <unistd.h>
+
+#ifdef LOGIC_GNUSTEP_GUI
+#include "../appkit/gnustep/support.h"
+#endif
 
 namespace logic_compat::runtime
 {
@@ -130,20 +141,65 @@ unsigned long unlimited(::id, ::SEL)
 
 } // namespace constant_string
 
+// A native shared library exposed to guests: C symbols are found in the
+// library itself and classes in the runtime.
+struct NativeLibrary
+{
+    explicit NativeLibrary(const char* soname) : handle(dlopen(soname, RTLD_NOLOAD | RTLD_LAZY))
+    {
+        link_map* map = nullptr;
+        if (!handle || dlinfo(handle, RTLD_DI_LINKMAP, &map) != 0)
+        {
+            std::fprintf(stderr, "host image library %s is not loaded\n", soname);
+            std::abort();
+        }
+        base = map->l_addr;
+        path = map->l_name;
+    }
+
+    void* handle;
+    std::uintptr_t base = 0;
+    std::filesystem::path path;
+};
+
+constexpr std::string_view class_prefix = "_OBJC_CLASS_$_";
+constexpr std::string_view metaclass_prefix = "_OBJC_METACLASS_$_";
+
+std::uintptr_t resolve_native(std::string_view name, void* context)
+{
+    const auto& library = *static_cast<const NativeLibrary*>(context);
+    const bool metaclass = name.starts_with(metaclass_prefix);
+    if (metaclass || name.starts_with(class_prefix))
+    {
+        const std::string class_name(
+            name.substr(metaclass ? metaclass_prefix.size() : class_prefix.size()));
+        const auto cls = objc::gnu::lookup_class(class_name.c_str());
+        return reinterpret_cast<std::uintptr_t>(
+            cls && metaclass ? object_getClass(reinterpret_cast<::id>(cls)) : cls);
+    }
+    if (!name.starts_with('_'))
+    {
+        return 0;
+    }
+    // dlsym also searches the library's dependencies; accept only its own symbols.
+    const std::string native(name.substr(1));
+    void* const address = dlsym(library.handle, native.c_str());
+    Dl_info info{};
+    return address && dladdr(address, &info) != 0 &&
+                   reinterpret_cast<std::uintptr_t>(info.dli_fbase) == library.base
+               ? reinterpret_cast<std::uintptr_t>(address)
+               : 0;
+}
+
 struct Tables
 {
     Tables()
     {
-        // Every class the runtime knows now belongs to GNUstep base or libobjc.
-        std::vector<::Class> classes(static_cast<std::size_t>(objc_getClassList(nullptr, 0)));
-        objc_getClassList(classes.data(), static_cast<int>(classes.size()));
-        for (const auto cls : classes)
-        {
-            append_class(foundation, cls);
-        }
-        appkit::append_gnustep_appkit(appkit, names);
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         system.push_back(function("__Unwind_Resume", &unwind_resume));
+        // Process exit has the same contract on both systems.
+        system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
+        system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
         // libobjc2's block runtime and classes follow the Apple block ABI.
         system.push_back(function("__Block_copy", &::_Block_copy));
         system.push_back(function("__Block_release", &::_Block_release));
@@ -164,35 +220,93 @@ struct Tables
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             macho::HostImage{
                 "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
-                foundation},
-            macho::HostImage{"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
-                             appkit},
+                {},
+                &resolve_native,
+                &foundation_library},
             macho::HostImage{
                 "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                 core_foundation},
         };
-    }
-
-    void append_class(std::vector<macho::HostSymbol>& symbols, ::Class cls)
-    {
-        const std::string name = class_getName(cls);
-        const auto address = [](const void* object)
-        {
-            return reinterpret_cast<std::uintptr_t>(object);
+#ifdef LOGIC_GNUSTEP_GUI
+        appkit.push_back(function("_NSApplicationMain", &appkit::application_main));
+        core_graphics = {
+            function("_CGContextSaveGState", &logic_compat_CGContextSaveGState),
+            function("_CGContextRestoreGState", &logic_compat_CGContextRestoreGState),
+            function("_CGContextTranslateCTM", &logic_compat_CGContextTranslateCTM),
+            function("_CGContextScaleCTM", &logic_compat_CGContextScaleCTM),
+            function("_CGContextClipToRect", &logic_compat_CGContextClipToRect),
+            function("_CGContextSetRGBFillColor", &logic_compat_CGContextSetRGBFillColor),
+            function("_CGContextFillRect", &logic_compat_CGContextFillRect),
         };
-        symbols.push_back(
-            {names.emplace_back("_OBJC_CLASS_$_" + name), address(cls), sizeof(void*)});
-        symbols.push_back({names.emplace_back("_OBJC_METACLASS_$_" + name),
-                           address(object_getClass(reinterpret_cast<::id>(cls))), sizeof(void*)});
+        images.push_back({"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", appkit,
+                          &resolve_native, &*appkit_library});
+        images.push_back(
+            {"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
+             core_graphics});
+#endif
     }
 
-    std::deque<std::string> names;
+    // The library behind an image, if it has one.
+    [[nodiscard]] const NativeLibrary* library(const macho::HostImage& image) const
+    {
+        return image.resolve ? static_cast<const NativeLibrary*>(image.context) : nullptr;
+    }
+
+    NativeLibrary foundation_library{"libgnustep-base.so.1.32"};
     std::vector<macho::HostSymbol> system;
-    std::vector<macho::HostSymbol> foundation;
-    std::vector<macho::HostSymbol> appkit;
     std::vector<macho::HostSymbol> core_foundation;
-    std::array<macho::HostImage, 5> images;
+#ifdef LOGIC_GNUSTEP_GUI
+    std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
+    std::vector<macho::HostSymbol> appkit;
+    std::vector<macho::HostSymbol> core_graphics;
+#endif
+    std::vector<macho::HostImage> images;
 };
+
+// GNUstep keeps per-user state under the home directory. Guests get a home of
+// their own, so nothing is written to the real one.
+void contain_user_state()
+{
+    if (std::getenv("GNUSTEP_HOME"))
+    {
+        return;
+    }
+    std::filesystem::path home;
+    if (const char* const chosen = std::getenv("LOGIC_COMPAT_HOME"); chosen && *chosen)
+    {
+        home = chosen;
+    }
+    else if (const char* const state = std::getenv("XDG_STATE_HOME"); state && *state)
+    {
+        home = std::filesystem::path(state) / "logic-compat";
+    }
+    else if (const char* const user = std::getenv("HOME"); user && *user)
+    {
+        home = std::filesystem::path(user) / ".local/state/logic-compat";
+    }
+    else
+    {
+        std::fputs("cannot choose a home directory for guests: set LOGIC_COMPAT_HOME\n", stderr);
+        std::abort();
+    }
+    std::error_code status;
+    std::filesystem::create_directories(home, status);
+    setenv("GNUSTEP_HOME", home.c_str(), 1);
+    // GNUstep copied the environment when it was loaded, before this change.
+    char* arguments[] = {program_invocation_name, nullptr};
+    message<void>(class_object("NSProcessInfo"),
+                  "initializeWithArguments:count:environment:", arguments, 1, environ);
+}
+
+const Tables& tables()
+{
+    static const auto* const instance = []
+    {
+        contain_user_state();
+        return new Tables;
+    }();
+    return *instance;
+}
 
 } // namespace
 
@@ -200,7 +314,9 @@ struct Tables
 // .app containing its executable, or else the executable's directory.
 void set_main_executable(const std::filesystem::path& path)
 {
+#ifdef LOGIC_GNUSTEP_GUI
     appkit::set_application_executable(path);
+#endif
     const auto info = bundle_info(path);
     const auto directory = info && *info ? (*info)->bundle_path : path.parent_path();
     const ::id text =
@@ -214,8 +330,60 @@ void set_main_executable(const std::filesystem::path& path)
 
 std::span<const macho::HostImage> host_images()
 {
-    static const auto* const tables = new Tables;
-    return tables->images;
+    return tables().images;
+}
+
+void prepare_guest_process(int argc, char** argv)
+{
+    // GNUstep read the launcher's command line when it loaded. AppKit treats
+    // arguments as documents to open, and defaults are parsed from them.
+    char* no_environment[] = {nullptr};
+    message<void>(class_object("NSProcessInfo"), "initializeWithArguments:count:environment:", argv,
+                  argc, environ ? environ : no_environment);
+#ifdef LOGIC_GNUSTEP_GUI
+    logic_compat_appkit_prepare();
+#endif
+}
+
+std::vector<std::pair<std::string, std::string>> host_image_stubs()
+{
+    std::vector<std::pair<std::string, std::string>> stubs;
+    for (const auto& image : tables().images)
+    {
+        std::vector<std::string> names;
+        for (const auto& symbol : image.symbols)
+        {
+            names.emplace_back(symbol.name);
+        }
+        if (const auto* const library = tables().library(image))
+        {
+            constexpr std::string_view native_class = "._OBJC_CLASS_";
+            for (const auto& name : elf_exported_symbols(library->path))
+            {
+                if (name.starts_with(native_class))
+                {
+                    const auto cls = name.substr(native_class.size());
+                    names.push_back(std::string(class_prefix) + cls);
+                    names.push_back(std::string(metaclass_prefix) + cls);
+                }
+                else if (!name.starts_with('.') && !name.starts_with("_OBJC_") &&
+                         !name.starts_with("__objc_"))
+                {
+                    names.push_back("_" + name);
+                }
+            }
+        }
+        std::ranges::sort(names);
+        names.erase(std::ranges::unique(names).begin(), names.end());
+        std::vector<macho::HostSymbol> symbols;
+        for (const auto& name : names)
+        {
+            symbols.push_back({name, 1});
+        }
+        stubs.emplace_back(std::filesystem::path(image.install_name).filename().string() + ".tbd",
+                           macho::text_stub({image.install_name, symbols}));
+    }
+    return stubs;
 }
 
 } // namespace logic_compat::runtime

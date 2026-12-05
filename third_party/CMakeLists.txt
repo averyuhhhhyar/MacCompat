@@ -87,6 +87,66 @@ if(LOGIC_GNUSTEP)
         INSTALL_COMMAND ${gnustep_environment} ${LOGIC_GNU_MAKE} install messages=no
         BUILD_BYPRODUCTS "${gnustep_base}")
 
+    if(LOGIC_GNUSTEP_GUI)
+        # AppKit (gnustep-gui) and its X11 and cairo backend (gnustep-back) need
+        # development files for libtiff, libpng, cairo, freetype, fontconfig,
+        # X11, Xext, Xt, Xmu, Xft, Xrender, Xrandr, Xcursor and Xfixes.
+        # LOGIC_GNUSTEP_DEV_PREFIX names an extra prefix holding some of them,
+        # for hosts where they cannot be installed system-wide.
+        if(NOT DEFINED LOGIC_GNUSTEP_DEV_PREFIX AND
+                EXISTS "${CMAKE_SOURCE_DIR}/.local-tools/sysroot/usr/include")
+            set(LOGIC_GNUSTEP_DEV_PREFIX "${CMAKE_SOURCE_DIR}/.local-tools/sysroot/usr")
+        endif()
+        set(LOGIC_GNUSTEP_DEV_PREFIX "${LOGIC_GNUSTEP_DEV_PREFIX}" CACHE PATH
+            "Extra prefix with development files for the GNUstep GUI libraries")
+        set(gnustep_dev_includes "")
+        set(gnustep_dev_libraries "")
+        set(gnustep_dev_pkgconfig "$ENV{PKG_CONFIG_PATH}")
+        if(LOGIC_GNUSTEP_DEV_PREFIX)
+            set(dev_lib "${LOGIC_GNUSTEP_DEV_PREFIX}/lib/x86_64-linux-gnu")
+            set(gnustep_dev_includes "-I${LOGIC_GNUSTEP_DEV_PREFIX}/include -I${LOGIC_GNUSTEP_DEV_PREFIX}/include/x86_64-linux-gnu")
+            set(gnustep_dev_libraries "-L${dev_lib}")
+            set(gnustep_dev_pkgconfig "${dev_lib}/pkgconfig:$ENV{PKG_CONFIG_PATH}")
+        endif()
+        find_file(LOGIC_TIFF_HEADER tiffio.h
+            HINTS "${LOGIC_GNUSTEP_DEV_PREFIX}/include" "${LOGIC_GNUSTEP_DEV_PREFIX}/include/x86_64-linux-gnu")
+        find_file(LOGIC_XT_HEADER X11/Intrinsic.h HINTS "${LOGIC_GNUSTEP_DEV_PREFIX}/include")
+        if(NOT LOGIC_TIFF_HEADER OR NOT LOGIC_XT_HEADER)
+            message(FATAL_ERROR "LOGIC_GNUSTEP_GUI needs libtiff-dev, libxt-dev and libxmu-dev (see "
+                "docs/setup/environment.md), or pass -DLOGIC_GNUSTEP_GUI=OFF.")
+        endif()
+        set(gnustep_gui "${gnustep_prefix}/lib/libgnustep-gui.so.0.33")
+        set(gnustep_gui_environment ${gnustep_environment}
+            "PKG_CONFIG_PATH=${gnustep_dev_pkgconfig}")
+        set(gnustep_gui_flags CC=${LOGIC_OBJC_CLANG}
+            "CPPFLAGS=${gnustep_dev_includes}" "LDFLAGS=${gnustep_dev_libraries}")
+        ExternalProject_Add(vendored_gnustep_gui
+            DEPENDS vendored_gnustep_base
+            DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui" <SOURCE_DIR>
+            BUILD_IN_SOURCE ON
+            CONFIGURE_COMMAND ${gnustep_gui_environment} ./configure --prefix=${gnustep_prefix}
+                --disable-jpeg --disable-ungif --disable-aspell --disable-sound --disable-speech
+                --disable-speech-recognizer --disable-cups --disable-movie ${gnustep_gui_flags}
+            BUILD_COMMAND ${gnustep_gui_environment} ${LOGIC_GNU_MAKE} -j${gnustep_jobs} messages=no
+            INSTALL_COMMAND ${gnustep_gui_environment} ${LOGIC_GNU_MAKE} install messages=no
+            BUILD_BYPRODUCTS "${gnustep_gui}")
+        # The backend is a bundle that gnustep-gui loads when the application starts.
+        ExternalProject_Add(vendored_gnustep_back
+            DEPENDS vendored_gnustep_gui
+            DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-back" <SOURCE_DIR>
+            BUILD_IN_SOURCE ON
+            CONFIGURE_COMMAND ${gnustep_gui_environment} ./configure --prefix=${gnustep_prefix}
+                --enable-server=x11 --enable-graphics=cairo --disable-glx ${gnustep_gui_flags}
+            BUILD_COMMAND ${gnustep_gui_environment} ${LOGIC_GNU_MAKE} -j${gnustep_jobs} messages=no
+            INSTALL_COMMAND ${gnustep_gui_environment} ${LOGIC_GNU_MAKE} install messages=no)
+        add_library(logic_gnustep_gui_library SHARED IMPORTED GLOBAL)
+        set_target_properties(logic_gnustep_gui_library PROPERTIES
+            IMPORTED_LOCATION "${gnustep_gui}" IMPORTED_SONAME libgnustep-gui.so.0.33)
+        add_dependencies(logic_gnustep_gui_library vendored_gnustep_gui vendored_gnustep_back)
+    endif()
+
     add_library(logic_gnustep_objc SHARED IMPORTED GLOBAL)
     set_target_properties(logic_gnustep_objc PROPERTIES
         IMPORTED_LOCATION "${gnustep_objc}" IMPORTED_SONAME libobjc.so.4.6)
@@ -103,4 +163,9 @@ if(LOGIC_GNUSTEP)
     add_library(logic_gnustep_base INTERFACE)
     target_link_libraries(logic_gnustep_base INTERFACE logic_gnustep_objc
         "LINKER:--no-as-needed" logic_gnustep_base_library "LINKER:--as-needed")
+    if(LOGIC_GNUSTEP_GUI)
+        add_library(logic_gnustep_gui INTERFACE)
+        target_link_libraries(logic_gnustep_gui INTERFACE logic_gnustep_base
+            "LINKER:--no-as-needed" logic_gnustep_gui_library "LINKER:--as-needed")
+    endif()
 endif()

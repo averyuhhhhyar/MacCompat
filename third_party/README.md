@@ -13,6 +13,8 @@ compressed archives, before extraction.
 | `robin-map/` — hash map required by libobjc2 | `v1.4.1` · `bd14e6830a1474fed9d2d03f5c3b0683d818d540` | [v1.4.1.tar.gz](https://github.com/Tessil/robin-map/archive/refs/tags/v1.4.1.tar.gz) · `0e3f53a377fdcdc5f9fed7a4c0d4f99e82bbb64175233bd13427fef9a771f4a1` | [MIT](robin-map/LICENSE) |
 | `gnustep-make/` — build system required to build gnustep-base; nothing from it is linked | `make-2_9_4` | [gnustep-make-2.9.4.tar.gz](https://github.com/gnustep/tools-make/releases/download/make-2_9_4/gnustep-make-2.9.4.tar.gz) · `b956b89d1c1f7aac57da8a20058058b112ed8cf929807ea9f71a47163010e5dd` | [GPL-3.0-or-later](gnustep-make/COPYING) |
 | `gnustep-base/` — Foundation for guest applications | `base-1_32_0` | [gnustep-base-1.32.0.tar.gz](https://github.com/gnustep/libs-base/releases/download/base-1_32_0/gnustep-base-1.32.0.tar.gz) · `65222e80a9f2afec40da2f1080f0c66a65a065706398ad6d87a0f7c127ca629e` | Library: [LGPL-2.1-or-later](gnustep-base/COPYING.LIB); tools and tests: [GPL-3.0-or-later](gnustep-base/COPYINGv3) |
+| `gnustep-gui/` — AppKit for guest applications | `gui-0_33_0` | [gnustep-gui-0.33.0.tar.gz](https://github.com/gnustep/libs-gui/releases/download/gui-0_33_0/gnustep-gui-0.33.0.tar.gz) · `3d5e5c2662fa4794a6e244682f434a89895e14cf600fff1db4039e77bf2c1c9a` | Library: [LGPL-2.1-or-later](gnustep-gui/COPYING.LIB) with three GPL files (below); tools: [GPL-3.0-or-later](gnustep-gui/COPYING) |
+| `gnustep-back/` — X11 window server and cairo drawing backend for gnustep-gui | `back-0_33_0` | [gnustep-back-0.33.0.tar.gz](https://github.com/gnustep/libs-back/releases/download/back-0_33_0/gnustep-back-0.33.0.tar.gz) · `e8f7cd9cd3cbc9d76547806c02bcdb6f1d5470fd65695fe3eab2fc33110f7643` | [LGPL-2.1-or-later](gnustep-back/COPYING.LIB); tools: [GPL-3.0-or-later](gnustep-back/COPYING) |
 | `SDL/` — optional SDL 3 window, input and presentation library | `release-3.4.22` · `4efb4a0d95e8187a77f2574d197e6843e483c5bf` | [SDL3-3.4.22.tar.gz](https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz) · `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427` | [zlib](SDL/LICENSE.txt); upstream component notices retained |
 
 **Import:** unpack each archive into its directory with `tar --strip-components=1`. No source
@@ -37,6 +39,23 @@ small tables, compatibility shims or files with permissive (MIT, BSD or ISC styl
 `COPYING`; 70 of its sources have no in-file notice. LGPL-2.1-or-later, GPL-3.0-or-later and MIT
 code can be combined in a GPL-3.0-or-later project; the libraries are linked dynamically and
 their notices and licence texts are kept in place.
+
+`gnustep-gui` and `gnustep-back` were imported the same way on the same day, each without its
+top-level `.gitignore` and with no patches. In `gnustep-gui/Source` and `Headers`, 679 of 684
+files carry the LGPL notice; `NSSegmentedControl.m`, `GSIconManager.m` and `GSIconManager.h`
+carry a GPL notice instead (version 2 or later for the first, 3 or later for the other two),
+so the built `libgnustep-gui` must be treated as GPL-3.0-or-later.
+In `gnustep-back`, 184 of 195 carry the LGPL notice and none is GPL-only.
+
+With `LOGIC_GNUSTEP_GUI=ON` (the default when `LOGIC_GNUSTEP` is on) the build adds
+gnustep-gui and gnustep-back, the latter with its X11 server and cairo graphics. They need
+development files for libtiff, libpng, cairo, freetype, fontconfig and the X11 libraries
+including Xt and Xmu. JPEG, GIF, spelling, sound, speech, printing and GLX are configured
+off. On a host where `libtiff-dev`, `libxt-dev` or `libxmu-dev` cannot be installed, their
+packages can be unpacked under a prefix named by `LOGIC_GNUSTEP_DEV_PREFIX`; the build uses
+`.local-tools/sysroot/usr` automatically if it exists
+(see [the host notes](../docs/setup/environment.md)). Adding the two libraries to an existing
+build directory took 12 to 30 s here.
 
 **Build:** with `LOGIC_GNUSTEP=ON` (the default) `third_party/CMakeLists.txt` builds libobjc2,
 gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as

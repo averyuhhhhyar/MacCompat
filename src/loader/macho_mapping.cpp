@@ -722,7 +722,7 @@ struct ProviderView
     Bytes trie;
     std::size_t dependency_count;
     const HostSymbols* host = nullptr;
-    std::string_view host_name = {};
+    const HostImage* host_image = nullptr;
 };
 
 std::expected<std::vector<ResolvedBind>, ParseError>
@@ -757,12 +757,20 @@ resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> provide
         if (provider.host)
         {
             const auto symbol = provider.host->find(import.symbol);
+            const auto& image = *provider.host_image;
+            const auto resolved = symbol == provider.host->end() && image.resolve
+                                      ? image.resolve(import.symbol, image.context)
+                                      : 0;
             if (symbol != provider.host->end())
             {
                 const auto* const address =
                     reinterpret_cast<const std::byte*>(symbol->second->address);
                 const auto size = std::max<std::uint64_t>(symbol->second->size, 1);
                 targets.push_back(Target{address, 0, 0, size});
+            }
+            else if (resolved != 0)
+            {
+                targets.push_back(Target{reinterpret_cast<const std::byte*>(resolved), 0, 0, 1});
             }
             else if (import.weak_import)
             {
@@ -772,7 +780,7 @@ resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> provide
             {
                 return failure(ErrorCode::unresolved_symbol,
                                "missing strong import " + import.symbol + " from host image " +
-                                   std::string(provider.host_name));
+                                   std::string(provider.host_image->install_name));
             }
             continue;
         }
@@ -1062,8 +1070,10 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
 {
     std::vector<std::string_view> host_names;
     std::unordered_map<std::string_view, HostSymbols> host_symbols;
+    std::unordered_map<std::string_view, const HostImage*> hosts_by_name;
     for (const auto& host : host_images)
     {
+        hosts_by_name.emplace(host.install_name, &host);
         auto [entry_symbols, inserted] = host_symbols.try_emplace(host.install_name);
         bool valid = inserted && !host.install_name.empty();
         for (const auto& symbol : host.symbols)
@@ -1130,7 +1140,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                 {*staged[edge.image_index], info, trie, provider_node.dependencies.size()});
             if (provider_node.host_provided)
             {
-                providers.back().host_name = edge.load_path;
+                providers.back().host_image = hosts_by_name.find(edge.load_path)->second;
                 providers.back().host = &host_symbols.find(edge.load_path)->second;
             }
         }

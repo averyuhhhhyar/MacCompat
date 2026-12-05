@@ -682,6 +682,38 @@ TEST_F(MachODyldInfoGraph, BindsToHostImageSymbolsWhenNoFileProvidesTheInstallNa
     ASSERT_FALSE(addend);
     EXPECT_EQ(addend.error().code, ErrorCode::unsupported_binding);
 
+    // A resolver supplies names the table lacks; the table still wins, and a
+    // resolved symbol has no size, so the addend on _first is refused.
+    struct Resolver
+    {
+        std::uintptr_t second;
+        int calls = 0;
+    } resolver{address(second)};
+    const auto resolve = [](std::string_view name, void* context) -> std::uintptr_t
+    {
+        auto& state = *static_cast<Resolver*>(context);
+        ++state.calls;
+        return name == "_second" ? state.second : 0;
+    };
+    const std::array resolving{
+        HostImage{host_name, std::span(symbols).first(1), resolve, &resolver}};
+    const auto resolved = bind(resolving);
+    ASSERT_TRUE(resolved) << resolved.error().message;
+    EXPECT_EQ(slot(resolved->mappings()[0], 0), address(second));
+    EXPECT_EQ(slot(resolved->mappings()[0], 12), address(first) + 5);
+    EXPECT_EQ(slot(resolved->mappings()[0], 13), 0);
+    EXPECT_EQ(resolver.calls, 2);
+    const std::array only_resolver{HostImage{host_name,
+                                             {},
+                                             [](std::string_view, void* context)
+                                             {
+                                                 return *static_cast<std::uintptr_t*>(context);
+                                             },
+                                             &resolver.second}};
+    const auto unsized = bind(only_resolver);
+    ASSERT_FALSE(unsized);
+    EXPECT_EQ(unsized.error().code, ErrorCode::unsupported_binding);
+
     const std::array duplicate{hosts[0], hosts[0]};
     const auto repeated = bind(duplicate);
     ASSERT_FALSE(repeated);

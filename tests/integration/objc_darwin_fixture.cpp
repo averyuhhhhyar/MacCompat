@@ -328,7 +328,7 @@ std::vector<std::byte> fixture_nib(std::string_view variant)
                                {"NSOriginalClassName", text(wrong ? "NSString" : "NSObject")},
                                {"NSInitializeWithInit", true}});
     nib.add("NSCustomObject", {{"NSClassName", text("FixtureHelper")}});
-    nib.add("NSCustomObject", {{"NSClassName", text("NSFontManager")}});
+    nib.add("NSCustomObject", {{"NSClassName", text("MCMissingProxy")}});
     nib.add("NSMenuItem", {});
     nib.add("NSNibOutletConnector", {{"NSSource", Reference{owner}},
                                      {"NSDestination", Reference{delegate}},
@@ -358,6 +358,17 @@ int main(int argc, char** argv)
     }
     if (argc == 3 && std::strcmp(argv[1], "--stubs") == 0)
     {
+#ifdef LOGIC_TEST_GNUSTEP
+        for (const auto& [name, text] : logic_compat::runtime::host_image_stubs())
+        {
+            std::ofstream stub(std::filesystem::path(argv[2]) / name);
+            stub << text;
+            if (!stub)
+            {
+                return EXIT_FAILURE;
+            }
+        }
+#else
         for (const auto& image : logic_compat::runtime::host_images())
         {
             const auto name = std::filesystem::path(image.install_name).filename().string();
@@ -368,6 +379,7 @@ int main(int argc, char** argv)
                 return EXIT_FAILURE;
             }
         }
+#endif
         return EXIT_SUCCESS;
     }
     ::testing::InitGoogleTest(&argc, argv);

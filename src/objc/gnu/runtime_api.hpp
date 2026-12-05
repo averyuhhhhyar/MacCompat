@@ -9,6 +9,7 @@
 #include <objc/runtime.h>
 
 #include <objc/blocks_runtime.h>
+#include <objc/hooks.h>
 #include <objc/message.h>
 #include <objc/objc-arc.h>
 

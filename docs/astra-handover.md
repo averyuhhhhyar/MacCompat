@@ -111,15 +111,16 @@ and its other provider requirements remain outside this tested subset.
    helper with twelve imports and a ten-message delegate method. Its `main`
    runs and stops in `NSApplicationMain`. Remaining gaps: Foundation
    behavior, nib loading, `NSWorkspace` and `terminate:`.
-6. Foundation is the [vendored GNUstep base on libobjc2](research/framework-strategy.md),
+6. Foundation and AppKit are the [vendored GNUstep base and gui on libobjc2](research/framework-strategy.md),
    built offline by default and reached through `src/objc/gnu/adapter.cpp`
-   behind the `commit_image` seam. ARC, weak references, blocks, string
-   literals, associated objects and `@synchronized` work for compiled
-   guests; the independent launcher runs to exit. Next: decide AppKit
-   (GNUstep gui versus growing `src/appkit/gnustep_appkit.cpp` on the
-   project's own window backend), port ColorWindow and `macho-run` to this
-   path, add an event loop, then unwinding. Do not hand-write Foundation
-   classes.
+   and host images backed by the native libraries. `macho-run-gnustep` is
+   the launcher to continue with: a compiled AppKit program opens a window,
+   draws with CoreGraphics, takes a key press and closes under the external
+   X11 observer, and the independent launcher runs to exit. Windows and
+   drawing on this path are GNUstep back's X11 and cairo, not SDL or the
+   project renderer. Next steps are listed in that document; the first is
+   to move the remaining unique tests off `macho-run` and delete the older
+   runtimes. Do not hand-write Foundation or AppKit classes.
 7. Port the ColorWindow fixtures and `src/appkit/` to the Darwin-layout
    runtime, then delete the fixture registry and its Mach-O thunk providers.
 

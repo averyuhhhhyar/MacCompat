@@ -78,6 +78,11 @@ struct HostImage
 {
     std::string_view install_name;
     std::span<const HostSymbol> symbols;
+    // Consulted for a name that `symbols` does not list, for images backed by
+    // a native library. Returns 0 for an unknown name. A resolved symbol has
+    // no known size, so it accepts only a zero addend.
+    std::uintptr_t (*resolve)(std::string_view name, void* context) = nullptr;
+    void* context = nullptr;
 };
 
 // A TAPI version 4 text stub (.tbd) naming every symbol of the image, so a

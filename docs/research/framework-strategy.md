@@ -18,11 +18,51 @@ best-architected result that is also the fastest to implement.
 ## Decision and status
 
 Foundation is GNUstep base running on the GNUstep Objective-C runtime
-(libobjc2), reached by Apple-ABI guests through an adapter (option C). Both
-are [vendored](../../third_party/README.md) and built offline by default
-(`LOGIC_GNUSTEP=ON`). No Foundation class is hand-written. AppKit is still to
-be decided once GNUstep gui and back have been probed; the alternative is
-growing the project's own AppKit on its window backend.
+(libobjc2), reached by Apple-ABI guests through an adapter (option C). AppKit
+is GNUstep gui with GNUstep back's X11 server and cairo graphics. All are
+[vendored](../../third_party/README.md) and built offline by default. No
+Foundation or AppKit class is hand-written.
+
+### Why GNUstep gui, and what that changes
+
+A probe built gui 0.33 and back 0.33 on the vendored runtime and ran a
+host-compiled window program under Xvfb: the view hierarchy, display
+machinery, event loop and window server integration worked unchanged.
+Hand-growing AppKit classes through the runtime's C API, which is what the
+previous step did for `NSApplication` and `NSWorkspace`, cannot reach the
+hundreds of classes real applications use.
+
+This departs from two expectations in `AGENTS.md`, on the strength of the
+owner's later instruction to prefer reuse:
+
+* Windows and events on this path go through GNUstep back's X11 server, not
+  SDL. SDL remains behind the older `macho-run` launcher only.
+* Drawing goes through cairo, not the project's renderer. The CoreGraphics
+  functions guests call are thin calls onto GNUstep's graphics-context
+  operators (`src/appkit/gnustep/coregraphics.m`), so they work with any
+  GNUstep backend. GNUstep's Opal (CoreGraphics on cairo) and its `opal`
+  backend are the candidate for real CoreGraphics breadth and have not been
+  tried.
+
+Costs found by the probe and handled in `src/appkit/gnustep/` (Objective-C,
+compiled by clang into `liblogic_appkit_support.so` with the project's
+warning flags):
+
+* GNUstep starts a `gdnc` daemon for distributed notifications and would
+  start other applications from `NSWorkspace`. Both are contained: distributed
+  notifications are delivered within the process, and every workspace launch
+  is refused with a log line.
+* It writes per-user state under `~/GNUstep`. Guests get a home directory of
+  their own (`LOGIC_COMPAT_HOME`, else `$XDG_STATE_HOME/logic-compat`, else
+  `~/.local/state/logic-compat`) through `GNUSTEP_HOME`.
+* It reads the process arguments as documents to open. The launcher gives
+  Foundation the guest's arguments.
+* `-[NSEvent keyCode]` was the X keycode; it now reports the macOS virtual key
+  code of the same physical key for the common keys.
+* `-[NSGraphicsContext CGContext]` returns the context itself, which is what
+  the CoreGraphics functions take.
+* The pasteboard server `gpbs` is not contained yet; nothing tested starts it.
+* gui needs libtiff, and back needs Xt and Xmu, as new build prerequisites.
 
 The first version of the adapter ran on Ubuntu's `libgnustep-base` with
 GCC's `libobjc`. That runtime lacked run-time protocols, a usable
@@ -59,7 +99,19 @@ What exists:
 * `___CFConstantStringClassReference` is an `NSString` subclass registered
   at run time over the layout clang emits for `@"…"` literals (8-bit and
   UTF-16), with inert ownership methods.
-* The Foundation host image is generated from the runtime's class list.
+* Foundation and AppKit are host images backed by the native libraries: a
+  guest's C symbol is looked up in the library with `dlsym` (only symbols
+  the library itself defines) and a class symbol in the runtime. Text stubs
+  for linking test programs are generated from the libraries' ELF exports.
+* Overriding methods are registered with the type encoding of the method
+  they override. libobjc2 dispatches on selector name and encoding together,
+  and Apple's compiler spells `BOOL` and struct names differently, so without
+  this a framework's typed send kept reaching the framework's own method.
+  A remaining mismatch (a delegate method the framework calls) is accepted
+  silently.
+* `NSApplicationMain` is the project's: it loads a NIBArchive main nib with
+  the project's loader, since GNUstep cannot read that format, and otherwise
+  defers to GNUstep.
 * `___objc_personality_v0` and `__Unwind_Resume` are exported as hard
   errors: nothing can unwind through guest frames.
 
@@ -78,15 +130,30 @@ Evidence, all in the default build:
   deallocation; an associated object released with its owner; nested
   `@synchronized`. The 18 metadata corruptions are still rejected with
   nothing registered.
+* `gnustep-appkit.window`: an SDK-free AppKit program
+  (`tests/fixtures/macho_appkit_window_app.m`) with an `NSView` subclass that
+  has ivars, linked in both fixup encodings. A separate X11 client finds its
+  320 × 200 window, reads all 64,000 pixels of the four quadrants drawn with
+  CoreGraphics calls (a clip, save and restore, and a half-alpha fill),
+  sends Space and reads the repainted frame (scaled and translated clips),
+  then sends `WM_DELETE_WINDOW`; the application ends through
+  `applicationShouldTerminateAfterLastWindowClosed:` with status 0. The test
+  fails if `~/GNUstep` appears.
 * `gnustep-appkit.nib-application` and the
-  [independent launcher](independent-gui-app.md), which exits 0.
+  [independent launcher](independent-gui-app.md), which exits 0. Both now
+  run GNUstep's `NSApplication` and need an X display.
 * Two scratch faults in the release build were caught by that program: a
   literal reporting one character too many failed its length check, and an
   `objc_initWeak` that only stored the pointer crashed at the weak check.
   Binding the static block class to the stack block class was not noticed;
   the program does not test block class identity.
-* These pass under ASan+UBSan with leak detection and no suppression, in
-  release, and under TSan with one suppression: TSan reports lock-order
+* The half-alpha fill in the window test uses colours that blend to an exact
+  value. With the colours the older fixture uses, every channel lands on a
+  rounding tie, and cairo resolves it one step below the project's renderer
+  (`#148e31` against `#158f32`). Which one macOS produces is not known.
+* These pass under ASan+UBSan with leak detection, in release, and under
+  TSan. Suppressions: fontconfig patterns held by gnustep-back at exit
+  (`tests/lsan-gnustep-back.supp`, two methods) and, under TSan, lock-order
   inversions inside libobjc2 between its selector-table and runtime locks
   (`tests/tsan-gnustep.supp`, limited to lock-order reports in that library).
 
@@ -119,10 +186,13 @@ Evidence, all in the default build:
 
 ## Next steps
 
-1. Probe GNUstep gui and back, then decide whether AppKit is GNUstep's or
-   the few classes in `src/appkit/gnustep_appkit.cpp` grown on the project's
-   own window backend.
-2. Port ColorWindow and `macho-run` to this path, then remove the fixture
-   registry and the standalone runtime if nothing else needs them.
-3. Give the application an event loop and build menus and windows from nibs.
-4. Unwinding through guest frames, then exceptions.
+1. Move what only the older path still tests (initializer ordering with
+   real arguments, `getpid` through libSystem, bundle principal classes)
+   onto `macho-run-gnustep`, then delete `macho-run`, the fixture registry,
+   the standalone runtime, the project renderer and the SDL window backend.
+2. Build menus, windows and views from NIBArchive nibs by feeding the parsed
+   archive to GNUstep's unarchiving.
+3. A window manager in the test display, so focus, decorations and
+   `_NET_WM_PID` are exercised; contain `gpbs`.
+4. Try Opal for CoreGraphics breadth.
+5. Unwinding through guest frames, then exceptions.

@@ -36,6 +36,18 @@ with `/usr/bin/clang-21` (Ubuntu 21.1.8) and GNU Make 4.4.1, against the install
 `zlib1g-dev` 1.3.1. `/usr/bin/gcc` has no Objective-C front end here (`cc1obj` is absent).
 Pass `-DLOGIC_GNUSTEP=OFF` to build without them.
 
+The GNUstep AppKit libraries additionally need `libtiff-dev`, `libxt-dev`, `libxmu-dev` and
+their dependencies `libsm-dev`, `libice-dev` and `libxmu-headers`, which are not installed and
+could not be installed without root. As with the LLVM tools, the six Ubuntu packages were
+fetched with `apt-get download` into `.local-tools/debs` (hashes in `SHA256SUMS` there) and
+unpacked with `dpkg-deb -x` into `.local-tools/sysroot`; their dangling `lib*.so` links were
+pointed at the runtime libraries already in `/usr/lib/x86_64-linux-gnu`. The build picks that
+directory up by itself. `sudo apt install libtiff-dev libxt-dev libxmu-dev` is the ordinary
+equivalent. `-DLOGIC_GNUSTEP_GUI=OFF` builds without AppKit.
+
+`DISPLAY` is `:1` in this session, the user's desktop. Tests that start AppKit were run under
+`xvfb-run`; without it they would connect to that desktop.
+
 The installed CMake 4.2.3 supports all five checked-in presets. Kitware's official
 CMake 4.4.2 Linux x86_64 release was separately unpacked under `/tmp` and passed a
 clean dev configure/build/test; its archive matched SHA-256

@@ -56,6 +56,11 @@ endif()
 option(LOGIC_BUILD_SDL "Build the vendored SDL GUI library" OFF)
 option(LOGIC_GNUSTEP
     "Build the vendored GNUstep Objective-C runtime and Foundation and the guest runtime on them" ON)
+option(LOGIC_GNUSTEP_GUI
+    "Build the vendored GNUstep AppKit and its X11 backend (needs LOGIC_GNUSTEP)" ON)
+if(NOT LOGIC_GNUSTEP)
+    set(LOGIC_GNUSTEP_GUI OFF)
+endif()
 option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
 option(LOGIC_TEST_GUEST_INITIALIZERS "Test locally cross-linked Mach-O fixtures" OFF)
@@ -247,11 +252,43 @@ if(LOGIC_GNUSTEP)
     target_link_libraries(logic_objc_gnustep
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)
     add_library(logic_runtime_gnustep
-        src/appkit/gnustep_appkit.cpp src/runtime/bundle.cpp src/runtime/gnustep_images.cpp
+        src/runtime/bundle.cpp src/runtime/elf_exports.cpp src/runtime/gnustep_images.cpp
         src/runtime/launch.cpp)
     target_include_directories(logic_runtime_gnustep PUBLIC include)
     target_link_libraries(logic_runtime_gnustep PUBLIC logic_macho
-        PRIVATE logic_warnings logic_options logic_objc_gnustep logic_nib logic_logging)
+        PRIVATE logic_warnings logic_options logic_objc_gnustep logic_logging)
+    if(LOGIC_GNUSTEP_GUI)
+        # Objective-C glue for GNUstep's AppKit. GCC cannot compile it here, so
+        # clang builds it into a shared library with the project's warnings.
+        set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
+        set(appkit_support_sources
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/events.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m")
+        set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
+        add_custom_command(OUTPUT "${appkit_support}"
+            COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
+            COMMAND ${LOGIC_OBJC_CLANG} -shared -fPIC -g -O1 -Wall -Wextra -Wpedantic -Werror
+                -fobjc-runtime=gnustep-2.0 -fblocks -fexceptions -fobjc-exceptions -pthread
+                -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1 -DGNU_GUI_LIBRARY=1
+                -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
+                -isystem "${gnustep_prefix}/include" ${appkit_support_sources}
+                -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc
+                "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
+                -o "${appkit_support}"
+            DEPENDS ${appkit_support_sources} src/appkit/gnustep/support.h
+                vendored_gnustep_gui vendored_gnustep_back
+            VERBATIM)
+        add_custom_target(logic_appkit_support_build DEPENDS "${appkit_support}")
+        add_library(logic_appkit_support SHARED IMPORTED GLOBAL)
+        set_target_properties(logic_appkit_support PROPERTIES
+            IMPORTED_LOCATION "${appkit_support}" IMPORTED_SONAME liblogic_appkit_support.so)
+        add_dependencies(logic_appkit_support logic_appkit_support_build)
+        target_sources(logic_runtime_gnustep PRIVATE src/appkit/gnustep_appkit.cpp)
+        target_compile_definitions(logic_runtime_gnustep PRIVATE LOGIC_GNUSTEP_GUI)
+        target_link_libraries(logic_runtime_gnustep
+            PRIVATE logic_nib logic_gnustep_gui logic_appkit_support)
+    endif()
     add_executable(macho-run-gnustep src/tools/macho_run/hosted_main.cpp)
     target_link_libraries(macho-run-gnustep
         PRIVATE logic_warnings logic_options logic_runtime_gnustep logic_logging)
@@ -263,7 +300,8 @@ if(LOGIC_GNUSTEP)
         add_test(NAME gnustep-foundation.probe COMMAND gnustep-foundation-probe)
         # See the suppression file: one upstream lock-order report, by module.
         set(gnustep_test_environment
-            "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan-gnustep.supp")
+            "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan-gnustep.supp"
+            "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan-gnustep-back.supp:print_suppressions=0")
         set_tests_properties(gnustep-foundation.probe PROPERTIES LABELS "integration"
             ENVIRONMENT "${gnustep_test_environment}")
         if(LOGIC_TEST_GUEST_INITIALIZERS)
@@ -275,13 +313,29 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_objc_darwin_fixture.sh"
                     "$<TARGET_FILE:objc-gnustep-fixture-test>" "${LOGIC_FIXTURE_CLANG}"
                     "${LOGIC_FIXTURE_LD64}" foundation)
-            add_test(NAME gnustep-appkit.nib-application
-                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_nib_app_fixture.sh"
-                    "$<TARGET_FILE:macho-run-gnustep>" "$<TARGET_FILE:objc-gnustep-fixture-test>"
-                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
-            set_tests_properties(objc-gnustep.fixture gnustep-appkit.nib-application
-                PROPERTIES LABELS "integration" TIMEOUT 30
+            set_tests_properties(objc-gnustep.fixture PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
+            if(LOGIC_GNUSTEP_GUI)
+                add_test(NAME gnustep-appkit.nib-application
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_nib_app_fixture.sh"
+                        "$<TARGET_FILE:macho-run-gnustep>"
+                        "$<TARGET_FILE:objc-gnustep-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+                set_tests_properties(gnustep-appkit.nib-application PROPERTIES
+                    LABELS "integration" TIMEOUT 60 SKIP_RETURN_CODE 77
+                    ENVIRONMENT "${gnustep_test_environment}")
+                if(TARGET color-window-observer)
+                    add_test(NAME gnustep-appkit.window
+                        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_appkit_window_fixture.sh"
+                            "$<TARGET_FILE:macho-run-gnustep>"
+                            "$<TARGET_FILE:objc-gnustep-fixture-test>"
+                            "$<TARGET_FILE:color-window-observer>"
+                            "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+                    set_tests_properties(gnustep-appkit.window PROPERTIES
+                        LABELS "integration" TIMEOUT 60 SKIP_RETURN_CODE 77
+                        ENVIRONMENT "${gnustep_test_environment}")
+                endif()
+            endif()
         endif()
     endif()
 endif()

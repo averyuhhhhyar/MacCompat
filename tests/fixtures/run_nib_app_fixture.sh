@@ -1,8 +1,13 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Builds an SDK-free application bundle with a generated NIBArchive main nib
-# and runs it on the GNUstep-backed host images.
+# and runs it on the GNUstep-backed host images. AppKit needs an X11 display
+# even for an application without windows.
 set -eu
+if [ -z "${DISPLAY:-}" ]; then
+    echo "The nib application fixture needs an X11 display"
+    exit 77
+fi
 launcher=$1
 test_binary=$2
 clang=$3
@@ -10,6 +15,7 @@ linker=$4
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+export LOGIC_COMPAT_HOME=$scratch/home
 contents=$scratch/Fixture.app/Contents
 mkdir -p "$scratch/stubs" "$contents/MacOS" "$contents/Resources"
 "$test_binary" --stubs "$scratch/stubs"
@@ -33,7 +39,7 @@ nib=$contents/Resources/MainMenu.nib
 
 run() {
     status=0
-    "$launcher" "$contents/MacOS/Fixture" > "$scratch/log" 2>&1 || status=$?
+    timeout -s KILL 5 "$launcher" "$contents/MacOS/Fixture" > "$scratch/log" 2>&1 || status=$?
     if [ "$status" -ne "$1" ] || ! grep -F -- "$2" "$scratch/log"; then
         echo "Expected status $1 and '$2', got status $status:" >&2
         cat "$scratch/log" >&2
@@ -45,11 +51,12 @@ run() {
 run 0 'nib MainMenu: instantiated 3 objects, connected 2 outlets'
 grep -F 'skipped 1 connections; not created: 1 NSMenuItem' "$scratch/log"
 grep -F 'launchApplication:]: starting' "$scratch/log"
-grep -F 'terminate:]: exiting with status 0' "$scratch/log"
+grep -F 'class MCMissingProxy is not available' "$scratch/log"
 
-# Without the delegate outlet nothing terminates the application.
+# Without the delegate outlet nothing terminates the application: it keeps
+# running its event loop until the time limit kills it.
 "$test_binary" --write-nib "$nib" unconnected
-run 1 'no event loop is implemented'
+run 124 'nib MainMenu: instantiated 3 objects, connected 1 outlets'
 
 "$test_binary" --write-nib "$nib" unknown-outlet
 run 1 'FixtureDelegate has no setMissing: for outlet missing'
@@ -63,3 +70,4 @@ run 1 'MainMenu.nib: '
 
 rm "$nib"
 run 1 'nib MainMenu.nib: not found'
+test -d "$LOGIC_COMPAT_HOME/GNUstep"

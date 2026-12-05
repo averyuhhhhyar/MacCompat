@@ -115,6 +115,10 @@ void set_main_executable(const std::filesystem::path& path)
     main_executable = path;
 }
 
+void prepare_guest_process(int, char**)
+{
+}
+
 std::span<const macho::HostImage> host_images()
 {
     // Class identities are exported by address and must outlive guest code.

@@ -19,13 +19,9 @@ namespace
 {
 
 using Object = ::id;
-constexpr unsigned long utf8_encoding = 4;
-constexpr unsigned long terminate_now = 1;
 
 std::filesystem::path executable_path;
-Object shared_application;
-Object shared_workspace;
-std::ptrdiff_t delegate_offset;
+
 // A nib owns its top-level objects for the life of the process, including
 // static destruction.
 std::vector<Object>& nib_objects()
@@ -34,7 +30,6 @@ std::vector<Object>& nib_objects()
     return *objects;
 }
 
-using objc::gnu::implementation;
 using objc::gnu::message;
 
 Object class_object(const char* name)
@@ -46,101 +41,6 @@ bool responds(Object object, const char* name)
 {
     return object && message<BOOL>(object, "respondsToSelector:", sel_registerName(name));
 }
-
-Object string(std::string_view text)
-{
-    return message<Object>(message<Object>(class_object("NSString"), "alloc"),
-                           "initWithBytes:length:encoding:", text.data(), text.size(),
-                           utf8_encoding);
-}
-
-Object& delegate_of(Object application)
-{
-    return *reinterpret_cast<Object*>(reinterpret_cast<char*>(application) + delegate_offset);
-}
-
-// Tells the delegate, then any observer registered with the default center.
-void notify(Object application, std::string_view notification, const char* delegate_method)
-{
-    const Object name = string(notification);
-    const Object note = message<Object>(class_object("NSNotification"),
-                                        "notificationWithName:object:", name, application);
-    message<void>(name, "release");
-    if (const Object delegate = delegate_of(application); responds(delegate, delegate_method))
-    {
-        message<void>(delegate, delegate_method, note);
-    }
-    message<void>(message<Object>(class_object("NSNotificationCenter"), "defaultCenter"),
-                  "postNotification:", note);
-}
-
-namespace application
-{
-
-Object shared(Object self, ::SEL)
-{
-    if (!shared_application)
-    {
-        shared_application = message<Object>(message<Object>(self, "alloc"), "init");
-    }
-    return shared_application;
-}
-
-void set_delegate(Object self, ::SEL, Object delegate)
-{
-    // Not retained, as in AppKit.
-    delegate_of(self) = delegate;
-}
-
-Object delegate(Object self, ::SEL)
-{
-    return delegate_of(self);
-}
-
-void run(Object self, ::SEL)
-{
-    notify(self, "NSApplicationWillFinishLaunchingNotification", "applicationWillFinishLaunching:");
-    notify(self, "NSApplicationDidFinishLaunchingNotification", "applicationDidFinishLaunching:");
-    log_error("-[NSApplication run]: no event loop is implemented; returning after launch");
-}
-
-void terminate(Object self, ::SEL, Object)
-{
-    // The delegate is asked about the application, not about terminate:'s sender.
-    const Object delegate = delegate_of(self);
-    if (responds(delegate, "applicationShouldTerminate:") &&
-        message<unsigned long>(delegate, "applicationShouldTerminate:", self) != terminate_now)
-    {
-        log_info("-[NSApplication terminate:]: the delegate declined");
-        return;
-    }
-    notify(self, "NSApplicationWillTerminateNotification", "applicationWillTerminate:");
-    log_info("-[NSApplication terminate:]: exiting with status 0");
-    std::exit(EXIT_SUCCESS);
-}
-
-} // namespace application
-
-namespace workspace
-{
-
-Object shared(Object self, ::SEL)
-{
-    if (!shared_workspace)
-    {
-        shared_workspace = message<Object>(message<Object>(self, "alloc"), "init");
-    }
-    return shared_workspace;
-}
-
-BOOL launch_application(Object, ::SEL, Object path)
-{
-    log_warn("-[NSWorkspace launchApplication:]: starting {} is not supported; reporting failure",
-             path ? message<const char*>(path, "UTF8String") : "(nil)");
-    return NO;
-}
-
-} // namespace workspace
 
 // Instantiates the custom objects of a compiled nib and connects their
 // outlets. Interface objects (menus, windows, views) are not created; outlets
@@ -367,6 +267,7 @@ class NibLoader
     std::map<std::size_t, Object> owned_;
 };
 
+// A NIBArchive file is loaded here; any other nib format is GNUstep's to load.
 bool load_main_nib(const BundleInfo& info, Object owner)
 {
     const auto resources = info.bundle_path / "Contents" / "Resources";
@@ -375,17 +276,16 @@ bool load_main_nib(const BundleInfo& info, Object owner)
     {
         const auto path = directory / file;
         std::error_code status;
-        if (std::filesystem::is_directory(path, status))
-        {
-            log_error("nib {}: nib directories are not supported", path.string());
-            return false;
-        }
         std::ifstream input(path, std::ios::binary);
-        if (!input)
+        if (std::filesystem::is_directory(path, status) || !input)
         {
             continue;
         }
         const std::vector<char> contents{std::istreambuf_iterator<char>(input), {}};
+        if (!std::string_view(contents.data(), contents.size()).starts_with("NIBArchive"))
+        {
+            break;
+        }
         const auto* const first = reinterpret_cast<const std::byte*>(contents.data());
         const auto archive = parse_nib_archive({first, first + contents.size()});
         if (!archive)
@@ -395,10 +295,20 @@ bool load_main_nib(const BundleInfo& info, Object owner)
         }
         return NibLoader(*archive, owner).load(*info.main_nib);
     }
-    log_error("nib {}: not found in the bundle's resources", file);
-    return false;
+    const Object name =
+        message<Object>(class_object("NSString"), "stringWithUTF8String:", info.main_nib->c_str());
+    if (!message<BOOL>(class_object("NSBundle"), "loadNibNamed:owner:", name, owner))
+    {
+        log_error("nib {}: not found in the bundle, or not loadable", file);
+        return false;
+    }
+    return true;
 }
 
+} // namespace
+
+// NSApplicationMain: the principal class's shared application, the main nib,
+// then the event loop. Returns when the application stops.
 int application_main(int, const char**)
 {
     const auto info = bundle_info(executable_path);
@@ -408,15 +318,17 @@ int application_main(int, const char**)
         return EXIT_FAILURE;
     }
     const std::string principal = *info ? (*info)->principal_class : "NSApplication";
-    auto cls = objc::gnu::lookup_class(principal.c_str());
-    for (auto ancestor = cls; ancestor != objc::gnu::lookup_class("NSApplication");
-         ancestor = class_getSuperclass(ancestor))
+    const auto base = objc::gnu::lookup_class("NSApplication");
+    const auto cls = objc::gnu::lookup_class(principal.c_str());
+    auto ancestor = cls;
+    while (ancestor && ancestor != base)
     {
-        if (!ancestor)
-        {
-            log_error("NSApplicationMain: {} is not an NSApplication class", principal);
-            return EXIT_FAILURE;
-        }
+        ancestor = class_getSuperclass(ancestor);
+    }
+    if (!base || !ancestor)
+    {
+        log_error("NSApplicationMain: {} is not an NSApplication class", principal);
+        return EXIT_FAILURE;
     }
     const Object app = message<Object>(reinterpret_cast<Object>(cls), "sharedApplication");
     if (*info && (*info)->main_nib && !load_main_nib(**info, app))
@@ -424,62 +336,12 @@ int application_main(int, const char**)
         return EXIT_FAILURE;
     }
     message<void>(app, "run");
-    return EXIT_FAILURE;
+    return EXIT_SUCCESS;
 }
-
-} // namespace
 
 void set_application_executable(const std::filesystem::path& executable)
 {
     executable_path = executable;
-}
-
-void append_gnustep_appkit(std::vector<macho::HostSymbol>& symbols, std::deque<std::string>& names)
-{
-    const auto root = objc::gnu::lookup_class("NSObject");
-    const auto export_class = [&](::Class cls)
-    {
-        const std::string name = class_getName(cls);
-        const auto address = [](const void* object)
-        {
-            return reinterpret_cast<std::uintptr_t>(object);
-        };
-        symbols.push_back(
-            {names.emplace_back("_OBJC_CLASS_$_" + name), address(cls), sizeof(void*)});
-        symbols.push_back({names.emplace_back("_OBJC_METACLASS_$_" + name),
-                           address(object_getClass(reinterpret_cast<Object>(cls))), sizeof(void*)});
-    };
-    const auto meta = [](::Class cls)
-    {
-        return object_getClass(reinterpret_cast<Object>(cls));
-    };
-
-    const auto app = objc_allocateClassPair(root, "NSApplication", 0);
-    class_addIvar(app, "_delegate", sizeof(Object), 3, "@");
-    class_addMethod(app, sel_registerName("setDelegate:"),
-                    implementation(&application::set_delegate), "v24@0:8@16");
-    class_addMethod(app, sel_registerName("delegate"), implementation(&application::delegate),
-                    "@16@0:8");
-    class_addMethod(app, sel_registerName("run"), implementation(&application::run), "v16@0:8");
-    class_addMethod(app, sel_registerName("terminate:"), implementation(&application::terminate),
-                    "v24@0:8@16");
-    class_addMethod(meta(app), sel_registerName("sharedApplication"),
-                    implementation(&application::shared), "@16@0:8");
-    objc_registerClassPair(app);
-    delegate_offset = ivar_getOffset(class_getInstanceVariable(app, "_delegate"));
-    export_class(app);
-
-    const auto workspace_class = objc_allocateClassPair(root, "NSWorkspace", 0);
-    class_addMethod(workspace_class, sel_registerName("launchApplication:"),
-                    implementation(&workspace::launch_application), "c24@0:8@16");
-    class_addMethod(meta(workspace_class), sel_registerName("sharedWorkspace"),
-                    implementation(&workspace::shared), "@16@0:8");
-    objc_registerClassPair(workspace_class);
-    export_class(workspace_class);
-
-    symbols.push_back({"_NSApp", reinterpret_cast<std::uintptr_t>(&shared_application),
-                       sizeof(shared_application)});
-    symbols.push_back({"_NSApplicationMain", reinterpret_cast<std::uintptr_t>(&application_main)});
 }
 
 } // namespace logic_compat::appkit

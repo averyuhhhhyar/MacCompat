@@ -107,19 +107,22 @@ contents were not verified.
 
 ## Complete run (2026-12-05)
 
-`build/asan/bin/macho-run-gnustep` on the unmodified file, on the vendored
-libobjc2 and gnustep-base, under ASan+UBSan with leak detection and no
-suppressions, exit status 0:
+`macho-run-gnustep` on the unmodified file under `xvfb-run`, on the vendored
+libobjc2, gnustep-base and gnustep-gui, under ASan+UBSan with leak detection,
+exit status 0:
 
 ```
 [info] Objective-C: registered 1 classes, 0 categories and 2 protocols from KeepingYouAwake Launcher
 [info] starting …/KeepingYouAwake Launcher.app/Contents/MacOS/KeepingYouAwake Launcher at LC_MAIN
-[warning] nib: class NSFontManager is not available; its object is nil
-[info] nib MainMenu: instantiated 3 objects, connected 1 outlets
+[info] nib MainMenu: instantiated 4 objects, connected 1 outlets
 [warning] nib MainMenu: interface objects are not implemented: skipped 6 connections; not created: 4 NSMenu 14 NSMenuItem
-[warning] -[NSWorkspace launchApplication:]: starting …/KeepingYouAwake.app is not supported; reporting failure
-[info] -[NSApplication terminate:]: exiting with status 0
+-[NSWorkspace launchApplication:]: starting GWorkspace is not supported; reporting failure
+-[NSWorkspace launchApplication:]: starting …/KeepingYouAwake.app is not supported; reporting failure
 ```
+
+`NSApplication`, its launch notifications and `terminate:` are GNUstep's
+here. The first refused launch is GNUstep's own attempt to start its
+workspace manager.
 
 The path passed to `launchApplication:` is the enclosing
 `KeepingYouAwake.app`, four components above the helper's bundle, which is
