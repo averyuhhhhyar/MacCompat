@@ -631,8 +631,10 @@ int run_static_objc_case(std::string_view variant, bool relative,
     }
     Sentinels sentinels{};
     Offsets offsets{};
-    const auto provider =
-        relative ? "libmaccompat_relative_objc.dylib" : "libmaccompat_static_objc.dylib";
+    const bool super_send = variant == "super_objc" || variant == "invalid-super-ref";
+    const auto provider = super_send ? "libmaccompat_super_objc.dylib"
+                          : relative ? "libmaccompat_relative_objc.dylib"
+                                     : "libmaccompat_static_objc.dylib";
     if (!locate_bridge_fixture(*bound, provider, sentinels, offsets) ||
         logic_compat_objc_get_class("MaccompatStaticRoot") ||
         logic_compat_objc_get_class("MaccompatStaticChild"))
@@ -665,6 +667,32 @@ int run_static_objc_case(std::string_view variant, bool relative,
         std::pair{"_maccompat_fixture_inherited_result", MACCOMPAT_FIXTURE_INHERITED_VALUE},
     };
     const auto child = logic_compat_objc_get_class("MaccompatStaticChild");
+    if (super_send)
+    {
+        const auto lookup = &logic_compat_objc_lookup_super_imp;
+        const auto slot = bound->writable_export(provider_index, "_maccompat_host_lookup_super",
+                                                 sizeof(decltype(lookup)));
+        if (!slot)
+        {
+            return EXIT_FAILURE;
+        }
+        std::memcpy(*slot, &lookup, sizeof(decltype(lookup)));
+        const auto leaf = logic_compat_objc_allocate(child, "SuperLookupLeaf", 0);
+        logic_compat_objc_register(leaf);
+        const auto object = logic_compat_objc_create_instance(leaf, 0);
+        const auto selector = logic_compat_objc_selector("answer");
+        const auto from_leaf = lookup(object, leaf, selector);
+        const auto from_child = lookup(object, child, selector);
+        const bool lexical_ok = object && from_leaf && from_child && from_leaf != from_child &&
+                                !lookup(object, *cls, selector) &&
+                                !lookup(object, child, logic_compat_objc_selector("missing"));
+        logic_compat_objc_dispose_object(object);
+        logic_compat_objc_dispose_class(leaf);
+        if (!lexical_ok)
+        {
+            return EXIT_FAILURE;
+        }
+    }
     const bool ready = child && install_objc_bridge(*bound);
     const auto status = ready ? invoke_fixture_main(*bound, sentinels, offsets) : std::nullopt;
     logic_compat_objc_dispose_class(*cls);
@@ -707,6 +735,24 @@ TEST(MachOInitializerFixtureDeathTest, RegistersCompilerEmittedObjectiveCMetadat
     ASSERT_EXIT(std::_Exit(run_static_objc_case("static_objc", false)),
                 ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "compiler-generated Objective-C message matched");
+}
+
+TEST(MachOInitializerFixtureDeathTest, SuperSendsPreserveInstanceAndClassReceiver)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("super_objc", true)),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "compiler-generated Objective-C message matched");
+    std::cout << "[super answer] selected the root IMP with the child instance and child class "
+                 "receivers\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsInvalidLexicalSuperReference)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_static_objc_case("invalid-super-ref", true, "super")),
+                ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "malformed Objective-C metadata rejected before registration");
 }
 
 TEST(MachOInitializerFixtureDeathTest, RejectsMalformedObjectiveCMetadataBeforeRegistration)

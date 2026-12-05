@@ -114,6 +114,22 @@ int launch(const char* root, int argc, char** argv)
     {
         return EXIT_FAILURE;
     }
+    const bool uses_super = std::ranges::any_of(
+        bound->inspections().front().segments,
+        [](const macho::Segment& segment)
+        {
+            return std::ranges::any_of(segment.sections,
+                                       [](const macho::Section& section)
+                                       {
+                                           return section.name == "__objc_superrefs" &&
+                                                  section.size != 0;
+                                       });
+        });
+    if (uses_super && !install(*bound, *objc, "_maccompat_host_lookup_super",
+                               &logic_compat_objc_lookup_super_imp))
+    {
+        return EXIT_FAILURE;
+    }
     if (*principal)
     {
         const auto slot = bound->writable_export(*appkit, "_NSApp", sizeof(MaccompatObject));

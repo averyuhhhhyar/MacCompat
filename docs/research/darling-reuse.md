@@ -478,6 +478,14 @@ existing subset. No Darling or Apple code was imported.
 
 ### Imported AppKit class references
 
+For Intel super sends the pinned objc4 `runtime/Messengers.subproj/objc-msg-x86_64.S`
+loads both words of `objc_super`, follows the lexical class's superclass
+for lookup, and passes the original receiver to the chosen IMP.
+`runtime/objc-runtime-new.mm` includes `__objc_superrefs` in its remapping
+pass. Both carry Apple APSL 2.0 notices. The project uses its existing
+bounded class tables and an independent Mach-O tail-call shim rather than
+importing objc4's cache layout, miss path, or assembly.
+
 At the pinned `darling-objc4` revision above, Apple-origin APSL 2.0
 `runtime/objc-runtime-new.mm` enumerates class-reference slots during image
 registration and uses `remapClassRef` to replace a remapped class with its

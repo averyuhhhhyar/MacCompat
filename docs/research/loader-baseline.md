@@ -420,6 +420,32 @@ objects, cross-image or deeper static hierarchies, protocols, categories,
 `+load`, and read-only reference
 slots are outside the subset.
 
+### Intel `objc_msgSendSuper2`
+
+Clang's Intel target emits `_objc_msgSendSuper2` with a pointer to a two-word
+`objc_super` in `%rdi` and the selector in `%rsi`. For instance and class
+overrides of `answer`, the guest loads its lexical class and metaclass,
+respectively, from `__objc_superrefs`. Registration validates those slots and
+maps them to their owning local class handles before publication.
+
+The messenger starts lookup at the lexical class's **parent**, uses the
+instance or class method table according to the original receiver, and
+tail-calls the selected IMP with the original `self` and `_cmd`. The
+compiler-emitted instance override checks the root's word result and the
+root checks the child instance by identity. The class override checks the
+root implementation's result for the child class. A third-level runtime
+test distinguishes lexical lookup from starting at the dynamic class.
+An unknown lexical reference is rejected before publication.
+
+ColorWindow's Space handler calls `[super setNeedsDisplay:1]`. X11 verifies
+that this invalidates the original content view and that the repaint completes
+before shutdown. A missing IMP or invalid/nil receiver is unsupported and
+traps in the shim. `_objc_msgSendSuper2_stret`, forwarding, Darwin metaclass
+layout, and foreign lexical class records remain unsupported. No native
+macOS comparison was run. The combined GUI ASan+UBSan suite passed 6/6
+with leak detection, and the `BUILD_TESTING=OFF` launcher passed the
+external ColorWindow observer checks independently.
+
 ### CoreFoundation string fixture
 
 The SDK-free Intel fixture binds `CFStringCreateWithCString`,

@@ -139,7 +139,7 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
     if ([event keyCode] == 49)
     {
         space_pressed = 1;
-        [self setNeedsDisplay:1];
+        [super setNeedsDisplay:1];
     }
 }
 @end

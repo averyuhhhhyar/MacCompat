@@ -84,8 +84,8 @@ and its other provider requirements remain outside this tested subset.
    on a legally available Intel macOS installation. `_NSApplicationMain`
    and a principal class in the plist do not alone identify when or how
    Logic reaches AppKit. Do not substitute a success-returning stub.
-3. Add individual ABI fixtures before generalizing dispatch: superclass
-   lookup, aggregate returns, then ownership across a callback/autorelease
+3. Superclass lookup is now [tested for normal Intel super sends](research/loader-baseline.md#intel-objc_msgsendsuper2).
+   Add ABI fixtures for aggregate returns and ownership across a callback or autorelease
    boundary. Stage metadata and validate every reference before publishing
    new classes. Do not confuse an exported provider address with a live
    Darwin metaclass.

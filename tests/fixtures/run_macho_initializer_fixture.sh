@@ -41,10 +41,19 @@ build_bridge_fixture() {
     bridge_bundle=$scratch/$1
     mkdir "$bridge_bundle"
     cp -R -- "$bundle/lib" "$bundle/sub" "$bridge_bundle/"
+    lookup_messenger=
+    if [ "$1" = super_objc ]; then
+        lookup_messenger=-DMACCOMPAT_FIXTURE_LOOKUP_MESSENGER
+    fi
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
-        -I "$fixtures/../../include" -c "$fixtures/$2" -o "$scratch/$1-shim.o"
+        ${lookup_messenger:+"$lookup_messenger"} -I "$fixtures/../../include" \
+        -c "$fixtures/$2" -o "$scratch/$1-shim.o"
     extra_shim=
     messenger=
+    if [ "$1" = super_objc ]; then
+        messenger=$scratch/$1-msgsend.o
+        "$clang" -target x86_64-apple-macos13 -c "$fixtures/macho_fixture_msgsend.S" -o "$messenger"
+    fi
     graphics=
     if [ "$2" = macho_nswindow_bridge.c ]; then
         graphics=$scratch/coregraphics.o
@@ -74,6 +83,7 @@ build_bridge_fixture() {
         guest_initializer=
         app_loop=
         case $1 in
+            super_objc) guest_initializer=-DMACCOMPAT_FIXTURE_SUPER_SEND ;;
             guest_nswindow) guest_initializer=-DMACCOMPAT_FIXTURE_GUEST_NSWINDOW ;;
             app_loop)
                 guest_initializer=-DMACCOMPAT_FIXTURE_GUEST_NSWINDOW
@@ -85,7 +95,7 @@ build_bridge_fixture() {
             -I "$fixtures/../../include" \
             -c "$fixtures/$4" -o "$scratch/$1-extra.o"
         case $1 in
-            relative_objc|window|nswindow|guest_nswindow|app_loop) method_format=-objc_relative_method_lists ;;
+            relative_objc|super_objc|window|nswindow|guest_nswindow|app_loop) method_format=-objc_relative_method_lists ;;
             *_objc|objc) method_format=-no_objc_relative_method_lists ;;
             *) method_format= ;;
         esac
@@ -103,6 +113,7 @@ build_bridge_fixture write macho_darwin_write.c MACCOMPAT_GRAPH_WRITE
 build_bridge_fixture objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_fixture.m
 build_bridge_fixture static_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
+build_bridge_fixture super_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 build_bridge_fixture cfstring macho_cfstring_bridge.c MACCOMPAT_GRAPH_CFSTRING macho_cfstring_fixture.c
 build_bridge_fixture runloop macho_run_loop_bridge.c MACCOMPAT_GRAPH_RUN_LOOP macho_run_loop_fixture.c
 if [ "$build_window" = ON ]; then
@@ -120,6 +131,7 @@ cp -R -- "$startup" "$scratch/invalid-entry"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-objc"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-metaclass"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-superclass"
+cp -R -- "$scratch/super_objc" "$scratch/invalid-super-ref"
 cp -R -- "$scratch/static_objc" "$scratch/invalid-meta-superclass"
 for field in selector type implementation; do
     cp -R -- "$scratch/relative_objc" "$scratch/invalid-relative-$field"
@@ -256,6 +268,15 @@ for field, displacement in (("selector", 1), ("type", -(1 << 31)), ("implementat
         field_offset = method_list + 8 + {"selector": 0, "type": 4, "implementation": 8}[field]
         struct.pack_into("<i", image, field_offset, displacement)
     file.write_bytes(image)
+
+file = pathlib.Path(sys.argv[4]) / "invalid-super-ref" / "graph_main"
+image = bytearray(file.read_bytes())
+[(size, offset)] = sections_named(image, b"__objc_superrefs")
+assert size == 16
+raw, = struct.unpack_from("<Q", image, offset)
+# Keep the rebase in mapped data, but point one byte inside the class record.
+struct.pack_into("<Q", image, offset, (raw & ~target_mask) | ((raw & target_mask) + 1))
+file.write_bytes(image)
 PY
 
 SDL_VIDEO_DRIVER=${SDL_VIDEO_DRIVER:-dummy} MACCOMPAT_TEST_FIXTURE_DIR=$scratch "$runner"

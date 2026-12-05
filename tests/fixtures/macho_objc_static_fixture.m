@@ -6,6 +6,10 @@ extern MaccompatSelector sel_registerName(const char*);
 extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
 
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+static id expected_receiver;
+#endif
+
 __attribute__((objc_root_class))
 @interface MaccompatStaticRoot
 - (MaccompatObjcWord)answer;
@@ -15,6 +19,12 @@ __attribute__((objc_root_class))
 @implementation MaccompatStaticRoot
 - (MaccompatObjcWord)answer
 {
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+    if (expected_receiver && self != expected_receiver)
+    {
+        return 0;
+    }
+#endif
     return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OBJC_VALUE : 0;
 }
 + (MaccompatObjcWord)answer
@@ -38,8 +48,20 @@ __attribute__((objc_root_class))
 @implementation MaccompatStaticChild
 - (MaccompatObjcWord)answer
 {
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+    if ([super answer] != MACCOMPAT_FIXTURE_OBJC_VALUE)
+    {
+        return 0;
+    }
+#endif
     return self && _cmd == (SEL)sel_registerName("answer") ? MACCOMPAT_FIXTURE_OVERRIDE_VALUE : 0;
 }
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
++ (MaccompatObjcWord)answer
+{
+    return [super answer];
+}
+#endif
 @end
 
 MaccompatObjcWord maccompat_fixture_static_result;
@@ -68,6 +90,9 @@ int maccompat_fixture_objc_run(void)
     {
         return 0;
     }
+#ifdef MACCOMPAT_FIXTURE_SUPER_SEND
+    expected_receiver = child;
+#endif
     maccompat_fixture_override_result = [child answer];
     maccompat_fixture_inherited_result = [MaccompatStaticChild answer];
     return !object_dispose((MaccompatObject)child);
