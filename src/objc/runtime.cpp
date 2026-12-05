@@ -319,9 +319,9 @@ MaccompatObject logic_compat_objc_retain(MaccompatObject object)
 {
     if (counted_instance(object))
     {
-        if (ownership_method(object, "release"))
+        if (ownership_method(object, "release") || ownership_method(object, "retain"))
         {
-            ownership_error("retain unsupported for custom release");
+            ownership_error("retain unsupported for custom release or retain");
         }
         if (object->owners == std::numeric_limits<std::size_t>::max())
         {

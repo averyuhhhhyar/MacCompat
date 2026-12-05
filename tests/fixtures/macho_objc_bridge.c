@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/runtime/objc_ownership_provider.h>
 #include <logic_compat/runtime/objc_pool_provider.h>
 #include <logic_compat/runtime/objc_provider.h>
 
 struct MaccompatObjcProvider maccompat_fixture_host_objc;
 struct MaccompatObjcPoolProvider maccompat_host_objc_pool;
+struct MaccompatObjcOwnershipProvider maccompat_host_objc_ownership;
 unsigned long _objc_empty_cache[2];
 
 void* objc_autoreleasePoolPush(void)
@@ -19,6 +21,19 @@ void objc_autoreleasePoolPop(void* token)
 MaccompatObject objc_autorelease(MaccompatObject object)
 {
     return maccompat_host_objc_pool.autorelease(object);
+}
+
+MaccompatObject objc_retain(MaccompatObject object)
+{
+    if (!object)
+    {
+        return object;
+    }
+    if (!maccompat_host_objc_ownership.retain)
+    {
+        __builtin_trap();
+    }
+    return maccompat_host_objc_ownership.retain(object);
 }
 
 MaccompatClass objc_allocateClassPair(MaccompatClass superclass, const char* name, size_t extra)
@@ -97,15 +112,6 @@ MaccompatObject objc_alloc(MaccompatObject cls)
         cls, selector);
 }
 
-void objc_release(MaccompatObject object)
-{
-    if (object)
-    {
-        const MaccompatSelector selector = sel_registerName("release");
-        ((void (*)(MaccompatObject, MaccompatSelector))require_imp(object, selector))(object,
-                                                                                      selector);
-    }
-}
 #else
 MaccompatObjcWord objc_msgSend(MaccompatObject object, MaccompatSelector selector)
 {
@@ -117,3 +123,24 @@ MaccompatObjcWord objc_msgSend(MaccompatObject object, MaccompatSelector selecto
     return result;
 }
 #endif
+
+void objc_release(MaccompatObject object)
+{
+    if (!object)
+    {
+        return;
+    }
+    if (!maccompat_host_objc_ownership.release)
+    {
+#ifdef MACCOMPAT_FIXTURE_LOOKUP_MESSENGER
+        // Older launchers install only the method lookup bridge.
+        const MaccompatSelector selector = sel_registerName("release");
+        ((void (*)(MaccompatObject, MaccompatSelector))require_imp(object, selector))(object,
+                                                                                      selector);
+        return;
+#else
+        __builtin_trap();
+#endif
+    }
+    maccompat_host_objc_ownership.release(object);
+}

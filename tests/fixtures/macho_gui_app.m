@@ -22,6 +22,8 @@ typedef struct CGContext* CGContextRef;
 extern id objc_getClass(const char*);
 #ifdef MACCOMPAT_COLOR_POOLS
 extern id objc_autorelease(id object);
+extern id objc_retain(id object);
+extern void objc_release(id object);
 #endif
 extern id class_createInstance(Class, __SIZE_TYPE__);
 extern id object_dispose(id);
@@ -72,6 +74,10 @@ __attribute__((objc_root_class))
 @interface NSEvent
 - (unsigned short)keyCode;
 @end
+
+#ifdef MACCOMPAT_COLOR_POOLS
+static NSEvent* retained_event;
+#endif
 
 __attribute__((objc_root_class))
 @interface WindowDelegate
@@ -129,6 +135,18 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
     CGContextRef context = [[graphics_class currentContext] CGContext];
     const CGRect bounds = [super bounds];
     const CGRect overridden = [view bounds];
+#ifdef MACCOMPAT_COLOR_POOLS
+    if (space_pressed)
+    {
+        if (!retained_event || [retained_event keyCode] != 49)
+        {
+            [NSApp stop:(id)0];
+            return;
+        }
+        objc_release(retained_event);
+        retained_event = (id)0;
+    }
+#endif
     if (!context || rect.size.width != 320 || rect.size.height != 200 ||
         bounds.origin.x != rect.origin.x || bounds.origin.y != rect.origin.y ||
         bounds.size.width != rect.size.width || bounds.size.height != rect.size.height ||
@@ -165,6 +183,10 @@ static void fill(CGContextRef context, double x, double y, CGSize size, unsigned
 {
     if ([event keyCode] == 49)
     {
+#ifdef MACCOMPAT_COLOR_POOLS
+        objc_release(retained_event);
+        retained_event = objc_retain(event);
+#endif
         space_pressed = 1;
         [super setNeedsDisplay:1];
     }
@@ -256,6 +278,8 @@ int main(int argc, const char** argv)
         status = 4;
     }
 #ifdef MACCOMPAT_COLOR_POOLS
+    objc_release(retained_event);
+    retained_event = (id)0;
     @autoreleasepool
     {
         id queued = objc_autorelease(window);

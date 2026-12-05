@@ -170,7 +170,7 @@ void Application::dispatch_space()
     if (const auto event = logic_compat_objc_create_instance(event_class_, 0))
     {
         window_.key_down(event);
-        logic_compat_objc_dispose_object(event);
+        logic_compat_objc_release(event);
     }
 }
 

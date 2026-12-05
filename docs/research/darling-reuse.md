@@ -228,6 +228,17 @@ MacCompat uses this order with its own bounded storage and typed `release`
 lookup. It does not import objc4's page allocator, object representation,
 retain-count machinery or source code.
 
+### Default retain and final release
+
+In the same APSL 2.0 `runtime/NSObject.mm`, the `objc_retain` and `objc_release`
+entry points handle nil and direct other receivers to the object operations.
+[`runtime/objc-object.h`](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/objc-object.h)
+(Apple APSL 2.0) distinguishes custom retain/release dispatch from the root
+count and marks the object deallocating before the last-release callback.
+MacCompat implements the default count in the existing serial object registry.
+It does not import objc4's ISA bits, side tables, atomics, Swift dispatch,
+tagged-pointer scheme, or weak-reference machinery.
+
 Darling pins [`darling-objc4`](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e)
 at `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`. The inspected
 `runtime/objc-runtime-new.mm`, `runtime/objc-sel.mm` and

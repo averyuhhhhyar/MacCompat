@@ -35,7 +35,7 @@ extern "C"
     // Nil and registered class handles are unchanged. Default release at zero sends
     // optional inherited -dealloc (v16@0:8) once, then disposes the instance.
     // An inherited or local -release (v16@0:8) instead manages its own lifetime.
-    // Custom -retain dispatch is unsupported; retaining a custom-release instance or
+    // Custom -retain dispatch is unsupported; retaining a custom-retain/release instance or
     // switching to custom release with outstanding extra retains aborts. Invalid
     // callback signatures, overflow, ownership during dealloc and detectable invalid
     // handles abort. A stale pointer cannot be distinguished after slot reuse.

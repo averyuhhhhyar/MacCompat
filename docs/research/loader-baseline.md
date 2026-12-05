@@ -417,15 +417,57 @@ can allocate another window after pop, and uses the normal external X11 oracle.
 The bounded thread-local stack supports 64 active boundaries and 1,024
 pending releases per thread. Tokens are thread-affine and single-use;
 popping a valid ancestor drains its younger pools first. Nil passes through.
-Non-nil objects must have a typed `-release`; enqueuing without a pool,
-invalid tokens, capacity overflow, or an unbalanced pool left by a release
-callback abort. Threads must drain their pools before exiting. There is no
+Pop sends a deferred release through the same ownership path as an explicit
+`objc_release`. Enqueuing without a pool, invalid tokens, capacity overflow,
+or an unbalanced pool left by a release callback abort. Threads must drain
+their pools before exiting. There is no
 implicit pool, tagged-pointer handling, custom `-autorelease` override,
-general retain count, ARC return-value optimization, or weak-reference support.
+ARC return-value optimization or weak-reference support.
 
 All seven GUI CTest targets passed with ASan+UBSan and leak detection,
 including the nested guest and three host pool tests. Non-GUI dev,
 ASan+UBSan and TSan each passed 5/5; the release guest suite passed 6/6.
+
+### Retained objects across pool and callback boundaries
+
+Apple's [manual ownership policy](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/MemoryMgmt/Articles/mmRules.html)
+distinguishes acquisition by retain, relinquishing an owned reference by
+release, and deferring a release with autorelease. No Intel macOS reference
+execution was run for this milestone.
+
+The Intel fixture allocates a counted object with a guest `answer` method
+and typed `dealloc` callback. Inside `@autoreleasepool` it calls
+`objc_retain` and `objc_autorelease`, checking that both return the original
+object. It checks for zero deallocations immediately after pool pop; the
+class must still be registered and the receiver must still answer. Its
+explicit final `objc_release` must call `dealloc` once with that receiver
+and selector and make the class eligible for removal.
+
+Instances start at +1. Final release reserves the slot until any inherited
+`dealloc` finishes, so a callback cannot dispose and reallocate the same
+slot or resurrect the receiver. Classes with a custom `release` keep their
+existing callback semantics; default retain is rejected for custom
+retain/release classes, including the current window implementation.
+`object_dispose` remains explicit destruction outside a final-release
+callback. Stale pointers cannot be recognized after their slot is reused.
+
+The `pools` ColorWindow variant exercises the same imported ownership calls
+with an AppKit event: `keyDown:` retains the event, AppKit relinquishes its
+own reference when the callback returns, and the subsequent draw checks
+its Space key code before releasing it. The libobjc provider uses a separate
+ownership callback table without changing older tables' layout.
+
+The combined GUI suite passed 7/7 under ASan+UBSan with leak detection.
+A `BUILD_TESTING=OFF` launcher ran the retained-event variant directly:
+the observer verified all 64,000 pixels on both frames and `DestroyNotify`,
+and both processes exited with status 0. The non-GUI TSan suite passed
+5/5; concurrent ownership of registry objects remains unsupported.
+
+`llvm-nm-21 --arch=x86_64 -um` shows both `_objc_retain` and `_objc_release`
+in the Intel Logic main and MAApplication. Both also import
+`_objc_retainAutoreleasedReturnValue`; the main imports `_objc_storeStrong`
+and `_objc_storeWeak`. Those distinct contracts and Logic execution have not
+been verified.
 
 ### Compiler-emitted Objective-C metadata
 
@@ -732,11 +774,10 @@ exactly one key-down, stops and returns from `run`, then vetoes and accepts
 the two close requests as described above. X11 reports `DestroyNotify`
 and the guest exits with `73`.
 
-This path supports one non-repeating Space down and a callback-scoped
-`NSEvent` with two accessors. The fixture presents guest-drawn pixels through
-the project window backend. Key-up, modifiers, key equivalents, responder
-focus negotiation, event retention, and AppKit/CoreGraphics drawing remain
-unsupported.
+This path supports one non-repeating Space down and a borrowed `NSEvent`
+with two accessors. A guest can retain the event beyond the callback.
+The fixture presents guest-drawn pixels through the project window backend.
+Key-up, modifiers, key equivalents, and responder focus negotiation remain unsupported.
 
 The incremental GUI ASan build took 3.80 s; a no-op build took 0.01 s.
 With leak detection enabled, the full Xvfb suite passed all five CTest

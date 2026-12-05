@@ -133,6 +133,10 @@ TEST(ObjcPoolDeathTest, RefusesInvalidOwnershipMethodSignatures)
                                              reinterpret_cast<MaccompatObjcImp>(record_release),
                                              "Q16@0:8"));
     EXPECT_DEATH(logic_compat_objc_release(object), "require encoding v16@0:8");
+    ASSERT_TRUE(logic_compat_objc_add_method(cls, logic_compat_objc_selector("retain"),
+                                             reinterpret_cast<MaccompatObjcImp>(record_release),
+                                             "v16@0:8"));
+    EXPECT_DEATH(logic_compat_objc_retain(object), "custom release or retain");
     ASSERT_TRUE(logic_compat_objc_add_method(cls, logic_compat_objc_selector("release"),
                                              reinterpret_cast<MaccompatObjcImp>(record_release),
                                              "Q16@0:8"));
