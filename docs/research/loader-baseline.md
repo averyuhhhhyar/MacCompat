@@ -901,7 +901,7 @@ color management, other blend modes, transforms, paths, or
 offscreen contexts. No comparison against an Intel macOS runtime was run.
 
 `CGContextSaveGState` and `CGContextRestoreGState` operate on the current
-draw's fill color, including alpha. Each save takes an independent copy,
+draw's fill color, including alpha, and its rectangular clip. Each save takes an independent copy,
 and each restore pops one in last-in-first-out order. Pixels already drawn
 are unchanged by restoration. The subset supports 64 outstanding saves
 per draw; a 65th aborts. An unmatched restore is a no-op. These limits
@@ -917,6 +917,32 @@ provider with both operations disabled, the first frame failed readback
 (observer status 1, guest status 4). All eight GUI ASan+UBSan CTest
 targets passed with leak detection; the launcher acceptance test took
 1.06 s, including cross-linking its variants.
+
+##### Rectangular clip
+
+The initial clip is the whole client rectangle. `CGContextClipToRect` intersects
+it with a rectangle in lower-left coordinates. Both opaque and translucent
+fills use the resulting half-open bounds. Negative clip extents are
+standardized; zero-area, disjoint, fractional or non-finite clip inputs
+leave an empty drawable region until restore. This is an integral-coordinate
+subset, not an antialiased fractional clip or a path clip.
+
+After Space, ColorWindow clips first to the left 80 columns, then to the top
+50 rows. A full-window fill paints only their 80 × 50 intersection. The
+first restore allows painting another strip within those 80 columns; the
+second allows painting to the right of them. All three fills are needed
+for the upper-left quadrant to turn cyan and the upper-right to stay green.
+The independent X11 observer verifies all 64,000 pixels on both frames.
+Two scratch renderers passed the initial frame but failed this repaint: one
+replaced the outer clip with the inner one, and one restored color but left
+the inner clip in force. Both still exited zero after native close; the
+observer exited 1. Run `macho-run.color-window` on Xvfb using the recipe below.
+
+The combined GUI ASan+UBSan suite passed 8/8 with leak detection; a separate
+`BUILD_TESTING=OFF` launcher passed the same external observation. A scratch
+per-pixel model matched 32,000 fill, clip, save and restore operations (seed
+82357) under the sanitizers. The incremental GUI build took 5.18 s and the
+no-op build 0.01 s on the development host.
 
 The GUI ASan incremental build took 4.14 s including reconfiguration; a
 no-op build took 0.01 s. All five Xvfb CTest targets passed with ASan+UBSan

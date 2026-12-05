@@ -29,6 +29,9 @@ extern "C"
     void CGContextSetRGBFillColor(CGContextRef context, double red, double green, double blue,
                                   double alpha);
     void CGContextFillRect(CGContextRef context, CGRect rect);
+    // Intersects the current clip with an integral rectangle. Negative extents
+    // are standardized; a non-finite or fractional component gives an empty clip.
+    void CGContextClipToRect(CGContextRef context, CGRect rect);
     // Saves the supported paint state, not backing pixels. Up to 64 saves
     // per draw; overflow aborts. Restoring an empty stack leaves the state alone.
     void CGContextSaveGState(CGContextRef context);

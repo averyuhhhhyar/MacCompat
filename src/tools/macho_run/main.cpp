@@ -129,6 +129,7 @@ int launch(const char* root, int argc, char** argv)
         !install(*bound, *graphics, "_maccompat_host_coregraphics", coregraphics) ||
         !install(*bound, *graphics, "_maccompat_host_graphics_state", graphics_state_provider,
                  true) ||
+        !install(*bound, *graphics, "_maccompat_host_clip_to_rect", &CGContextClipToRect, true) ||
         (libsystem && !install(*bound, *libsystem, "_maccompat_fixture_host_getpid",
                                &logic_compat_darwin_getpid)))
     {

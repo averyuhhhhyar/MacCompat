@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../../src/coregraphics/draw_context.hpp"
 
+#include <limits>
+
 #include <gtest/gtest.h>
 
 namespace
@@ -26,6 +28,7 @@ TEST(GraphicsState, RestoresOnlyTheActiveContext)
         CGContextSetRGBFillColor(inner, 0, 0, 1, 1);
         CGContextRestoreGState(inner);
         CGContextRestoreGState(outer);
+        CGContextClipToRect(outer, {{1, 1}, {1, 1}});
         CGContextFillRect(inner, unit_rect);
     }
     EXPECT_EQ(inner_pixel, (Pixel{0, 0, 255, 255}));
@@ -35,6 +38,62 @@ TEST(GraphicsState, RestoresOnlyTheActiveContext)
     EXPECT_EQ(outer_pixel, (Pixel{0, 255, 0, 255}));
     CGContextFillRect(outer, unit_rect);
     EXPECT_EQ(outer_pixel, (Pixel{255, 0, 0, 255}));
+}
+
+TEST(GraphicsState, NestedRectClipsIntersectAndRestoreInLowerLeftCoordinates)
+{
+    std::array<Pixel, 12> pixels{};
+    DrawContext draw(reinterpret_cast<unsigned char*>(&pixels), 4, 3);
+    const auto context = DrawContext::current();
+    constexpr CGRect client{{0, 0}, {4, 3}};
+    CGContextSetRGBFillColor(context, 0, 0, 1, 1);
+    CGContextFillRect(context, client);
+
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, {{3, 3}, {-2, -3}});
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, {{-5, 1}, {7, 17}});
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    CGContextFillRect(context, client);
+
+    CGContextRestoreGState(context);
+    CGContextSetRGBFillColor(context, 0, 1, 0, 1);
+    CGContextFillRect(context, {{0, 0}, {4, 1}});
+    CGContextRestoreGState(context);
+    CGContextSetRGBFillColor(context, 1, 1, 0, 1);
+    CGContextFillRect(context, {{3, 0}, {1, 3}});
+
+    constexpr Pixel blue{0, 0, 255, 255}, red{255, 0, 0, 255}, green{0, 255, 0, 255},
+        yellow{255, 255, 0, 255};
+    const std::array expected{blue, red,    blue, yellow, blue,  red,
+                              blue, yellow, blue, green,  green, yellow};
+    EXPECT_EQ(pixels, expected);
+}
+
+TEST(GraphicsState, EmptyOrUnsupportedClipsStayEmptyUntilRestore)
+{
+    constexpr double large = std::numeric_limits<double>::max();
+    const std::array clips{CGRect{{0, 0}, {0, 1}},
+                           CGRect{{1, 0}, {1, 1}},
+                           CGRect{{large, large}, {large, large}},
+                           CGRect{{0.5, 0}, {1, 1}},
+                           CGRect{{0, 0}, {1, std::numeric_limits<double>::infinity()}},
+                           CGRect{{std::numeric_limits<double>::quiet_NaN(), 0}, {1, 1}}};
+    Pixel pixel{0, 0, 0, 255};
+    DrawContext draw(pixel.data(), 1, 1);
+    const auto context = DrawContext::current();
+    CGContextSetRGBFillColor(context, 1, 0, 0, 1);
+    for (const auto clip : clips)
+    {
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, clip);
+        CGContextClipToRect(context, unit_rect);
+        CGContextFillRect(context, unit_rect);
+        EXPECT_EQ(pixel, (Pixel{0, 0, 0, 255}));
+        CGContextRestoreGState(context);
+    }
+    CGContextFillRect(context, unit_rect);
+    EXPECT_EQ(pixel, (Pixel{255, 0, 0, 255}));
 }
 
 TEST(GraphicsStateDeathTest, AllSupportedLevelsCanBeRestoredAfterOverflowIsRejected)

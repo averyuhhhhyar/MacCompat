@@ -10,11 +10,22 @@ struct CGContext
 {
     using FillColor = std::array<unsigned char, 4>;
 
+    struct Clip
+    {
+        int left, bottom, right, top;
+    };
+
+    struct State
+    {
+        Clip clip;
+        FillColor color{0, 0, 0, 255};
+    };
+
     unsigned char* pixels;
     int width;
     int height;
-    FillColor color{0, 0, 0, 255};
-    std::array<FillColor, 64> saved_colors{};
+    State state;
+    std::array<State, 64> saved_states{};
     std::size_t depth = 0;
 };
 

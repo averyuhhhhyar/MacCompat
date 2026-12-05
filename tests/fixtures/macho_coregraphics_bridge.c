@@ -3,6 +3,12 @@
 
 struct MaccompatCoreGraphicsBridge maccompat_host_coregraphics;
 struct MaccompatGraphicsStateBridge maccompat_host_graphics_state;
+void (*maccompat_host_clip_to_rect)(CGContextRef, CGRect);
+
+void CGContextClipToRect(CGContextRef context, CGRect rect)
+{
+    maccompat_host_clip_to_rect(context, rect);
+}
 
 void CGContextSaveGState(CGContextRef context)
 {
