@@ -187,6 +187,26 @@ decoding, layout or composition playback to reuse. MacCompat uses GNUstep
 `NSView` for the archived view and independently implements the three explicit
 failure/status methods KeyCastr calls. No Darling source was imported.
 
+### Carbon keyboard layout
+
+The [Darling Carbon pin above](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/Carbon)
+re-exports HIToolbox. `HIToolbox/src/TextInputSources.mm` stores layout data
+in a retained dictionary, takes the `uchr` data from the CoreGraphics backend
+through `_CGSCopyCurrentKeyboardLayoutInfo`, and returns borrowed properties.
+`HIToolbox/src/Events.cpp` returns type zero from `LMGetKbdType`; `constants.c`
+defines the property and notification strings. Those files have no in-file
+license notice; Darling's parent repository is GPL-3.0-or-later.
+
+The pinned Cocotron `CoreGraphics/DarlingUnicodeKeyLayout.h` (MIT) generates
+`uchr` records across X11 and Wayland; its general encoder also handles
+third-level modifiers, dead keys, and sequences. The parent project's
+`CoreServices/src/CarbonCore/UnicodeUtilities.cpp` decoder (GPL-3.0-or-later)
+reads them. MacCompat reuses the retained dictionary ownership pattern and
+its existing physical keycode map. Its narrow fixed table comes directly
+from the active XKB map using the documented `UCKeyboardLayout` format,
+without the CGS backend or the general encoder and decoder. No upstream
+source was imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

@@ -181,6 +181,7 @@ if(LOGIC_GNUSTEP)
         set(appkit_support_sources
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/coregraphics.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/events.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/keyboard_layout.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/nib.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/policy.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/appkit/gnustep/quartz_composer.m")
@@ -192,7 +193,7 @@ if(LOGIC_GNUSTEP)
                 -D_NATIVE_OBJC_EXCEPTIONS -DGNUSTEP -DGNUSTEP_BASE_LIBRARY=1 -DGNU_GUI_LIBRARY=1
                 -DGNUSTEP_RUNTIME=1 -D_NONFRAGILE_ABI=1
                 -isystem "${gnustep_prefix}/include" ${appkit_support_sources}
-                -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc
+                -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc -lX11
                 "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
                 -o "${appkit_support}"
             DEPENDS ${appkit_support_sources} src/appkit/gnustep/support.h
@@ -251,6 +252,12 @@ if(LOGIC_GNUSTEP)
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_GUI)
+                add_test(NAME appkit.carbon-layout
+                    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_carbon_layout_fixture.sh"
+                        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+                set_tests_properties(appkit.carbon-layout PROPERTIES
+                    LABELS "integration" TIMEOUT 60 ENVIRONMENT "${gnustep_test_environment}")
                 add_test(NAME appkit.nib-application
                     COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_nib_app_fixture.sh"
                         "$<TARGET_FILE:macho-run>"

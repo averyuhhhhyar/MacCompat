@@ -185,6 +185,20 @@ functions and constants (`LMGetKbdType`, `TISCopyCurrentKeyboardLayoutInputSourc
 imports Carbon event and hotkey APIs. Carbon is a real symbol dependency
 for these frameworks.
 
+### KeyCastr after Carbon
+
+With the [keyboard-layout subset](host-frameworks.md#carbon-keyboard-layout)
+present, unmodified KeyCastr 0.11.1 under Xvfb and ASan+UBSan advanced
+past Carbon and stopped at:
+
+```text
+KCVisualizer: missing dependency /System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore
+```
+
+`KCVisualizer` has Intel class binds to `CABasicAnimation` and
+`CAShapeLayer` from QuartzCore. This run still exited 1 before `LC_MAIN`,
+so no KeyCastr keyboard-layout calls or window behavior were observed.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

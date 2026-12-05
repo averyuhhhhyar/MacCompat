@@ -26,6 +26,7 @@ the symbols the launcher provides.
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus the project's `NSApplicationMain` and seven CoreGraphics functions |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
+| Carbon | With AppKit enabled, exports the five [keyboard-layout symbols](#carbon-keyboard-layout) used by `KCVisualizer` |
 
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
 calls `runtime::run_main`, which registers each image's Objective-C metadata
@@ -51,6 +52,33 @@ by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
 report the unsupported operation, and `isRendering` reports no rendering.
 Only ordinary view archive keys are honored. Quartz rejects strong imports
 of `PDFView` and AppKit's `NSView` class at bind time.
+
+## Carbon keyboard layout
+
+`TISCopyCurrentKeyboardLayoutInputSource` snapshots the active XKB group in
+the X display and returns a retained Foundation dictionary. The borrowed
+`kTISPropertyUnicodeKeyLayoutData` value is `NSData` containing a little-endian
+Intel `uchr` table. The physical keycode map is shared with AppKit's X11
+events. `LMGetKbdType` returns zero for the default keyboard-type entry.
+Unknown properties and unavailable XKB data return null. `CFRetain`,
+`CFRelease`, and `CFDataGetBytePtr` support the Foundation-backed objects
+in this path; there is no general Core Foundation runtime.
+
+The table contains direct printable UTF-16 characters for the mapped keys
+in the base, Shift, and Caps Lock layers, including Shift plus Caps Lock.
+Dead keys, character sequences, X11 legacy keysyms beyond Latin-1 and other
+modifier layers are not implemented. The selected-input-source notification
+name exists as a constant; no layout-change notifications are delivered.
+Carbon event and hotkey APIs, and the CoreServices `UCKeyTranslate` decoder,
+remain absent.
+
+`appkit.carbon-layout` exercises the five symbols, retained and borrowed
+ownership, unknown properties, absent display, and the `uchr` tables through
+both Mach-O fixup formats. Separate Xvfb runs with US and German maps verify
+different results for the same virtual key, with Shift and Caps Lock. An
+out-of-tree probe compiled the pinned Darling `UCKeyTranslate` decoder
+and independently decoded those snapshots as `y` and `z`, respectively.
+The table has not been tested against Apple's decoder.
 
 ## Objective-C
 

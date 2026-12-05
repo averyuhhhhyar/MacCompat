@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#import "support.h"
 #import <AppKit/AppKit.h>
 
 // The X11 backend reports the X keycode, which is the Linux evdev code plus
@@ -26,6 +27,17 @@ static const unsigned short evdev_to_mac[] = {
 // The A key is virtual key 0, so it cannot be told from an empty table entry.
 static const unsigned evdev_a = 30;
 
+uint16_t logic_compat_macos_key_code(unsigned code)
+{
+    const unsigned evdev = code >= evdev_offset ? code - evdev_offset : 0;
+    if (evdev == evdev_a)
+    {
+        return 0;
+    }
+    const unsigned count = sizeof(evdev_to_mac) / sizeof(evdev_to_mac[0]);
+    return evdev < count && evdev_to_mac[evdev] != 0 ? evdev_to_mac[evdev] : unknown_key;
+}
+
 #pragma clang diagnostic push
 // This category deliberately replaces GNUstep's accessor.
 #pragma clang diagnostic ignored "-Wobjc-protocol-method-implementation"
@@ -37,14 +49,7 @@ static const unsigned evdev_a = 30;
         [NSException raise:NSInternalInconsistencyException
                     format:@"keyCode requested for non-keyboard event"];
     }
-    const unsigned code = event_data.key.key_code;
-    const unsigned evdev = code >= evdev_offset ? code - evdev_offset : 0;
-    if (evdev == evdev_a)
-    {
-        return 0;
-    }
-    const unsigned count = sizeof(evdev_to_mac) / sizeof(evdev_to_mac[0]);
-    return evdev < count && evdev_to_mac[evdev] != 0 ? evdev_to_mac[evdev] : unknown_key;
+    return logic_compat_macos_key_code(event_data.key.key_code);
 }
 @end
 #pragma clang diagnostic pop

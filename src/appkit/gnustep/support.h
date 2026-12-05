@@ -5,6 +5,7 @@
 // into its own shared library. Declarations here are plain C.
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C"
@@ -15,6 +16,15 @@ extern "C"
     // AppKit inside this process: distributed notifications stay local and
     // NSWorkspace does not start other programs.
     void logic_compat_appkit_prepare(void);
+
+    // X11 physical key code to Mac virtual key code; UINT16_MAX if unmapped.
+    uint16_t logic_compat_macos_key_code(unsigned code);
+
+    uint8_t logic_compat_LMGetKbdType(void);
+    const void* logic_compat_TISCopyCurrentKeyboardLayoutInputSource(void);
+    const void* logic_compat_TISGetInputSourceProperty(const void* source, const void* key);
+    extern const void* const logic_compat_tis_unicode_layout_data;
+    extern const void* const logic_compat_tis_keyboard_source_changed;
 
     typedef struct LogicCompatCGRect
     {

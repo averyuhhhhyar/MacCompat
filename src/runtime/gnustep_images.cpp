@@ -238,6 +238,12 @@ std::uintptr_t resolve_native(std::string_view name, void* context)
     return resolve_framework(name, *static_cast<const NativeLibrary*>(context), false);
 }
 
+// Foundation-backed data, including the Carbon keyboard-layout property.
+const std::uint8_t* cf_data_bytes(::id data)
+{
+    return data ? message<const std::uint8_t*>(data, "bytes") : nullptr;
+}
+
 void append_native_exports(const NativeLibrary& library, std::vector<std::string>& names)
 {
     for (const auto& name : elf_exported_symbols(library.path))
@@ -284,6 +290,9 @@ struct Tables
         core_foundation.push_back({"___CFConstantStringClassReference",
                                    reinterpret_cast<std::uintptr_t>(constant_string::define()),
                                    sizeof(void*)});
+        core_foundation.push_back(function("_CFRetain", &::objc_retain));
+        core_foundation.push_back(function("_CFRelease", &::objc_release));
+        core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
@@ -326,6 +335,7 @@ struct Tables
                               reinterpret_cast<std::uintptr_t>(
                                   object_getClass(reinterpret_cast<::id>(qc_view)))}};
         images.push_back({"/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz", quartz});
+        images.push_back({"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", carbon});
 #endif
     }
 
@@ -362,6 +372,17 @@ struct Tables
     std::vector<macho::HostSymbol> appkit;
     std::vector<macho::HostSymbol> core_graphics;
     std::array<macho::HostSymbol, 2> quartz;
+    const std::array<macho::HostSymbol, 5> carbon{
+        function("_LMGetKbdType", &logic_compat_LMGetKbdType),
+        function("_TISCopyCurrentKeyboardLayoutInputSource",
+                 &logic_compat_TISCopyCurrentKeyboardLayoutInputSource),
+        function("_TISGetInputSourceProperty", &logic_compat_TISGetInputSourceProperty),
+        {"_kTISPropertyUnicodeKeyLayoutData",
+         reinterpret_cast<std::uintptr_t>(&logic_compat_tis_unicode_layout_data), sizeof(void*)},
+        {"_kTISNotifySelectedKeyboardInputSourceChanged",
+         reinterpret_cast<std::uintptr_t>(&logic_compat_tis_keyboard_source_changed),
+         sizeof(void*)},
+    };
 #endif
     std::vector<macho::HostImage> images;
 };
