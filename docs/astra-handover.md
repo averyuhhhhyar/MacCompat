@@ -60,8 +60,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `appkit.nib-application`: a bundle with a NIBArchive main nib, outlet
   connection, principal-class selection and `Info.plist` errors.
 * `appkit.imageio`: selects an icon representation by its pixel size and
-  writes a PNG, independently checked by the fixture. The same program
-  also exported a 32×32 frame from Sloth's unmodified icon.
+  writes a PNG using CoreServices' `kUTTypePNG`, independently checked
+  by the fixture. The same program also exported a 32×32 frame from
+  Sloth's unmodified icon.
 * `appkit.webkit`: modern and legacy WebKit release-notes entry points
   show in-memory HTML and plain text in an AppKit window under Xvfb;
   tests check deferred callbacks, cancellation and the block-all rule.
@@ -78,6 +79,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   named-domain subset in both fixup formats, with separate processes
   checking writes, deletion, concurrent writer merge and retry after
   synchronization failure under a scratch guest home.
+* `coreservices.uti`: verifies the three legacy application, bundle and
+  PNG string slots and CF ownership in both Mach-O fixup formats,
+  including with AppKit disabled.
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
@@ -251,13 +255,23 @@ values was 14.9 ms. An additional probe wrote in one fixup format and
 read and deleted in the other; all five CFPreferences imports bound
 to CoreFoundation in both.
 
+At the legacy CoreServices UTI checkpoint, Release, TSan and ASan+UBSan
+with leak detection each passed 25/25 under Xvfb. A clean network-isolated
+GCC build without ccache took 42.17 s at four jobs and passed 25/25
+in 30.16 s; its no-op rebuild did no work. The focused UTI and
+CoreFoundation fixtures passed without AppKit. The Release incremental
+build took 1.85 s, including 1.82 s to compile `gnustep_images.cpp`
+and 10 ms to link `macho-run`. The median of 16 fresh Release launches
+of the UTI fixture was 14.7 ms.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-named-domain-cfpreferences)
-   past binding. Sloth's Sparkle now stops at `_kUTTypeApplication` in
-   CoreServices and also imports `_kUTTypeBundle` and `_kUTTypePNG` there.
-   Sparkle also imports a CF bundle-info reader and string-encoding
-   conversion functions.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-coreservices-legacy-type-identifiers)
+   past binding. Sloth's Sparkle now stops at
+   `_CFBundleCopyInfoDictionaryInDirectory` in CoreFoundation. Its
+   call site rereads a non-main bundle's metadata from its file URL
+   and consumes the returned dictionary as an owned object.
+   Sparkle also imports CF string-encoding conversion functions.
    KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to

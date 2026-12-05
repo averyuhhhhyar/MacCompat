@@ -36,7 +36,7 @@ the symbols the launcher provides.
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
 | QuartzCore | With AppKit enabled, provides `CAShapeLayer` and `CABasicAnimation` for [path overlays and opacity fades](#quartzcore-shape-overlays) |
 | Carbon | With AppKit enabled, exports the five [keyboard-layout symbols](#carbon-keyboard-layout) used by `KCVisualizer` |
-| CoreServices | With AppKit enabled, exports `UCKeyTranslate` for live Carbon keyboard-layout snapshots |
+| CoreServices | [Legacy type identifiers](#coreservices-legacy-type-identifiers), plus `UCKeyTranslate` for live Carbon keyboard-layout snapshots with AppKit enabled |
 
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
 calls `runtime::run_main`, which registers each image's Objective-C metadata
@@ -62,6 +62,22 @@ by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
 report the unsupported operation, and `isRendering` reports no rendering.
 Only ordinary view archive keys are honored. Quartz rejects strong imports
 of `PDFView` and AppKit's `NSView` class at bind time.
+
+## CoreServices legacy type identifiers
+
+CoreServices exposes three read-only LP64 pointer slots:
+`kUTTypeApplication` (`com.apple.application`), `kUTTypeBundle`
+(`com.apple.bundle`) and `kUTTypePNG` (`public.png`). They hold immutable
+GNUstep strings retained for the process lifetime and are available
+without AppKit. The separate `UniformTypeIdentifiers` object API and
+LaunchServices type queries are outside this subset. GNUstep's
+`iconForFileType:` still uses its extension lookup; native icon fallback
+for the application and bundle identifiers was not verified.
+
+`coreservices.uti` loads the slots through both Mach-O fixup formats,
+compares the strings in Objective-C and checks balanced CF retain and
+release. `appkit.imageio` passes the imported `kUTTypePNG` to
+`CGImageDestinationCreateWithURL` and verifies the resulting PNG pixels.
 
 ## Foundation NSZeroRect
 

@@ -28,6 +28,7 @@ extern const void* CGImageSourceCreateWithURL(NSURL*, NSDictionary*);
 extern unsigned long CGImageSourceGetCount(const void*);
 extern const void* CGImageSourceCopyPropertiesAtIndex(const void*, unsigned long, NSDictionary*);
 extern const void* CGImageDestinationCreateWithURL(NSURL*, NSString*, unsigned long, NSDictionary*);
+extern NSString* const kUTTypePNG;
 extern void CGImageDestinationAddImageFromSource(const void*, const void*, unsigned long,
                                                  NSDictionary*);
 extern _Bool CGImageDestinationFinalize(const void*);
@@ -85,7 +86,7 @@ int main(int argc, const char* argv[])
         return 4;
     }
     NSURL* output = file_url(argv[2]);
-    NSString* png = [NSString stringWithUTF8String:"public.png"];
+    NSString* png = kUTTypePNG;
     if (CGImageDestinationCreateWithURL(output, png, 2, 0) ||
         CGImageDestinationCreateWithURL(output, [NSString stringWithUTF8String:"public.jpeg"], 1,
                                         0))

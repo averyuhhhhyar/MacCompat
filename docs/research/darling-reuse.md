@@ -247,6 +247,26 @@ with no byte length; the adapted path checks live snapshot identity and
 uses fixed layout bounds instead. The upstream notice is preserved in
 `keyboard_layout.m`; see the [dependency record](../../third_party/README.md).
 
+### CoreServices legacy type identifiers
+
+At Darling parent commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`,
+[`LaunchServices/constants.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/CoreServices/src/LaunchServices/constants.c)
+defines `kUTTypeApplication`, `kUTTypeBundle` and `kUTTypePNG` as
+`CFSTR` pointers. `include/LaunchServices/UTCoreTypes.h` declares all
+three as `extern const CFStringRef`; both files have no file-local
+license notice and are covered by the parent GPL. The CoreServices
+build re-exports LaunchServices. Darling's separate `UTType.m`
+(Lubos Dolezel, GPL-3.0-or-later) implements queries against its
+LaunchServices registry.
+
+MacCompat uses the three identifier values and the pointer ABI with
+its existing GNUstep string ownership. It imports no Darling code,
+headers, registry or dependencies for these exports. No native
+macOS oracle was run; the guest fixture exercises the imported object
+values and ownership, and the ImageIO fixture uses the PNG identifier.
+Darling's `tests/src/uttype_conformance_and_tags.m` exercises the modern
+registry and tag APIs and was outside this subset.
+
 ### libcompression
 
 At the [Darling parent pin](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libcompression),

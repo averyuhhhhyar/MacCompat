@@ -19,7 +19,8 @@ mkdir "$scratch/stubs"
 for fixups in -fixup_chains -no_fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "$fixups" \
         -o "$scratch/ImageIOFixture" "$scratch/imageio.o" "$scratch/stubs/ImageIO.tbd" \
-        "$scratch/stubs/CoreFoundation.tbd" "$scratch/stubs/Foundation.tbd" \
+        "$scratch/stubs/CoreServices.tbd" "$scratch/stubs/CoreFoundation.tbd" \
+        "$scratch/stubs/Foundation.tbd" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     env -u DISPLAY "$launcher" "$scratch/ImageIOFixture" "$scratch/input.icns" \
         "$scratch/output.png" "$scratch/bad.icns"

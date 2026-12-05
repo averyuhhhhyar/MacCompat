@@ -441,6 +441,9 @@ struct Tables
             macho::HostImage{
                 "/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation",
                 core_foundation},
+            macho::HostImage{
+                "/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+                core_services},
         };
 #ifdef LOGIC_GNUSTEP_GUI
         appkit.push_back(function("_NSApplicationMain", &appkit::application_main));
@@ -476,9 +479,6 @@ struct Tables
         images.push_back({"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", carbon});
         images.push_back(
             {"/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO", imageio});
-        images.push_back(
-            {"/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
-             core_services});
         append_class(webkit, "_OBJC_CLASS_$_WKWebView", "_OBJC_METACLASS_$_WKWebView");
         append_class(webkit, "_OBJC_CLASS_$_WKWebViewConfiguration",
                      "_OBJC_METACLASS_$_WKWebViewConfiguration");
@@ -542,6 +542,17 @@ struct Tables
         function("_IOPMCopyAssertionsByProcess", &iopm_copy_assertions_by_process)};
     const std::array<macho::HostSymbol, 1> system_configuration{
         function("_SCDynamicStoreCopyConsoleUser", &sc_dynamic_store_copy_console_user)};
+    ::id const uti_application = retained_string("com.apple.application");
+    ::id const uti_bundle = retained_string("com.apple.bundle");
+    ::id const uti_png = retained_string("public.png");
+    const std::vector<macho::HostSymbol> core_services{
+        {"_kUTTypeApplication", reinterpret_cast<std::uintptr_t>(&uti_application), sizeof(::id)},
+        {"_kUTTypeBundle", reinterpret_cast<std::uintptr_t>(&uti_bundle), sizeof(::id)},
+        {"_kUTTypePNG", reinterpret_cast<std::uintptr_t>(&uti_png), sizeof(::id)},
+#ifdef LOGIC_GNUSTEP_GUI
+        function("_UCKeyTranslate", &logic_compat_UCKeyTranslate),
+#endif
+    };
 #ifdef LOGIC_GNUSTEP_GUI
     std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
     std::vector<macho::HostSymbol> appkit;
@@ -560,8 +571,6 @@ struct Tables
          reinterpret_cast<std::uintptr_t>(&logic_compat_tis_keyboard_source_changed),
          sizeof(void*)},
     };
-    const std::array<macho::HostSymbol, 1> core_services{
-        function("_UCKeyTranslate", &logic_compat_UCKeyTranslate)};
     const std::array<macho::HostSymbol, 8> imageio{
         function("_CGImageSourceCreateWithURL", &logic_compat_CGImageSourceCreateWithURL),
         function("_CGImageSourceGetCount", &logic_compat_CGImageSourceGetCount),

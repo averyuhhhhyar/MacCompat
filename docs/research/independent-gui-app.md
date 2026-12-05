@@ -566,6 +566,25 @@ when requesting file-type icons through `NSWorkspace`. Sloth still
 has not executed guest code; the preference persistence result is
 from the SDK-free fixture.
 
+### Sloth after CoreServices legacy type identifiers
+
+The [legacy string exports](host-frameworks.md#coreservices-legacy-type-identifiers)
+resolved Sparkle's three CoreServices data imports. Unmodified Sloth
+3.6 (392) under Xvfb exited 1 before `LC_MAIN` in both Release and
+ASan+UBSan:
+
+```text
+Sparkle: missing strong import _CFBundleCopyInfoDictionaryInDirectory from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+The Intel binary has a lazy bind for this API. Sparkle's `SUHost.m`
+uses it when reading metadata for a bundle other than the main
+bundle: it passes the bundle's file URL and takes ownership of the
+returned dictionary with `CFBridgingRelease`. It wants a fresh read
+because the bundle may have been replaced. The string and PNG tests
+used SDK-free guest code; Sloth still has not run its entry point or
+opened a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
