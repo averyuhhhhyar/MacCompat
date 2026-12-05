@@ -58,7 +58,8 @@ compile "$fixtures/macho_fixture_msgsend.S" -o "$scratch/msgsend.o"
 link_provider "$appkit" "$scratch/appkit.o"
 link_provider "$coregraphics" "$scratch/coregraphics.o"
 link_provider "$objc" "$scratch/objc.o" "$scratch/msgsend.o"
-compile "$@" "$fixtures/macho_gui_app.m" -o "$scratch/gui.o"
+# Inline nil-receiver CGRect zeroing so the SDK-free app needs no libc provider.
+compile -O1 "$@" "$fixtures/macho_gui_app.m" -o "$scratch/gui.o"
 "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
     -e _main -objc_relative_method_lists -o "$executable" "$scratch/gui.o" \
     "$root$appkit" "$root$coregraphics" "$root$objc"

@@ -82,6 +82,7 @@ __attribute__((objc_root_class))
 
 static int space_pressed;
 static unsigned draws;
+static id view;
 
 #ifdef MACCOMPAT_COLOR_INITIALIZERS
 extern unsigned maccompat_fixture_initial_color;
@@ -121,9 +122,12 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
     const Class graphics_class = (Class)objc_getClass("NSGraphicsContext");
     CGContextRef context = [[graphics_class currentContext] CGContext];
     const CGRect bounds = [super bounds];
+    const CGRect overridden = [view bounds];
     if (!context || rect.size.width != 320 || rect.size.height != 200 ||
         bounds.origin.x != rect.origin.x || bounds.origin.y != rect.origin.y ||
-        bounds.size.width != rect.size.width || bounds.size.height != rect.size.height)
+        bounds.size.width != rect.size.width || bounds.size.height != rect.size.height ||
+        overridden.origin.x != -7.5 || overridden.origin.y != 11.25 ||
+        overridden.size.width != 43.5 || overridden.size.height != 65.75)
     {
         [NSApp stop:(id)0];
         return;
@@ -146,9 +150,17 @@ static void fill(CGContextRef context, double x, double y, unsigned rgb)
         [super setNeedsDisplay:1];
     }
 }
+
+- (CGRect)bounds
+{
+    if (self != view || _cmd != @selector(bounds))
+    {
+        return (CGRect){{0, 0}, {0, 0}};
+    }
+    return (CGRect){{-7.5, 11.25}, {43.5, 65.75}};
+}
 @end
 
-static id view;
 static id delegate;
 static NSWindow* window;
 

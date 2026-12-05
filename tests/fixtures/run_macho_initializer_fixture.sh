@@ -173,8 +173,8 @@ if gui.exists():
     end = offset + size
     while offset < end:
         layout, count = struct.unpack_from("<II", mutated, offset)
-        assert layout == 0x8000000c and count in (1, 2)
-        if count == 2:
+        assert layout == 0x8000000c and count in (1, 3)
+        if count == 3:
             # Give the second selector the first method's otherwise valid encoding.
             types = offset + 8 + 4
             displacement, = struct.unpack_from("<i", mutated, types)

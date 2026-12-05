@@ -288,13 +288,18 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
                           "unsupported Objective-C method list flags or stride");
         }
         const auto stride = relative ? relative_method_size : absolute_method_size;
-        const auto list = at(pool, address, header_size + destination.size() * stride);
-        if (list.empty() || field<std::uint32_t>(header, 4) != destination.size())
+        const auto count = field<std::uint32_t>(header, 4);
+        if (count < (view_methods ? 2U : 1U) || count > destination.size())
         {
-            return malformed(view_methods ? "expected exactly two NSView method entries"
+            return malformed(view_methods ? "expected two or three NSView method entries"
                                           : "expected exactly one Objective-C method entry");
         }
-        for (std::size_t i = 0; i < destination.size(); ++i)
+        const auto list = at(pool, address, header_size + count * stride);
+        if (list.empty())
+        {
+            return malformed("Objective-C method entries extend outside their section");
+        }
+        for (std::size_t i = 0; i < count; ++i)
         {
             const auto method =
                 decode_entry(list.subspan(header_size + i * stride, stride), relative);
@@ -307,9 +312,13 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
                 view_methods
                     ? ((method->name == "drawRect:" &&
                         encoding == "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16") ||
-                       (method->name == "keyDown:" && encoding == "v24@0:8@16"))
+                       (method->name == "keyDown:" && encoding == "v24@0:8@16") ||
+                       (count == 3 && method->name == "bounds" &&
+                        encoding == "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8"))
                     : (encoding == "Q@:" || encoding == "Q16@0:8" || encoding == "c24@0:8@16");
-            if (!supported || (i && method->name == destination.front().name))
+            const auto previous = destination.first(i);
+            if (!supported ||
+                std::ranges::find(previous, method->name, &DecodedMethod::name) != previous.end())
             {
                 return reject(ErrorCode::unsupported_objc_metadata,
                               "unsupported Objective-C method encoding or duplicate selector");
@@ -325,7 +334,7 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
         Bytes cls;
         Bytes meta;
         std::string_view name;
-        std::array<DecodedMethod, 2> instance_methods{};
+        std::array<DecodedMethod, 3> instance_methods{};
         DecodedMethod class_method{};
         MaccompatClass imported_parent = nullptr;
         MaccompatClass handle = nullptr;
@@ -468,8 +477,9 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
         }
         if (methods)
         {
-            auto destination =
-                std::span(record.instance_methods).first(record.imported_parent ? 2 : 1);
+            const auto destination =
+                std::span(record.instance_methods)
+                    .first(record.imported_parent ? record.instance_methods.size() : 1);
             const auto result =
                 decode_list(methods, destination, record.imported_parent != nullptr);
             if (!result)
