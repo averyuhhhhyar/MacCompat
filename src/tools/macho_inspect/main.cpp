@@ -6,7 +6,6 @@
 #include <cstdlib>
 #include <iomanip>
 #include <iostream>
-#include <string>
 #include <string_view>
 
 namespace
@@ -18,7 +17,7 @@ void print_usage()
               << "Inspect a little-endian Intel x86_64 Mach-O binary without executing it.\n";
 }
 
-void print_inspection(const logic_compat::macho::Inspection& inspection, bool include_symbols)
+void print_inspection(const logic_compat::macho::Inspection& inspection)
 {
     std::cout << "Host: " << logic_compat::host_os_name() << " "
               << logic_compat::host_architecture_name() << '\n'
@@ -95,15 +94,12 @@ void print_inspection(const logic_compat::macho::Inspection& inspection, bool in
         std::cout << " (display limited to " << inspection.symbols.size() << ')';
     }
     std::cout << '\n';
-    if (include_symbols)
+    for (const auto& symbol : inspection.symbols)
     {
-        for (const auto& symbol : inspection.symbols)
-        {
-            std::cout << "  " << symbol.name << " (type 0x" << std::hex
-                      << static_cast<unsigned>(symbol.type) << ", section " << std::dec
-                      << static_cast<unsigned>(symbol.section) << ", value 0x" << std::hex
-                      << symbol.value << std::dec << ")\n";
-        }
+        std::cout << "  " << symbol.name << " (type 0x" << std::hex
+                  << static_cast<unsigned>(symbol.type) << ", section " << std::dec
+                  << static_cast<unsigned>(symbol.section) << ", value 0x" << std::hex
+                  << symbol.value << std::dec << ")\n";
     }
 
     if (inspection.has_code_signature)
@@ -165,6 +161,6 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
 
-    print_inspection(*inspection, include_symbols);
+    print_inspection(*inspection);
     return EXIT_SUCCESS;
 }

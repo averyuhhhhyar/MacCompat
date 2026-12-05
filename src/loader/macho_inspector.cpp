@@ -6,9 +6,12 @@
 #include <limits>
 #include <optional>
 #include <span>
+#include <string>
+#include <string_view>
 #include <system_error>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace logic_compat::macho
 {
@@ -436,6 +439,8 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, std::uint64_t slice_f
             static_cast<std::uint16_t>(std::to_integer<std::uint16_t>(entry[6]) |
                                        (std::to_integer<std::uint16_t>(entry[7]) << 8));
         const auto value = read_u64(entry, 8, ByteOrder::little);
+        const bool store_symbol =
+            options.collect_symbols && inspection.symbols.size() < options.maximum_symbols;
 
         if (string_index >= strings.size() && string_index != 0)
         {
@@ -455,28 +460,29 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, std::uint64_t slice_f
                     malformed("symbol name is not NUL-terminated",
                               slice_file_offset + table.string_offset + string_index));
             }
-            name = fixed_string(Bytes(first, end));
+            if (store_symbol)
+            {
+                name = fixed_string(Bytes(first, end));
+            }
         }
 
-        if (options.collect_symbols)
+        if (store_symbol)
         {
-            if (inspection.symbols.size() < options.maximum_symbols)
-            {
-                inspection.symbols.push_back({std::move(name), type, section, description, value});
-            }
-            else
-            {
-                inspection.symbols_truncated = true;
-            }
+            inspection.symbols.push_back({std::move(name), type, section, description, value});
+        }
+        else if (options.collect_symbols)
+        {
+            inspection.symbols_truncated = true;
         }
     }
     return {};
 }
 
-std::expected<Inspection, ParseError> parse_thin(Bytes slice, std::uint64_t slice_file_offset,
-                                                 std::uint64_t slice_file_size,
-                                                 SelectedSlice selected, Options options)
+std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice selected,
+                                                 Options options)
 {
+    const auto slice_file_offset = selected.offset;
+    const auto slice_file_size = selected.size;
     if (slice.size() < 4)
     {
         return std::unexpected(malformed("truncated Mach-O magic", slice_file_offset));
@@ -537,10 +543,11 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, std::uint64_t slic
     inspection.slices = std::move(selected.slices);
 
     std::optional<SymbolTable> symbol_table;
+    const auto command_end = std::uint64_t{32} + command_bytes;
     std::uint64_t command_offset = 32;
     for (std::uint32_t index = 0; index < command_count; ++index)
     {
-        const auto remaining = static_cast<std::uint64_t>(32) + command_bytes - command_offset;
+        const auto remaining = command_end - command_offset;
         if (remaining < 8)
         {
             return std::unexpected(
@@ -777,7 +784,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, std::uint64_t slic
         command_offset += command_size;
     }
 
-    if (command_offset != static_cast<std::uint64_t>(32) + command_bytes)
+    if (command_offset != command_end)
     {
         return std::unexpected(malformed("load commands do not fill the declared command region",
                                          slice_file_offset + command_offset));
@@ -840,7 +847,7 @@ std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>
 
     const auto slice = file.subspan(static_cast<std::size_t>(selected->offset),
                                     static_cast<std::size_t>(selected->size));
-    return parse_thin(slice, selected->offset, selected->size, std::move(*selected), options);
+    return parse_thin(slice, std::move(*selected), options);
 }
 
 std::expected<Inspection, ParseError> inspect_file(const std::filesystem::path& path,

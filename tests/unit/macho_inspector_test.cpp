@@ -40,6 +40,7 @@ constexpr std::uint32_t lc_load_dylib = 0x0c;
 constexpr std::uint32_t lc_build_version = 0x32;
 constexpr std::uint32_t lc_code_signature = 0x1d;
 constexpr std::uint32_t section_zero_fill = 0x01;
+constexpr std::string_view fixture_symbol_names{"\0_main\0_undefined\0", 18};
 
 struct Fixture
 {
@@ -82,24 +83,23 @@ void put_be64(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t v
     put_be32(bytes, offset + 4, static_cast<std::uint32_t>(value));
 }
 
-void put_text(std::vector<std::byte>& bytes, std::size_t offset, const std::string& value)
+void put_text(std::vector<std::byte>& bytes, std::size_t offset, std::string_view value)
 {
-    for (std::size_t index = 0; index < value.size(); ++index)
+    for (const char character : value)
     {
-        bytes[offset + index] = static_cast<std::byte>(static_cast<unsigned char>(value[index]));
+        bytes[offset++] = static_cast<std::byte>(static_cast<unsigned char>(character));
     }
 }
 
 Fixture make_thin(std::uint32_t cpu_type = cpu_x86_64, std::uint32_t cpu_subtype = 3)
 {
     constexpr std::string_view library_path = "/usr/lib/libSystem.B.dylib";
-    constexpr std::string_view symbol_names{"\0_main\0_undefined\0", 18};
-    const auto dylib_command_size = aligned_size(dylib_name_offset + library_path.size() + 1, 8);
-    const auto commands_size = segment_command_size + dylib_command_size + 24 + 24 + 16;
+    const auto dylib_command_bytes = aligned_size(dylib_name_offset + library_path.size() + 1, 8);
+    const auto commands_size = segment_command_size + dylib_command_bytes + 24 + 24 + 16;
     const auto data_offset = header_size + commands_size;
     const auto symbol_offset = data_offset + 4;
     const auto string_offset = symbol_offset + 32;
-    const auto signature_offset = string_offset + symbol_names.size();
+    const auto signature_offset = string_offset + fixture_symbol_names.size();
     const auto file_size = signature_offset + 12;
     std::vector<std::byte> bytes(file_size);
 
@@ -134,19 +134,20 @@ Fixture make_thin(std::uint32_t cpu_type = cpu_x86_64, std::uint32_t cpu_subtype
     put_u32(bytes, section_offset + 64, 0x80000400);
 
     put_u32(bytes, dylib_command_offset, lc_load_dylib);
-    put_u32(bytes, dylib_command_offset + 4, static_cast<std::uint32_t>(dylib_command_size));
+    put_u32(bytes, dylib_command_offset + 4, static_cast<std::uint32_t>(dylib_command_bytes));
     put_u32(bytes, dylib_command_offset + 8, dylib_name_offset);
     put_u32(bytes, dylib_command_offset + 12, 1);
     put_u32(bytes, dylib_command_offset + 16, 0x10000);
     put_u32(bytes, dylib_command_offset + 20, 0x10000);
-    put_text(bytes, dylib_command_offset + dylib_name_offset, std::string(library_path));
+    put_text(bytes, dylib_command_offset + dylib_name_offset, library_path);
 
     put_u32(bytes, symtab_command_offset, lc_symtab);
     put_u32(bytes, symtab_command_offset + 4, 24);
     put_u32(bytes, symtab_command_offset + 8, static_cast<std::uint32_t>(symbol_offset));
     put_u32(bytes, symtab_command_offset + 12, 2);
     put_u32(bytes, symtab_command_offset + 16, static_cast<std::uint32_t>(string_offset));
-    put_u32(bytes, symtab_command_offset + 20, static_cast<std::uint32_t>(symbol_names.size()));
+    put_u32(bytes, symtab_command_offset + 20,
+            static_cast<std::uint32_t>(fixture_symbol_names.size()));
 
     put_u32(bytes, build_version_command_offset, lc_build_version);
     put_u32(bytes, build_version_command_offset + 4, 24);
@@ -167,7 +168,7 @@ Fixture make_thin(std::uint32_t cpu_type = cpu_x86_64, std::uint32_t cpu_subtype
     put_u64(bytes, symbol_offset + 8, 0x100000000 + data_offset);
     put_u32(bytes, symbol_offset + 16, 7);
     bytes[symbol_offset + 20] = std::byte{0x01};
-    put_text(bytes, string_offset, std::string(symbol_names));
+    put_text(bytes, string_offset, fixture_symbol_names);
     put_text(bytes, signature_offset, "SIGNATURE123");
 
     return {std::move(bytes), static_cast<std::uint32_t>(symbol_offset),
@@ -387,6 +388,14 @@ TEST(MachOInspector, RejectsMalformedDynamicLibraryStrings)
 TEST(MachOInspector, RejectsInvalidSymbolAndCodeSignatureTables)
 {
     auto fixture = make_thin();
+    fixture.bytes[fixture.string_offset + fixture_symbol_names.size() - 1] = std::byte{'x'};
+    expect_error(fixture.bytes, ErrorCode::malformed);
+    const auto truncated_collection =
+        inspect_bytes(fixture.bytes, {.collect_symbols = true, .maximum_symbols = 1});
+    ASSERT_FALSE(truncated_collection);
+    EXPECT_EQ(truncated_collection.error().code, ErrorCode::malformed);
+
+    fixture = make_thin();
     put_u32(fixture.bytes, symtab_command_offset + 8, 0xffffffff);
     expect_error(fixture.bytes, ErrorCode::malformed);
 

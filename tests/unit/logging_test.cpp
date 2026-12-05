@@ -13,8 +13,6 @@ TEST(ProjectLogging, CompileTimeAndRuntimeFormatsAreDistinct)
     logic_compat::log_info("integer {} and float {:.2f}", 7, 1.25);
     const std::string runtime_format = "runtime value {:04d}";
     logic_compat::log_runtime(logic_compat::LogLevel::info, runtime_format, 12);
-
-    SUCCEED();
 }
 
 TEST(ProjectLogging, DebugMacroDoesNotEvaluateArgumentsWhenCompiledOut)
