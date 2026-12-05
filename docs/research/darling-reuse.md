@@ -239,6 +239,12 @@ MacCompat implements the default count in the existing serial object registry.
 It does not import objc4's ISA bits, side tables, atomics, Swift dispatch,
 tagged-pointer scheme, or weak-reference machinery.
 
+For `objc_storeStrong`, the same `runtime/NSObject.mm` compares the old
+and new identity, retains the replacement, publishes it, then releases the
+displaced object. MacCompat implements that sequence using the existing
+ownership exports in the Mach-O libobjc provider. No extra host entry,
+runtime layout, or upstream source was imported.
+
 Darling pins [`darling-objc4`](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e)
 at `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`. The inspected
 `runtime/objc-runtime-new.mm`, `runtime/objc-sel.mm` and

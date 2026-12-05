@@ -80,6 +80,12 @@ build_bridge_fixture() {
         -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE "-D$3" \
         -c "$fixtures/macho_graph_root.c" -o "$scratch/$1-main.o"
     if [ "$#" -eq 4 ]; then
+        strong_assignment=
+        if [ "$1" = objc ]; then
+            strong_assignment=$scratch/objc-assign-strong.o
+            "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+                -O0 -fobjc-arc -c "$fixtures/macho_assign_strong.m" -o "$strong_assignment"
+        fi
         guest_initializer=
         app_loop=
         optimization=
@@ -104,7 +110,8 @@ build_bridge_fixture() {
             *_objc|objc) method_format=-no_objc_relative_method_lists ;;
             *) method_format= ;;
         esac
-        set -- ${method_format:+"$method_format"} "$scratch/$1-main.o" "$scratch/$1-extra.o"
+        set -- ${method_format:+"$method_format"} "$scratch/$1-main.o" "$scratch/$1-extra.o" \
+            ${strong_assignment:+"$strong_assignment"}
     else
         set -- "$scratch/$1-main.o"
     fi

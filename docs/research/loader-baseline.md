@@ -466,8 +466,36 @@ and both processes exited with status 0. The non-GUI TSan suite passed
 `llvm-nm-21 --arch=x86_64 -um` shows both `_objc_retain` and `_objc_release`
 in the Intel Logic main and MAApplication. Both also import
 `_objc_retainAutoreleasedReturnValue`; the main imports `_objc_storeStrong`
-and `_objc_storeWeak`. Those distinct contracts and Logic execution have not
-been verified.
+and `_objc_storeWeak`. Only the strong storage operation below is covered
+by this assignment test; weak references, optimized return-value ownership
+and Logic execution remain unverified.
+
+#### Strong slot assignment
+
+`tests/fixtures/macho_assign_strong.m` is compiled for Intel macOS with
+`-fobjc-arc -O0`. Clang 21 lowers its `*slot = replacement` to
+`callq _objc_storeStrong`, with the writable slot address in `%rdi` and
+the new object in `%rsi`. The rest of the ownership fixture stays under
+manual memory management so it can control the other outstanding references.
+
+The provider returns immediately for identical values. On replacement it
+stores the retained new object before releasing the old one, so an old
+object's `dealloc` can inspect the slot and drop another reference to the
+new object safely. Clearing to nil likewise publishes nil before any final
+`dealloc`. ColorWindow's `pools` variant imports the same function from
+libobjc to keep its Space event alive until redraw.
+
+The Intel guest observed one `dealloc` per object. The replacement still
+answered after the old object's callback and after self-assignment; its
+final `dealloc` saw nil. As a negative control, a scratch provider that
+retained *after* releasing the old object failed the same test with
+`invalid or disposed instance`. The unmodified provider passed all 7/7
+GUI CTest targets under ASan+UBSan with leak detection, and the release
+guest suite passed 6/6.
+
+This is the [Clang strong-store contract](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#arc-runtime-objc-storestrong)
+for an initialized, aligned slot and supported non-block objects. Stores
+are not atomic; this does not add general ARC support.
 
 ### Compiler-emitted Objective-C metadata
 

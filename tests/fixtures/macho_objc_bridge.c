@@ -144,3 +144,14 @@ void objc_release(MaccompatObject object)
     }
     maccompat_host_objc_ownership.release(object);
 }
+
+void objc_storeStrong(MaccompatObject* slot, MaccompatObject replacement)
+{
+    MaccompatObject previous = *slot;
+    if (previous != replacement)
+    {
+        // The previous object's dealloc can read or overwrite this slot.
+        *slot = objc_retain(replacement);
+        objc_release(previous);
+    }
+}
