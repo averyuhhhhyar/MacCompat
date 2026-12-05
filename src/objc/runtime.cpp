@@ -3,6 +3,9 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdio>
+#include <cstdlib>
+#include <limits>
 #include <string_view>
 
 namespace
@@ -54,6 +57,7 @@ struct MaccompatObjcSelector
 struct MaccompatObjcObject
 {
     MaccompatClass cls = nullptr;
+    std::size_t owners = 0;
 };
 
 namespace
@@ -144,6 +148,50 @@ const Method* find_method(MaccompatObject object, MaccompatSelector selector,
         }
     }
     return nullptr;
+}
+
+[[noreturn]] void ownership_error(const char* reason)
+{
+    std::fprintf(stderr, "Objective-C ownership: %s\n", reason);
+    std::abort();
+}
+
+bool counted_instance(MaccompatObject object)
+{
+    const auto cls = reinterpret_cast<MaccompatClass>(object);
+    if (!object || (valid_class(cls) && cls->registered))
+    {
+        return false;
+    }
+    if (!contains_handle(objects, object) || !object->cls)
+    {
+        ownership_error("invalid or disposed instance");
+    }
+    if (object->owners == 0)
+    {
+        ownership_error("ownership operation during dealloc");
+    }
+    return true;
+}
+
+const Method* ownership_method(MaccompatObject object, std::string_view name)
+{
+    const auto selector = std::ranges::find_if(selectors,
+                                               [name](const auto& entry)
+                                               {
+                                                   return name == entry.name.data();
+                                               });
+    return selector == selectors.end() ? nullptr : find_method(object, &*selector);
+}
+
+void invoke_ownership_method(MaccompatObject object, const Method& method) noexcept
+{
+    if (method.encoding != "v16@0:8")
+    {
+        ownership_error("release and dealloc require encoding v16@0:8");
+    }
+    using VoidMethod = void (*)(MaccompatObject, MaccompatSelector);
+    reinterpret_cast<VoidMethod>(method.implementation)(object, method.selector);
 }
 
 } // namespace
@@ -254,17 +302,60 @@ MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t ext
     {
         return nullptr;
     }
-    slot->cls = cls;
+    *slot = {cls, 1};
     return &*slot;
 }
 
 MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object)
 {
-    if (contains_handle(objects, object))
+    if (contains_handle(objects, object) && object->owners != 0)
     {
         *object = {};
     }
     return nullptr;
+}
+
+MaccompatObject logic_compat_objc_retain(MaccompatObject object)
+{
+    if (counted_instance(object))
+    {
+        if (ownership_method(object, "release"))
+        {
+            ownership_error("retain unsupported for custom release");
+        }
+        if (object->owners == std::numeric_limits<std::size_t>::max())
+        {
+            ownership_error("retain count overflow");
+        }
+        ++object->owners;
+    }
+    return object;
+}
+
+void logic_compat_objc_release(MaccompatObject object)
+{
+    if (!counted_instance(object))
+    {
+        return;
+    }
+    if (const auto* release = ownership_method(object, "release"))
+    {
+        if (object->owners != 1)
+        {
+            ownership_error("custom release added to retained instance");
+        }
+        invoke_ownership_method(object, *release);
+        return;
+    }
+    if (--object->owners == 0)
+    {
+        // Keep cls live through the callback: dispose must not make this slot reusable yet.
+        if (const auto* dealloc = ownership_method(object, "dealloc"))
+        {
+            invoke_ownership_method(object, *dealloc);
+        }
+        *object = {};
+    }
 }
 
 void logic_compat_objc_dispose_class(MaccompatClass cls)

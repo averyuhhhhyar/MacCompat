@@ -35,18 +35,6 @@ constinit std::atomic<std::uintptr_t> next_token{1};
     std::abort();
 }
 
-void release_object(MaccompatObject object) noexcept
-{
-    const auto selector = logic_compat_objc_selector("release");
-    const auto imp = logic_compat_objc_lookup_typed_imp(object, selector, "v16@0:8");
-    if (!imp)
-    {
-        pool_error("missing -release with encoding v16@0:8");
-    }
-    using ReleaseMethod = void (*)(MaccompatObject, MaccompatSelector);
-    reinterpret_cast<ReleaseMethod>(imp)(object, selector);
-}
-
 } // namespace
 
 void* logic_compat_objc_pool_push(void)
@@ -88,7 +76,7 @@ void logic_compat_objc_pool_pop(void* token)
         const auto first_object = stack.boundaries[stack.depth - 1].first_object;
         while (stack.count > first_object)
         {
-            release_object(std::exchange(stack.objects[--stack.count], nullptr));
+            logic_compat_objc_release(std::exchange(stack.objects[--stack.count], nullptr));
             if (stack.depth != stack.protected_depth)
             {
                 pool_error("release callback left a pool open");
