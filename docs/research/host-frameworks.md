@@ -339,6 +339,30 @@ descriptor preserves the host errno. An out-of-tree syscall injection
 checks one attempt and translation for `EINTR`, `EDQUOT`, `ENOSPC` and
 `EIO`; it does not simulate a filesystem.
 
+## libSystem dynamic symbol lookup
+
+`dlsym`, imported as `_dlsym`, takes the Darwin handle and a C symbol name
+in RDI and RSI and returns an address in RAX. The launcher accepts
+`RTLD_DEFAULT` (`-2`) and adds the Mach-O underscore to a C name of
+1–4,095 bytes. During guest registration, initialization, and `LC_MAIN`,
+it searches the active bound graph, executable first, then in dependency discovery
+order. It returns regular mapped exports or declared exports of
+loaded host images. Data lookup returns the symbol's address, including
+the address of a pointer slot rather than the stored pointer.
+
+Missing names, unsupported handles or exports, and lookups outside an
+active run return null. Runtime lookup does not use native resolver
+fallbacks, deferred or unloaded providers, or the host's ELF namespace.
+`dlopen`, `dlerror`, re-exports, resolver calls and dyld interposition
+are outside this subset. The adapter does not add the unimplemented
+CoreFoundation APIs or `AuthorizationExecuteWithPrivileges` queried
+by Sparkle and Sloth.
+
+`launch.fixture` checks an initializer lookup, mapped and host function
+calls, data identity (including `kCFBundleNameKey`), executable
+precedence and misses in both fixup formats. Loader unit tests check
+malformed tries and the lifetime and scope of copied host export names.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight
@@ -384,7 +408,8 @@ import any symbols from it. Its deferred host image has no exports, resolver,
 or initializers. The binder rejects any decoded import targeting that image,
 including weak and lazy imports. A real Mach-O provider under the dependency
 root still takes precedence. There is no general rule to ignore unused
-dependencies, and there is no guest `dlopen` or `dlsym` support.
+dependencies. The deferred image has no runtime lookup results and the
+guest cannot load it through `dlopen`.
 
 This handles the load dependency observed in Sparkle's in-process libraries.
 The separate `Autoupdate` helpers do import compression APIs, so this
@@ -677,6 +702,7 @@ and some contracts:
 | `__bzero` | [Exact byte clearing with the Intel return-register behavior](#libsystem-byte-clearing) |
 | `os_log_create`, `os_log_type_enabled`, `_os_log_impl`, `_os_log_error_impl` | [Sparkle's unified-logging subset](#libsystem-unified-logging) |
 | `arc4random_uniform` | [Unsigned 32-bit bounded randomness from the host](#libsystem-bounded-random-numbers) |
+| `dlsym` | [`RTLD_DEFAULT` over active mapped and declared host exports](#libsystem-dynamic-symbol-lookup) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `exit`, `abort` | The host's |

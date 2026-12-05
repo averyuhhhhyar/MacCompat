@@ -27,7 +27,7 @@ Without a display they are skipped.
 | Component | What it does | Boundary |
 |---|---|---|
 | `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded dependency graphs, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly), exports, initializer and entry-point validation, host images | Stable filesystem assumed. No shared cache, weak-bind coalescing, re-exports, environment search rules or cycles |
-| `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | No dyld API for guests, no guest pthread ABI, empty environment |
+| `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | `dlsym` is restricted to `RTLD_DEFAULT` in the active graph. No guest pthread ABI or guest environment |
 | `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
 | `src/darwin/` | `getpid`, `write`, `close` and a Darwin `errno` | Host descriptors; other libSystem services are in the [explicit export table](research/host-frameworks.md#libsystem) |
 | `src/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
@@ -374,11 +374,26 @@ and the clean network-isolated GCC build passed 29/29 each. The
 offline build took 40.97 s at four jobs without ccache, did no work
 on a no-op rebuild and tested in 33.95 s.
 
+The `dlsym(RTLD_DEFAULT)` checkpoint verifies function calls, data-slot
+identity, executable precedence and misses through both fixup formats.
+Lookup works inside a guest initializer. The loader tests check malformed
+export tries, borrowed host-name lifetime and exclusion of unloaded
+providers. Release Ninja recorded 2,596 ms for `macho_mapping.cpp`,
+1,645 ms for `launch.cpp`, and 46 ms to link `macho-run`. A Release
+Mach-O probe with only libSystem measured 50 ns per hit and 97 ns per
+miss (median of nine paired million-call and no-loop launches each).
+The focused loader and launch tests also passed without AppKit. The
+ASan+UBSan metadata fuzzer completed 20,000 iterations seeded with the
+linked guests and dylibs. The clean network-isolated GCC build took
+41.35 s at four jobs without ccache, had no work on a no-op rebuild,
+and passed 29/29 in 33.15 s. Release, ASan+UBSan with leak detection,
+and TSan also passed 29/29 each.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-descriptor-close-export)
-   past binding. Sparkle now stops at `_dlsym`. The updated stub
-   audit identified 42 libSystem gaps across Sloth and Sparkle (stdio,
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-dynamic-symbol-lookup-export)
+   past binding. Sparkle now stops at `_fchown`. The updated stub
+   audit identified 40 libSystem gaps across Sloth and Sparkle (stdio,
    descriptors, `stat`, `sysctl`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.
@@ -390,8 +405,8 @@ on a no-op rebuild and tested in 33.95 s.
    glibc: constants and layouts differ.
 3. Unwinding and exceptions through guest frames.
 4. Guest pthread ABI and dispatch behavior beyond the main queue.
-5. A dyld API surface for guests (`dlopen`, `dlsym`, image callbacks), and
-   loading frameworks from an application's own bundle at run time.
+5. Extend the guest dyld surface beyond `dlsym(RTLD_DEFAULT)`: `dlopen`,
+   error state, image callbacks and loading bundled frameworks at run time.
 6. Swift runtime and SwiftUI, Metal, Core Audio and Audio Units are all
    required by Logic and all untouched.
 

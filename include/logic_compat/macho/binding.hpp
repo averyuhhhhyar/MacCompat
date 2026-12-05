@@ -139,7 +139,14 @@ class BoundGraph
     [[nodiscard]] std::expected<std::byte*, ParseError>
     writable_export(std::size_t image_index, std::string_view name, std::size_t width) const;
 
+    // First export with this Mach-O spelling in graph discovery order. Zero
+    // means absent. Includes regular mapped and explicitly supplied host exports.
+    [[nodiscard]] std::expected<std::uintptr_t, ParseError>
+    find_export(std::string_view name) const;
+
   private:
+    using HostExports = std::vector<std::pair<std::string, std::uintptr_t>>;
+
     friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
                                                             const std::filesystem::path&,
                                                             AbsoluteInstallNames,
@@ -147,7 +154,8 @@ class BoundGraph
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                std::vector<Inspection> inspections, InitializerPlan initializers,
                MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
-               std::vector<BoundObjcDataImport> objc_data_imports) noexcept;
+               std::vector<BoundObjcDataImport> objc_data_imports,
+               std::vector<HostExports> host_exports) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
@@ -156,6 +164,7 @@ class BoundGraph
     MainEntryPlan main_entry_;
     std::vector<BoundClassImport> class_imports_;
     std::vector<BoundObjcDataImport> objc_data_imports_;
+    std::vector<HostExports> host_exports_;
 };
 
 // Discovers and stages the supported acyclic graph. Mapping indices match graph

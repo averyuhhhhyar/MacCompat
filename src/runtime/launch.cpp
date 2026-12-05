@@ -6,6 +6,9 @@
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 
+#include <array>
+#include <cstring>
+#include <mutex>
 #include <vector>
 
 namespace logic_compat::runtime
@@ -17,6 +20,43 @@ struct ProgramVars;
 using Entry = int (*)(int, char**, const char**, const char**);
 using Initializer = void (*)(int, const char* const*, const char**, const char**,
                              const ProgramVars*);
+
+std::mutex export_scope_mutex;
+const macho::BoundGraph* active_graph = nullptr;
+
+class ExportScope
+{
+  public:
+    explicit ExportScope(const macho::BoundGraph& bound)
+    {
+        const std::scoped_lock lock(export_scope_mutex);
+        if (!active_graph)
+        {
+            active_graph = &bound;
+            active_ = true;
+        }
+    }
+
+    ~ExportScope()
+    {
+        if (active_)
+        {
+            const std::scoped_lock lock(export_scope_mutex);
+            active_graph = nullptr;
+        }
+    }
+
+    ExportScope(const ExportScope&) = delete;
+    ExportScope& operator=(const ExportScope&) = delete;
+
+    [[nodiscard]] bool active() const noexcept
+    {
+        return active_;
+    }
+
+  private:
+    bool active_ = false;
+};
 
 void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t index,
                                std::vector<bool>& visited, std::vector<std::size_t>& order)
@@ -40,6 +80,40 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
 }
 
 } // namespace
+
+void* guest_dlsym(void* handle, const char* symbol) noexcept
+{
+    constexpr std::intptr_t darwin_rtld_default = -2;
+    if (reinterpret_cast<std::intptr_t>(handle) != darwin_rtld_default || !symbol)
+    {
+        return nullptr;
+    }
+    std::array<char, 4096> macho_name;
+    const auto length = ::strnlen(symbol, macho_name.size());
+    if (length == 0 || length == macho_name.size())
+    {
+        return nullptr;
+    }
+    macho_name[0] = '_';
+    std::memcpy(macho_name.data() + 1, symbol, length);
+    try
+    {
+        const std::scoped_lock lock(export_scope_mutex);
+        if (active_graph)
+        {
+            const auto address = active_graph->find_export({macho_name.data(), length + 1});
+            if (address && *address != 0)
+            {
+                return reinterpret_cast<void*>(*address);
+            }
+        }
+    }
+    catch (...)
+    {
+        // Lookup failures cannot unwind through a guest caller.
+    }
+    return nullptr;
+}
 
 std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, int argc,
                                                char** argv)
@@ -65,6 +139,12 @@ std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, i
     std::vector<std::size_t> order;
     append_dependencies_first(graph, 0, visited, order);
 
+    const ExportScope export_scope(bound);
+    if (!export_scope.active())
+    {
+        return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
+                                                 "another guest is already running"});
+    }
     prepare_guest_process(argc, argv);
     const auto pool = objc::darwin::pool_push();
     set_main_executable(graph.images.front().path);

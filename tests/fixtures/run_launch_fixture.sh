@@ -28,6 +28,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_stack_protector_app.c" -o "$scratch/stack_protector.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_assert_app.c" -o "$scratch/assert.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_dlsym_app.c" -o "$scratch/dlsym.o"
 
 build() {
     directory=$scratch/$1
@@ -187,6 +189,11 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 0 "$launcher" "$app" close 9>"$scratch/close-output"
     test "$(cat "$scratch/close-output")" = 'before close'
     echo "libSystem ($fixups): close releases fd 9, preserves guest errno on success and sets EBADF on a repeated close"
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main -export_dynamic \
+        -o "$scratch/$name/Dlsym" "$scratch/dlsym.o" "$scratch/$name/libdep.dylib" \
+        "$scratch/stubs/libSystem.B.dylib.tbd" "$scratch/stubs/CoreFoundation.tbd"
+    expect 0 "$launcher" "$scratch/$name/Dlsym"
+    echo "libSystem ($fixups): dlsym from initializer and LC_MAIN verifies guest and host exports and misses"
 
     # An initializer pointer outside code is refused before any guest code
     # runs: the dependency's initializer would trap.

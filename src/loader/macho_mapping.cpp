@@ -725,6 +725,24 @@ struct ProviderView
     const HostImage* host_image = nullptr;
 };
 
+const Segment* export_segment(const MappedImage& mapping, const Inspection& image,
+                              std::uint64_t value)
+{
+    const auto base = mapping.guest_base();
+    const auto segment = std::ranges::find_if(
+        image.segments,
+        [&](const Segment& candidate)
+        {
+            if (candidate.virtual_address < base || candidate.initial_protection == 0)
+            {
+                return false;
+            }
+            const auto begin = candidate.virtual_address - base;
+            return value >= begin && value - begin < candidate.virtual_size;
+        });
+    return segment == image.segments.end() ? nullptr : &*segment;
+}
+
 std::expected<std::vector<ResolvedBind>, ParseError>
 resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<ProviderView>> providers,
               std::uint64_t consumer_offset)
@@ -830,18 +848,9 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<Provide
         {
             return unsupported("unsupported export kind for " + import.symbol);
         }
-        const auto segment = std::ranges::find_if(
-            provider.inspection.segments,
-            [&](const Segment& candidate)
-            {
-                if (candidate.virtual_address < provider_base || candidate.initial_protection == 0)
-                {
-                    return false;
-                }
-                const auto begin = candidate.virtual_address - provider_base;
-                return symbol.value >= begin && symbol.value - begin < candidate.virtual_size;
-            });
-        if (segment == provider.inspection.segments.end())
+        const auto* const segment =
+            export_segment(provider.mapping, provider.inspection, symbol.value);
+        if (!segment)
         {
             return unsupported("export is outside accessible provider segments: " + import.symbol);
         }
@@ -990,33 +999,16 @@ MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mappin
                                       "LC_MAIN target is outside file-backed executable code"});
 }
 
-} // namespace
-
-BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
-                       std::vector<Inspection> inspections, InitializerPlan initializers,
-                       MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
-                       std::vector<BoundObjcDataImport> objc_data_imports) noexcept
-    : graph_(std::move(graph)), mappings_(std::move(mappings)),
-      inspections_(std::move(inspections)), initializers_(std::move(initializers)),
-      main_entry_(std::move(main_entry)), class_imports_(std::move(class_imports)),
-      objc_data_imports_(std::move(objc_data_imports))
-{
-}
-
-std::expected<std::byte*, ParseError>
-BoundGraph::writable_export(std::size_t image_index, std::string_view name, std::size_t width) const
+std::expected<std::optional<Export>, ParseError> mapped_export(const MappedImage& mapping,
+                                                               const Inspection& image,
+                                                               std::size_t dependency_count,
+                                                               std::string_view name)
 {
     const auto failure = [&](std::string_view reason)
     {
         return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
                                           std::string(name) + ": " + std::string(reason)});
     };
-    if (image_index >= mappings_.size() || width == 0)
-    {
-        return failure("invalid image index or write size");
-    }
-    const auto& image = inspections_[image_index];
-    const auto& mapping = mappings_[image_index];
     const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
     if (!image.exports_trie || linkedit == image.segments.end() ||
         !(linkedit->initial_protection & vm_read) ||
@@ -1036,9 +1028,40 @@ BoundGraph::writable_export(std::size_t image_index, std::string_view name, std:
     {
         return failure("export trie exceeds mapping");
     }
-    auto symbol = detail::lookup_export_in_trie(
-        Bytes(mapping.host_base() + trie_offset, size), name,
-        graph_.images[image_index].dependencies.size(), image.slice_offset + offset);
+    return detail::lookup_export_in_trie(Bytes(mapping.host_base() + trie_offset, size), name,
+                                         dependency_count, image.slice_offset + offset);
+}
+
+} // namespace
+
+BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
+                       std::vector<Inspection> inspections, InitializerPlan initializers,
+                       MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
+                       std::vector<BoundObjcDataImport> objc_data_imports,
+                       std::vector<HostExports> host_exports) noexcept
+    : graph_(std::move(graph)), mappings_(std::move(mappings)),
+      inspections_(std::move(inspections)), initializers_(std::move(initializers)),
+      main_entry_(std::move(main_entry)), class_imports_(std::move(class_imports)),
+      objc_data_imports_(std::move(objc_data_imports)), host_exports_(std::move(host_exports))
+{
+}
+
+std::expected<std::byte*, ParseError>
+BoundGraph::writable_export(std::size_t image_index, std::string_view name, std::size_t width) const
+{
+    const auto failure = [&](std::string_view reason)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
+                                          std::string(name) + ": " + std::string(reason)});
+    };
+    if (image_index >= mappings_.size() || width == 0)
+    {
+        return failure("invalid image index or write size");
+    }
+    const auto& image = inspections_[image_index];
+    const auto& mapping = mappings_[image_index];
+    auto symbol =
+        mapped_export(mapping, image, graph_.images[image_index].dependencies.size(), name);
     if (!symbol)
     {
         return std::unexpected(std::move(symbol.error()));
@@ -1067,6 +1090,48 @@ BoundGraph::writable_export(std::size_t image_index, std::string_view name, std:
         }
     }
     return failure("provider slot does not fit in writable data");
+}
+
+std::expected<std::uintptr_t, ParseError> BoundGraph::find_export(std::string_view name) const
+{
+    for (std::size_t index = 0; index < graph_.images.size(); ++index)
+    {
+        const auto& node = graph_.images[index];
+        if (node.host_provided)
+        {
+            const auto& exports = host_exports_[index];
+            const auto found = std::ranges::find(exports, name, &HostExports::value_type::first);
+            if (found != exports.end())
+            {
+                return found->second;
+            }
+            continue;
+        }
+        const auto& image = inspections_[index];
+        if (!image.exports_trie)
+        {
+            continue;
+        }
+        const auto& mapping = mappings_[index];
+        auto symbol = mapped_export(mapping, image, node.dependencies.size(), name);
+        if (!symbol)
+        {
+            return std::unexpected(std::move(symbol.error()));
+        }
+        if (*symbol)
+        {
+            const auto& entry = **symbol;
+            if (entry.kind != ExportKind::regular || entry.resolver_offset ||
+                !export_segment(mapping, image, entry.value))
+            {
+                return std::unexpected(
+                    ParseError{ErrorCode::unsupported_binding, image.slice_offset,
+                               "unsupported mapped export: " + std::string(name)});
+            }
+            return reinterpret_cast<std::uintptr_t>(mapping.host_base() + entry.value);
+        }
+    }
+    return 0;
 }
 
 std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
@@ -1117,6 +1182,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         return std::unexpected(std::move(graph.error()));
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
+    std::vector<BoundGraph::HostExports> host_exports(graph->images.size());
     InitializerPlan initializers;
     MainEntryPlan main_entry;
     std::vector<BoundClassImport> class_imports;
@@ -1130,6 +1196,13 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         if (node.host_provided)
         {
             staged[index].emplace(detail::ImageStager::host_placeholder());
+            const auto& host = *hosts_by_name.find(node.path.native())->second;
+            auto& exports = host_exports[index];
+            exports.reserve(host.symbols.size());
+            for (const auto& symbol : host.symbols)
+            {
+                exports.emplace_back(symbol.name, symbol.address);
+            }
             continue;
         }
         const auto with_path = [&](ParseError error)
@@ -1267,7 +1340,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     }
     return BoundGraph(std::move(*graph), std::move(mappings), std::move(inspections),
                       std::move(initializers), std::move(main_entry), std::move(class_imports),
-                      std::move(objc_data_imports));
+                      std::move(objc_data_imports), std::move(host_exports));
 }
 
 } // namespace logic_compat::macho

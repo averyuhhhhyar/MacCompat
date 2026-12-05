@@ -549,6 +549,28 @@ existing I/O boundary while guest cancellation is unavailable. No
 Darling code was imported. The project fixture does not exercise
 kqueue, guarded descriptors, or native macOS behavior.
 
+### Guest `dlsym(RTLD_DEFAULT)`
+
+At the [`darling-dyld` pin](https://github.com/darlinghq/darling-dyld/tree/d3b7b84eeaa87c5ff666e454996ab7601a369649),
+`include/dlfcn.h` defines `RTLD_DEFAULT` as `(void*)-2`.
+`src/dyldAPIsInLibSystem.cpp` forwards `dlsym` to the active dyld
+implementation. The lookup in `dyld3/APIs.cpp` and the older path in
+`src/dyldAPIs.cpp` both add the Mach-O underscore and search exports in
+the loaded image namespace. They return a code or data address on a hit
+and null on a miss. The dyld3 path skips images hidden from flat
+lookup and applies interposition. The sources and header carry Apple
+APSL 2.0 notices. The Apple APSL 2.0 test under
+`unit-tests/test-cases/dlsym-RTLD_DEFAULT` checks executable precedence
+over a loaded bundle and dylib; it requires Darwin's build tools and
+`dlopen`.
+
+MacCompat uses the existing loader's export-trie parser and bound
+image graph, and copies declared host export names at bind time.
+The project fixture tests executable precedence, mapped code and data,
+host data-slot identity and misses in both fixup formats. No dyld source
+or headers were imported, and the upstream `dlopen` test and native macOS
+comparison were not run.
+
 ### libSystem stack protection
 
 The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)

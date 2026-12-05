@@ -736,6 +736,60 @@ std::vector<std::byte> symbol_provider(std::string_view symbol)
     return bytes;
 }
 
+TEST_F(MachOGraph, ResolvesMappedExportsAndRejectsMalformedTrie)
+{
+    using logic_compat::macho::bind_graph;
+    constexpr std::string_view name = "_exported_data";
+    auto bytes = symbol_provider(name);
+    write("valid", bytes);
+    const auto valid = bind_graph(root_ / "valid", root_);
+    ASSERT_TRUE(valid) << valid.error().message;
+    const auto found = valid->find_export(name);
+    ASSERT_TRUE(found) << found.error().message;
+    EXPECT_EQ(*found, reinterpret_cast<std::uintptr_t>(valid->mappings().front().host_base() +
+                                                       3 * page + 32));
+    const auto missing = valid->find_export("_absent");
+    ASSERT_TRUE(missing);
+    EXPECT_EQ(*missing, 0U);
+
+    bytes[graph_exports + 4 + name.size()] = std::byte{0xff};
+    write("malformed", bytes);
+    const auto malformed = bind_graph(root_ / "malformed", root_);
+    ASSERT_TRUE(malformed) << malformed.error().message;
+    EXPECT_FALSE(malformed->find_export(name));
+}
+
+TEST_F(MachOGraph, SnapshotsOnlyLoadedHostExports)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::bind_graph;
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::HostSymbol;
+    auto bytes = binding_provider(false);
+    graph_dependency_commands(bytes, {"/usr/lib/Loaded.dylib"}, false);
+    write("entry", bytes);
+    std::uint64_t host_data = 47;
+    const auto address = reinterpret_cast<std::uintptr_t>(&host_data);
+    constexpr std::string_view name = "_host_export_with_owned_storage";
+    const auto bound = [&]
+    {
+        const std::string borrowed_name(name);
+        const std::array loaded{HostSymbol{borrowed_name, address, sizeof(host_data)}};
+        const std::array unused{HostSymbol{"_unused_host_export", address, sizeof(host_data)}};
+        const std::array providers{HostImage{"/usr/lib/Loaded.dylib", loaded},
+                                   HostImage{"/usr/lib/Unused.dylib", unused}};
+        return bind_graph(root_ / "entry", root_, AbsoluteInstallNames::under_provider_root,
+                          providers);
+    }();
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto loaded = bound->find_export(name);
+    ASSERT_TRUE(loaded) << loaded.error().message;
+    EXPECT_EQ(*loaded, address);
+    const auto unused = bound->find_export("_unused_host_export");
+    ASSERT_TRUE(unused);
+    EXPECT_EQ(*unused, 0U);
+}
+
 TEST_F(MachOGraph, SnapshotsOnlyExactStrongObjcDataBindsWithoutChangingTargets)
 {
     using logic_compat::macho::ObjcDataBindKind;
