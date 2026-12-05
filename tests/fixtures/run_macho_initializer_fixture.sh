@@ -71,6 +71,7 @@ build_bridge_fixture objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_fi
 build_bridge_fixture static_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 build_bridge_fixture relative_objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_static_fixture.m
 build_bridge_fixture cfstring macho_cfstring_bridge.c MACCOMPAT_GRAPH_CFSTRING macho_cfstring_fixture.c
+build_bridge_fixture runloop macho_run_loop_bridge.c MACCOMPAT_GRAPH_RUN_LOOP macho_run_loop_fixture.c
 
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"

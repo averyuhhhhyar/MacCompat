@@ -73,7 +73,7 @@ add_library(logic_objc src/objc/image.cpp src/objc/runtime.cpp)
 target_include_directories(logic_objc PUBLIC include)
 target_link_libraries(logic_objc PUBLIC logic_macho PRIVATE logic_warnings logic_options)
 
-add_library(logic_corefoundation src/corefoundation/string.cpp)
+add_library(logic_corefoundation src/corefoundation/run_loop.cpp src/corefoundation/string.cpp)
 target_include_directories(logic_corefoundation PUBLIC include)
 target_link_libraries(logic_corefoundation PRIVATE logic_warnings logic_options)
 

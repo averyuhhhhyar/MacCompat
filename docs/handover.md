@@ -180,8 +180,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   The [CoreFoundation fixture](research/loader-baseline.md#corefoundation-string-fixture)
   creates, measures, and releases owned UTF-8 strings through three bound
   imports. It does not provide Foundation or a general CF runtime.
-  C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
-  graphics and audio compatibility have not started.
+  The [run-loop fixture](research/loader-baseline.md#corefoundation-run-loop-source-fixture)
+  delivers one signaled source callback and stops from that callback.
+  See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.
 

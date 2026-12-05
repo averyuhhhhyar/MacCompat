@@ -21,9 +21,10 @@ extern "C"
     MaccompatCFStringRef logic_compat_cf_string_create_with_c_string(
         MaccompatCFAllocatorRef allocator, const char* string, MaccompatCFStringEncoding encoding);
 
-    // Counts UTF-16 code units. Both calls require a live string from this API.
+    // Counts UTF-16 code units in a live string from this API.
     MaccompatCFIndex logic_compat_cf_string_get_length(MaccompatCFStringRef string);
-    void logic_compat_cf_release(const void* string);
+    // Releases an owned reference to a supported, live CoreFoundation object.
+    void logic_compat_cf_release(const void* object);
 
 #ifdef __cplusplus
 }

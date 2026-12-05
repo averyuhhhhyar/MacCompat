@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/corefoundation/string.h>
 
+#include "object_internal.hpp"
+#include "string_internal.hpp"
+
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -9,13 +12,20 @@
 #include <string_view>
 #include <utility>
 
-struct MaccompatCFString
-{
-    std::u16string contents;
-};
-
 namespace
 {
+
+using logic_compat::cf::detail::from_handle;
+using logic_compat::cf::detail::Object;
+using logic_compat::cf::detail::to_handle;
+
+struct String final : Object
+{
+    explicit String(std::u16string value) : contents(std::move(value))
+    {
+    }
+    std::u16string contents;
+};
 
 static_assert(sizeof(MaccompatCFIndex) == 8);
 static_assert(sizeof(MaccompatCFStringEncoding) == 4);
@@ -97,7 +107,7 @@ MaccompatCFStringRef logic_compat_cf_string_create_with_c_string(MaccompatCFAllo
         {
             return nullptr;
         }
-        return new MaccompatCFString{std::move(contents)};
+        return to_handle<MaccompatCFStringRef>(new String(std::move(contents)));
     }
     catch (const std::bad_alloc&)
     {
@@ -111,14 +121,19 @@ MaccompatCFIndex logic_compat_cf_string_get_length(MaccompatCFStringRef string)
     {
         std::abort();
     }
-    return static_cast<MaccompatCFIndex>(string->contents.size());
+    return static_cast<MaccompatCFIndex>(from_handle<String>(string)->contents.size());
 }
 
-void logic_compat_cf_release(const void* string)
+void logic_compat_cf_release(const void* object)
 {
-    if (!string)
+    if (!object)
     {
         std::abort();
     }
-    delete static_cast<MaccompatCFStringRef>(string);
+    static_cast<const Object*>(object)->release();
+}
+
+bool logic_compat::cf::detail::is_default_run_loop_mode(MaccompatCFStringRef string) noexcept
+{
+    return string && from_handle<String>(string)->contents == u"kCFRunLoopDefaultMode";
 }

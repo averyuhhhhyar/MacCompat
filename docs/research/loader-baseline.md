@@ -436,6 +436,22 @@ one owned reference per creation. Custom allocators, other encodings,
 `CFRetain`, generic CF object lifetime, constant strings and Objective-C
 bridging remain unsupported. Inputs are capped at 1 MiB.
 
+### CoreFoundation run-loop source fixture
+
+The SDK-free Intel fixture binds the current-loop, source, and stop calls
+through a project-owned provider. It adds one version-0 source to the
+default mode, signals it twice, and releases the creating reference.
+The loop retains the source, clears its coalesced signal, and calls the
+guest `perform(info)` exactly once. That callback calls `CFRunLoopStop`.
+The guest observes `Stopped` (2), then `TimedOut` (3) when polling the
+now-unsignaled source, and `Finished` (1) after removing it. A version-1
+context is rejected. The fixture passes under ASan+UBSan with leak
+detection enabled.
+
+The adapter supports only the owning thread, one source, default mode,
+and runs of up to one second. Cross-thread wakeups, timers, nested loops,
+and GUI integration are tracked in [DEFECTS.md](../../DEFECTS.md).
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and

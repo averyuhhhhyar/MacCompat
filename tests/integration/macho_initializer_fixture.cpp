@@ -6,6 +6,7 @@
 
 #include "../fixtures/macho_cfstring_fixture.h"
 #include "../fixtures/macho_objc_fixture.h"
+#include "../fixtures/macho_run_loop_fixture.h"
 #include "../fixtures/macho_write_fixture.h"
 
 #include <algorithm>
@@ -821,6 +822,75 @@ TEST(MachOInitializerFixtureDeathTest, CoreFoundationCreatesMeasuresAndReleasesU
                 "guest CFString lengths and invalid-input checks matched");
     std::cout << "Mach-O CFString: UTF-16 lengths 4 and 0; released both strings; "
                  "rejected malformed UTF-8 and unsupported encoding\n";
+}
+
+int run_source_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "runloop";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_runloop.dylib", sentinels, offsets))
+    {
+        return EXIT_FAILURE;
+    }
+    auto* const bridge_slot = writable_fixture_slot(
+        *bound, provider_index, "_maccompat_fixture_host_run_loop", sizeof(MaccompatRunLoopBridge));
+    const auto* const result_slot = writable_fixture_slot(
+        *bound, 0, "_maccompat_fixture_run_loop_result", sizeof(MaccompatRunLoopResult));
+    if (!bridge_slot || !result_slot)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto mode = logic_compat_cf_string_create_with_c_string(
+        nullptr, "kCFRunLoopDefaultMode", MACCOMPAT_CF_STRING_ENCODING_UTF8);
+    if (!mode)
+    {
+        return EXIT_FAILURE;
+    }
+    const MaccompatRunLoopBridge bridge{logic_compat_cf_run_loop_get_current,
+                                        logic_compat_cf_run_loop_source_create,
+                                        logic_compat_cf_run_loop_add_source,
+                                        logic_compat_cf_run_loop_remove_source,
+                                        logic_compat_cf_run_loop_source_signal,
+                                        logic_compat_cf_run_loop_run_in_mode,
+                                        logic_compat_cf_run_loop_stop,
+                                        logic_compat_cf_release,
+                                        mode};
+    std::memcpy(bridge_slot, &bridge, sizeof(bridge));
+    const auto status = invoke_fixture_main(*bound, sentinels, offsets);
+    logic_compat_cf_release(mode);
+    MaccompatRunLoopResult result{};
+    std::memcpy(&result, result_slot, sizeof(result));
+    if (status != 73 || result.calls != 1 || result.stopped != MACCOMPAT_CF_RUN_LOOP_STOPPED ||
+        result.unsignaled != MACCOMPAT_CF_RUN_LOOP_TIMED_OUT ||
+        result.removed != MACCOMPAT_CF_RUN_LOOP_FINISHED)
+    {
+        std::cerr << "unexpected guest run-loop outcome: " << result.calls << " calls; status "
+                  << result.stopped << ", " << result.unsignaled << ", " << result.removed << '\n';
+        return EXIT_FAILURE;
+    }
+    std::cerr << "guest run-loop callback and stop matched\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, CoreFoundationSourceDeliversOnceAndStops)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::exit(run_source_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "guest run-loop callback and stop matched");
+    std::cout << "Mach-O CFRunLoop: two signals, one callback; stopped (2), then timed out (3), "
+                 "then finished (1) after removal\n";
 }
 
 } // namespace

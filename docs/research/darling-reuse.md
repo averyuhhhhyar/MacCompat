@@ -286,3 +286,19 @@ The full Darling framework links against Darwin `objc`, `system`, and
 MacCompat implements an independent UTF-8/default-allocator string subset
 using owned UTF-16 storage. No upstream source, headers, or Unicode resources
 were imported.
+
+## CoreFoundation run-loop sources
+
+At the same CoreFoundation pin, Apple-origin APSL 2.0
+[`CFRunLoop.c`](https://github.com/darlinghq/darling-corefoundation/blob/5e72ecad5758ed2cd78338312e0e88760fb31e27/CFRunLoop.c)
+retains scheduled sources, marks a version-0 source signaled, clears the
+signal before calling `perform(info)`, and sets the active loop's stop flag
+in `CFRunLoopStop`. The resolved
+[`CFRunLoop.h`](https://github.com/darlinghq/darling-swift-corelibs-foundation/blob/bec43f6507ca3f8373b51e97b1cfb80b58ce8845/CoreFoundation/RunLoop.subproj/CFRunLoop.h)
+has Apache 2.0 with Runtime Library Exception notices; it documents the
+source context layout and run result codes.
+
+Darling's implementation depends on Mach ports, CF runtime collections,
+timers and runtime thread integration. MacCompat uses an independent,
+same-thread implementation for one default-mode source. No Darling
+or Apple code was imported.
