@@ -388,6 +388,24 @@ the descriptor and filesystem adapters; there is no guest credential
 virtualization. `launch.fixture` checks `id -u` and unchanged guest
 errno in both fixup formats.
 
+## libSystem formatted string input
+
+`sscanf` takes C string pointers in RDI and RSI and returns the signed
+assignment count (or `EOF`) in EAX. For the `"%d.%d.%d"` call observed
+in KCVisualizer and Sparkle, the three output pointers are passed in
+RDX, RCX and R8 and AL is zero. The variadic adapter passes the native
+Intel argument list to host `vsscanf`; it never passes a guest `FILE`.
+EOF and matching failures preserve guest errno unless the host scan
+sets an error. A null input or format returns EOF with Darwin `EFAULT`,
+a compatibility-layer check.
+
+The launcher fixture checks complete and partial version scans, input
+mismatch and EOF, untouched output fields, and a five-output call
+that uses the stack in both fixup formats. Host format and locale
+rules apply; Darwin-specific extensions and other format differences
+have not been validated. The verified GCC/glibc build links
+`__isoc23_vsscanf@GLIBC_2.38`.
+
 ## Distributed keyboard-layout notification
 
 The GUI build exports `CFNotificationCenterGetDistributedCenter`,
@@ -882,6 +900,7 @@ and some contracts:
 | `mkdtemp`, `mkstemps` | [Six-placeholder temporary paths and suffixes](#libsystem-temporary-paths) |
 | `mach_absolute_time`, `mach_timebase_info` | [Monotonic ticks and their conversion](#mach-absolute-time-and-timebase) |
 | `open` | [Common Darwin flags and link descriptors](#libsystem-descriptor-opening) |
+| `sscanf` | [Variadic formatted string input](#libsystem-formatted-string-input) |
 | `exit`, `abort` | The host's |
 | `__stack_chk_guard`, `__stack_chk_fail` | [Intel guest stack protection](#libsystem-stack-protection) |
 | `__assert_rtn` | [Assertion diagnostics and `SIGABRT`](#libsystem-assertion-failure), including the legacy function sentinel |

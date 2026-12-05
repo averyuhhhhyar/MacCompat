@@ -10,6 +10,8 @@ extern int getpid(void);
 extern unsigned int geteuid(void);
 extern long write(int descriptor, const void* buffer, unsigned long length);
 extern int close(int descriptor);
+extern int guest_sscanf(const char* input, const char* format, ...) __asm__("_sscanf")
+    __attribute__((format(scanf, 2, 3)));
 extern int* __error(void);
 extern void* malloc(unsigned long size);
 extern void* calloc(unsigned long count, unsigned long size);
@@ -120,6 +122,38 @@ static int check_memory(const char* text)
     return ok && strchr(text, '/') == text + 2 && strrchr(text, '/') == text + length - 2;
 }
 
+static int check_scan(const char* version)
+{
+    const char* const format = "%d.%d.%d";
+    int values[5] = {-1, -1, -1, -1, -1};
+    int* const error = __error();
+    *error = 123;
+    if (guest_sscanf(version, format, &values[0], &values[1], &values[2]) != 3 || values[0] != 13 ||
+        values[1] != 5 || values[2] != 1 || *error != 123)
+    {
+        return 25;
+    }
+    if (guest_sscanf(" +2.-3.beta", format, &values[0], &values[1], &values[2]) != 2 ||
+        values[0] != 2 || values[1] != -3 || values[2] != 1 || *error != 123)
+    {
+        return 26;
+    }
+    if (guest_sscanf("beta", format, &values[0], &values[1], &values[2]) != 0 ||
+        guest_sscanf("", format, &values[0], &values[1], &values[2]) != -1 || values[0] != 2 ||
+        values[1] != -3 || values[2] != 1 || *error != 123)
+    {
+        return 27;
+    }
+    if (guest_sscanf("1 2 3 4 5", "%d %d %d %d %d", &values[0], &values[1], &values[2], &values[3],
+                     &values[4]) != 5 ||
+        values[0] != 1 || values[1] != 2 || values[2] != 3 || values[3] != 4 || values[4] != 5 ||
+        *error != 123)
+    {
+        return 28;
+    }
+    return 0;
+}
+
 int main(int argc, char** argv, char** envp, char** apple)
 {
     if (launch_dep_order != 1 || initializer_order != 2)
@@ -185,6 +219,10 @@ int main(int argc, char** argv, char** envp, char** apple)
     if (same(argv[1], "random") && argc == 2)
     {
         return check_uniform_random() ? 0 : 19;
+    }
+    if (same(argv[1], "scan") && argc == 3)
+    {
+        return check_scan(argv[2]);
     }
     if (same(argv[1], "close") && argc == 2)
     {

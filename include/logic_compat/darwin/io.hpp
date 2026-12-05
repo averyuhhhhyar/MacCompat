@@ -44,4 +44,6 @@ namespace logic_compat::darwin
 [[nodiscard]] auto tell_stream(void* stream) noexcept -> i64;
 void rewind_stream(void* stream) noexcept;
 
+[[nodiscard]] auto scan_string(const char* input, const char* format, ...) noexcept -> i32;
+
 } // namespace logic_compat::darwin

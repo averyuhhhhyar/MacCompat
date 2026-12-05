@@ -924,6 +924,24 @@ KeyCastr did not execute its observer code or open a window.
 KCVisualizer's Intel call passes `"%d.%d.%d"` and three integer output
 addresses when parsing a version string.
 
+### KeyCastr after formatted string input
+
+With the [`sscanf` adapter](host-frameworks.md#libsystem-formatted-string-input),
+unmodified KeyCastr 0.11.1 under private Xvfb advanced past KCVisualizer's
+import. Release and ASan+UBSan exited 1 before `LC_MAIN` at:
+
+```text
+Sparkle: missing strong import _NSImageNameApplicationIcon from host image /System/Library/Frameworks/AppKit.framework/Versions/C/AppKit
+```
+
+The version scans ran in SDK-free guests, not in the original app.
+No window opened. Sloth still stops at `_objc_exception_throw`.
+Sparkle loads the contents of the missing pointer slot and passes
+the resulting name to `+[NSImage imageNamed:]`. GNUstep's
+`NSApplication` names its application icon `NSApplicationIcon`;
+an adapter still needs to verify that the guest lookup returns the
+appropriate icon.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

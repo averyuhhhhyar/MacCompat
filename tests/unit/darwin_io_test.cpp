@@ -177,6 +177,29 @@ TEST(DarwinStreamRead, TranslatesPipeErrorsAndRewindClearsTheStreamError)
     *logic_compat_darwin_error() = 0;
 }
 
+TEST(DarwinScan, DistinguishesEndOfInputFromInvalidPointers)
+{
+    i32 output = 42;
+    *logic_compat_darwin_error() = 123;
+    errno = ERANGE;
+    const auto eof = logic_compat::darwin::scan_string("", "%d", &output);
+    const auto guest_eof_errno = *logic_compat_darwin_error();
+    const auto host_eof_errno = errno;
+    errno = ERANGE;
+    const auto invalid = logic_compat::darwin::scan_string(nullptr, "%d", &output);
+    const auto guest_invalid_errno = *logic_compat_darwin_error();
+    const auto host_invalid_errno = errno;
+    *logic_compat_darwin_error() = 0;
+
+    EXPECT_EQ(eof, EOF);
+    EXPECT_EQ(guest_eof_errno, 123);
+    EXPECT_EQ(host_eof_errno, ERANGE);
+    EXPECT_EQ(invalid, EOF);
+    EXPECT_EQ(guest_invalid_errno, 14);
+    EXPECT_EQ(host_invalid_errno, ERANGE);
+    EXPECT_EQ(output, 42);
+}
+
 TEST(DarwinProcess, GetpidIsTheHostProcess)
 {
     EXPECT_EQ(logic_compat_darwin_getpid(), ::getpid());

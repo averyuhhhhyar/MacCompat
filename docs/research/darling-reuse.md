@@ -569,6 +569,21 @@ The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
 disk image; the Linux fixture instead uses `/dev/full`, and a unit
 test uses a nonblocking pipe. No native macOS test was run.
 
+### libSystem formatted string input
+
+At the [`darling-Libc` pin](https://github.com/darlinghq/darling-Libc/tree/c0cd6950468ffbc0b29ef37322badee49da61054),
+`stdio/FreeBSD/sscanf.c` consumes the native argument list and delegates
+to `vsscanf_l` in the current locale. `vsscanf.c` builds a Darwin
+`FILE` over the input string, then invokes the scanner in `vfscanf.c`.
+These files carry Berkeley notices with individual contributor
+attributions (Chris Torek and Donn Seeley for the entry points).
+
+MacCompat follows the variadic forwarding approach but uses host
+`vsscanf`, avoiding Darwin `FILE`, locale internals, and a second
+formatted-input parser. It preserves host errno and reports host
+errors in the guest errno slot. No source or headers were copied,
+and no native macOS differential test was run.
+
 ### Distributed keyboard-layout notification
 
 At the pinned [`darling-swift-corelibs-foundation` revision](https://github.com/darlinghq/darling-swift-corelibs-foundation/blob/bec43f6507ca3f8373b51e97b1cfb80b58ce8845/CoreFoundation/AppServices.subproj/CFNotificationCenter.h),

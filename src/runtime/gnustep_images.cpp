@@ -398,6 +398,7 @@ struct Tables
         system.push_back(function("_fseek", &darwin::seek_stream));
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));
+        system.push_back(function("_sscanf", &darwin::scan_string));
         system.push_back(function("_dlsym", &guest_dlsym));
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));

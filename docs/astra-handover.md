@@ -592,14 +592,29 @@ GCC build took 41.95 s, did no work on a no-op rebuild, and passed
 31/31 in 34.01 s. The launcher and descriptor fixtures still passed
 with AppKit disabled.
 
+The `sscanf` checkpoint verifies the observed Intel version scan,
+matching failure, EOF and a call with stack-passed outputs in both
+fixup formats. Release rebuilt in 1.82 s (179 ms to compile `io.cpp`,
+10 ms to link `macho-run`). Unmodified KeyCastr now stops at
+`_NSImageNameApplicationIcon` before `LC_MAIN`.
+A native version-scan benchmark measured 52.3 ns through libc and
+58.0 ns through the adapter (nine paired runs of 200,000 scans;
+paired median difference 4.5 ns).
+The focused launcher and I/O tests also passed without AppKit.
+Under Xvfb, the unmodified KeepingYouAwake Launcher still reaches
+`LC_MAIN` and exits 0.
+Release, ASan+UBSan with leak detection, TSan, and a clean
+network-isolated GCC build each passed 31/31. The offline build
+took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
+
 ## Engineering priorities
 
 1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
    stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
    in item 3 before treating that symbol as supported.
-   In parallel, [KeyCastr](research/independent-gui-app.md#keycastr-after-xkb-layout-observer-delivery)
-   stops at `_sscanf`. Verify its observed formats and the Intel variadic
-   ABI before adding the export.
+   In parallel, [KeyCastr](research/independent-gui-app.md#keycastr-after-formatted-string-input)
+   stops at Sparkle's `_NSImageNameApplicationIcon`. Check its AppKit
+   ABI and named-image behavior before adding the data export.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one

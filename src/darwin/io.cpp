@@ -470,3 +470,22 @@ void logic_compat::darwin::rewind_stream(void* stream) noexcept
     ::funlockfile(file);
     (void)status;
 }
+
+auto logic_compat::darwin::scan_string(const char* input, const char* format, ...) noexcept -> i32
+{
+    static_assert(EOF == -1);
+    if (!input || !format)
+    {
+        darwin_errno = darwin_efault;
+        return EOF;
+    }
+    const i32 saved_errno = errno;
+    errno = 0;
+    std::va_list arguments;
+    va_start(arguments, format);
+    const auto assigned = std::vsscanf(input, format, arguments);
+    va_end(arguments);
+    // EOF and a conversion mismatch need not set errno.
+    finish_io_call(saved_errno, errno != 0);
+    return assigned;
+}

@@ -273,6 +273,8 @@ for fixups in -fixup_chains -no_fixup_chains; do
     echo "libSystem ($fixups): __bzero clears the exact range and returns the destination in RAX"
     expect 0 "$launcher" "$app" random
     echo "libSystem ($fixups): arc4random_uniform handles zero and unit bounds and stays below positive bounds through UINT32_MAX"
+    expect 0 "$launcher" "$app" scan 13.5.1
+    echo "libSystem ($fixups): sscanf verifies version parsing, partial matches, EOF and stack varargs"
     expect 0 "$launcher" "$app" close 9>"$scratch/close-output"
     test "$(cat "$scratch/close-output")" = 'before close'
     echo "libSystem ($fixups): close releases fd 9, preserves guest errno on success and sets EBADF on a repeated close"
