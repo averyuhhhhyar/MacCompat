@@ -6,9 +6,11 @@ the project filesystem; 29 GiB RAM, 20 GiB available, 8 GiB swap. The preset bui
 is four jobs. Inventory commands: `uname -a`, `cat /etc/os-release`, `lscpu`, `id`,
 `df -h . /tmp`, `free -h`, `nproc`, `sudo -n -l`.
 
-The bootstrap user was unprivileged; sudo requires interactive authentication. No system
-packages, kernel settings, shell profiles or user-wide Git settings were changed. There was no
-repository. `AGENTS.md` and a local disk image predated setup; `*.dmg` is ignored. Initial
+The bootstrap user was unprivileged; sudo requires interactive authentication. During
+initial setup, no system packages, kernel settings, shell profiles or user-wide Git settings
+were changed. Later, at the user's request, global Git identity was set to `ave` and
+`68245869+averyuhhhhyar@users.noreply.github.com`. There was no repository. `AGENTS.md` and a
+local disk image predated setup; `*.dmg` is ignored. Initial
 and final SHA-256 of `AGENTS.md`: `84640bb8c9241763e63a9e4e2686052a03d4990eed829719969f2015289782d5`.
 An extra blank line was appended by the harness during the session, then restored after
 the user authorized completing the local commit.
