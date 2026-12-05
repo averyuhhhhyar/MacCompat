@@ -13,3 +13,5 @@ third_party/libobjc2/** -text -whitespace
 third_party/robin-map/** -text -whitespace
 third_party/gnustep-make/** -text -whitespace
 third_party/gnustep-base/** -text -whitespace
+third_party/gnustep-gui/** -text -whitespace
+third_party/gnustep-back/** -text -whitespace
