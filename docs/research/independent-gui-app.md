@@ -882,6 +882,8 @@ removal. Its Intel registration passes
 `kTISNotifySelectedKeyboardInputSourceChanged`, a null object filter,
 and suspension behavior `4`. The existing XKB layout snapshot supplies
 the name and current layout; it does not yet deliver change callbacks.
+The four in-process images (KeyCastr, KCVisualizer, ShortcutRecorder
+and Sparkle) report 79 strong misses in the stub audit.
 
 ### Sloth after the Mach time exports
 
@@ -900,6 +902,11 @@ in both fixup formats; Sloth did not open a window.
 The following `_open` checkpoint exercises Sparkle's `O_SYMLINK`
 descriptor path in a fixture. Unmodified Sloth still stops at
 `_objc_exception_throw`; it has not executed its open call.
+The final stub audit found 46 strong misses, including the known
+`NSLayoutConstraint` false positive. Of the 23 libSystem misses, three
+belong to Sparkle (`sscanf`, `statfs$INODE64`, and `sysctlbyname`).
+The final Release and ASan+UBSan runs reproduced the same binding
+stops for both Sloth and KeyCastr under private Xvfb.
 
 ## Gaps as recorded before that run
 

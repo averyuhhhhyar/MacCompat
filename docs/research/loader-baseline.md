@@ -1424,10 +1424,9 @@ APIs run at startup or which providers are loaded later.
   reaches `LC_MAIN`, loads its main nib and exits 0 through `terminate:`.
   It is a background helper; its request to launch the enclosing app fails.
 - [ ] Run an unmodified windowed Intel application through startup, input,
-  repaint and close. [Sloth](independent-gui-app.md#sloth-after-the-libsystem-stream-read-exports)
-  stops at Sparkle's `_geteuid` import;
-  [KeyCastr](independent-gui-app.md#sparkle-after-webkit) stops at discovery
-  of Core Data, from which ShortcutRecorder imports `NSAttributeDescription`.
+  repaint and close. [Sloth](../../DEFECTS.md) still stops during binding;
+  [KeyCastr](independent-gui-app.md#keycastr-after-coredata-binding-descriptors)
+  passes CoreData discovery and stops binding a notification-center import.
   Neither has reached `LC_MAIN`.
 
 #### Logic requirements still unverified

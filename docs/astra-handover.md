@@ -15,12 +15,71 @@ launcher's own process on the Linux stack. Guest code is trusted.
 ```sh
 cmake --preset asan -B build/asan-guest-fixture -DLOGIC_TEST_GUEST_INITIALIZERS=ON
 cmake --build build/asan-guest-fixture
+scratch=$(mktemp -d /tmp/opencode/mc.XXXXXX)
 ASAN_OPTIONS=exitcode=86:detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
-    xvfb-run -a -s '-screen 0 1024x768x24' ctest --test-dir build/asan-guest-fixture
+    env -u TEMP -u TMP TMPDIR="$scratch" LOGIC_TEST_LAYOUT_Y=y \
+    xvfb-run -a -s '-screen 0 1024x768x24 -noreset' \
+    ctest --test-dir build/asan-guest-fixture --output-on-failure
 ```
 
 Without `xvfb-run` the AppKit tests connect to whatever `DISPLAY` names.
 Without a display they are skipped.
+Use the same short-scratch recipe for the Release and TSan presets and
+separate build directories. GNUstep Base 1.32 builds service-port socket
+paths below its temporary directory. In the prior failing Release run,
+the logged path ending in `NSMessagePort/ports/` was exactly 107 bytes:
+the socket filename had been truncated. Both affected AppKit tests
+passed with a short path. GNUstep checks `TEMP` and `TMP` before `TMPDIR`.
+On hosts where `/tmp` is quota-constrained, use a short symlink to a
+private on-disk directory for test `TMPDIR`. The first parallel matrix
+on this host hit the quota, leaving truncated TSan fixture files and
+failed X connections:
+
+```sh
+disk_scratch=$(mktemp -d "$PWD/build/gui-scratch.XXXXXX")
+short_scratch=$(mktemp -d /tmp/opencode/mc.XXXXXX)
+ln -s "$disk_scratch" "$short_scratch/rt"
+```
+
+Pass `TMPDIR="$short_scratch/rt"` to the CTest invocation above. Keep
+compiler temporaries directly on disk; they don't need a short path.
+
+For focused verification, use the same CTest invocation with
+`-R '^(darwin-io\.unit|macho-inspector\.unit|launch\.fixture|coredata\.descriptors)$'`.
+Both `launch.fixture` and `coredata.descriptors` link and run chained
+and legacy-fixup guests. For the clean offline check on this host:
+
+```sh
+work=$(mktemp -d "$PWD/build/offline.XXXXXX")
+mkdir "$work/source" "$work/out"
+git archive HEAD | tar -x -C "$work/source"
+fixture_tools=/tmp/opencode/maccompat-fixture/tools
+PATH="$fixture_tools/usr/bin:$PATH" \
+    bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp \
+    --ro-bind "$fixture_tools" "$fixture_tools" --bind "$work/out" "$work/out" \
+    --setenv TMPDIR /tmp --setenv CCACHE_DISABLE 1 --setenv LOGIC_TEST_LAYOUT_Y y \
+    --unsetenv TEMP --unsetenv TMP --chdir "$work/source" \
+    sh -eu -c '
+        cmake --preset dev -B "$1" -DLOGIC_TEST_GUEST_INITIALIZERS=ON \
+            -DLOGIC_GNUSTEP_DEV_PREFIX="$2"
+        cmake --build "$1" -j4
+        xvfb-run -a -s "-screen 0 1024x768x24 -noreset" \
+            ctest --test-dir "$1" --output-on-failure
+    ' sh "$work/out" "$PWD/.local-tools/sysroot/usr"
+```
+
+For an unmodified-app check, use a fresh short scratch directory and
+the Release launcher. Keep the `.app` and its original bundled
+frameworks together outside Git:
+
+```sh
+scratch=$(mktemp -d /tmp/opencode/mc.XXXXXX)
+env -u GNUSTEP_HOME -u TEMP -u TMP TMPDIR="$scratch" \
+    LOGIC_COMPAT_HOME="$scratch/home" \
+    timeout -k 2 25 xvfb-run -a -s '-screen 0 1024x768x24 -noreset' \
+    build/release-guest-fixture/bin/macho-run "$app_executable" \
+    </dev/null >"$scratch/app.log" 2>&1
+```
 
 ## Architecture
 
@@ -29,7 +88,7 @@ Without a display they are skipped.
 | `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded dependency graphs, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly), exports, initializer and entry-point validation, host images | Stable filesystem assumed. No shared cache, weak-bind coalescing, re-exports, environment search rules or cycles |
 | `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | `dlsym` is restricted to `RTLD_DEFAULT` in the active graph. No guest pthread ABI or guest environment |
 | `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
-| `src/darwin/` | `getpid`, `write`, `close` and a Darwin `errno` | Host descriptors; other libSystem services are in the [explicit export table](research/host-frameworks.md#libsystem) |
+| `src/darwin/` | Host credentials, descriptors, stdio, user attributes, temporary paths, Mach ticks and a Darwin `errno` | Other libSystem services and subset limits are in the [explicit export table](research/host-frameworks.md#libsystem) |
 | `src/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
 | `third_party/` | libobjc2, libdispatch, GNUstep make, base, gui and back, built offline by Clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
@@ -442,31 +501,108 @@ Two Release GUI tests initially failed to bind GNUstep sockets under
 a long `TMPDIR`; the full suite passed with a short scratch path.
 
 The `geteuid` checkpoint verifies the host effective UID and unchanged
-guest errno in both fixup formats. The Release incremental build took
+guest errno in both fixup formats. The fixture passed as UID 1000 and
+as UID 0 in an isolated user namespace. The Release incremental build took
 1.96 s, including 31 ms to compile `process.cpp` and 12 ms to link
-`macho-run`. Unmodified Sloth advances to `_getxattr`; KeyCastr is still
-blocked during dependency discovery at ShortcutRecorder's CoreData load.
+`macho-run`. At that checkpoint Sloth advanced to `_getxattr`, and
+KeyCastr still stopped at ShortcutRecorder's CoreData load.
+The native effective-UID probe measured 34.6 ns through libc and 34.5 ns
+through the adapter (nine paired runs of 500,000 calls; paired median
+difference rounded to 0.0 ns).
+
+The inspector's numeric-alias migration was verified independently with
+identical GCC disassembly and relocations before and after. The focused
+inspector tests passed in headless GCC dev and ASan+UBSan; each headless
+suite passed 8/8. The integrated Mach-O metadata fuzzer completed 20,000
+ASan+UBSan runs seeded with linked chained and dyld-info guests. The
+remaining alias audit begins with dependency
+resolution, exports, fixups, initializers, and mapping. Review foreign
+and variadic ABI types individually.
+
+The path-xattr and temporary-path checkpoints passed in both Mach-O
+encodings and with AppKit disabled. The xattr fixture verifies binary
+data, no-follow behavior and translated errors; the temporary-path
+fixture verifies unique creation, permissions, preserved suffixes and
+failure paths. The Release incremental builds took 1.85 s and 1.84 s.
+
+The CoreData descriptor checkpoint passed in both fixup formats,
+including with AppKit disabled. Its Release incremental build took
+2.23 s. KeyCastr passed CoreData discovery, then stopped at
+`_CFNotificationCenterAddObserver` in KCVisualizer. Keyboard-layout
+notification delivery and removal need observable verification before
+this binding can be counted as supported.
+
+The Mach clock checkpoint passed with both fixup formats and a host
+monotonic-clock oracle in an isolated adapter probe. The `open` fixture
+verified the variadic creation mode, common flags, and `O_SYMLINK`
+ownership without following the final link. The Release incremental
+builds took 1.87 s and 1.80 s, respectively. The generated-stub audit at
+this point reports 46 strong misses across Sloth and Sparkle, including
+the `NSLayoutConstraint` false positive; 23 are libSystem misses
+(20 Sloth and 3 Sparkle).
+The tracked Mach adapters use internal names distinct from
+`src/darwin/system.cpp` in the local draft; both source files and
+both headers were compiled together without duplicate definitions.
+The native monotonic-tick probe measured 15.9 ns for the direct
+implementation and 16.3 ns for the adapter (nine paired runs of
+500,000 reads; paired median difference 0.4 ns).
+The dangling-link open/close probe took 350 ns using direct `O_PATH`
+and 663 ns using the adapter's two-call fallback (nine paired runs
+of 25,000 opens; paired median difference 312 ns).
+The unmodified KeepingYouAwake Launcher still reaches `LC_MAIN` and
+exits 0 under Xvfb in the integrated Release build. Neither Sloth nor
+KeyCastr has reached guest startup. Logic's supplied DMG matches the
+recorded checksum and remains unexecuted.
+
+The final integrated code passed the full matrix with the short,
+disk-backed test scratch path. The clean GCC build ran with ccache
+disabled and an empty network routing table; its no-op rebuild did
+no work. Build times for the first three rows are incremental.
+
+| Profile | CTest | Build time | Test time |
+|---|---:|---:|---:|
+| Release | 30/30 | 2.96 s | 55.94 s |
+| ASan+UBSan with leak detection | 30/30 | 6.23 s | 72.40 s |
+| TSan | 30/30 | 3.32 s | 103.84 s |
+| Clean network-isolated GCC dev | 30/30 | 44.18 s | 34.16 s |
+
+The final `launch.fixture` and `coredata.descriptors` also passed with
+AppKit disabled. The current Linux window, repaint, input and close
+evidence remains from SDK-free guests.
 
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-effective-uid-export)
-   past binding. Sparkle now stops at `_getxattr`. The stub audit lists
-   30 libSystem misses, including paths, descriptors, `stat`, `sysctl`,
-   and Mach time. Foundation's
-   `NSLayoutConstraint` already binds to GNUstep's registered class,
-   as verified by a separate guest linked against Foundation only.
-   `objc_exception_throw` needs the unwinding work in item 3 to be
-   more than a terminating export.
-   KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.
+1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
+   stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
+   in item 3 before treating that symbol as supported.
+   In parallel, [KeyCastr](research/independent-gui-app.md#keycastr-after-coredata-binding-descriptors)
+   stops at `_CFNotificationCenterAddObserver`. Exercise the distributed
+   center getter, a real keyboard-layout change on Xvfb, one callback
+   for the matching name, and silence after removal before rerunning it.
+   After an original app reaches `LC_MAIN`, use the fixture's X11 observer
+   strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.
-3. Unwinding and exceptions through guest frames.
+3. Unwinding and exceptions through guest frames. Sparkle imports
+   `_objc_exception_throw` strongly. Its Intel image uses compact unwind
+   for exception cleanup; its two `__eh_frame` FDEs carry no LSDA.
+   First bound PC-to-image lookup and compact records to live mappings.
+   Then prove a catch-all through a separate compact-only cleanup
+   frame, with one cleanup and continued execution in both fixup formats.
+   Darling dyld's [unwind-section lookup](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/ImageLoaderMachO.cpp#L1826),
+   Darling libunwind's [compact decoder](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/src/UnwindCursor.hpp#L1961)
+   and [objc4's personality](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/objc-exception.mm#L512)
+   are references. Linux libobjc2's
+   typed-catch data and rethrow signature differ from Darwin's.
 4. Guest pthread ABI and dispatch behavior beyond the main queue.
 5. Extend the guest dyld surface beyond `dlsym(RTLD_DEFAULT)`: `dlopen`,
    error state, image callbacks and loading bundled frameworks at run time.
-6. Swift runtime and SwiftUI, Metal, Core Audio and Audio Units are all
-   required by Logic and all untouched.
+6. Logic's whole universal executable exceeds the graph reader's
+   64 MiB per-file limit even though its Intel slice fits. Revisit the
+   bounded snapshot strategy before auditing Logic's full transitive
+   graph. Swift, SwiftUI, Metal, Core Audio and Audio Units remain
+   unimplemented; see the [static checklist](research/loader-baseline.md#logic-pro-108-static-observations).
 
 Per-file Darling pins, notices and decisions are in
 [darling-reuse.md](research/darling-reuse.md). No proprietary application
