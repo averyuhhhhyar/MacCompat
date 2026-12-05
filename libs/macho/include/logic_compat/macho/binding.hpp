@@ -70,6 +70,12 @@ struct HostSymbol
     usize size = 0;
 };
 
+template <typename Function>
+[[nodiscard]] HostSymbol host_function(std::string_view name, Function* target)
+{
+    return {name, reinterpret_cast<uptr>(target), 0};
+}
+
 // A dependency supplied by the embedding process instead of a Mach-O file.
 // It satisfies a regular or weak load command whose path equals install_name
 // when no file for that path exists under the dependency root. Names and

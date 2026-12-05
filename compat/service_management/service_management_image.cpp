@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "host_images_internal.hpp"
-
-#include "gnustep_objects.hpp"
+#include <logic_compat/objc/gnu/foundation_objects.hpp>
+#include <logic_compat/service_management/image.hpp>
 
 #include <array>
 
-namespace logic_compat::runtime
+namespace logic_compat::service_management
 {
 namespace
 {
+
+using objc::gnu::retained_error;
+using objc::gnu::retained_string;
 
 unsigned char job_service_unavailable(const void** error)
 {
@@ -33,13 +35,13 @@ unsigned char remove_job(const void*, const void*, const void*, unsigned char, c
 
 } // namespace
 
-macho::HostImage service_management_image()
+macho::HostImage image()
 {
     static const ::id system = retained_string("kSMDomainSystemLaunchd");
     static const ::id user = retained_string("kSMDomainUserLaunchd");
     static const std::array exports{
-        function("_SMJobSubmit", &submit_job),
-        function("_SMJobRemove", &remove_job),
+        macho::host_function("_SMJobSubmit", &submit_job),
+        macho::host_function("_SMJobRemove", &remove_job),
         macho::HostSymbol{"_kSMDomainSystemLaunchd", reinterpret_cast<std::uintptr_t>(&system),
                           sizeof(system)},
         macho::HostSymbol{"_kSMDomainUserLaunchd", reinterpret_cast<std::uintptr_t>(&user),
@@ -49,4 +51,4 @@ macho::HostImage service_management_image()
             exports};
 }
 
-} // namespace logic_compat::runtime
+} // namespace logic_compat::service_management

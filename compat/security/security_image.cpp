@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "host_images_internal.hpp"
-
-#include "gnustep_objects.hpp"
+#include <logic_compat/objc/gnu/foundation_objects.hpp>
+#include <logic_compat/security/image.hpp>
 
 #include <array>
 #include <cstdint>
 
-namespace logic_compat::runtime
+namespace logic_compat::security
 {
 namespace
 {
+
+using macho::host_function;
+using objc::gnu::retained_error;
+using objc::gnu::retained_string;
 
 constexpr std::int32_t authorization_invalid_ref = -60002;
 constexpr std::int32_t authorization_internal = -60008;
@@ -112,26 +115,26 @@ const void* execute_transform(const void*, const void** error)
 
 } // namespace
 
-macho::HostImage security_image()
+macho::HostImage image()
 {
     static const ::id sha1 = retained_string("SHA1 Digest");
     static const ::id input = retained_string("INPUT");
     static const ::id output = retained_string("OUTPUT");
     static const std::array exports{
-        function("_AuthorizationCreate", &authorize),
-        function("_AuthorizationCopyRights", &copy_rights),
-        function("_AuthorizationFree", &free_authorization),
-        function("_AuthorizationRightGet", &right_get),
-        function("_AuthorizationRightSet", &right_set),
-        function("_SecStaticCodeCreateWithPath", &unavailable_code_object),
-        function("_SecCodeCopyDesignatedRequirement", &unavailable_code_object),
-        function("_SecItemImport", &import_items),
-        function("_SecDigestTransformCreate", &digest_transform),
-        function("_SecVerifyTransformCreate", &verify_transform),
-        function("_SecTransformCreateGroupTransform", &group_transform),
-        function("_SecTransformCreateReadTransformWithReadStream", &read_transform),
-        function("_SecTransformConnectTransforms", &connect_transforms),
-        function("_SecTransformExecute", &execute_transform),
+        host_function("_AuthorizationCreate", &authorize),
+        host_function("_AuthorizationCopyRights", &copy_rights),
+        host_function("_AuthorizationFree", &free_authorization),
+        host_function("_AuthorizationRightGet", &right_get),
+        host_function("_AuthorizationRightSet", &right_set),
+        host_function("_SecStaticCodeCreateWithPath", &unavailable_code_object),
+        host_function("_SecCodeCopyDesignatedRequirement", &unavailable_code_object),
+        host_function("_SecItemImport", &import_items),
+        host_function("_SecDigestTransformCreate", &digest_transform),
+        host_function("_SecVerifyTransformCreate", &verify_transform),
+        host_function("_SecTransformCreateGroupTransform", &group_transform),
+        host_function("_SecTransformCreateReadTransformWithReadStream", &read_transform),
+        host_function("_SecTransformConnectTransforms", &connect_transforms),
+        host_function("_SecTransformExecute", &execute_transform),
         macho::HostSymbol{"_kSecDigestSHA1", reinterpret_cast<std::uintptr_t>(&sha1), sizeof(sha1)},
         macho::HostSymbol{"_kSecTransformInputAttributeName",
                           reinterpret_cast<std::uintptr_t>(&input), sizeof(input)},
@@ -141,4 +144,4 @@ macho::HostImage security_image()
     return {"/System/Library/Frameworks/Security.framework/Versions/A/Security", exports};
 }
 
-} // namespace logic_compat::runtime
+} // namespace logic_compat::security

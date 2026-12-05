@@ -647,7 +647,7 @@ image conversion options and multiple-image destinations are unavailable.
 
 ## Security failure behavior
 
-`compat/runtime/security_image.cpp` supplies the confirmed Intel imports from
+`compat/security/security_image.cpp` supplies the confirmed Intel imports from
 Sparkle 2.7.0 and 2.9.6 with or without AppKit. There is no authorization
 daemon or policy database: `AuthorizationCreate` and `AuthorizationRightGet`
 return `errAuthorizationInternal` (`-60008`); operations on authorization
@@ -671,7 +671,8 @@ or end-to-end Sparkle update was run.
 
 ## ServiceManagement job failures
 
-The Intel `SMJobSubmit` and `SMJobRemove` entry points return a zero
+The ServiceManagement provider in `compat/service_management/` exposes
+Intel `SMJobSubmit` and `SMJobRemove`. Both return a zero
 `Boolean` in both launchd domains. If requested, the caller receives a
 retained error in `CFErrorDomainLaunchd` with code `7`
 (`kSMErrorServiceUnavailable`). Removal returns immediately for either

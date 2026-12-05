@@ -16,6 +16,8 @@ does not require building its reverse dependencies.
 | `compat/corefoundation` | `logic_cf_encoding`, `logic_corefoundation_build` | Standalone string-encoding conversions; GNUstep-backed guest bundle dictionaries and preferences |
 | `compat/coredata` | `logic_coredata_build` | Core Data descriptor classes and their class handles |
 | `compat/dispatch` | `logic_dispatch_build` | Guest main-queue and timer adapters over native libdispatch and the GNUstep run loop |
+| `compat/security` | `logic_security` | Failure-only Security and Authorization host image |
+| `compat/service_management` | `logic_service_management` | ServiceManagement host image for unavailable job submission and removal |
 | `compat/objc` | `logic_objc`, `logic_objc_host` (headers) | Intel Objective-C metadata and dispatch; scoped access to libobjc2 |
 | `compat/appkit/nib` | `logic_nib` | Standalone NIBArchive parsing |
 | `compat/appkit` | `logic_appkit`, `logic_appkit_support_build` | AppKit lifecycle and GNUstep glue for nibs, events, images, and drawing |
@@ -45,6 +47,10 @@ in the table on the command line.
   Core Data host image. `MacCompat::dispatch` provides the main-queue and
   timer functions for the libSystem host image. Both use GNUstep Base
   and libobjc2; only the dispatch bridge needs libdispatch.
+- Security and ServiceManagement own their host-image tables. Both expose
+  the Mach-O library's host-image type and use the Objective-C host
+  interface privately to construct Foundation strings and errors. Neither
+  provider needs the launcher, AppKit, or libdispatch.
 - AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
   interface, and the X11 keyboard and input-idle backends. Xlib and XKB
   calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
@@ -111,4 +117,12 @@ dispatch bridges without building the guest runtime:
 ```sh
 cmake --build build/corefoundation --target coredata-unit-tests dispatch-unit-tests
 ctest --test-dir build/corefoundation --output-on-failure -R '^(coredata|dispatch)\.unit$'
+```
+
+The same configuration can build and test the Security and ServiceManagement
+providers independently:
+
+```sh
+cmake --build build/corefoundation --target security-unit-tests service-management-unit-tests
+ctest --test-dir build/corefoundation --output-on-failure -R '^(security|service-management)\.unit$'
 ```

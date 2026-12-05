@@ -17,6 +17,8 @@
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 #include <logic_compat/runtime/bundle.hpp>
 #include <logic_compat/runtime/launch.hpp>
+#include <logic_compat/security/image.hpp>
+#include <logic_compat/service_management/image.hpp>
 
 #include <algorithm>
 #include <array>
@@ -496,8 +498,8 @@ struct Tables
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
-            security_image(),
-            service_management_image(),
+            security::image(),
+            service_management::image(),
             application_services_image(),
             macho::HostImage{"/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/"
                              "SystemConfiguration",

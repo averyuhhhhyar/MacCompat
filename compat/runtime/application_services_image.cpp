@@ -21,9 +21,8 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 
 #include "host_images_internal.hpp"
 
-#include "gnustep_objects.hpp"
-
 #include <logic_compat/darwin/process.hpp>
+#include <logic_compat/objc/gnu/foundation_objects.hpp>
 
 #include <array>
 #include <cerrno>
@@ -41,6 +40,8 @@ namespace logic_compat::runtime
 {
 namespace
 {
+
+using objc::gnu::retained_string;
 
 struct ProcessSerialNumber
 {
