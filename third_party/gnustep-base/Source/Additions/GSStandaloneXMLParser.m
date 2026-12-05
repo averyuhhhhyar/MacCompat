@@ -1590,6 +1590,16 @@ NSLog(@"_processTag <%@%@ %@>", flag?@"/": @"", tag, attributes);
                   /* get next argument (eats up to /, ?, >, =, space)
                    */
                   arg = [self _newQarg];
+                  if (nil == arg)
+                    {
+                      /* MacCompat: an undecodable name must not reach
+                       * the attributes dictionary as a nil key.
+                       */
+                      RELEASE(tag);
+                      RELEASE(attributes);
+                      return [self _parseError: @"invalid attribute name"
+			code: NSXMLParserAttributeNotStartedError];
+                    }
 #if EXTRA_DEBUG
                   NSLog(@"arg=%@", arg);
 #endif
@@ -1617,6 +1627,17 @@ NSLog(@"_processTag <%@%@ %@>", flag?@"/": @"", tag, attributes);
 			  c = cget();
 			}
 		      val = [self _newQarg];
+		      if (nil == val)
+			{
+			  /* MacCompat: an unterminated or undecodable value
+			   * raised here and leaked the tag state.
+			   */
+			  RELEASE(arg);
+			  RELEASE(tag);
+			  RELEASE(attributes);
+			  return [self _parseError: @"invalid attribute value"
+			    code: NSXMLParserAttributeNotFinishedError];
+			}
                       [attributes setObject: val forKey: arg];
 		      RELEASE(val);
                       c = cget();  // get character behind qarg value

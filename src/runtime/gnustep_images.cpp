@@ -4,6 +4,7 @@
 
 #include "../appkit/gnustep_appkit.hpp"
 #include "../objc/gnu/runtime_api.hpp"
+#include "cf_bundle.h"
 #include "cf_preferences.h"
 #include "dispatch_bridge.h"
 #include "elf_exports.hpp"
@@ -404,6 +405,9 @@ struct Tables
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));
         core_foundation.push_back(function("_CFErrorGetCode", &cf_error_code));
         core_foundation.push_back(function("_CFBooleanGetValue", &cf_boolean_value));
+        core_foundation.push_back(
+            function("_CFBundleCopyInfoDictionaryInDirectory",
+                     &logic_compat_cf_bundle_copy_info_dictionary_in_directory));
         append_core_foundation_classes(core_foundation);
         core_foundation.push_back(
             {"___NSArray0__", reinterpret_cast<std::uintptr_t>(&empty_array), sizeof(empty_array)});

@@ -65,6 +65,15 @@ The download delegate queue also exercises two shared Foundation paths:
 change finishes when a last observer is removed, and `Source/NSThread.m`
 synchronizes publication of its run-loop state across threads. These
 address the locked-mutex and first-use race paths reported by TSan.
+
+`Source/Additions/GSStandaloneXMLParser.m` (LGPL notice retained) reports
+a parse error when a tag's attribute name or value cannot be read. The
+1.32.0 code stored the nil result in the attributes dictionary, which
+raised `NSInvalidArgumentException` out of `NSPropertyListSerialization`
+and leaked the tag and its attributes. A libFuzzer run against the
+CFBundle info reader found it with an unterminated quoted value in the
+XML declaration. The build refreshes this file on change like the four
+above. Not reported upstream.
 `NSURLSession.m` creates operations for the main delegate queue on the
 main thread, so the transport thread's autorelease pool cannot tear down
 their synchronization objects.

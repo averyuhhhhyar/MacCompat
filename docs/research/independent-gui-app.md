@@ -585,6 +585,24 @@ because the bundle may have been replaced. The string and PNG tests
 used SDK-free guest code; Sloth still has not run its entry point or
 opened a window.
 
+### Sloth after CFBundle info dictionaries
+
+With [`CFBundleCopyInfoDictionaryInDirectory`](host-frameworks.md#corefoundation-bundle-info-dictionaries)
+bound, unmodified Sloth 3.6 (392) under Xvfb exited 1 before `LC_MAIN`
+in Release and ASan+UBSan:
+
+```text
+Sparkle: missing strong import _CFStringConvertEncodingToNSStringEncoding from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+Sparkle's `SUPlainTextReleaseNotesView.m` maps the release notes'
+IANA charset name with `CFStringConvertIANACharSetNameToEncoding`,
+compares the result with `kCFStringEncodingInvalidId`, and converts it
+with `CFStringConvertEncodingToNSStringEncoding` before decoding the
+downloaded data; an unknown name falls back to UTF-8. Both functions
+are lazy binds in the Intel image. The bundle-info evidence is from the
+SDK-free fixture; Sloth has not run guest code or opened a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

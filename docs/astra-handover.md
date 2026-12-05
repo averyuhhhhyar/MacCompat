@@ -79,6 +79,11 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   named-domain subset in both fixup formats, with separate processes
   checking writes, deletion, concurrent writer merge and retry after
   synchronization failure under a scratch guest home.
+* `corefoundation.bundle-info`: `CFBundleCopyInfoDictionaryInDirectory`
+  rereads XML and binary plists after a bundle is replaced, returns
+  owned dictionaries, follows the bundle and framework layouts, and
+  yields empty dictionaries or null for the failure cases, in both
+  fixup formats.
 * `coreservices.uti`: verifies the three legacy application, bundle and
   PNG string slots and CF ownership in both Mach-O fixup formats,
   including with AppKit disabled.
@@ -264,14 +269,30 @@ build took 1.85 s, including 1.82 s to compile `gnustep_images.cpp`
 and 10 ms to link `macho-run`. The median of 16 fresh Release launches
 of the UTI fixture was 14.7 ms.
 
+At the CFBundle info checkpoint, Release, TSan and ASan+UBSan with leak
+detection each passed 26/26 under Xvfb before a final change to the
+missing-directory result; after it the three CoreFoundation fixtures
+passed again in all three trees. A clean network-isolated GCC build
+without ccache took 42.48 s at four jobs, did no work on a no-op
+rebuild, and passed 26/26 in 30.79 s. Incremental builds that
+recompiled the patched GNUstep Base file took 10.90 s (Release),
+18.67 s (ASan) and 11.43 s (TSan). An out-of-tree libFuzzer harness
+(ASan+UBSan, leak detection) wrote each input as a bundle's
+`Info.plist` and called the reader. Its first runs found two defects:
+GNUstep's own binary format allocating 8 GiB from a length field, now
+kept away from the decoder, and a raised exception with leaked tag
+state in GNUstep's XML reader, fixed in the vendored file. It then
+completed 300,000 and 100,000 runs without a finding. Only the harness
+and reader are coverage-instrumented, so GNUstep's decoders were
+mutated blindly.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-coreservices-legacy-type-identifiers)
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-cfbundle-info-dictionaries)
    past binding. Sloth's Sparkle now stops at
-   `_CFBundleCopyInfoDictionaryInDirectory` in CoreFoundation. Its
-   call site rereads a non-main bundle's metadata from its file URL
-   and consumes the returned dictionary as an owned object.
-   Sparkle also imports CF string-encoding conversion functions.
+   `_CFStringConvertEncodingToNSStringEncoding` in CoreFoundation and
+   also imports `_CFStringConvertIANACharSetNameToEncoding`; it uses
+   the pair to pick the encoding of plain-text release notes.
    KeyCastr's ShortcutRecorder needs `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to

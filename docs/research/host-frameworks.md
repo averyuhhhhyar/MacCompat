@@ -173,6 +173,35 @@ failed synchronization followed by retry. Unsupported scope and
 invalid paths, corrupt plists and symlinks are exercised without
 altering the outside target.
 
+### CoreFoundation bundle info dictionaries
+
+`CFBundleCopyInfoDictionaryInDirectory` takes a file URL for a bundle
+directory and returns a retained immutable dictionary read from disk on
+each call (`src/runtime/cf_bundle.m`). It looks in `Contents`, then
+`Resources`, then the directory itself; a `.framework` path tries
+`Resources` first. `Info-macos.plist` overrides `Info.plist`. XML and
+binary property lists are decoded by GNUstep.
+
+A missing or unreadable directory or file, a file over 256 KiB, a
+non-regular file, malformed data, a GNUstep-only plist format or a
+non-dictionary root gives an empty dictionary. A null argument, a
+non-URL object, a non-file URL or a file URL naming another host gives
+null. Differences from the Apple-origin source Darling uses: the result
+is immutable and has no private plist-URL key, file names are matched
+exactly, platform-qualified keys are not merged, and the obsolete
+`Support Files` layout is not searched. None of this was compared with
+macOS.
+
+`corefoundation.bundle-info` runs in both fixup formats. A guest reads
+an XML plist, replaces the bundle directory with one holding a binary
+plist, and reads the new value from the same URL while the first owned
+dictionary stays valid after its autorelease pool is gone. It also
+covers a flat bundle with a UTF-8 byte-order mark, a versioned
+framework reached through a `Resources` symlink, the platform override
+without an XML declaration, and each failure above including a FIFO.
+An out-of-tree libFuzzer harness drives the same entry point; see the
+[handover](../astra-handover.md#verification).
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight

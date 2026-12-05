@@ -185,12 +185,14 @@ if(LOGIC_GNUSTEP)
         COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
         COMMAND ${LOGIC_OBJC_CLANG} -shared ${gnustep_support_flags} ${runtime_support_sanitizer}
             -fobjc-arc -isystem "${CMAKE_CURRENT_SOURCE_DIR}/third_party/libdispatch/src/BlocksRuntime"
+            "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/cf_bundle.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/cf_preferences.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/src/runtime/dispatch_bridge.m"
             "$<TARGET_FILE:logic_native_dispatch>" -L "${gnustep_prefix}/lib" -lgnustep-base -lobjc
             "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_runtime_support.so
             -o "${runtime_support}"
         DEPENDS src/runtime/dispatch_bridge.m src/runtime/dispatch_bridge.h
+            src/runtime/cf_bundle.m src/runtime/cf_bundle.h
             src/runtime/cf_preferences.m src/runtime/cf_preferences.h
             "$<TARGET_FILE:logic_native_dispatch>" vendored_gnustep_base
         VERBATIM)
@@ -326,12 +328,17 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_cf_preferences_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+            add_test(NAME corefoundation.bundle-info
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_cf_bundle_fixture.sh"
+                    "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
             add_test(NAME coreservices.uti
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_core_services_uti_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
             set_tests_properties(objc.fixture launch.fixture security.fixture service-management.fixture
-                libsystem.dispatch corefoundation.classes corefoundation.preferences coreservices.uti
+                libsystem.dispatch corefoundation.classes corefoundation.preferences
+                corefoundation.bundle-info coreservices.uti
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")
             if(LOGIC_GNUSTEP_URLSESSION)

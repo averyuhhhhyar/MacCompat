@@ -530,6 +530,36 @@ The project-owned storage confines paths to the guest home and
 persists only the current-user/any-host domain. No Darling or Apple
 source, SDK headers, or new dependency were imported.
 
+### CoreFoundation bundle info dictionaries
+
+At the same `darling-corefoundation` pin, `CFBundle_InfoPlist.c`
+implements `CFBundleCopyInfoDictionaryInDirectory` through
+`_CFBundleCopyInfoDictionaryInDirectoryWithVersion`, and
+`CFBundle_Resources.c` (`_CFBundleGetBundleVersionForURL`) chooses the
+layout. Both carry Apple APSL 2.0 notices. Facts taken from the source:
+
+* The layout is `Contents` for ordinary bundles and `Resources` for a
+  path ending in `.framework`, each falling back to the other and then
+  to the bundle directory itself. An obsolete `Support Files` layout
+  also exists.
+* `Info-macos.plist` takes precedence over `Info.plist`; names are
+  matched case-insensitively.
+* Every call reads the file again. The result is a new mutable
+  dictionary owned by the caller, with a private key holding the plist
+  URL, after processing of platform-qualified keys.
+* Only a URL with no file-system representation yields null. A missing
+  file, unreadable data or a non-dictionary root yields a dictionary
+  without the plist's keys.
+
+The implementation depends on the CF runtime, CFURL resource loading,
+directory iteration with blocks and the CF property-list parser, so it
+was not ported. MacCompat implements the same lookup order over
+directory descriptors and decodes with the vendored GNUstep
+`NSPropertyListSerialization`. No Darling or Apple source or headers
+were imported. Darling has no focused test for this function; the
+guest fixture covers the contract. Differences from the reference are
+listed with the [host image](host-frameworks.md#corefoundation-bundle-info-dictionaries).
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

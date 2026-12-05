@@ -169,6 +169,14 @@ if(LOGIC_GNUSTEP)
         DEPENDEES configure
         DEPENDERS build
         DEPENDS ${gnustep_base_patched_sources})
+    set(gnustep_base_patched_additions
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/Additions/GSStandaloneXMLParser.m")
+    ExternalProject_Add_Step(vendored_gnustep_base copy_patched_additions
+        COMMAND ${CMAKE_COMMAND} -E copy_if_different ${gnustep_base_patched_additions}
+            <SOURCE_DIR>/Source/Additions
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS ${gnustep_base_patched_additions})
 
     if(LOGIC_GNUSTEP_GUI)
         # AppKit (gnustep-gui) and its X11 and cairo backend (gnustep-back) need
