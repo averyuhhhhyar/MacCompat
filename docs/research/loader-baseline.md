@@ -475,8 +475,30 @@ this test. It defaults to SDL's dummy video driver for headless runs; set
 `SDL_VIDEO_DRIVER=x11` under a display server to exercise the native
 protocol path. Only the optional X11 test links directly to Xlib.
 The fixture class uses the project interface; it is not an AppKit `NSWindow`.
-AppKit classes, event-loop integration, input and rendering remain
-unimplemented.
+AppKit classes, event-loop integration and input remain unimplemented.
+
+#### Software frame presentation
+
+The window method paints a four-quadrant, **320 × 200** opaque RGBA8
+frame into guest-owned storage with eight padding bytes per row. It
+submits through `logic_compat_window_present_rgba`, which checks the
+aligned stride and buffer size and copies into SDL's software window
+surface. No SDL types cross the guest boundary. The fixture first
+verifies rejection of a short buffer, short stride and misaligned data.
+The host also checks that exactly one submission reached presentation.
+
+On Xvfb, a separate X11 connection uses `XGetImage` to verify **all
+64,000 pixels** against the expected quadrant colors before sending
+`WM_DELETE_WINDOW`. The observer receives `DestroyNotify` and the child
+exits with status `73`. The dummy-driver path checks the four surface
+corners and still exercises the headless close lifecycle. This tests
+software framebuffer presentation; it does not implement CoreGraphics
+drawing APIs, AppKit view drawing, or compositing.
+
+On the development host the GUI ASan rebuild compiled three affected
+translation units and relinked the window library and fixture in 3.28 s.
+The subsequent Ninja no-op build took 0.01 s; the Xvfb fixture test,
+including guest cross-linking, took 0.78 s.
 
 The X11 lifecycle passed under ASan+UBSan with leak detection on Xvfb.
 Reproduction on the development host (set `LOGIC_FIXTURE_LD64` if `ld64.lld`
@@ -490,7 +512,8 @@ cmake --preset asan -B build/asan-gui-fixture \
 cmake --build build/asan-gui-fixture
 SDL_VIDEO_DRIVER=x11 ASAN_OPTIONS=exitcode=86:detect_leaks=1 \
     UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
-    xvfb-run -a ctest --test-dir build/asan-gui-fixture -V -R '^macho-initializer.fixture$'
+    xvfb-run -a -s '-screen 0 1024x768x24' \
+    ctest --test-dir build/asan-gui-fixture -V -R '^macho-initializer.fixture$'
 ```
 
 With SDL's dlopen-based X11 configuration, the lifecycle completed but

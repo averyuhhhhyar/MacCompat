@@ -919,8 +919,8 @@ int run_window_case()
     {
         return EXIT_FAILURE;
     }
-    const MaccompatWindowBridge bridge{open_and_queue_fixture_close, logic_compat_window_wait,
-                                       destroy_fixture_window};
+    const MaccompatWindowBridge bridge{open_fixture_window, present_and_close_fixture_window,
+                                       logic_compat_window_wait, destroy_fixture_window};
     auto* const bridge_slot = writable_fixture_slot(
         *bound, provider_index, "_maccompat_fixture_host_window", sizeof(bridge));
     if (!bridge_slot || !install_objc_bridge(*bound))
@@ -936,9 +936,9 @@ int run_window_case()
     }
     const auto status = invoke_fixture_main(*bound, sentinels, offsets);
     logic_compat_objc_dispose_class(*cls);
-    if (status != 73 || !fixture_window_destroyed())
+    if (status != 73 || !fixture_window_completed())
     {
-        std::cerr << "fixture window did not complete its close lifecycle\n";
+        std::cerr << "fixture window did not present exactly one frame and close cleanly\n";
         return EXIT_FAILURE;
     }
     std::cerr << "guest received the close request, destroyed its window, and returned 73\n";
@@ -950,7 +950,8 @@ TEST(MachOInitializerFixtureDeathTest, WindowReceivesCloseRequestAndExitsCleanly
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::exit(run_window_case()), ::testing::ExitedWithCode(73),
                 "guest received the close request, destroyed its window, and returned 73");
-    std::cout << "Mach-O Objective-C window fixture handled close, destroyed the window, "
+    std::cout << "Mach-O Objective-C window fixture presented a frame, handled close, "
+                 "destroyed the window, "
                  "and exited with 73\n";
 }
 #endif

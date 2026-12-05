@@ -327,3 +327,18 @@ the MIT-licensed AppKit path above. The fixture sends the same X11 protocol
 message through a separate connection. SDL's existing X11 backend translates
 it to a window close request; there is no imported Darling code or replacement
 CoreGraphics window server.
+
+### Software window backing and presentation
+
+At the same Cocotron pin, `CoreGraphics/CGBitmapContext.m` delegates
+bitmap contexts to Onyx2D, and `AppKit/NSWindow.m` forwards `flushWindow`
+to the platform window. `AppKit/X11.backend/X11Window.m` flushes the
+Onyx2D context and passes the backing bytes and row stride to
+`CoreGraphics/X11.backend/CGSWindowX11.m`, which clips the damage and
+presents with `XPutImage`. The inspected AppKit and bitmap context files
+carry MIT notices; `CGSWindowX11.m` is GPL-3.0-or-later.
+
+MacCompat reuses the separation between pixel generation and presentation,
+using a fixture-owned pixel buffer and SDL's existing software window
+surface. Importing the Darling implementation would require Onyx2D,
+CoreGraphics and the Cocotron window server. No upstream code was copied.
