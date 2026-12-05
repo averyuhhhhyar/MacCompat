@@ -10,17 +10,53 @@ extern signed char class_addMethod(MaccompatClass, MaccompatSelector, MaccompatO
 extern MaccompatObject class_createInstance(MaccompatClass, size_t);
 extern MaccompatObject object_dispose(MaccompatObject);
 extern void objc_disposeClassPair(MaccompatClass);
+extern id objc_autorelease(id);
 extern signed char maccompat_fixture_try_send(MaccompatObject, MaccompatSelector,
                                               MaccompatObjcWord*);
 extern MaccompatObjcWord send_word(id receiver, SEL selector) __asm__("_objc_msgSend");
 
 struct MaccompatObjcFixtureResult maccompat_fixture_objc_result;
-static MaccompatObject expected_self;
 static MaccompatSelector expected_cmd;
+static MaccompatSelector release_selector;
+static MaccompatObject live[MaccompatPoolObjectCount];
 
 static MaccompatObjcWord fixture_answer(MaccompatObject self, MaccompatSelector command)
 {
-    return self == expected_self && command == expected_cmd ? MACCOMPAT_FIXTURE_OBJC_VALUE : 0;
+    return self == live[MaccompatPoolOuter] && command == expected_cmd
+               ? MACCOMPAT_FIXTURE_OBJC_VALUE
+               : 0;
+}
+
+static void enqueue(enum MaccompatPoolObject index)
+{
+    const id result = objc_autorelease((id)live[index]);
+    maccompat_fixture_objc_result.autorelease_identity &= live[index] && result == (id)live[index];
+}
+
+static void fixture_release(MaccompatObject self, MaccompatSelector command)
+{
+    const int position = maccompat_fixture_objc_result.release_count++;
+    if (position < MaccompatPoolObjectCount)
+    {
+        maccompat_fixture_objc_result.release_order[position] = -1;
+    }
+    for (int index = 0; index < MaccompatPoolObjectCount; ++index)
+    {
+        if (self && self == live[index])
+        {
+            if (position < MaccompatPoolObjectCount && command == release_selector)
+            {
+                maccompat_fixture_objc_result.release_order[position] = index;
+            }
+            live[index] = NULL;
+            if (index == MaccompatPoolSecond)
+            {
+                enqueue(MaccompatPoolReentrant);
+            }
+            object_dispose(self);
+            return;
+        }
+    }
 }
 
 int maccompat_fixture_objc_run(void)
@@ -38,7 +74,9 @@ int maccompat_fixture_objc_run(void)
     const MaccompatObjcImp method = (MaccompatObjcImp)fixture_answer;
     maccompat_fixture_objc_result.signature_rejected =
         !class_addMethod(cls, missing, method, "d16@0:8");
-    if (!class_addMethod(cls, selector, method, "Q16@0:8"))
+    release_selector = sel_registerName("release");
+    if (!class_addMethod(cls, selector, method, "Q16@0:8") ||
+        !class_addMethod(cls, release_selector, (MaccompatObjcImp)fixture_release, "v16@0:8"))
     {
         return 0;
     }
@@ -47,17 +85,39 @@ int maccompat_fixture_objc_run(void)
     {
         return 0;
     }
-    expected_self = class_createInstance(cls, 0);
-    expected_cmd = selector;
-    if (!expected_self)
+    for (int index = 0; index < MaccompatPoolObjectCount; ++index)
     {
-        return 0;
+        live[index] = class_createInstance(cls, 0);
+        if (!live[index])
+        {
+            return 0;
+        }
     }
-    maccompat_fixture_objc_result.value = send_word((id)expected_self, (SEL)selector);
+    const MaccompatObject outer = live[MaccompatPoolOuter];
+    expected_cmd = selector;
+    maccompat_fixture_objc_result.value = send_word((id)outer, (SEL)selector);
     MaccompatObjcWord untouched = 123;
     maccompat_fixture_objc_result.missing_rejected =
-        !maccompat_fixture_try_send(expected_self, missing, &untouched) && untouched == 123;
-    expected_self = object_dispose(expected_self);
+        !maccompat_fixture_try_send(outer, missing, &untouched) && untouched == 123;
+    @autoreleasepool
+    {
+        maccompat_fixture_objc_result.autorelease_identity = objc_autorelease((id)0) == (id)0;
+        enqueue(MaccompatPoolOuter);
+        @autoreleasepool
+        {
+            enqueue(MaccompatPoolFirst);
+            enqueue(MaccompatPoolSecond);
+            maccompat_fixture_objc_result.releases_before_pop =
+                maccompat_fixture_objc_result.release_count;
+        }
+        maccompat_fixture_objc_result.inner_release_count =
+            maccompat_fixture_objc_result.release_count;
+        if (live[MaccompatPoolOuter])
+        {
+            maccompat_fixture_objc_result.outer_value =
+                send_word((id)live[MaccompatPoolOuter], (SEL)selector);
+        }
+    }
     objc_disposeClassPair(cls);
-    return !expected_self && !objc_getClass(name);
+    return !objc_getClass(name);
 }

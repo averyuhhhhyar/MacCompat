@@ -8,9 +8,24 @@
 #define MACCOMPAT_FIXTURE_INHERITED_VALUE 0x5678UL
 #define MACCOMPAT_FIXTURE_OVERRIDE_VALUE 0x1234UL
 
+enum MaccompatPoolObject
+{
+    MaccompatPoolOuter,
+    MaccompatPoolFirst,
+    MaccompatPoolSecond,
+    MaccompatPoolReentrant,
+    MaccompatPoolObjectCount
+};
+
 struct MaccompatObjcFixtureResult
 {
     MaccompatObjcWord value;
     int signature_rejected;
     int missing_rejected;
+    int autorelease_identity;
+    int releases_before_pop;
+    int inner_release_count;
+    MaccompatObjcWord outer_value;
+    int release_count;
+    int release_order[MaccompatPoolObjectCount];
 };
