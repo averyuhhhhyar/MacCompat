@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#ifdef MACCOMPAT_COLOR_INITIALIZERS
+#include "macho_initializer_fixture.h"
+#endif
+
 // SDK-free declarations for the standard imports used by this standalone app.
 typedef struct CGPoint
 {
@@ -77,6 +81,26 @@ __attribute__((objc_root_class))
 static int space_pressed;
 static unsigned draws;
 
+#ifdef MACCOMPAT_COLOR_INITIALIZERS
+extern unsigned maccompat_fixture_initial_color;
+static unsigned first_color;
+
+MACCOMPAT_FIXTURE_INITIALIZER(initialize_first_color)
+{
+    if (argc == 1 && argv && argv[0] && *argv[0] && !argv[1] && envp && !*envp && apple &&
+        !*apple && !vars && objc_getClass("WindowDelegate"))
+    {
+        first_color = maccompat_fixture_initial_color;
+    }
+}
+#ifdef MACCOMPAT_COLOR_INVALID_PLAN
+static unsigned* const invalid_initializer
+    __attribute__((used, section("__DATA,__bad_init,mod_init_funcs"))) = &first_color;
+#endif
+#else
+static const unsigned first_color = 0xe02145U;
+#endif
+
 static void key_down(NSView* view, SEL command, NSEvent* event)
 {
     (void)command;
@@ -111,7 +135,7 @@ static void draw_rect(id view, SEL command, CGRect rect)
         fill(context, 0, 0, 0x174ac2U);
         fill(context, 160, 0, 0xe9b01cU);
     }
-    fill(context, 0, 100, space_pressed ? 0x28cce1U : 0xe02145U);
+    fill(context, 0, 100, space_pressed ? 0x28cce1U : first_color);
     ++draws;
 }
 
