@@ -9,11 +9,9 @@ is four jobs. Inventory commands: `uname -a`, `cat /etc/os-release`, `lscpu`, `i
 The bootstrap user was unprivileged; sudo requires interactive authentication. No system
 packages, kernel settings, shell profiles or user-wide Git settings were changed. There was no
 repository. `AGENTS.md` and a local disk image predated setup; `*.dmg` is ignored. Initial
-SHA-256 of `AGENTS.md`: `84640bb8c9241763e63a9e4e2686052a03d4990eed829719969f2015289782d5`.
-OpenCode reported that this instruction file changed during the later implementation session.
-It now has one additional blank line at EOF (SHA-256
-`9d534f3a1f19f206fc5e993454180b7354a29f652597b15e1170537593634848`); this agent did not
-edit it and preserved that concurrent change.
+and final SHA-256 of `AGENTS.md`: `84640bb8c9241763e63a9e4e2686052a03d4990eed829719969f2015289782d5`.
+An extra blank line was appended by the harness during the session, then restored after
+the user authorized completing the local commit.
 
 | Tool(s) run | Version or result |
 | --- | --- |

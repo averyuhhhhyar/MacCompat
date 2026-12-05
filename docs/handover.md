@@ -68,12 +68,16 @@ loading or macOS compatibility behavior.
   `docs/research/darling-reuse.md`, `docs/handover.md`.
 - Removed: the obsolete `tests/unit/inspector_smoke.cpp` placeholder test, replaced
   by parser tests and an end-to-end CLI smoke test.
-- The local DMG is untouched and ignored. This agent did not edit `AGENTS.md`; OpenCode
-  reported a concurrent external addition of a blank line at EOF. Initial/current hashes
-  are recorded in `docs/setup/environment.md`.
+- The local DMG is untouched and ignored. `AGENTS.md` has been restored to its original
+  recorded hash.
 - The setup and MCP/skill files were already untracked from the previous setup
-  task; no secrets are embedded. Git currently has **no commits**. No Git identity
-  is configured, so no author identity or commit was invented.
+  task; no secret literals are embedded. Git identity is configured globally as
+  `ave <68245869+averyuhhhhyar@users.noreply.github.com>`.
+- Local root commit: `8d02e15` (`Build Mach-O inspection foundation`).
+  `origin` is `https://github.com/averyuhhhhyar/MacCompat.git`; GitHub repo creation
+  succeeded and it is public. The push was rejected because the fine-grained token
+  lacks `Contents: write`; the public repo is currently empty. GitHub MCP remains
+  read-only. See the publish blocker below.
 
 ## Build and test
 
@@ -145,6 +149,17 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
 4. When a need overlaps Darling, pin and inspect its implementation/tests first.
    Don't port `macho_best_slice` policy based on macOS 26 observations to the
    Logic 10.8 compatibility target without target-specific evidence.
-5. Set a real Git author identity locally with the user, review the entire
-   untracked setup and MCP config, then commit only the intended foundation.
-   No commit was made here because identity/configuration belongs to the user.
+5. After the user grants the token Contents write permission, retry
+   `git push -u origin main`; then verify the public default branch and CI status.
+
+## Public-repository publish blocker
+
+The public repository `https://github.com/averyuhhhhyar/MacCompat` was created
+without an auto-initialized README. A push of local `main` was attempted and
+GitHub rejected it with HTTP 403 (`Permission to averyuhhhhyar/MacCompat.git denied`).
+The credential authenticates the expected account and has permission to create
+the repository, but does not have **Contents: write** for pushing the local commit.
+Grant Contents read/write for `MacCompat` to the fine-grained token in GitHub
+settings. The token is referenced only through OpenCode's service environment;
+no token was written to the repository. Then run `git push -u origin main` from
+the checkout (or ask the agent to retry). No remote commit has been published.

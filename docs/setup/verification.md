@@ -163,21 +163,18 @@ checks used a disposable index and an Objective-C++ path containing spaces and b
 
 **Pass:** partial staging was rejected before edits; the fully staged source was formatted
 and re-staged; staged non-source trailing whitespace failed. Dev fast tests and both pre-push
-suites passed. No commit or push was made.
+suites passed. At that setup verification point, no commit or push had been made.
 
 `sha256sum` on the archives, license inspection and `diff -qr` against the extracted releases
 confirmed the [dependency records](../../third_party/README.md) and the two documented Git
 metadata omissions. `git ls-files --others --ignored --exclude-standard -- third_party`
-returned no missing vendored files. A temporary index was used to check/export the project
-without making a commit. The added files passed `git diff --cached --check` when excluding
-`AGENTS.md`; that pre-existing instruction file has an externally-added blank line at EOF and
-is intentionally unchanged. In the real index `git ls-files --cached` returned no files;
-`git status --short --branch` showed the setup files as new with no commits. Initial and current
-`AGENTS.md` hashes and the concurrent blank-line change are recorded in
-[environment.md](environment.md).
+returned no missing vendored files. A temporary index was used to check/export the project.
+The first commit's full staged tree passed `git diff --cached --check`. `AGENTS.md` was
+restored to its original recorded hash before that commit. The current local commit and GitHub
+publish state are recorded in [handover.md](../handover.md).
 
-**Host limits:** interactive sudo unavailable, Valgrind absent, hardware perf counters denied,
-rr untested. GitHub Actions was configured but not run remotely; the repository has no remote.
+**Host limits at initial setup:** interactive sudo unavailable, Valgrind absent, hardware perf counters denied,
+rr untested. GitHub Actions was configured but not run remotely.
 See [remaining system setup](remaining-system-setup.md) for optional installation commands.
 
 ## Mach-O inspector foundation · final run
@@ -234,3 +231,12 @@ No legally redistributable real x86_64 Mach-O fixture or macOS `otool` compariso
 available. The local 1.2 GiB disk image was not opened or used. See the
 [Darling reuse assessment](../research/darling-reuse.md) and
 [handover](../handover.md) for explicit behavior boundaries and next steps.
+
+## Public GitHub handoff
+
+With user authorization, `averyuhhhhyar/MacCompat` was created as a public empty
+repository using the OpenCode service credential. The local root commit is
+`8d02e15`. `git push -u origin main` was attempted and GitHub returned HTTP 403;
+the fine-grained token lacks Contents write permission. No source commit is public
+yet. The token was not copied into Git, logs or project configuration. GitHub MCP
+remains read-only.
