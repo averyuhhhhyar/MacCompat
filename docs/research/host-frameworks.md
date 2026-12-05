@@ -22,6 +22,7 @@ the symbols the launcher provides.
 |---|---|
 | `/usr/lib/libobjc.A.dylib` | The table in `src/objc/gnu/adapter.cpp`: Darwin-contract messengers, and libobjc2's own functions for ownership, weak references, properties, associated objects, `@synchronized` and class queries |
 | `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
+| `/usr/lib/libcompression.dylib` | [Deferred dependency](#deferred-libcompression-load); all symbol imports are rejected |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -54,6 +55,22 @@ by KeyCastr return false: `loadCompositionFromFile:` and `startRendering`
 report the unsupported operation, and `isRendering` reports no rendering.
 Only ordinary view archive keys are honored. Quartz rejects strong imports
 of `PDFView` and AppKit's `NSView` class at bind time.
+
+## Deferred libcompression load
+
+`macho-run` accepts the libcompression load command when the graph does not
+import any symbols from it. Its deferred host image has no exports, resolver,
+or initializers. The binder rejects any decoded import targeting that image,
+including weak and lazy imports. A real Mach-O provider under the dependency
+root still takes precedence. There is no general rule to ignore unused
+dependencies, and there is no guest `dlopen` or `dlsym` support.
+
+This handles the load dependency observed in Sparkle's in-process libraries.
+The separate `Autoupdate` helpers do import compression APIs, so this
+deferral does not provide their delta-update functionality. `launch.fixture`
+accepts a required load without imports and rejects strong and weak imports
+in both fixup formats; the loader unit suite also checks a lazy bind and
+rejects attempts to configure exports on a deferred image.
 
 ## QuartzCore shape overlays
 

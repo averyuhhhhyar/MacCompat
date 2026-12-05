@@ -71,6 +71,64 @@ expect() {
     fi
 }
 
+cat > "$scratch/compression-import.tbd" <<'STUB'
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libcompression.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ '_compression_stream_init' ]
+...
+STUB
+cat > "$scratch/compression.c" <<'SOURCE'
+#ifdef IMPORT_COMPRESSION
+extern int compression_stream_init(void*, int, unsigned)
+#ifdef WEAK_IMPORT
+    __attribute__((weak_import))
+#endif
+    ;
+// Keep a real bind without calling or simulating a compression API.
+static int (*volatile import)(void*, int, unsigned) = compression_stream_init;
+#endif
+
+int main(void)
+{
+#ifdef IMPORT_COMPRESSION
+    return import ? 57 : 58;
+#else
+    return 57;
+#endif
+}
+SOURCE
+
+check_compression_deferral() {
+    compression_fixups=$1
+    shift
+    "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+        -c "$scratch/compression.c" -o "$scratch/compression.o" "$@"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$compression_fixups" -e _main \
+        -o "$scratch/Compression" "$scratch/compression.o" \
+        -needed_library "$scratch/stubs/libcompression.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 57 "$launcher" "$scratch/Compression"
+
+    for import_kind in strong weak; do
+        set --
+        if [ "$import_kind" = weak ]; then
+            set -- -DWEAK_IMPORT
+        fi
+        "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+            -DIMPORT_COMPRESSION "$@" -c "$scratch/compression.c" -o "$scratch/compression.o"
+        "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$compression_fixups" -e _main \
+            -o "$scratch/Compression" "$scratch/compression.o" \
+            "$scratch/compression-import.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
+        expect 1 "$launcher" "$scratch/Compression"
+        grep -F 'cannot defer /usr/lib/libcompression.dylib: imports _compression_stream_init' \
+            "$scratch/log"
+    done
+    echo "libcompression deferral ($compression_fixups): unused load accepted, strong and weak imports rejected"
+}
+
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
     build "$name" "$fixups" standalone
@@ -111,6 +169,7 @@ for fixups in -fixup_chains -no_fixup_chains; do
         expect 1 "$launcher" "$app_dir/LaunchApp"
         grep -F 'path is outside the dependency root' "$scratch/log"
     done
+    check_compression_deferral "$fixups"
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"

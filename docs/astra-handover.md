@@ -70,7 +70,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `launch.fixture`: initializer order and arguments, exit status and the
   libSystem table for a C program with a dylib. The launcher also loads
   versioned frameworks from `Contents/Frameworks` via `@executable_path`
-  and `@rpath`, and rejects symlinks that leave `Contents`.
+  and `@rpath`, and rejects symlinks that leave `Contents`. It admits a
+  load-only libcompression dependency and rejects strong or weak imports
+  targeting it in both fixup formats.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -102,8 +104,8 @@ without ccache took 36.55 s at four jobs; the no-op build took under
 ## Engineering priorities
 
 1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
-   past binding. Both now stop at their bundled Sparkle's
-   `libcompression.dylib` dependency.
+   past binding. Both now stop at their bundled Sparkle's IOKit
+   dependency; both have an `IOPMCopyAssertionsByProcess` import there.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

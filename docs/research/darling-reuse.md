@@ -226,6 +226,18 @@ with no byte length; the adapted path checks live snapshot identity and
 uses fixed layout bounds instead. The upstream notice is preserved in
 `keyboard_layout.m`; see the [dependency record](../../third_party/README.md).
 
+### libcompression
+
+At the [Darling parent pin](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libcompression),
+`src/libcompression/src/compression.c` implements buffer and stream calls
+over zlib, liblzma, LZFSE, LZ4 and Brotli. Its LZMA streams use XZ framing
+through Darling's liblzma pin `9f53b9bcc4c8abf5d5a439d0bd21c34a62fb937f`.
+The adapter contains no image initializer. Sparkle's in-process binaries
+issue no compression imports in the [observed Intel graphs](independent-gui-app.md#sparkle-after-libcompression);
+the separately launched delta helpers do. The current launcher therefore
+defers the dependency under a no-import rule. No Darling code or codec
+dependency was imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

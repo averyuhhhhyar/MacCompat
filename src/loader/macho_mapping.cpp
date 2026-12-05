@@ -756,8 +756,14 @@ resolve_binds(const ChainedFixups& fixups, std::span<const ProviderView> provide
         const auto& provider = providers[import.library_ordinal - 1];
         if (provider.host)
         {
-            const auto symbol = provider.host->find(import.symbol);
             const auto& image = *provider.host_image;
+            if (image.deferred)
+            {
+                return failure(ErrorCode::unresolved_symbol, "cannot defer " +
+                                                                 std::string(image.install_name) +
+                                                                 ": imports " + import.symbol);
+            }
+            const auto symbol = provider.host->find(import.symbol);
             const auto resolved = symbol == provider.host->end() && image.resolve
                                       ? image.resolve(import.symbol, image.context)
                                       : 0;
@@ -1075,7 +1081,8 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     {
         hosts_by_name.emplace(host.install_name, &host);
         auto [entry_symbols, inserted] = host_symbols.try_emplace(host.install_name);
-        bool valid = inserted && !host.install_name.empty();
+        bool valid = inserted && !host.install_name.empty() &&
+                     (!host.deferred || (host.symbols.empty() && !host.resolve));
         for (const auto& symbol : host.symbols)
         {
             valid = valid && !symbol.name.empty() && symbol.address != 0 &&

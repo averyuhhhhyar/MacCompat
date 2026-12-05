@@ -720,6 +720,37 @@ TEST_F(MachODyldInfoGraph, BindsToHostImageSymbolsWhenNoFileProvidesTheInstallNa
     EXPECT_EQ(repeated.error().code, ErrorCode::unsupported_binding);
 }
 
+TEST_F(MachODyldInfoGraph, DeferredHostRejectsLazyImportsAndCannotSupplyAnExport)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::HostSymbol;
+    constexpr std::string_view name = "/maccompat-test/deferred.dylib";
+    auto image = consumer();
+    image.dependencies = {std::string(name)};
+    image.bind.clear();
+    write("consumer", image);
+
+    std::array hosts{HostImage{.install_name = name, .symbols = {}, .deferred = true}};
+    const auto bind = [&]
+    {
+        return logic_compat::macho::bind_graph(root_ / "consumer", root_,
+                                               AbsoluteInstallNames::host_paths, hosts);
+    };
+    const auto lazy_import = bind();
+    ASSERT_FALSE(lazy_import);
+    EXPECT_EQ(lazy_import.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(lazy_import.error().message.find("cannot defer /maccompat-test/deferred.dylib: "
+                                               "imports _second"),
+              std::string::npos);
+
+    const std::array symbols{HostSymbol{"_second", 1}};
+    hosts[0].symbols = symbols;
+    const auto contradictory = bind();
+    ASSERT_FALSE(contradictory);
+    EXPECT_EQ(contradictory.error().code, ErrorCode::unsupported_binding);
+}
+
 TEST(MachOTextStub, ListsSymbolsAndFoldsClassPairsIntoObjcClasses)
 {
     using logic_compat::macho::HostSymbol;

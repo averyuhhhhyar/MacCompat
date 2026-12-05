@@ -234,6 +234,39 @@ library; runtime lookups have not been ruled out. KeyCastr still stopped
 before `LC_MAIN`; the CoreServices calls were exercised by the layout
 fixture rather than the original application.
 
+### Sparkle after libcompression
+
+LLVM reports a regular `LC_LOAD_DYLIB` for `/usr/lib/libcompression.dylib`
+in the Intel Sparkle frameworks bundled with Sloth (Sparkle 2.7.0, build
+2044) and KeyCastr (2.9.6, build 2061). Regular, weak and lazy bind dumps
+have no imports from that ordinal. The disassembled `dlsym` calls show
+CoreFoundation symbol names, with no libcompression lookup observed.
+
+The bundled `Autoupdate` executables in both versions do import
+`compression_stream_init`, `compression_stream_process` and
+`compression_stream_destroy`. The matching Sparkle sources
+([2.7.0](https://github.com/sparkle-project/Sparkle/tree/0ca3004e98712ea2b39dd881d28448630cce1c99/Autoupdate),
+[2.9.6](https://github.com/sparkle-project/Sparkle/tree/ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a/Autoupdate))
+use those calls in `SPUSparkleDeltaArchive.m`; LZMA is the default for
+new-format deltas. This is a real updater requirement outside the
+in-process launch path. The current workspace policy also refuses app
+launches from guests. No update behavior has been verified.
+
+With the [no-import deferral](host-frameworks.md#deferred-libcompression-load)
+in place, unmodified KeyCastr and Sloth each exited 1 under Xvfb with
+ASan+UBSan and leak detection at their bundled Sparkle's next dependency:
+
+```text
+Sparkle: missing dependency /System/Library/Frameworks/IOKit.framework/Versions/A/IOKit
+```
+
+Both Sparkle builds have a lazy IOKit bind for `IOPMCopyAssertionsByProcess`.
+The matching `Sparkle/SPUStandardUserDriver.m` calls it when deciding
+whether to install an update while the app is idle. Neither original app
+reached `LC_MAIN` under this probe. The standalone fixture is the evidence
+that a graph with a deferred libcompression load can reach `main`, not
+evidence about the native library's load-time side effects.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

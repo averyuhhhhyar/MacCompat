@@ -313,6 +313,10 @@ struct Tables
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
+            // Sparkle's in-process framework links this library, but its
+            // compression calls are in the separate delta-update helper.
+            macho::HostImage{
+                .install_name = "/usr/lib/libcompression.dylib", .symbols = {}, .deferred = true},
             macho::HostImage{
                 "/System/Library/Frameworks/Foundation.framework/Versions/C/Foundation",
                 {},

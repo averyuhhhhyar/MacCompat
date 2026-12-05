@@ -69,7 +69,7 @@ struct HostSymbol
     std::size_t size = 0;
 };
 
-// A dependency implemented by the embedding process instead of a Mach-O file.
+// A dependency supplied by the embedding process instead of a Mach-O file.
 // It satisfies a regular or weak load command whose path equals install_name
 // when no file for that path exists under the dependency root. Names and
 // symbol storage are borrowed for the duration of bind_graph; the addresses
@@ -83,6 +83,9 @@ struct HostImage
     // no known size, so it accepts only a zero addend.
     std::uintptr_t (*resolve)(std::string_view name, void* context) = nullptr;
     void* context = nullptr;
+    // Accept the load command only. A deferred image has no exports or
+    // resolver, and imports against it are rejected even when weak.
+    bool deferred = false;
 };
 
 // A TAPI version 4 text stub (.tbd) naming every symbol of the image, so a
