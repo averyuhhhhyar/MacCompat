@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Ordinary fixture sends support five integer registers and untouched stack arguments.
+// Ordinary non-stret fixture sends support five integer registers and untouched stack arguments.
 .text
 .globl _objc_msgSend
 _objc_msgSend:
@@ -26,6 +26,39 @@ Lnil:
 Lunsupported:
     ud2
 
+// Callers have pushed RAX (including the variadic vector count in AL).
+.macro SaveMessageArguments
+    pushq %rdi
+    pushq %rsi
+    pushq %rdx
+    pushq %rcx
+    pushq %r8
+    pushq %r9
+    subq $128, %rsp
+    movaps %xmm0, 0(%rsp)
+    movaps %xmm1, 16(%rsp)
+    movaps %xmm2, 32(%rsp)
+    movaps %xmm3, 48(%rsp)
+    movaps %xmm4, 64(%rsp)
+    movaps %xmm5, 80(%rsp)
+    movaps %xmm6, 96(%rsp)
+    movaps %xmm7, 112(%rsp)
+.endm
+
+.globl _objc_msgSend_stret
+_objc_msgSend_stret:
+    testq %rsi, %rsi
+    je LnilStret
+    pushq %rax
+    SaveMessageArguments
+    movq %rsi, %rdi
+    movq %rdx, %rsi
+    callq _maccompat_fixture_lookup_imp
+    jmp LrestoreAndDispatch
+LnilStret:
+    movq %rdi, %rax
+    retq
+
 .globl _objc_msgSendSuper2
 _objc_msgSendSuper2:
     testq %rdi, %rdi
@@ -51,21 +84,7 @@ LsuperLookup:
     // RAX/R10/R11 hold receiver, lexical class and selector; AL is saved.
     testq %rax, %rax
     je Lunsupported
-    pushq %rdi
-    pushq %rsi
-    pushq %rdx
-    pushq %rcx
-    pushq %r8
-    pushq %r9
-    subq $128, %rsp
-    movaps %xmm0, 0(%rsp)
-    movaps %xmm1, 16(%rsp)
-    movaps %xmm2, 32(%rsp)
-    movaps %xmm3, 48(%rsp)
-    movaps %xmm4, 64(%rsp)
-    movaps %xmm5, 80(%rsp)
-    movaps %xmm6, 96(%rsp)
-    movaps %xmm7, 112(%rsp)
+    SaveMessageArguments
     movq %rax, %rdi
     movq %r10, %rsi
     movq %r11, %rdx
@@ -73,6 +92,7 @@ LsuperLookup:
     testq %r11, %r11
     je Lunsupported
     callq *%r11
+LrestoreAndDispatch:
     movq %rax, %r11
     movaps 0(%rsp), %xmm0
     movaps 16(%rsp), %xmm1
