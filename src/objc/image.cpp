@@ -34,6 +34,15 @@ bool fits(std::uint64_t size, std::uint64_t offset, std::uint64_t length)
     return offset <= size && length <= size - offset;
 }
 
+bool overlaps(Bytes left, Bytes right)
+{
+    if (left.empty() || right.empty())
+    {
+        return false;
+    }
+    return left.data() < right.data() + right.size() && right.data() < left.data() + left.size();
+}
+
 template <typename T> T field(Bytes bytes, std::size_t offset)
 {
     T value{};
@@ -163,6 +172,8 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
     {
         return reject(ErrorCode::malformed, message);
     };
+    bool has_classrefs = false;
+    bool has_superrefs = false;
     for (const auto& segment : image.segments)
     {
         for (const auto& section : segment.sections)
@@ -174,6 +185,8 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
                 return reject(ErrorCode::unsupported_objc_metadata,
                               "unsupported Objective-C category, protocol or non-lazy class");
             }
+            has_classrefs |= section.name == "__objc_classrefs" && section.size != 0;
+            has_superrefs |= section.name == "__objc_superrefs";
         }
     }
     const auto classlist = section_view(image, mapping, "__objc_classlist", read);
@@ -480,22 +493,42 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
     }
 
     const auto classrefs = section_view(image, mapping, "__objc_classrefs", read | write);
-    const bool has_classrefs = std::ranges::any_of(
-        image.segments,
-        [](const auto& segment)
-        {
-            return std::ranges::any_of(segment.sections,
-                                       [](const auto& section)
-                                       {
-                                           return section.name == "__objc_classrefs" &&
-                                                  section.size != 0;
-                                       });
-        });
-    if (has_classrefs && (classrefs.empty() || classrefs.size() % pointer_size != 0 ||
-                          classrefs.size() / pointer_size > max_classrefs ||
-                          reinterpret_cast<std::uintptr_t>(classrefs.data()) % pointer_size != 0))
+    const auto superrefs = section_view(image, mapping, "__objc_superrefs", read | write);
+    const auto valid_reference_table = [](Bytes table)
+    {
+        return !table.empty() && table.size() % pointer_size == 0 &&
+               table.size() / pointer_size <= max_classrefs &&
+               reinterpret_cast<std::uintptr_t>(table.data()) % pointer_size == 0;
+    };
+    if (has_classrefs && !valid_reference_table(classrefs))
     {
         return malformed("invalid writable Objective-C class reference table");
+    }
+    if (has_superrefs && !valid_reference_table(superrefs))
+    {
+        return malformed("invalid writable Objective-C super reference table");
+    }
+    if (overlaps(superrefs, selrefs) || overlaps(superrefs, classrefs))
+    {
+        return malformed("Objective-C super references overlap selector or class references");
+    }
+    std::array<const ClassRecord*, max_classrefs> super_owners{};
+    const auto superref_count = superrefs.size() / pointer_size;
+    for (std::size_t index = 0; index < superref_count; ++index)
+    {
+        const auto address = field<std::uint64_t>(superrefs, index * pointer_size);
+        const auto owner = std::ranges::find_if(classes,
+                                                [&](const ClassRecord& record)
+                                                {
+                                                    return record.address == address ||
+                                                           record.meta_address == address;
+                                                });
+        if (owner == classes.end())
+        {
+            return malformed(
+                "Objective-C super reference does not name a local class or metaclass");
+        }
+        super_owners[index] = &*owner;
     }
     struct ClassReference
     {
@@ -505,10 +538,7 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
     std::array<ClassReference, max_classrefs> referenced_classes{};
     if (has_classrefs)
     {
-        const auto class_slot = reinterpret_cast<std::uintptr_t>(classrefs.data());
-        const auto selector_begin = reinterpret_cast<std::uintptr_t>(selrefs.data());
-        if (class_slot < selector_begin + selrefs.size() &&
-            selector_begin < class_slot + classrefs.size())
+        if (overlaps(classrefs, selrefs))
         {
             return malformed("Objective-C class and selector references overlap");
         }
@@ -613,6 +643,12 @@ register_image_classes(const macho::BoundGraph& bound, std::size_t image_index,
         const auto& reference = referenced_classes[index];
         const auto handle = reference.local ? reference.local->handle : reference.imported;
         std::memcpy(classrefs.data() + index * pointer_size, &handle, pointer_size);
+    }
+    for (std::size_t index = 0; index < superref_count; ++index)
+    {
+        // The original receiver distinguishes class sends from instance sends.
+        std::memcpy(superrefs.data() + index * pointer_size, &super_owners[index]->handle,
+                    pointer_size);
     }
     for (const auto& record : classes)
     {
