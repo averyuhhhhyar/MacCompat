@@ -11,6 +11,7 @@
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
 
@@ -105,7 +106,10 @@ int logic_compat_window_present_rgba(MaccompatWindow* window, const unsigned cha
     return 1;
 }
 
-int logic_compat_window_wait(MaccompatWindow* window, int timeout_ms)
+namespace
+{
+
+int wait_for_event(MaccompatWindow* window, int timeout_ms, MaccompatWindowKey* key)
 {
     if (!owns_window(window) || timeout_ms < 1 || timeout_ms > 1000)
     {
@@ -132,8 +136,26 @@ int logic_compat_window_wait(MaccompatWindow* window, int timeout_ms)
         {
             return MACCOMPAT_WINDOW_CLOSE_REQUESTED;
         }
+        if (key && event.type == SDL_EVENT_KEY_DOWN && event.key.windowID == window->id &&
+            !event.key.repeat && event.key.key == SDLK_SPACE)
+        {
+            *key = MACCOMPAT_WINDOW_KEY_SPACE;
+            return MACCOMPAT_WINDOW_KEY_DOWN;
+        }
     }
     return MACCOMPAT_WINDOW_TIMEOUT;
+}
+
+} // namespace
+
+int logic_compat_window_wait(MaccompatWindow* window, int timeout_ms)
+{
+    return wait_for_event(window, timeout_ms, nullptr);
+}
+
+int logic_compat_window_wait_event(MaccompatWindow* window, int timeout_ms, MaccompatWindowKey* key)
+{
+    return key ? wait_for_event(window, timeout_ms, key) : MACCOMPAT_WINDOW_ERROR;
 }
 
 void logic_compat_window_destroy(MaccompatWindow* window)

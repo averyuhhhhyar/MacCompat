@@ -462,20 +462,20 @@ dylib. `logic_window` implements that interface with SDL inside
 
 In the X11 configuration, the harness confirms a viewable **320 × 200**
 window and uses an independent X11 connection to send the `WM_PROTOCOLS`
-message with `WM_DELETE_WINDOW` to that window through Xvfb. SDL receives
-the message from the server, and the guest gets one close request, verifies
+message with `WM_DELETE_WINDOW` after the keyboard and repaint checks
+below. SDL receives the message from the server. The guest gets one close request, verifies
 that a second wait times out, then destroys the still-live window. The
 observer connection receives `DestroyNotify`; the child verifies SDL video
 shutdown and exits with the guest's status `73`. There is no SDL queue
-injection on this path. The dummy-driver test still queues an unrelated
-and a matching SDL event to cover the headless lifecycle.
+injection on this path. The dummy-driver test queues an unrelated
+and a matching close event to cover the headless lifecycle.
 
 Turn on both `LOGIC_BUILD_SDL` and `LOGIC_TEST_GUEST_INITIALIZERS` to build
 this test. It defaults to SDL's dummy video driver for headless runs; set
 `SDL_VIDEO_DRIVER=x11` under a display server to exercise the native
 protocol path. Only the optional X11 test links directly to Xlib.
 The fixture class uses the project interface; it is not an AppKit `NSWindow`.
-AppKit classes, event-loop integration and input remain unimplemented.
+AppKit classes, event-loop integration and general input remain unimplemented.
 
 #### Software frame presentation
 
@@ -485,15 +485,31 @@ submits through `logic_compat_window_present_rgba`, which checks the
 aligned stride and buffer size and copies into SDL's software window
 surface. No SDL types cross the guest boundary. The fixture first
 verifies rejection of a short buffer, short stride and misaligned data.
-The host also checks that exactly one submission reached presentation.
+The host checks that only the two valid submissions reach presentation.
 
 On Xvfb, a separate X11 connection uses `XGetImage` to verify **all
-64,000 pixels** against the expected quadrant colors before sending
-`WM_DELETE_WINDOW`. The observer receives `DestroyNotify` and the child
-exits with status `73`. The dummy-driver path checks the four surface
-corners and still exercises the headless close lifecycle. This tests
-software framebuffer presentation; it does not implement CoreGraphics
-drawing APIs, AppKit view drawing, or compositing.
+64,000 pixels** against the expected quadrant colors. The dummy-driver
+path checks the four surface corners. This tests software framebuffer
+presentation; it does not implement CoreGraphics drawing APIs, AppKit
+view drawing, or compositing.
+
+#### Keyboard delivery and repaint
+
+After verifying the initial frame, the independent X11 connection focuses
+the viewable fixture window and sends Space `KeyPress` and `KeyRelease`
+through Xvfb. The Linux backend translates the matching non-repeating
+Space down into a project-owned event. The guest checks the event and key
+before painting its second frame. `XGetImage` verifies all **64,000 pixels
+again**: the upper-left quadrant changes from `#e02145` to `#28cce1`, and
+the other three stay unchanged. Only then does the test sender request
+close. The observer receives `DestroyNotify`, and the child exits with
+status `73`.
+
+The X11 events are synthetic **server-delivered** events (`XSendEvent`),
+with no SDL queue injection on this path. The headless dummy-driver path
+does inject SDL events to exercise the same guest checks. Only Space
+down is exposed; key-up, modifiers, repeat delivery, text input and the
+AppKit responder chain remain unsupported.
 
 On the development host the GUI ASan rebuild compiled three affected
 translation units and relinked the window library and fixture in 3.28 s.

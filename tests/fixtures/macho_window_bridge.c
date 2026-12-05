@@ -13,6 +13,12 @@ int maccompat_fixture_window_wait(MaccompatWindow* window, int timeout_ms)
     return maccompat_fixture_host_window.wait(window, timeout_ms);
 }
 
+int maccompat_fixture_window_wait_event(MaccompatWindow* window, int timeout_ms,
+                                        MaccompatWindowKey* key)
+{
+    return maccompat_fixture_host_window.wait_event(window, timeout_ms, key);
+}
+
 int maccompat_fixture_window_present(MaccompatWindow* window, const unsigned char* pixels,
                                      size_t byte_count, size_t row_bytes)
 {

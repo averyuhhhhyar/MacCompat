@@ -184,8 +184,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   delivers one signaled source callback and stops from that callback.
   The optional [window fixture](research/loader-baseline.md#intel-window-lifecycle-fixture)
   opens a Linux-backed window from a compiler-generated Mach-O Objective-C
-  method, presents a software frame verified by X11 readback, handles a
-  native X11 close request, and verifies `DestroyNotify`.
+  method, repaints after a server-delivered Space key, verifies both software
+  frames by X11 readback, and confirms `DestroyNotify` after native close.
   It uses a project-owned interface, not AppKit classes.
   See [DEFECTS.md](../DEFECTS.md) for current limitations and unverified areas.
 - The synthetic test builder is purposely local to tests; don't promote it into

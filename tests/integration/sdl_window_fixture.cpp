@@ -9,6 +9,7 @@
 
 #include <SDL3/SDL_events.h>
 #include <SDL3/SDL_init.h>
+#include <SDL3/SDL_keycode.h>
 #include <SDL3/SDL_stdinc.h>
 #include <SDL3/SDL_surface.h>
 #include <SDL3/SDL_video.h>
@@ -20,6 +21,7 @@
 #include <SDL3/SDL_properties.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/keysym.h>
 #endif
 
 namespace
@@ -35,18 +37,20 @@ constexpr std::array quadrant_colors{
     MACCOMPAT_FIXTURE_RGB_TOP_LEFT, MACCOMPAT_FIXTURE_RGB_TOP_RIGHT,
     MACCOMPAT_FIXTURE_RGB_BOTTOM_LEFT, MACCOMPAT_FIXTURE_RGB_BOTTOM_RIGHT};
 
-unsigned expected_rgb(int x, int y)
+unsigned expected_rgb(int x, int y, bool after_space)
 {
     const std::size_t column = x >= frame_width / 2 ? 1 : 0;
     const std::size_t row = y >= frame_height / 2 ? 1 : 0;
-    return quadrant_colors[row * 2 + column];
+    const auto quadrant = row * 2 + column;
+    return after_space && quadrant == 0 ? MACCOMPAT_FIXTURE_RGB_AFTER_SPACE
+                                        : quadrant_colors[quadrant];
 }
 
 #ifdef LOGIC_TEST_X11_CLOSE
 std::unique_ptr<Display, decltype(&XCloseDisplay)> observer(nullptr, XCloseDisplay);
 Window x11_window = None;
 
-bool verify_x11_frame(Display* display, Window window)
+bool verify_x11_frame(Display* display, Window window, bool after_space)
 {
     const auto destroy_image = [](XImage* image)
     {
@@ -75,7 +79,7 @@ bool verify_x11_frame(Display* display, Window window)
             const auto rgb = (((pixel & image->red_mask) >> red_shift) << 16) |
                              (((pixel & image->green_mask) >> green_shift) << 8) |
                              ((pixel & image->blue_mask) >> blue_shift);
-            if (rgb != expected_rgb(x, y))
+            if (rgb != expected_rgb(x, y, after_space))
             {
                 std::cerr << "X server pixel mismatch at " << x << ',' << y << '\n';
                 return false;
@@ -83,12 +87,41 @@ bool verify_x11_frame(Display* display, Window window)
         }
     }
     std::cout << "XGetImage verified all " << frame_width * frame_height
-              << " pixels of the guest frame\n"
+              << (after_space ? " pixels after guest received Space\n" : " initial pixels\n")
               << std::flush;
     return true;
 }
 
-bool verify_frame_and_send_x11_close(SDL_Window* window)
+bool send_x11_space(Display* sender, Window root)
+{
+    const auto code = XKeysymToKeycode(sender, XK_space);
+    if (code == 0)
+    {
+        return false;
+    }
+    XSetInputFocus(sender, x11_window, RevertToParent, CurrentTime);
+    XEvent event{};
+    event.xkey.display = sender;
+    event.xkey.type = KeyPress;
+    event.xkey.window = x11_window;
+    event.xkey.root = root;
+    event.xkey.same_screen = True;
+    event.xkey.keycode = code;
+    if (!XSendEvent(sender, x11_window, False, KeyPressMask, &event))
+    {
+        return false;
+    }
+    event.xkey.type = KeyRelease;
+    if (!XSendEvent(sender, x11_window, False, KeyReleaseMask, &event))
+    {
+        return false;
+    }
+    XSync(sender, False);
+    std::cout << "Independent X11 connection sent Space KeyPress and KeyRelease\n" << std::flush;
+    return true;
+}
+
+bool verify_frame_and_send_x11_event(SDL_Window* window, bool after_space)
 {
     const auto properties = SDL_GetWindowProperties(window);
     const auto xid = SDL_GetNumberProperty(properties, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
@@ -99,21 +132,28 @@ bool verify_frame_and_send_x11_close(SDL_Window* window)
         return false;
     }
     XSync(owner, False);
-    observer.reset(XOpenDisplay(DisplayString(owner)));
-    if (!observer)
+    if (!after_space)
+    {
+        observer.reset(XOpenDisplay(DisplayString(owner)));
+        x11_window = static_cast<Window>(xid);
+    }
+    if (!observer || x11_window != static_cast<Window>(xid))
     {
         return false;
     }
     auto* const sender = observer.get();
-    x11_window = static_cast<Window>(xid);
     XWindowAttributes attributes{};
     if (!XGetWindowAttributes(sender, x11_window, &attributes) ||
         attributes.map_state != IsViewable || attributes.width != frame_width ||
-        attributes.height != frame_height || !verify_x11_frame(sender, x11_window))
+        attributes.height != frame_height || !verify_x11_frame(sender, x11_window, after_space))
     {
         return false;
     }
-    XSelectInput(sender, x11_window, StructureNotifyMask);
+    if (!after_space)
+    {
+        XSelectInput(sender, x11_window, StructureNotifyMask);
+        return send_x11_space(sender, attributes.root);
+    }
     const auto protocols = XInternAtom(sender, "WM_PROTOCOLS", True);
     const auto delete_window = XInternAtom(sender, "WM_DELETE_WINDOW", True);
     if (protocols == None || delete_window == None)
@@ -138,12 +178,12 @@ bool verify_frame_and_send_x11_close(SDL_Window* window)
 }
 #endif
 
-bool verify_frame_and_request_close(SDL_Window* native, std::string_view driver)
+bool verify_frame_and_send_event(SDL_Window* native, std::string_view driver, bool after_space)
 {
     if (driver == "x11")
     {
 #ifdef LOGIC_TEST_X11_CLOSE
-        return verify_frame_and_send_x11_close(native);
+        return verify_frame_and_send_x11_event(native, after_space);
 #else
         std::cerr << "Native X11 fixture requires an SDL_X11 build\n";
         return false;
@@ -163,11 +203,20 @@ bool verify_frame_and_request_close(SDL_Window* native, std::string_view driver)
             Uint8 blue = 0;
             if (!SDL_ReadSurfacePixel(surface, x, y, &red, &green, &blue, nullptr) ||
                 ((static_cast<unsigned>(red) << 16) | (static_cast<unsigned>(green) << 8) | blue) !=
-                    expected_rgb(x, y))
+                    expected_rgb(x, y, after_space))
             {
                 return false;
             }
         }
+    }
+    if (!after_space)
+    {
+        SDL_Event space{};
+        space.key.type = SDL_EVENT_KEY_DOWN;
+        space.key.windowID = fixture_id;
+        space.key.key = SDLK_SPACE;
+        space.key.down = true;
+        return SDL_PushEvent(&space);
     }
     SDL_Event unrelated{};
     unrelated.window.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
@@ -214,8 +263,8 @@ MaccompatWindow* open_fixture_window(const char* title, int width, int height)
     return window;
 }
 
-int present_and_close_fixture_window(MaccompatWindow* window, const unsigned char* pixels,
-                                     size_t byte_count, size_t row_bytes)
+int present_fixture_frame(MaccompatWindow* window, const unsigned char* pixels, size_t byte_count,
+                          size_t row_bytes)
 {
     if (!logic_compat_window_present_rgba(window, pixels, byte_count, row_bytes))
     {
@@ -223,7 +272,11 @@ int present_and_close_fixture_window(MaccompatWindow* window, const unsigned cha
     }
     ++frames_presented;
     auto* const native = SDL_GetWindowFromID(fixture_id);
-    return native && verify_frame_and_request_close(native, SDL_GetCurrentVideoDriver()) ? 1 : 0;
+    return frames_presented <= 2 && native &&
+                   verify_frame_and_send_event(native, SDL_GetCurrentVideoDriver(),
+                                               frames_presented == 2)
+               ? 1
+               : 0;
 }
 
 void destroy_fixture_window(MaccompatWindow* window)
@@ -250,5 +303,5 @@ void destroy_fixture_window(MaccompatWindow* window)
 
 bool fixture_window_completed()
 {
-    return frames_presented == 1 && destroyed;
+    return frames_presented == 2 && destroyed;
 }

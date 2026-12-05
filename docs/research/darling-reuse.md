@@ -342,3 +342,15 @@ MacCompat reuses the separation between pixel generation and presentation,
 using a fixture-owned pixel buffer and SDL's existing software window
 surface. Importing the Darling implementation would require Onyx2D,
 CoreGraphics and the Cocotron window server. No upstream code was copied.
+
+### X11 keyboard events
+
+At the same Cocotron pin, `CoreGraphics/X11.backend/CGSConnectionX11.m`
+(GPL-3.0-or-later) hands window `KeyPress` and `KeyRelease` events to
+`CGSX11Keyboard.m` (MIT notice). The keyboard code builds CGEvents with
+key codes, modifiers, repeat state, text and the native window ID.
+`AppKit/X11.backend/X11Display.m` uses that CoreGraphics stream rather than
+decoding keys again, and `AppKit/NSWindow.m` sends `NSKeyDown` to the
+first responder. MacCompat keeps native decoding behind SDL and exposes
+only a project-owned Space-down event for the fixture. It imports none
+of the Darling keyboard, responder or text-input implementation.
