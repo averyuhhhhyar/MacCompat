@@ -1,147 +1,124 @@
-# Host-implemented system images and the Darwin-layout runtime · 2026-12-05
+# Host-implemented system images · 2026-12-05
 
-## Why this exists
-
-The [first independent application](independent-gui-app.md) could not be
-served by the earlier Objective-C registry: that registry holds 16 classes
-and 64 objects behind opaque handles, accepts 14 fixed type encodings and
-only a guest-defined root class or one `NSView` subclass. A compiled
-`KYAAppDelegate : NSObject <NSApplicationDelegate>` cannot be represented in
-it, and neither can anything larger. System images also had to be Mach-O
-thunk libraries cross-linked by a test script, one callback slot per function.
-
-Two mechanisms replace that for unmodified applications. The earlier
-registry and the Mach-O fixture providers still run the ColorWindow tests
-unchanged; they are to be migrated and then removed.
-
-## Host images
-
-`macho::HostImage` (`include/logic_compat/macho/binding.hpp`) is an install
-name plus a table of symbol name, host address and size. `bind_graph`
-accepts a list of them. A load command whose path equals a host image's
-install name is bound straight to those addresses when no file for that path
-exists under the dependency root; a file under the root still wins, which is
-what keeps fixture roots working. A host image has no mapping, dependencies
-or initializers. A bind addend must stay inside the declared size, and a
-symbol of size zero accepts only a zero addend.
+A guest's system libraries are not Mach-O files. Each is a
+`macho::HostImage` (`include/logic_compat/macho/binding.hpp`): an install
+name plus either a table of symbol name, host address and size, or a
+`resolve` callback, or both, with table entries taking precedence.
+`bind_graph` binds a load command whose path equals a host image's install
+name straight to those addresses when no file for that path exists under the
+dependency root. A host image has no mapping, dependencies or initializers.
+A bind addend must stay inside the declared size, and a symbol of size zero
+accepts only a zero addend.
 
 Because Darwin and Linux share the System V x86_64 calling convention, a
-guest call lands directly in a GCC-compiled function. No cross-compiler is
-needed to produce the product's system images. `macho::text_stub` renders a
-host image as a TAPI v4 `.tbd`, so test programs link against exactly the
-symbols the launcher provides.
+guest call lands directly in a host-compiled function, and no cross-compiler
+is needed to produce the system images. `runtime::host_image_stubs()`
+renders them as TAPI v4 `.tbd` files, so test programs link against exactly
+the symbols the launcher provides.
 
-`runtime::host_images()` currently offers:
+`runtime::host_images()` (`src/runtime/gnustep_images.cpp`) offers:
 
 | Install name | Contents |
 |---|---|
-| `/usr/lib/libobjc.A.dylib` | The runtime below: 52 symbols |
-| `/usr/lib/libSystem.B.dylib` | `dyld_stub_binder` only, which aborts if reached |
-| Foundation | `NSBundle`, `NSString` as declared classes |
-| AppKit | `NSApplication`, `NSWorkspace` as declared classes; `NSApplicationMain` |
+| `/usr/lib/libobjc.A.dylib` | The table in `src/objc/gnu/adapter.cpp`: Darwin-contract messengers, and libobjc2's own functions for ownership, weak references, properties, associated objects, `@synchronized` and class queries |
+| `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
+| Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
+| AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus the project's `NSApplicationMain` and seven CoreGraphics functions |
 
-A declared class has `NSObject`'s behavior and nothing else. It lets a class
-reference bind; any other message stops with the unrecognized-selector
-diagnostic. `NSApplicationMain` reads the bundle's `Info.plist` and then
-fails explicitly: it has no nib loader and no run loop.
+`macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
+calls `runtime::run_main`, which registers each image's Objective-C metadata
+and runs its initializers, dependencies first, then calls `LC_MAIN`.
 
-`macho-run` binds with these images. If the resulting graph uses any of
-them it calls `runtime::run_main`; otherwise it takes the earlier fixture
-path.
+## Objective-C
 
-## Runtime
+The runtime is libobjc2; the [framework strategy](framework-strategy.md)
+records why and how guests reach it. The project owns three pieces:
 
-`src/objc/darwin/` implements the 64-bit Darwin object model
-(`include/logic_compat/objc/darwin.hpp`). A compiled class record is the
-class object: `isa` at 0, superclass at 8, 16 runtime-owned bytes, and the
-data pointer, which the runtime never changes. Host classes are built in the
-same shape in static storage, so their addresses can be exported as
-`_OBJC_CLASS_$_…` symbols and used as superclasses by guest classes.
-Selectors are interned C strings, as on macOS.
+* **Registration** (`src/objc/darwin/image.cpp`, `register_image`) stages an
+  image completely before publishing anything: selector references,
+  protocols and protocol references, classes with absolute or relative
+  method lists, ivars and adopted protocols, and categories. Every pointer
+  is checked against the image's own segments with the required protection.
+  Classes are ordered superclass first; a superclass outside the image must
+  already be registered. Swift class records are rejected. `+load` runs
+  after publication, classes before categories.
+* **Conversion** (`src/objc/gnu/adapter.cpp`) turns the staged records into
+  libobjc2 classes and rewrites the image's class, selector and protocol
+  references.
+* **Messengers** (`src/objc/darwin/messenger.S`). `objc_msgSend`, `_stret`,
+  `_fpret` and `_fp2ret` answer a nil receiver themselves and otherwise jump
+  to libobjc2's messenger. Darwin promises zero in RAX, RDX, XMM0 and XMM1
+  (or on the x87 stack) for nil, and compiled code relies on it for every
+  value returned in registers; libobjc2 clears only RAX and XMM0 and never
+  loads the x87 stack. `objc_msgSendSuper`, `objc_msgSendSuper2` and their
+  `_stret` forms save the argument registers, call libobjc2's super lookup
+  and tail-call the implementation.
 
-* **Registration** (`register_image`) stages an image completely before
-  publishing anything: selector references, protocols and protocol
-  references, classes with absolute or relative method lists, ivars and
-  adopted protocols, and categories. Every pointer is checked against the
-  image's own segments with the required protection. Classes are ordered
-  superclass first; a superclass outside the image must already be
-  registered. Ivar offsets slide when the registered superclass is larger
-  than the one the class was compiled against. `+load` runs after
-  publication, classes before categories. Swift class records are rejected.
-* **Dispatch** is `src/objc/darwin/messenger.S`: `objc_msgSend`, `_stret`,
-  `_fpret`, `_fp2ret`, `objc_msgSendSuper`, `objc_msgSendSuper2` and their
-  `_stret` forms. Each saves the six integer argument registers, RAX, R10
-  and XMM0–7, calls the C++ lookup and tail-calls the implementation. Nil
-  receivers return zero in RAX, RDX, XMM0, XMM1 or the x87 stack and leave
-  structure storage untouched. `+initialize` runs once per class,
-  superclass first, before the first message; other threads wait for it.
-* **Ownership** keeps extra owners in a side table. `objc_retain`,
-  `objc_release` and `objc_autorelease` dispatch the corresponding messages,
-  so overrides are honored. The last release sends `-dealloc`; `NSObject`'s
-  runs each class's `.cxx_destruct` and frees the object. Autorelease pools
-  are per thread; a thread's leftover objects are released when it exits.
-* **`NSObject`** has 24 instance and 14 class methods (allocation,
-  ownership, class queries, `respondsToSelector:`, `conformsToProtocol:`,
-  `performSelector:` forms, copying through `copyWithZone:`).
-* **Entry points** also cover the ARC return-value calls (implemented as
-  plain retain or autorelease, without the caller handshake),
-  `objc_storeStrong`, `objc_alloc`, `objc_alloc_init`, the `objc_opt_*`
-  calls, property accessors and `objc_copyStruct`, and basic class and
-  selector queries.
+Evidence:
 
-An unimplemented message prints `-[Class selector]: unrecognized selector
-sent to instance 0x…` (or `+[…]` for a class) and aborts. With declared
-classes this is the tracing mechanism: the first framework behavior an
-application needs is named when it is reached.
-
-### Not implemented
-
-Weak references, associated objects, `@synchronized`, exceptions,
-forwarding and dynamic method resolution, property and protocol-method
-introspection, tagged pointers, Swift metadata, class disposal and image
-unloading. None of the corresponding symbols is exported, so an image that
-imports one fails at bind time with the symbol's name. There is no method
-cache in the messenger: every send takes the runtime mutex. Arguments in
-YMM or ZMM registers are not preserved across the lookup. Host classes have
-a zero data pointer. Nothing has been compared with a native macOS runtime.
-
-## Evidence
-
-* `tests/unit/objc_darwin_test.cpp`: 14 tests on host-defined classes
-  (class links, dispatch, struct, floating-point and stack arguments, nil,
-  super sends, `+initialize` order, ownership and pools, thread-exit drain,
-  property accessors, optimized entry points, method replacement, four
-  threads sharing an object, and five fatal diagnostics). They pass in the
-  dev, ASan+UBSan, TSan, release-with-debug-information and release builds.
 * `tests/fixtures/macho_objc_darwin_app.m` is an SDK-free ARC program
   compiled by clang 21 for `x86_64-apple-macos13`: `NSObject` subclasses
   with ivars, atomic and nonatomic properties, protocols, a category, a
-  second root class, `+load`, `+initialize`, super sends, a 32-byte struct
-  return, `long double`, nine integer arguments and ARC teardown through
-  `.cxx_destruct`. `objc-darwin.fixture` links it twice, with chained
-  fixups and relative method lists and with dyld-info opcodes and absolute
-  lists, against generated text stubs. Both return 0 under ASan+UBSan with
-  leak detection. A second registration of either image is rejected.
-* A scratch runtime that skipped `.cxx_destruct` made both programs fail at
-  the ARC teardown check (the fixture's line 248) in the release build.
+  second root class, `+load`, `+initialize`, super sends including a
+  structure-returning one, 32-byte and two-register structure returns,
+  `long double` and `_Complex long double`, nine integer arguments, every
+  one of those return kinds from a nil receiver, ARC teardown through
+  `.cxx_destruct`, then the Foundation, literal, block, weak-reference,
+  associated-object and `@synchronized` checks. `objc.fixture` links it
+  twice, with chained fixups and relative method lists and with dyld-info
+  opcodes and absolute lists. Both return 0 under ASan+UBSan with leak
+  detection. A second registration of either image is rejected.
+* The nil-receiver checks found a real fault: with guests bound directly to
+  libobjc2's `objc_msgSend_fpret`, `[nil extended]` (a `long double`) did
+  not compare equal to zero. They pass with the messengers above.
 * The same test corrupts 18 different metadata fields in the mapped image
   (15 where the method lists are read-only). Each is rejected with the
   expected code and message, and no class of the image is registered.
 * The unmodified KeepingYouAwake Launcher run is recorded in the
   [application trace](independent-gui-app.md#what-maccompat-does-with-it-today).
-* In the release build on the development host, one thread measured 6.8 ns
-  per send and 26 ns per retain/release pair (20 million sends).
+
+Not covered: forwarding of an unimplemented message from guest code,
+concurrent sends from guest threads (there are no guest threads yet),
+arguments in YMM or ZMM registers across a super send, and anything
+compared with a native macOS runtime.
 
 One compiler behavior mattered while writing the fixture: clang fixes the
 ivar offsets of a class at compile time when its superclass chain reaches a
 class named `NSObject` through implementations in the same file. The
-fixture's `NSObject` declaration therefore includes the `isa` ivar. Ivar
-sliding is still needed for subclasses of host classes that have ivars, and
-is not yet exercised by a compiled fixture.
+fixture's `NSObject` declaration therefore includes the `isa` ivar.
 
-## AppKit on the GNUstep runtime
+## libSystem
 
-AppKit for `macho-run-gnustep` is the vendored GNUstep gui with its X11 and
+`/usr/lib/libSystem.B.dylib` is an explicit table, not a pass-through to
+glibc, because the two C libraries differ in constants, structure layouts
+and some contracts:
+
+| Symbols | Behavior |
+|---|---|
+| `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strcpy`, `strncpy`, `malloc`, `calloc`, `free` | The host C library's functions: same types and contract on both systems |
+| `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
+| `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
+| `exit`, `abort` | The host's |
+| `_Block_copy`, `_Block_release`, `_Block_object_assign`, `_Block_object_dispose`, the `_NSConcrete…Block` classes | libobjc2's block runtime, which uses the Apple block layout |
+| `dyld_stub_binder`, `_Unwind_Resume` | Abort with a message if reached |
+
+Everything else a program imports from libSystem fails at bind time with
+the symbol's name. `launch.fixture` runs a C executable with one dylib
+through the launcher in both fixup encodings: initializer order and
+arguments, `main`'s arguments and exit status, `getpid` against the
+launcher's PID, `write` to standard output with `errno` behavior, the memory
+and string functions, a missing dependency, and an initializer pointer
+outside code (refused before any guest code runs). Three scratch faults each
+failed it: glibc's `realloc` unadapted, initializers run parent first, and
+a wrong initializer argument count. `tests/unit/darwin_io_test.cpp` covers
+the error translation, including a full non-blocking pipe.
+
+Initializers and `main` receive empty environment and Apple vectors and a
+null `ProgramVars`.
+
+## AppKit
+
+AppKit is the vendored GNUstep gui with its X11 and
 cairo backend; see the [framework strategy](framework-strategy.md) for the
 decision, the containment measures and the tests. The project supplies only:
 
@@ -151,7 +128,6 @@ decision, the containment measures and the tests. The project supplies only:
 | NIBArchive loading | same file, `parse_nib_archive` | Instantiates `NSCustomObject` and `NSClassSwapper` entries, connects outlets through `set<Label>:`, sends `awakeFromNib`. Menus, windows and views in the archive are not created; connections involving them are skipped and counted in a warning. Other nib formats go to GNUstep's loader |
 | CoreGraphics | `src/appkit/gnustep/coregraphics.m` | `CGContextSaveGState`, `RestoreGState`, `TranslateCTM`, `ScaleCTM`, `ClipToRect`, `SetRGBFillColor`, `FillRect`, as GNUstep graphics-context operators. Nothing else of CoreGraphics exists on this path |
 | Containment and key codes | `src/appkit/gnustep/policy.m`, `events.m` | Process-local distributed notifications, refused workspace launches, `-[NSGraphicsContext CGContext]`, macOS virtual key codes |
-| libSystem | `src/runtime/gnustep_images.cpp` | `exit`, `abort`, the block runtime, `dyld_stub_binder`, `_Unwind_Resume` (aborts). No C library |
 
 The NIBArchive parser has unit tests and a libFuzzer target seeded with the
 independent launcher's nib (1,000,000 runs, no finding).
@@ -177,6 +153,16 @@ terms must be verified before anything is imported):
 Every guest-library option needs a libSystem host image with a real C
 library surface and Darwin headers first. A later probe found a cheaper
 route: [use GNUstep natively behind an adapter](framework-strategy.md).
-That is now implemented and vendored. The standalone runtime and declared
-classes described at the top of this file remain only behind `macho-run`
-and the unit tests until ColorWindow is ported.
+That is now implemented and vendored.
+
+## Removed predecessors
+
+Until 2026-12-05 the tree also held an Objective-C registry for fixtures, a
+standalone runtime that used compiled class records as the class objects,
+hand-written CoreFoundation string and run-loop subsets, a single-window
+AppKit with a software renderer, and an SDL window backend, with a second
+launcher path and Mach-O thunk providers for them. They were deleted once
+their unique tests had equivalents on the path above; the last commit
+containing them is `7314f99`. Sections of the
+[loader baseline](loader-baseline.md) and the
+[Darling reuse notes](darling-reuse.md) that describe them are history.

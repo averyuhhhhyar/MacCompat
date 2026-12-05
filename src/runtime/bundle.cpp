@@ -206,25 +206,6 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
 }
 } // namespace
 
-std::expected<std::optional<std::string>, std::string>
-bundle_principal_class(const std::filesystem::path& canonical_executable)
-{
-    auto info = bundle_info(canonical_executable);
-    if (!info)
-    {
-        return std::unexpected(std::move(info.error()));
-    }
-    if (!*info)
-    {
-        return std::nullopt;
-    }
-    if ((*info)->main_nib)
-    {
-        return std::unexpected("unsupported Info.plist startup resource: NSMainNibFile");
-    }
-    return std::move((*info)->principal_class);
-}
-
 std::expected<std::optional<BundleInfo>, std::string>
 bundle_info(const std::filesystem::path& canonical_executable)
 {

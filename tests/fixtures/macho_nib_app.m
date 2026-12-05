@@ -49,11 +49,27 @@ typedef struct
 @interface NSApplication : NSObject
 + (NSApplication*)sharedApplication;
 - (id)delegate;
+- (void)run;
 - (void)terminate:(id)sender;
 @end
 
 extern NSApplication* NSApp;
 extern int NSApplicationMain(int argc, const char** argv);
+extern void exit(int) __attribute__((noreturn));
+
+// Selected by NSPrincipalClass in one test variant.
+@interface FixtureApplication : NSApplication
+@end
+
+static BOOL principal_ran;
+
+@implementation FixtureApplication
+- (void)run
+{
+    principal_ran = NSApp == self;
+    [super run];
+}
+@end
 
 @interface FixtureHelper : NSObject
 @property(nonatomic) long awakened;
@@ -114,6 +130,11 @@ static BOOL same(const char* left, const char* right)
         return;
     }
     stage = 2;
+    if (principal_ran)
+    {
+        // Distinguishes the custom principal class from plain NSApplication.
+        exit(7);
+    }
     [application terminate:nil];
 }
 

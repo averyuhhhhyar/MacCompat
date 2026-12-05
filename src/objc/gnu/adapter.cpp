@@ -421,12 +421,6 @@ void pool_pop(void* token)
 
 extern "C"
 {
-    Imp logic_compat_objc_lookup_message(Id receiver, Sel selector)
-    {
-        return reinterpret_cast<Imp>(
-            objc_msg_lookup(gnu(receiver), reinterpret_cast<GnuSel>(selector)));
-    }
-
     Imp logic_compat_objc_lookup_super(const detail::Super* super, Sel selector)
     {
         objc_super target{gnu(super->receiver), gnu(super->cls)};
@@ -524,10 +518,9 @@ std::span<const macho::HostSymbol> libobjc_symbols()
             class_symbol("_OBJC_METACLASS_$_Protocol", meta(protocol)),
             {"__objc_empty_cache", reinterpret_cast<std::uintptr_t>(&empty_cache),
              sizeof(empty_cache)},
-            // The runtime's own messengers have the Darwin x86_64 contract.
-            function("_objc_msgSend", &::objc_msgSend),
-            function("_objc_msgSend_stret", &::objc_msgSend_stret),
-            function("_objc_msgSend_fpret", &::objc_msgSend_fpret),
+            function("_objc_msgSend", &logic_compat_objc_msgSend),
+            function("_objc_msgSend_stret", &logic_compat_objc_msgSend_stret),
+            function("_objc_msgSend_fpret", &logic_compat_objc_msgSend_fpret),
             function("_objc_msgSend_fp2ret", &logic_compat_objc_msgSend_fp2ret),
             function("_objc_msgSendSuper", &logic_compat_objc_msgSendSuper),
             function("_objc_msgSendSuper_stret", &logic_compat_objc_msgSendSuper_stret),

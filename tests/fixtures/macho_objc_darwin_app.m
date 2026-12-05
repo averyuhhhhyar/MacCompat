@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// SDK-free ARC program for the Darwin-layout runtime. main returns 0, or the
-// line of the first failed check.
+// SDK-free ARC program for the Objective-C runtime and Foundation. main
+// returns 0, or the line of the first failed check.
 
 typedef signed char BOOL;
 #define nil ((id)0)
@@ -32,6 +32,17 @@ __attribute__((objc_root_class))
 struct Quad
 {
     long a, b, c, d;
+};
+
+// Returned in RAX:RDX and in XMM0:XMM1, so through plain objc_msgSend.
+struct Pair
+{
+    long first, second;
+};
+
+struct Point
+{
+    double x, y;
 };
 
 @protocol Scoring
@@ -70,6 +81,9 @@ static long last_deallocated_seed;
 - (struct Quad)quadPlus:(long)offset;
 - (double)scale:(double)factor by:(long)count plus:(double)term;
 - (long double)extended;
+- (_Complex long double)spin;
+- (struct Pair)pair;
+- (struct Point)point;
 - (long)sum:(long)a b:(long)b c:(long)c d:(long)d e:(long)e f:(long)f g:(long)g;
 - (id)itself;
 @end
@@ -156,6 +170,21 @@ __attribute__((objc_root_class))
     return (long double)_seed + 0.5L;
 }
 
+- (struct Pair)pair
+{
+    return (struct Pair){_seed, -_seed};
+}
+
+- (struct Point)point
+{
+    return (struct Point){(double)_seed, 0.25};
+}
+
+- (_Complex long double)spin
+{
+    return __builtin_complex((long double)_seed, 2.5L);
+}
+
 - (long)sum:(long)a b:(long)b c:(long)c d:(long)d e:(long)e f:(long)f g:(long)g
 {
     return a + 2 * b + 3 * c + 4 * d + 5 * e + 6 * f + 7 * g;
@@ -199,6 +228,18 @@ __attribute__((objc_root_class))
 - (long)score
 {
     return [super score] + 1000;
+}
+
+- (struct Quad)quadPlus:(long)offset
+{
+    struct Quad quad = [super quadPlus:offset];
+    quad.d = -quad.d;
+    return quad;
+}
+
+- (long double)extended
+{
+    return [super extended] + 100;
 }
 
 - (long)bonus
@@ -251,7 +292,6 @@ static int lifetime(void)
     return 0;
 }
 
-#ifdef MACCOMPAT_FOUNDATION
 typedef struct
 {
     unsigned long location;
@@ -440,7 +480,6 @@ static int blocks_and_weak(void)
     }
     return 0;
 }
-#endif
 
 int main(void)
 {
@@ -463,9 +502,15 @@ int main(void)
     CHECK([object weight] == 2.5);
     CHECK([object rank] == 1);
     struct Quad quad = [object quadPlus:3];
-    CHECK(quad.a == 5 && quad.b == 8 && quad.c == 11 && quad.d == 14);
+    CHECK(quad.a == 5 && quad.b == 8 && quad.c == 11 && quad.d == -14);
     CHECK([object scale:1.5 by:4 plus:0.25] == 6.25);
-    CHECK([object extended] == 5.5L);
+    CHECK([object extended] == 105.5L);
+    struct Pair pair = [object pair];
+    CHECK(pair.first == 5 && pair.second == -5);
+    struct Point point = [object point];
+    CHECK(point.x == 5 && point.y == 0.25);
+    _Complex long double spin = [object spin];
+    CHECK(__real__ spin == 5.0L && __imag__ spin == 2.5L);
     CHECK([object sum:1 b:2 c:3 d:4 e:5 f:6 g:7] == 140);
 
     CHECK([object class] == [Derived class]);
@@ -486,11 +531,23 @@ int main(void)
     CHECK([missing score] == 0);
     CHECK([missing scale:2 by:2 plus:2] == 0);
     CHECK([missing itself] == nil);
+    // Darwin's messengers zero every return register for a nil receiver,
+    // and compiled code relies on it for values that fit in registers.
+    CHECK([missing extended] == 0);
+    pair = [missing pair];
+    CHECK(pair.first == 0 && pair.second == 0);
+    point = [missing point];
+    CHECK(point.x == 0 && point.y == 0);
+    quad = [missing quadPlus:3];
+    CHECK(quad.a == 0 && quad.b == 0 && quad.c == 0 && quad.d == 0);
+    spin = [missing spin];
+    CHECK(__real__ spin == 0 && __imag__ spin == 0);
 
     Base* fresh = [Base new];
     CHECK([fresh score] == 0);
+    quad = [fresh quadPlus:2];
+    CHECK(quad.a == 0 && quad.d == 6);
     int status = lifetime();
-#ifdef MACCOMPAT_FOUNDATION
     if (status == 0)
     {
         status = foundation();
@@ -507,6 +564,5 @@ int main(void)
     {
         status = associations_and_locks();
     }
-#endif
     return status;
 }

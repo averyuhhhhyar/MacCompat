@@ -16,7 +16,7 @@ namespace logic_compat::runtime
 [[nodiscard]] std::span<const macho::HostImage> host_images();
 
 // A TAPI text stub (file name and contents) per host image, listing what a
-// guest can link against. Only the GNUstep-backed runtime provides this.
+// guest can link against.
 [[nodiscard]] std::vector<std::pair<std::string, std::string>> host_image_stubs();
 
 // Registers each file image's Objective-C metadata (sending +load) and runs

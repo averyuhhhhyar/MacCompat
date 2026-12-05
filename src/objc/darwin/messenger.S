@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Darwin x86_64 Objective-C messengers for a System V host. Every send calls
-// the C++ lookup, then tail-calls the implementation with the original
-// arguments. RAX is preserved because AL carries the variadic vector count.
+// Darwin x86_64 Objective-C messengers on libobjc2. Plain sends go to the
+// runtime's own messengers, which share the calling convention but zero fewer
+// return registers for a nil receiver than Darwin promises, so nil is answered
+// here. Super sends call the C++ lookup, then tail-call the implementation
+// with the original arguments; RAX is preserved because AL carries the
+// variadic vector count.
 
 .macro SaveArguments
     pushq %rbp
@@ -68,13 +71,12 @@
     .text
 
 // id objc_msgSend(id self, SEL _cmd, ...)
+// Nil returns zero in RAX, RDX, XMM0 and XMM1: compiled code relies on that
+// for every value returned in registers, including two-word structures.
 Entry logic_compat_objc_msgSend
     testq %rdi, %rdi
     jz 1f
-    SaveArguments
-    call logic_compat_objc_lookup_message
-    RestoreArguments
-    jmp *%r11
+    jmp *objc_msgSend@GOTPCREL(%rip)
 1:  xorl %eax, %eax
     xorl %edx, %edx
     xorps %xmm0, %xmm0
@@ -86,10 +88,7 @@ End logic_compat_objc_msgSend
 Entry logic_compat_objc_msgSend_fpret
     testq %rdi, %rdi
     jz 1f
-    SaveArguments
-    call logic_compat_objc_lookup_message
-    RestoreArguments
-    jmp *%r11
+    jmp *objc_msgSend@GOTPCREL(%rip)
 1:  fldz
     ret
 End logic_compat_objc_msgSend_fpret
@@ -98,10 +97,7 @@ End logic_compat_objc_msgSend_fpret
 Entry logic_compat_objc_msgSend_fp2ret
     testq %rdi, %rdi
     jz 1f
-    SaveArguments
-    call logic_compat_objc_lookup_message
-    RestoreArguments
-    jmp *%r11
+    jmp *objc_msgSend@GOTPCREL(%rip)
 1:  fldz
     fldz
     ret
@@ -112,12 +108,7 @@ End logic_compat_objc_msgSend_fp2ret
 Entry logic_compat_objc_msgSend_stret
     testq %rsi, %rsi
     jz 1f
-    SaveArguments
-    movq %rsi, %rdi
-    movq %rdx, %rsi
-    call logic_compat_objc_lookup_message
-    RestoreArguments
-    jmp *%r11
+    jmp *objc_msgSend_stret@GOTPCREL(%rip)
 1:  movq %rdi, %rax
     ret
 End logic_compat_objc_msgSend_stret

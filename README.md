@@ -2,9 +2,11 @@
 
 An experimental x86_64 Linux project targeting Logic Pro 10.8. `macho-inspect` inspects
 little-endian 64-bit Intel Mach-O files and universal binaries without executing them.
-With `LOGIC_BUILD_SDL=ON`, the experimental [`macho-run` launcher](docs/research/loader-baseline.md#standalone-launcher)
-runs the SDK-free ColorWindow executable against an explicit compatibility root.
-Logic Pro startup is unverified. The project is licensed under GPL-3.0-or-later;
+`macho-run EXECUTABLE [ARG ...]` loads an Intel macOS executable and runs it on
+[host-implemented system libraries](docs/research/host-frameworks.md): Objective-C, Foundation
+and AppKit come from the vendored GNUstep libraries and need an X11 display. So far it runs
+the project's own test programs and one small independent application; see the
+[defect ledger](DEFECTS.md). Logic Pro has not been started. The project is licensed under GPL-3.0-or-later;
 vendored components retain their upstream licenses.
 
 ## Start developing
@@ -22,7 +24,9 @@ Pass `--symbols` to list up to 1000 symbols.
 
 For a fresh Ubuntu 26.04 installation, the core build and hook prerequisites are available with
 `sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21`. ccache and mold
-are optional. No system GoogleTest, spdlog or SDL package is required.
+are optional. No system GoogleTest or spdlog package is required. The GNUstep libraries are
+built by clang and need the development packages listed in the
+[dependency record](third_party/README.md); `-DLOGIC_GNUSTEP=OFF` builds the inspector alone.
 
 Use `scripts/format` for changed project sources and `scripts/check` for a formatting check
 and the full dev and ASan+UBSan builds/tests. `gdb --args build/dev/bin/macho-inspect` starts
@@ -48,7 +52,9 @@ fmt. `-DLOGIC_BUILD_BENCHMARKS=ON` enables the separate formatting benchmark; se
 
 All five have matching configure/build/test presets, `build/<preset>/bin` output and project
 warnings as errors. The dependencies are [vendored and pinned](third_party/README.md); configure,
-build and test work offline. SDL is optional and limited to GUI window/input/presentation.
+build and test work offline. Tests that run guest programs need
+`-DLOGIC_TEST_GUEST_INITIALIZERS=ON`, `clang-21` and `ld64.lld-21`; those that open windows
+should be run under `xvfb-run`.
 
 **Setup records:** [host inventory](docs/setup/environment.md) ·
 [verification results](docs/setup/verification.md) ·

@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Runs the SDK-free AppKit window program on the GNUstep-backed runtime and
+# Runs the SDK-free AppKit window program through the launcher and
 # checks its window from a separate X11 client.
 set -eu
 launcher=$1

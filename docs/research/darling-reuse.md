@@ -1,5 +1,13 @@
 # Darling reuse assessment · 2026-12-05
 
+> **Status, 2026-12-05.** The loader sections of this document describe current
+> code. The sections about the fixture Objective-C registry, the ColorWindow
+> and bridge fixtures, the project's CoreFoundation, AppKit and CoreGraphics
+> subsets, the software renderer and the SDL window backend describe code
+> that has been removed in favor of the vendored GNUstep libraries; see
+> [host images](host-frameworks.md#removed-predecessors). They are kept as a
+> record of what was tested and of the Darling sources consulted.
+
 Research target: public `darlinghq/darling` default branch commit
 `57ba2a9be62e15e241233c1b78aac842edc3ea5c`; its `src/external/dyld` submodule
 is pinned in the parent tree to `d3b7b84eeaa87c5ff666e454996ab7601a369649`.

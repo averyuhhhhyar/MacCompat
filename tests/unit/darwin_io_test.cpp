@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/darwin/io.hpp>
+#include <logic_compat/darwin/process.hpp>
+
+#include <array>
+#include <cerrno>
+#include <string_view>
+#include <thread>
+#include <vector>
+
+#include <fcntl.h>
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+namespace
+{
+
+class Pipe
+{
+  public:
+    Pipe()
+    {
+        EXPECT_EQ(::pipe2(descriptors_.data(), O_CLOEXEC | O_NONBLOCK), 0);
+    }
+    Pipe(const Pipe&) = delete;
+    Pipe& operator=(const Pipe&) = delete;
+    ~Pipe()
+    {
+        ::close(descriptors_[0]);
+        ::close(descriptors_[1]);
+    }
+
+    int reader() const
+    {
+        return descriptors_[0];
+    }
+    int writer() const
+    {
+        return descriptors_[1];
+    }
+
+  private:
+    std::array<int, 2> descriptors_{-1, -1};
+};
+
+constexpr int darwin_ebadf = 9;
+constexpr int darwin_eagain = 35;
+
+TEST(DarwinWrite, DeliversBytesAndLeavesTheGuestErrorAlone)
+{
+    Pipe pipe;
+    constexpr std::string_view payload = "maccompat write\n";
+    *logic_compat_darwin_error() = 123;
+    ASSERT_EQ(logic_compat_darwin_write(pipe.writer(), payload.data(), payload.size()),
+              static_cast<std::int64_t>(payload.size()));
+    EXPECT_EQ(*logic_compat_darwin_error(), 123);
+    std::array<char, 32> received{};
+    ASSERT_EQ(::read(pipe.reader(), received.data(), received.size()),
+              static_cast<ssize_t>(payload.size()));
+    EXPECT_EQ(std::string_view(received.data(), payload.size()), payload);
+    *logic_compat_darwin_error() = 0;
+}
+
+TEST(DarwinWrite, ReportsDarwinErrorNumbersWithoutTouchingHostErrno)
+{
+    errno = EINVAL;
+    EXPECT_EQ(logic_compat_darwin_write(-1, nullptr, 0), -1);
+    EXPECT_EQ(errno, EINVAL);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_ebadf);
+
+    // EAGAIN is 11 on Linux and 35 on Darwin.
+    Pipe full;
+    const int capacity = ::fcntl(full.writer(), F_GETPIPE_SZ);
+    ASSERT_GT(capacity, 0);
+    const std::vector<char> padding(static_cast<std::size_t>(capacity));
+    ASSERT_EQ(::write(full.writer(), padding.data(), padding.size()), capacity);
+    errno = 0;
+    EXPECT_EQ(logic_compat_darwin_write(full.writer(), "x", 1), -1);
+    EXPECT_EQ(errno, 0);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_eagain);
+    *logic_compat_darwin_error() = 0;
+}
+
+TEST(DarwinWrite, KeepsOneErrorSlotPerThread)
+{
+    *logic_compat_darwin_error() = 77;
+    int other = -1;
+    int* other_slot = nullptr;
+    std::thread(
+        [&]
+        {
+            other_slot = logic_compat_darwin_error();
+            other = *other_slot;
+            EXPECT_EQ(logic_compat_darwin_write(-1, nullptr, 0), -1);
+        })
+        .join();
+    EXPECT_EQ(other, 0);
+    EXPECT_NE(other_slot, logic_compat_darwin_error());
+    EXPECT_EQ(*logic_compat_darwin_error(), 77);
+    *logic_compat_darwin_error() = 0;
+}
+
+TEST(DarwinProcess, GetpidIsTheHostProcess)
+{
+    EXPECT_EQ(logic_compat_darwin_getpid(), ::getpid());
+}
+
+} // namespace

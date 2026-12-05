@@ -1,8 +1,8 @@
 # Independent Intel GUI application trace · 2026-12-05
 
 This records the first application MacCompat did not build itself. With
-`macho-run-gnustep` in the default build it runs to completion: its delegate method executes
-and it exits 0 through its own `terminate:`. Nothing from the application is
+`macho-run` in the default build it runs to completion: its delegate method
+executes and it exits 0 through its own `terminate:`. Nothing from the application is
 stored in the repository.
 
 ## Artifact
@@ -90,10 +90,10 @@ contents were not verified.
   inside the expected provider, all 247 rebases held `host base + target`,
   the initializer plan was empty and valid, and `LC_MAIN` resolved to
   `0xabb`. No guest instruction ran.
-* `macho-run --root EMPTY_DIRECTORY` now binds the file against the
-  launcher's own [host images](host-frameworks.md), registers
-  `KYAAppDelegate` and its two protocols with the Darwin-layout runtime,
-  and calls the program's `main`. Under ASan+UBSan with leak detection:
+* An earlier launcher, with a project-owned runtime that has since been
+  removed, bound the file against its own [host images](host-frameworks.md),
+  registered `KYAAppDelegate` and its two protocols, and called the
+  program's `main`. Under ASan+UBSan with leak detection:
 
   ```
   [info] Objective-C: registered 1 classes, 0 categories and 2 protocols from KeepingYouAwake Launcher
@@ -107,7 +107,7 @@ contents were not verified.
 
 ## Complete run (2026-12-05)
 
-`macho-run-gnustep` on the unmodified file under `xvfb-run`, on the vendored
+The current `macho-run` on the unmodified file under `xvfb-run`, on the vendored
 libobjc2, gnustep-base and gnustep-gui, under ASan+UBSan with leak detection,
 exit status 0:
 
@@ -151,7 +151,7 @@ Still open, in the order the program reaches them:
    that lets this Mach-O image reach it is not written yet.
 5. **Nib loading**: a `NIBArchive` reader, `NSCustomObject` and
    `NSClassSwapper` instantiation, outlet connection, and at least inert
-   `NSMenu`/`NSMenuItem` decoding. `macho-run` currently rejects
+   `NSMenu`/`NSMenuItem` decoding. The launcher of that time rejected
    `NSMainNibFile`.
 6. **`NSWorkspace`**, with `-launchApplication:` reporting failure rather
    than pretending to start the parent application.

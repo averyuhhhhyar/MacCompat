@@ -20,9 +20,4 @@ struct BundleInfo
 // Returns no info for an executable outside an .app's Contents/MacOS.
 [[nodiscard]] std::expected<std::optional<BundleInfo>, std::string>
 bundle_info(const std::filesystem::path& canonical_executable);
-
-// As bundle_info, for the fixture launcher: a main nib is an error.
-// Returns no class for a standalone executable. Bundle metadata errors are explicit failures.
-[[nodiscard]] std::expected<std::optional<std::string>, std::string>
-bundle_principal_class(const std::filesystem::path& canonical_executable);
 } // namespace logic_compat

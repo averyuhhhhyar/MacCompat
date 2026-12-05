@@ -11,7 +11,7 @@ best-architected result that is also the fastest to implement.
 
 | | Approach | Cost before the first real Foundation call works |
 |---|---|---|
-| A | Write each needed class in C++ on the [Darwin-layout runtime](host-frameworks.md) | None, but every method of every class is new code. Logic imports 246 Foundation and 359 AppKit symbols and messages far more. |
+| A | Write each needed class in C++ on a project-owned runtime (tried first, since removed) | None, but every method of every class is new code. Logic imports 246 Foundation and 359 AppKit symbols and messages far more. |
 | B | Compile an existing Foundation and AppKit (Darling's, Cocotron, GNUstep) as guest Mach-O libraries | A libSystem with the C library, pthread and libdispatch surfaces and Darwin struct layouts, Darwin headers, and a Mach-O cross toolchain in the build. This is most of what Darling itself is. |
 | C | Use a native Linux Foundation (GNUstep base on the GNU Objective-C runtime) and adapt Apple-ABI guests onto it | An adapter that registers guest classes with that runtime and rewrites guest references. The frameworks use glibc directly, so no libSystem is needed for them. |
 
@@ -35,8 +35,9 @@ hundreds of classes real applications use.
 This departs from two expectations in `AGENTS.md`, on the strength of the
 owner's later instruction to prefer reuse:
 
-* Windows and events on this path go through GNUstep back's X11 server, not
-  SDL. SDL remains behind the older `macho-run` launcher only.
+* Windows and events go through GNUstep back's X11 server, not SDL. The
+  project's SDL window backend has been removed; the vendored SDL source is
+  kept, unused, until the owner confirms this direction.
 * Drawing goes through cairo, not the project's renderer. The CoreGraphics
   functions guests call are thin calls onto GNUstep's graphics-context
   operators (`src/appkit/gnustep/coregraphics.m`), so they work with any
@@ -76,7 +77,7 @@ workarounds deleted. Neither needs a Darwin C library underneath.
 cmake --preset asan -B build/asan-guest-fixture -DLOGIC_TEST_GUEST_INITIALIZERS=ON
 cmake --build build/asan-guest-fixture
 ctest --test-dir build/asan-guest-fixture
-build/asan-guest-fixture/bin/macho-run-gnustep PATH/TO/App.app/Contents/MacOS/App
+build/asan-guest-fixture/bin/macho-run PATH/TO/App.app/Contents/MacOS/App
 ```
 
 What exists:
@@ -86,13 +87,13 @@ What exists:
   guest classes are created with `objc_allocateClassPair`, their ivar
   layout is checked against the compiled offsets before anything is
   registered, and selector, protocol and class references are rewritten.
-  Staging and validation of Apple metadata are shared with the standalone
-  runtime.
+  Staging and validation of Apple metadata are in `src/objc/darwin/image.cpp`.
 * Guests bind most of libobjc directly to the runtime's own functions:
-  `objc_msgSend`, `_stret` and `_fpret`, retain, release, autorelease and
-  the return-value calls, pools, `objc_storeStrong`, weak references,
-  property accessors, associated objects, `objc_sync_enter`/`exit`. The
-  project's assembly serves `objc_msgSend_fp2ret` and the four super
+  retain, release, autorelease and the return-value calls, pools,
+  `objc_storeStrong`, weak references, property accessors, associated
+  objects, `objc_sync_enter`/`exit`. The project's assembly
+  [answers nil receivers with Darwin's contract](host-frameworks.md#objective-c)
+  before jumping to the runtime's messengers, and serves the four super
   messengers, which the runtime does not export in Apple's form.
 * libSystem's block symbols are the runtime's block classes and functions,
   which use the Apple block layout.
@@ -117,11 +118,11 @@ What exists:
 
 Evidence, all in the default build:
 
-* `gnustep-foundation.probe`: GCC-compiled C++ with no Objective-C runs the
+* `foundation.probe`: GCC-compiled C++ with no Objective-C runs the
   independent launcher's Foundation call sequence and registers a run-time
   subclass of `NSObject` (instance size 16, ivar at offset 8) that
   collections and pools own correctly.
-* `objc-gnustep.fixture`: the compiled ARC program
+* `objc.fixture`: the compiled ARC program
   (`tests/fixtures/macho_objc_darwin_app.m`) in both fixup encodings. Beyond
   the runtime checks it uses `NSBundle`, `NSString`, `NSArray`,
   `NSMutableArray` and `NSMutableDictionary`; string literals as dictionary
@@ -130,7 +131,7 @@ Evidence, all in the default build:
   deallocation; an associated object released with its owner; nested
   `@synchronized`. The 18 metadata corruptions are still rejected with
   nothing registered.
-* `gnustep-appkit.window`: an SDK-free AppKit program
+* `appkit.window`: an SDK-free AppKit program
   (`tests/fixtures/macho_appkit_window_app.m`) with an `NSView` subclass that
   has ivars, linked in both fixup encodings. A separate X11 client finds its
   320 × 200 window, reads all 64,000 pixels of the four quadrants drawn with
@@ -143,7 +144,7 @@ Evidence, all in the default build:
   nothing and a wrong key code for Space (first frame verified, repaint
   missing), and a `CGContextRestoreGState` that does nothing (first frame
   wrong).
-* `gnustep-appkit.nib-application` and the
+* `appkit.nib-application` and the
   [independent launcher](independent-gui-app.md), which exits 0. Both now
   run GNUstep's `NSApplication` and need an X display.
 * Two scratch faults in the release build were caught by that program: a
@@ -190,13 +191,11 @@ Evidence, all in the default build:
 
 ## Next steps
 
-1. Move what only the older path still tests (initializer ordering with
-   real arguments, `getpid` through libSystem, bundle principal classes)
-   onto `macho-run-gnustep`, then delete `macho-run`, the fixture registry,
-   the standalone runtime, the project renderer and the SDL window backend.
-2. Build menus, windows and views from NIBArchive nibs by feeding the parsed
+1. Build menus, windows and views from NIBArchive nibs by feeding the parsed
    archive to GNUstep's unarchiving.
-3. A window manager in the test display, so focus, decorations and
+2. A window manager in the test display, so focus, decorations and
    `_NET_WM_PID` are exercised; contain `gpbs`.
-4. Try Opal for CoreGraphics breadth.
-5. Unwinding through guest frames, then exceptions.
+3. Try Opal for CoreGraphics breadth.
+4. Unwinding through guest frames, then exceptions.
+5. Widen libSystem as applications name what they import; read `Info.plist`
+   through Foundation so binary property lists work.

@@ -6,6 +6,8 @@
 #include "../objc/gnu/runtime_api.hpp"
 #include "elf_exports.hpp"
 
+#include <logic_compat/darwin/io.hpp>
+#include <logic_compat/darwin/process.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/runtime/bundle.hpp>
@@ -15,6 +17,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <optional>
 
 #include <dlfcn.h>
@@ -62,6 +65,38 @@ using objc::gnu::message;
 template <typename Function> macho::HostSymbol function(std::string_view name, Function* target)
 {
     return {name, reinterpret_cast<std::uintptr_t>(target), 0};
+}
+
+void* darwin_realloc(void* pointer, std::size_t size) noexcept
+{
+    // Darwin returns a minimum-sized block where glibc frees and returns null.
+    return std::realloc(pointer, size != 0 ? size : 1);
+}
+
+// C library functions with the same types, calling convention and contract
+// on Darwin and Linux x86_64. Anything that differs gets its own adapter.
+void append_shared_c_library(std::vector<macho::HostSymbol>& system)
+{
+    using Size = std::size_t;
+    system.insert(
+        system.end(),
+        {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
+         function("_memmove", static_cast<void* (*)(void*, const void*, Size)>(&std::memmove)),
+         function("_memset", static_cast<void* (*)(void*, int, Size)>(&std::memset)),
+         function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
+         function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
+         function("_strlen", static_cast<Size (*)(const char*)>(&std::strlen)),
+         function("_strcmp", static_cast<int (*)(const char*, const char*)>(&std::strcmp)),
+         function("_strncmp", static_cast<int (*)(const char*, const char*, Size)>(&std::strncmp)),
+         function("_strchr", static_cast<char* (*)(char*, int)>(&std::strchr)),
+         function("_strrchr", static_cast<char* (*)(char*, int)>(&std::strrchr)),
+         function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
+         function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
+         function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
+         function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
+         function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
+         function("_realloc", &darwin_realloc),
+         function("_free", static_cast<void (*)(void*)>(&std::free))});
 }
 
 // What clang emits for an @"…" literal: static storage whose isa is bound to
@@ -197,9 +232,13 @@ struct Tables
     {
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         system.push_back(function("__Unwind_Resume", &unwind_resume));
-        // Process exit has the same contract on both systems.
+        // The process and descriptors are the host's; errno is Darwin's.
+        system.push_back(function("_getpid", &logic_compat_darwin_getpid));
+        system.push_back(function("_write", &logic_compat_darwin_write));
+        system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
+        append_shared_c_library(system);
         // libobjc2's block runtime and classes follow the Apple block ABI.
         system.push_back(function("__Block_copy", &::_Block_copy));
         system.push_back(function("__Block_release", &::_Block_release));

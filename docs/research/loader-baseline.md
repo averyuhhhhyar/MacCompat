@@ -1,5 +1,13 @@
 # Intel Mach-O loader baseline
 
+> **Status, 2026-12-05.** The loader sections of this document describe current
+> code. The sections about the fixture Objective-C registry, the ColorWindow
+> and bridge fixtures, the project's CoreFoundation, AppKit and CoreGraphics
+> subsets, the software renderer and the SDL window backend describe code
+> that has been removed in favor of the vendored GNUstep libraries; see
+> [host images](host-frameworks.md#removed-predecessors). They are kept as a
+> record of what was tested and of the Darling sources consulted.
+
 ## What the inspector proves
 
 The inspector reports the image UUID, dynamic-linker path, ordered `LC_RPATH`

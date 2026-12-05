@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Runs clang-compiled Objective-C against the Darwin-layout runtime. With
-// --stubs DIRECTORY it instead writes the text stubs the fixtures link against.
+// Runs clang-compiled Objective-C on the host runtime. With --stubs DIRECTORY
+// it instead writes the text stubs the fixtures link against, and with
+// --write-nib FILE VARIANT a NIBArchive for the nib application fixture.
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/runtime/launch.hpp>
 
@@ -95,16 +96,11 @@ class ObjcDarwinFixture : public ::testing::TestWithParam<const char*>
     _exit(*status == 0 ? 0 : 252);
 }
 
-// The standalone runtime uses the compiled record as the class object; the
-// GNU-runtime adapter converts it into a class of its own.
+// The adapter converts the compiled record into a class of the host runtime.
 bool registered_as(const char* name, const ClassObject* record)
 {
     const auto cls = logic_compat::objc::darwin::lookup_class(name);
-#ifdef LOGIC_TEST_GNUSTEP
     return cls && cls != record;
-#else
-    return cls == record;
-#endif
 }
 
 [[noreturn]] void register_twice(const char* variant)
@@ -358,7 +354,6 @@ int main(int argc, char** argv)
     }
     if (argc == 3 && std::strcmp(argv[1], "--stubs") == 0)
     {
-#ifdef LOGIC_TEST_GNUSTEP
         for (const auto& [name, text] : logic_compat::runtime::host_image_stubs())
         {
             std::ofstream stub(std::filesystem::path(argv[2]) / name);
@@ -368,18 +363,6 @@ int main(int argc, char** argv)
                 return EXIT_FAILURE;
             }
         }
-#else
-        for (const auto& image : logic_compat::runtime::host_images())
-        {
-            const auto name = std::filesystem::path(image.install_name).filename().string();
-            std::ofstream stub(std::filesystem::path(argv[2]) / (name + ".tbd"));
-            stub << logic_compat::macho::text_stub(image);
-            if (!stub)
-            {
-                return EXIT_FAILURE;
-            }
-        }
-#endif
         return EXIT_SUCCESS;
     }
     ::testing::InitGoogleTest(&argc, argv);
