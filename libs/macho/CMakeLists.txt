@@ -1,0 +1,21 @@
+add_library(logic_macho
+    macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
+    macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
+add_library(MacCompat::macho ALIAS logic_macho)
+target_include_directories(logic_macho PUBLIC include)
+target_link_libraries(logic_macho PUBLIC MacCompat::types PRIVATE logic_warnings logic_options)
+
+if(BUILD_TESTING)
+    add_executable(macho-inspector-unit-tests
+        tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp
+        tests/macho_inspector_test.cpp tests/macho_mapping_test.cpp)
+    target_link_libraries(macho-inspector-unit-tests PRIVATE
+        logic_warnings logic_options MacCompat::macho MacCompat::host GTest::gtest_main)
+    if(BUILD_SHARED_LIBS)
+        # The linker can only wrap references linked into the test executable.
+        target_sources(macho-inspector-unit-tests PRIVATE macho_mapping.cpp)
+    endif()
+    target_link_options(macho-inspector-unit-tests PRIVATE "LINKER:--wrap=mprotect")
+    add_test(NAME macho-inspector.unit COMMAND macho-inspector-unit-tests)
+    set_tests_properties(macho-inspector.unit PROPERTIES LABELS "fast;unit")
+endif()

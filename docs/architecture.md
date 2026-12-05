@@ -1,0 +1,79 @@
+# Monorepo architecture
+
+MacCompat uses one Git repository and a single root CMake configuration.
+Each library is a separately buildable target; changing or building one
+does not require building its reverse dependencies.
+
+| Module | Build target | Responsibility |
+|---|---|---|
+| `libs/types` | `logic_types` (headers) | Shared fixed-width, pointer-sized, and floating-point aliases |
+| `libs/macho` | `logic_macho` | Mach-O inspection, dependency graph, mapping, exports, fixups, and initializer metadata |
+| `libs/logging` | `logic_logging` | Project logging interface and compile-time format checks; depends on spdlog |
+| `platform/host` | `logic_host` (headers) | Compile-time host identification for the inspector |
+| `platform/x11` | `logic_x11_input_idle` | X11 input-idle query; optional XScreenSaver support |
+| `compat/darwin` | `logic_darwin` | Host-backed Darwin process, descriptor, and stream adapters with guest errno |
+| `compat/bundle` | `logic_bundle` | Bounded executable-bundle metadata shared by the launcher and AppKit |
+| `compat/corefoundation` | `logic_cf_encoding` | Standalone CoreFoundation string-encoding conversions |
+| `compat/objc` | `logic_objc`, `logic_objc_host` (headers) | Intel Objective-C metadata and dispatch; scoped access to libobjc2 |
+| `compat/appkit/nib` | `logic_nib` | Standalone NIBArchive parsing |
+| `compat/appkit` | `logic_appkit`, `logic_appkit_support_build` | AppKit lifecycle and GNUstep glue for nibs, events, images, and drawing |
+| `compat/runtime` | `logic_runtime`, `logic_runtime_support_build` | Guest launch, host-image exports, and the Objective-C framework glue used by them |
+| `tools/macho-inspect`, `tools/macho-run` | `macho-inspect`, `macho-run` | CLI entry points |
+
+Each library's CMake interface exports only its own include directory
+and public dependencies. Existing public include spellings such as
+`<logic_compat/macho/binding.hpp>` still work through target linkage.
+`MacCompat::macho`, `MacCompat::darwin`, `MacCompat::appkit`, and the other
+`MacCompat::*` aliases are for CMake linking; use the build target names
+in the table on the command line.
+
+## Dependency direction
+
+- The Mach-O library depends only on the shared types header. It does not
+  link foundations, platform libraries, or the guest runtime.
+- The CLI inspector links Mach-O, logging, and host identification.
+  It has no GNUstep or X11 dependency.
+- Objective-C registration uses the Mach-O graph and libobjc2. Its
+  native runtime headers are exposed only by the `objc_host` interface.
+- AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
+  interface, and the X11 input-idle target with optional XScreenSaver
+  support. It does not depend on the launcher. X11 keyboard and run-loop
+  wiring stays private to the current GNUstep glue; the compatibility
+  headers expose no X11 handle types.
+- The guest runtime combines these components into explicit host
+  images. A build with `LOGIC_GNUSTEP_GUI=OFF` has no AppKit or X11
+  adapter, and `LOGIC_GNUSTEP=OFF` also omits Objective-C registration
+  and `macho-run`.
+- The Objective-C glue targets use Clang and the locally built vendored
+  GNUstep libraries. GCC builds the C/C++ targets. SDL remains unused by
+  the compatibility runtime.
+
+Module unit tests and fuzz harnesses live with their libraries.
+`bundle-metadata.unit` verifies the bundle parser without the launcher,
+and the native Foundation probe belongs to the Objective-C module.
+`tests/` owns the cross-module launcher, Objective-C, and GUI tests
+and the SDK-free guest source files they share. The root CMake file
+coordinates modules; `cmake/` holds shared GCC options, fixture-tool
+discovery, and GNUstep glue flags. `third_party/` retains the pinned
+dependencies and their [provenance](../third_party/README.md).
+
+## Build individual targets
+
+```sh
+cmake --preset dev -B build/core -DLOGIC_GNUSTEP=OFF
+cmake --build build/core --target logic_macho logic_nib logic_darwin
+cmake --build build/core
+ctest --test-dir build/core --output-on-failure
+```
+
+Use `cmake --preset dev` and `cmake --build --preset dev` for the full
+runtime. Enable `LOGIC_TEST_GUEST_INITIALIZERS` and run CTest under Xvfb
+for guest and GUI tests; see the [verification commands](astra-handover.md#where-to-resume).
+The same root definitions and target names apply to the ASan+UBSan,
+TSan, Release, and Release-with-debug-information presets.
+
+The core targets neither require nor configure GNUstep when
+`LOGIC_GNUSTEP=OFF`. To keep the launcher but exclude GUI integration,
+use `LOGIC_GNUSTEP_GUI=OFF`. There is no standalone install/export
+package per module; target builds share the root toolchain and the
+vendored dependency configuration.

@@ -125,28 +125,16 @@ Build a configurable compatibility API tracing facility as the project matures. 
 
 Keep macOS-facing compatibility APIs separate from Linux implementation details. Higher-level compatibility code must not depend directly on SDL, PipeWire, JACK, ALSA, or other backend-specific APIs.
 
-Suggested subsystem boundaries (the exact layout may evolve):
+See [the module map](docs/architecture.md) for the current layout and target
+dependencies. Keep reusable libraries under `libs/`, macOS-facing components
+under `compat/`, host backends under `platform/`, and executable entry points
+under `tools/`. Each library owns its headers and unit tests; `tests/` holds
+cross-module compatibility and integration fixtures. Keep shared build policy
+in `cmake/` and vendored dependencies and their provenance in `third_party/`.
 
-- `src/loader/`: Mach-O parsing and executable loading.
-- `src/dyld/`: dynamic linking and dependency resolution.
-- `src/runtime/`: process/runtime behavior.
-- `src/darwin/`: Darwin compatibility interfaces.
-- `src/objc/`: Objective-C runtime compatibility.
-- `src/foundation/`: Foundation compatibility.
-- `src/appkit/`: AppKit compatibility.
-- `src/coregraphics/`: graphics and drawing compatibility.
-- `src/coreaudio/`: future Core Audio compatibility.
-- `src/audiounit/`: future Audio Unit support.
-- `src/coremidi/`: future MIDI compatibility.
-- `src/platform/`: Linux-specific platform integration.
-- `src/graphics/`: project-owned rendering abstractions/backends.
-- `backends/`: concrete Linux backend implementations where separation is useful.
-- `tests/`: unit, integration, compatibility tests, and fixtures.
-- `tools/`: inspection, tracing, and debugging utilities.
-- `docs/`: architecture, research, specifications, and decisions.
-- `third_party/`: vendored dependencies and license/version records.
-
-Do not create empty speculative subsystems merely to match this list. Add directories and abstractions when there is real code to put in them.
+Add a subsystem only when there is code to put in it. Future audio,
+plug-in, MIDI, and rendering modules must follow the same target and
+backend boundaries.
 
 ## 11. Testing and correctness
 

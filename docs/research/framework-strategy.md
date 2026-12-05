@@ -40,12 +40,12 @@ owner's later instruction to prefer reuse:
   kept, unused, until the owner confirms this direction.
 * Drawing goes through cairo, not the project's renderer. The CoreGraphics
   functions guests call are thin calls onto GNUstep's graphics-context
-  operators (`src/appkit/gnustep/coregraphics.m`), so they work with any
+  operators (`compat/appkit/gnustep/coregraphics.m`), so they work with any
   GNUstep backend. GNUstep's Opal (CoreGraphics on cairo) and its `opal`
   backend are the candidate for real CoreGraphics breadth and have not been
   tried.
 
-Costs found by the probe and handled in `src/appkit/gnustep/` (Objective-C,
+Costs found by the probe and handled in `compat/appkit/gnustep/` (Objective-C,
 compiled by clang into `liblogic_appkit_support.so` with the project's
 warning flags):
 
@@ -82,12 +82,13 @@ build/asan-guest-fixture/bin/macho-run PATH/TO/App.app/Contents/MacOS/App
 
 What exists:
 
-* `src/objc/gnu/runtime_api.hpp` is the only file that includes the
-  runtime's headers. `src/objc/gnu/adapter.cpp` implements the commit seam:
+* `compat/objc/host/include/logic_compat/objc/gnu/runtime_api.hpp` is the only
+  C++ bridge header that includes the runtime's headers.
+  `compat/objc/gnu/adapter.cpp` implements the commit seam:
   guest classes are created with `objc_allocateClassPair`, their ivar
   layout is checked against the compiled offsets before anything is
   registered, and selector, protocol and class references are rewritten.
-  Staging and validation of Apple metadata are in `src/objc/darwin/image.cpp`.
+  Staging and validation of Apple metadata are in `compat/objc/darwin/image.cpp`.
 * Guests bind most of libobjc directly to the runtime's own functions:
   retain, release, autorelease and the return-value calls, pools,
   `objc_storeStrong`, weak references, property accessors, associated

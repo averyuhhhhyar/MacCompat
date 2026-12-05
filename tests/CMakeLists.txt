@@ -1,0 +1,82 @@
+# Tests here exercise multiple modules together. Each module owns its unit tests.
+if(LOGIC_TEST_GUEST_INITIALIZERS)
+    add_executable(macho-initializer-fixture-test integration/macho_initializer_fixture.cpp)
+    target_link_libraries(macho-initializer-fixture-test
+        PRIVATE logic_warnings logic_options MacCompat::macho GTest::gtest_main)
+    add_test(NAME macho-initializer.fixture
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/run_macho_initializer_fixture.sh"
+            "$<TARGET_FILE:macho-initializer-fixture-test>" "${LOGIC_FIXTURE_CLANG}"
+            "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+    set_tests_properties(macho-initializer.fixture PROPERTIES LABELS "integration" TIMEOUT 30)
+endif()
+
+if(NOT LOGIC_GNUSTEP OR NOT LOGIC_TEST_GUEST_INITIALIZERS)
+    return()
+endif()
+
+add_executable(objc-fixture-test integration/objc_darwin_fixture.cpp)
+target_link_libraries(objc-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime MacCompat::objc GTest::gtest)
+add_test(NAME objc.fixture
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/run_objc_darwin_fixture.sh"
+        "$<TARGET_FILE:objc-fixture-test>" "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+set_tests_properties(objc.fixture PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
+find_program(LOGIC_FIXTURE_OBJDUMP NAMES llvm-objdump-21 llvm-objdump)
+find_program(LOGIC_FIXTURE_NM NAMES llvm-nm-21 llvm-nm)
+if(LOGIC_FIXTURE_OBJDUMP AND LOGIC_FIXTURE_NM)
+    add_test(NAME macho-inspector.dyld-info-oracle
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/run_dyld_info_oracle.sh"
+            "$<TARGET_FILE:macho-inspect>" "$<TARGET_FILE:objc-fixture-test>"
+            "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}"
+            "${LOGIC_FIXTURE_PYTHON}" "${LOGIC_FIXTURE_OBJDUMP}")
+    set_tests_properties(macho-inspector.dyld-info-oracle PROPERTIES LABELS "integration"
+        TIMEOUT 30 ENVIRONMENT "${gnustep_test_environment}")
+endif()
+
+function(add_runtime_fixture name script)
+    add_test(NAME "${name}"
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/${script}"
+            "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+            "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" ${ARGN})
+    set_tests_properties("${name}" PROPERTIES LABELS "integration" TIMEOUT 60
+        ENVIRONMENT "${gnustep_test_environment}")
+endfunction()
+
+add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(security.fixture run_security_fixture.sh)
+add_runtime_fixture(service-management.fixture run_service_management_fixture.sh)
+add_runtime_fixture(libsystem.dispatch run_dispatch_fixture.sh)
+add_runtime_fixture(libsystem.os-log run_os_log_fixture.sh)
+add_runtime_fixture(corefoundation.classes run_core_foundation_classes_fixture.sh)
+add_runtime_fixture(corefoundation.preferences run_cf_preferences_fixture.sh)
+add_runtime_fixture(corefoundation.bundle-info run_cf_bundle_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(coredata.descriptors run_core_data_descriptors_fixture.sh)
+add_runtime_fixture(coreservices.uti run_core_services_uti_fixture.sh)
+if(LOGIC_GNUSTEP_URLSESSION)
+    add_runtime_fixture(foundation.urlsession run_urlsession_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+endif()
+
+if(LOGIC_GNUSTEP_GUI)
+    add_runtime_fixture(appkit.webkit run_webkit_fixture.sh)
+    add_runtime_fixture(appkit.imageio run_imageio_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+    add_runtime_fixture(appkit.carbon-layout run_carbon_layout_fixture.sh)
+    add_runtime_fixture(appkit.keyboard-observer run_keyboard_observer_fixture.sh
+        "${LOGIC_FIXTURE_PYTHON}")
+    add_runtime_fixture(appkit.nib-application run_nib_app_fixture.sh)
+    add_runtime_fixture(appkit.input-idle run_input_idle_fixture.sh
+        "$<TARGET_PROPERTY:logic_x11_input_idle,LOGIC_HAVE_XSS>")
+
+    find_package(X11 REQUIRED)
+    add_executable(x11-window-observer integration/x11_window_observer.cpp)
+    target_link_libraries(x11-window-observer PRIVATE logic_warnings logic_options X11::X11)
+    add_test(NAME appkit.window
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/run_appkit_window_fixture.sh"
+            "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+            "$<TARGET_FILE:x11-window-observer>" "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+    set_tests_properties(appkit.window PROPERTIES LABELS "integration" TIMEOUT 60
+        ENVIRONMENT "${gnustep_test_environment}")
+    set_tests_properties(appkit.webkit appkit.keyboard-observer appkit.nib-application appkit.window
+        PROPERTIES SKIP_RETURN_CODE 77)
+endif()

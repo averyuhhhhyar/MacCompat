@@ -1,7 +1,7 @@
 # Host-implemented system images · 2026-12-05
 
 A guest's system libraries are not Mach-O files. Each is a
-`macho::HostImage` (`include/logic_compat/macho/binding.hpp`): an install
+`macho::HostImage` (`libs/macho/include/logic_compat/macho/binding.hpp`): an install
 name plus either a table of symbol name, host address and size, or a
 `resolve` callback, or both, with table entries taking precedence.
 `bind_graph` binds a load command whose path equals a host image's install
@@ -16,11 +16,11 @@ is needed to produce the system images. `runtime::host_image_stubs()`
 renders them as TAPI v4 `.tbd` files, so test programs link against exactly
 the symbols the launcher provides.
 
-`runtime::host_images()` (`src/runtime/gnustep_images.cpp`) offers:
+`runtime::host_images()` (`compat/runtime/gnustep_images.cpp`) offers:
 
 | Install name | Contents |
 |---|---|
-| `/usr/lib/libobjc.A.dylib` | The table in `src/objc/gnu/adapter.cpp`: Darwin-contract messengers, and libobjc2's own functions for ownership, weak references, properties, associated objects, `@synchronized` and class queries |
+| `/usr/lib/libobjc.A.dylib` | The table in `compat/objc/gnu/adapter.cpp`: Darwin-contract messengers, and libobjc2's own functions for ownership, weak references, properties, associated objects, `@synchronized` and class queries |
 | `/usr/lib/libSystem.B.dylib` | The table described [below](#libsystem) |
 | `/usr/lib/libcompression.dylib` | [Deferred dependency](#deferred-libcompression-load); all symbol imports are rejected |
 | IOKit | `IOPMCopyAssertionsByProcess` with the [missing power service behavior](#iokit-power-assertions) |
@@ -168,7 +168,7 @@ a key. Updates are visible in the process immediately and persist on
 successful `CFPreferencesSynchronize`, whose return is a one-byte
 Boolean. Failed synchronization preserves pending updates for retry.
 
-`src/runtime/cf_preferences.m` stores binary plists under
+`compat/runtime/cf_preferences.m` stores binary plists under
 `$GNUSTEP_HOME/CFPreferences` (the launcher sets `GNUSTEP_HOME` from
 `LOGIC_COMPAT_HOME` or its documented fallback). Domain names use
 ASCII letters, digits, dot, dash or underscore, with a maximum length
@@ -194,7 +194,7 @@ altering the outside target.
 
 `CFBundleCopyInfoDictionaryInDirectory` takes a file URL for a bundle
 directory and returns a retained immutable dictionary read from disk on
-each call (`src/runtime/cf_bundle.m`). It looks in `Contents`, then
+each call (`compat/runtime/cf_bundle.m`). It looks in `Contents`, then
 `Resources`, then the directory itself; a `.framework` path tries
 `Resources` first. `Info-macos.plist` overrides `Info.plist`. XML and
 binary property lists are decoded by GNUstep.
@@ -645,7 +645,7 @@ image conversion options and multiple-image destinations are unavailable.
 
 ## Security failure behavior
 
-`src/runtime/security_image.cpp` supplies the confirmed Intel imports from
+`compat/runtime/security_image.cpp` supplies the confirmed Intel imports from
 Sparkle 2.7.0 and 2.9.6 with or without AppKit. There is no authorization
 daemon or policy database: `AuthorizationCreate` and `AuthorizationRightGet`
 return `errAuthorizationInternal` (`-60008`); operations on authorization
@@ -824,7 +824,7 @@ launch overhead.
 The runtime is libobjc2; the [framework strategy](framework-strategy.md)
 records why and how guests reach it. The project owns three pieces:
 
-* **Registration** (`src/objc/darwin/image.cpp`, `register_image`) stages an
+* **Registration** (`compat/objc/darwin/image.cpp`, `register_image`) stages an
   image completely before publishing anything: selector references,
   protocols and protocol references, classes with absolute or relative
   method lists, ivars and adopted protocols, and categories. Every pointer
@@ -832,10 +832,10 @@ records why and how guests reach it. The project owns three pieces:
   Classes are ordered superclass first; a superclass outside the image must
   already be registered. Swift class records are rejected. `+load` runs
   after publication, classes before categories.
-* **Conversion** (`src/objc/gnu/adapter.cpp`) turns the staged records into
+* **Conversion** (`compat/objc/gnu/adapter.cpp`) turns the staged records into
   libobjc2 classes and rewrites the image's class, selector and protocol
   references.
-* **Messengers** (`src/objc/darwin/messenger.S`). `objc_msgSend`, `_stret`,
+* **Messengers** (`compat/objc/darwin/messenger.S`). `objc_msgSend`, `_stret`,
   `_fpret` and `_fp2ret` answer a nil receiver themselves and otherwise jump
   to libobjc2's messenger. Darwin promises zero in RAX, RDX, XMM0 and XMM1
   (or on the x87 stack) for nil, and compiled code relies on it for every
@@ -894,7 +894,7 @@ and some contracts:
 | `fopen`, `fclose`, `fwrite`, `fileno` | [Opaque host-backed streams with Darwin errno](#libsystem-stream-closure) |
 | `fread`, `fseek`, `ftell`, `rewind` | [Opaque stream reads and 64-bit positioning](#libsystem-stream-reads-and-positioning) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
-| `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
+| `getpid`, `write`, `close`, `__error` | `compat/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `geteuid` | [Host effective UID](#libsystem-effective-user-id) |
 | `getxattr`, `removexattr` | [Path-based user extended attributes](#libsystem-extended-attributes) |
 | `mkdtemp`, `mkstemps` | [Six-placeholder temporary paths and suffixes](#libsystem-temporary-paths) |
@@ -916,7 +916,7 @@ launcher's PID, `write` to standard output with `errno` behavior, the memory
 and string functions, a missing dependency, and an initializer pointer
 outside code (refused before any guest code runs). Three scratch faults each
 failed it: glibc's `realloc` unadapted, initializers run parent first, and
-a wrong initializer argument count. `tests/unit/darwin_io_test.cpp` covers
+a wrong initializer argument count. `compat/darwin/tests/darwin_io_test.cpp` covers
 the error translation, including a full non-blocking pipe.
 
 Initializers and `main` receive empty environment and Apple vectors and a
@@ -930,10 +930,10 @@ decision, the containment measures and the tests. The project supplies only:
 
 | Piece | Where | Behavior |
 |---|---|---|
-| `NSApplicationMain` | `src/appkit/gnustep_appkit.cpp` | Reads the bundle metadata, takes the principal class's shared application, loads the main nib, runs the event loop and returns 0 when it stops |
-| NIBArchive loading | `src/appkit/nib_archive.cpp`, `src/appkit/gnustep/nib.m` | Adapts the archive's object and value tables to `NSKeyedUnarchiver`. GNUstep decodes menus, views and window templates, connects outlets and actions, sends `awakeFromNib` and shows visible windows. Other nib formats still go to GNUstep's original loader |
-| CoreGraphics | `src/appkit/gnustep/coregraphics.m` | Graphics state, scale, translation, clipped rectangle fill, and mutable paths (move, line, cubic curve, close) backed by GNUstep |
-| Containment and key codes | `src/appkit/gnustep/policy.m`, `events.m` | Process-local distributed notifications, refused workspace launches, `-[NSGraphicsContext CGContext]`, macOS virtual key codes |
+| `NSApplicationMain` | `compat/appkit/gnustep_appkit.cpp` | Reads the bundle metadata, takes the principal class's shared application, loads the main nib, runs the event loop and returns 0 when it stops |
+| NIBArchive loading | `compat/appkit/nib/nib_archive.cpp`, `compat/appkit/gnustep/nib.m` | Adapts the archive's object and value tables to `NSKeyedUnarchiver`. GNUstep decodes menus, views and window templates, connects outlets and actions, sends `awakeFromNib` and shows visible windows. Other nib formats still go to GNUstep's original loader |
+| CoreGraphics | `compat/appkit/gnustep/coregraphics.m` | Graphics state, scale, translation, clipped rectangle fill, and mutable paths (move, line, cubic curve, close) backed by GNUstep |
+| Containment and key codes | `compat/appkit/gnustep/policy.m`, `events.m` | Process-local distributed notifications, refused workspace launches, `-[NSGraphicsContext CGContext]`, macOS virtual key codes |
 
 The archive loader is registered with GNUstep, so `NSApplicationMain` and
 `NSBundle` take the same path. The startup search checks `Resources`, then

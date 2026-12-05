@@ -1,0 +1,20 @@
+add_library(logic_objc_host INTERFACE)
+add_library(MacCompat::objc_host ALIAS logic_objc_host)
+target_include_directories(logic_objc_host INTERFACE host/include)
+target_link_libraries(logic_objc_host INTERFACE logic_gnustep_base)
+
+add_library(logic_objc darwin/image.cpp darwin/messenger.S gnu/adapter.cpp)
+add_library(MacCompat::objc ALIAS logic_objc)
+target_include_directories(logic_objc PUBLIC include)
+target_link_libraries(logic_objc
+    PUBLIC MacCompat::macho
+    PRIVATE MacCompat::objc_host logic_warnings logic_options)
+
+if(BUILD_TESTING)
+    add_executable(gnustep-foundation-probe tests/gnustep_foundation_probe.cpp)
+    target_link_libraries(gnustep-foundation-probe
+        PRIVATE logic_warnings logic_options GTest::gtest_main MacCompat::objc_host)
+    add_test(NAME foundation.probe COMMAND gnustep-foundation-probe)
+    set_tests_properties(foundation.probe PROPERTIES LABELS "integration"
+        ENVIRONMENT "${gnustep_test_environment}")
+endif()

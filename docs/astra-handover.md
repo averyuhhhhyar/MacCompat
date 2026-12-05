@@ -4,10 +4,12 @@ This is a working handover, kept current while development continues. The
 [defect ledger](../DEFECTS.md) is the authoritative list of limits.
 `AGENTS.md` governs the project; `docs/handover.md` records the earlier
 inspector and build-system history.
+The [monorepo architecture](architecture.md) lists current paths,
+module targets, and build boundaries.
 
 ## Where to resume
 
-`macho-run EXECUTABLE [ARG ...]` (`src/tools/macho_run/main.cpp`) is the one
+`macho-run EXECUTABLE [ARG ...]` (`tools/macho-run/main.cpp`) is the one
 launcher. It binds an Intel executable and the Mach-O libraries inside its
 application against host-implemented system images, then runs it in the
 launcher's own process on the Linux stack. Guest code is trusted.
@@ -85,15 +87,15 @@ env -u GNUSTEP_HOME -u TEMP -u TMP TMPDIR="$scratch" \
 
 | Component | What it does | Boundary |
 |---|---|---|
-| `src/loader/`, `include/logic_compat/macho/` | Intel slice selection, bounded dependency graphs, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly), exports, initializer and entry-point validation, host images | Stable filesystem assumed. No shared cache, weak-bind coalescing, re-exports, environment search rules or cycles |
-| `src/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | `dlsym` is restricted to `RTLD_DEFAULT` in the active graph. No guest pthread ABI or guest environment |
-| `src/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
-| `src/darwin/` | Host credentials, descriptors, stdio, user attributes, temporary paths, Mach ticks and a Darwin `errno` | Other libSystem services and subset limits are in the [explicit export table](research/host-frameworks.md#libsystem) |
-| `src/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
+| `libs/macho/` | Intel slice selection, bounded dependency graphs, protected mappings with rollback, chained and dyld-info fixups (lazy binds applied eagerly), exports, initializer and entry-point validation, host images | Stable filesystem assumed. No shared cache, weak-bind coalescing, re-exports, environment search rules or cycles |
+| `compat/runtime/` | `host_images()`: the system libraries a guest sees. `run_main`: Objective-C registration and initializers dependencies first, then `LC_MAIN`. Guest home directory and process arguments for Foundation. Main-queue dispatch, once and timers through the native Linux port | `dlsym` is restricted to `RTLD_DEFAULT` in the active graph. No guest pthread ABI or guest environment |
+| `compat/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
+| `compat/darwin/` | Host credentials, descriptors, stdio, user attributes, temporary paths, Mach ticks and a Darwin `errno` | Other libSystem services and subset limits are in the [explicit export table](research/host-frameworks.md#libsystem) |
+| `compat/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
 | `third_party/` | libobjc2, libdispatch, GNUstep make, base, gui and back, built offline by Clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
 Foundation and AppKit are GNUstep's. Do not hand-write Foundation or AppKit
-classes; put behavior differences in categories under `src/appkit/gnustep/`
+classes; put behavior differences in categories under `compat/appkit/gnustep/`
 or in the adapter. The reasoning and the measures taken to contain GNUstep
 are in the [framework strategy](research/framework-strategy.md).
 
@@ -473,7 +475,7 @@ Under Xvfb, the unmodified KeepingYouAwake Launcher still reached
 `LC_MAIN` and exited 0.
 The initial Release incremental build took 1.82 s. After the fixture
 and test additions, Ninja recorded 122 ms for `io.cpp` and 10 ms to
-link `macho-run`. Project integer aliases in `include/logic_compat/types.hpp`
+link `macho-run`. Project integer aliases in `libs/types/include/logic_compat/types.hpp`
 are used in the updated descriptor and stream interfaces.
 A native open/write/close probe using `/dev/null` measured median
 times of 904 ns with libc close and 925 ns with the adapter. The
@@ -541,7 +543,7 @@ this point reports 46 strong misses across Sloth and Sparkle, including
 the `NSLayoutConstraint` false positive; 23 are libSystem misses
 (20 Sloth and 3 Sparkle).
 The tracked Mach adapters use internal names distinct from
-`src/darwin/system.cpp` in the local draft; both source files and
+`system.cpp` in the local Darwin draft; both source files and
 both headers were compiled together without duplicate definitions.
 The native monotonic-tick probe measured 15.9 ns for the direct
 implementation and 16.3 ns for the adapter (nine paired runs of
@@ -639,6 +641,27 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
    bounded snapshot strategy before auditing Logic's full transitive
    graph. Swift, SwiftUI, Metal, Core Audio and Audio Units remain
    unimplemented; see the [static checklist](research/loader-baseline.md#logic-pro-108-static-observations).
+
+## Monorepo checkpoint
+
+The [module map](architecture.md) describes independently buildable targets
+and their public include paths. The full suite passed 32/32 in a clean,
+network-isolated GCC Debug build and in Release, ASan+UBSan with leak
+detection, and TSan builds. The generated CMake graph was checked for
+cycles. A clean `--target logic_appkit` build produced no
+guest-runtime archive or launcher; the inspector's dynamic dependencies
+contain neither GNUstep nor X11. `LOGIC_GNUSTEP_GUI=OFF` passed 24/24 and
+its launcher has no GNUstep GUI or X11 dependency. The core-only static
+and shared builds passed 10/10 (fixtures on) and 9/9 (fixtures off),
+respectively. The relocated Mach-O metadata harness ran 20,000
+ASan+UBSan iterations without a sanitizer finding.
+
+The application-icon experiment is parked on the local
+`wip/app-icon-before-monorepo` branch (`36dc369`). Its fixture exposed the
+GNUstep versus macOS bundle-resource layout difference; it was not
+verified or merged with the migration. The uncommitted Darwin draft
+files were relocated byte-for-byte to `compat/darwin/`; the local hook
+remains in `.githooks/`.
 
 Per-file Darling pins, notices and decisions are in
 [darling-reuse.md](research/darling-reuse.md). No proprietary application

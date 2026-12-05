@@ -1,0 +1,51 @@
+if(NOT CMAKE_C_COMPILER_ID STREQUAL "GNU" OR NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+    message(FATAL_ERROR "Use GCC and G++ (see the dev preset).")
+endif()
+message(STATUS "G++ ${CMAKE_CXX_COMPILER_VERSION}: ${CMAKE_CXX_COMPILER}")
+
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+find_program(CCACHE_PROGRAM ccache)
+if(CCACHE_PROGRAM)
+    execute_process(COMMAND "${CCACHE_PROGRAM}" --version RESULT_VARIABLE ccache_status
+        OUTPUT_QUIET ERROR_QUIET)
+    if(ccache_status STREQUAL "0")
+        foreach(lang C CXX)
+            if(NOT DEFINED CMAKE_${lang}_COMPILER_LAUNCHER)
+                set(CMAKE_${lang}_COMPILER_LAUNCHER "${CCACHE_PROGRAM}")
+            endif()
+        endforeach()
+    endif()
+endif()
+
+add_library(logic_warnings INTERFACE)
+target_compile_options(logic_warnings INTERFACE
+    -Wall -Wextra -Wpedantic -Werror -Werror=unused-variable -Werror=unused-const-variable)
+
+add_library(logic_options INTERFACE)
+include(CheckLinkerFlag)
+find_program(MOLD_PROGRAM mold)
+if(MOLD_PROGRAM)
+    check_linker_flag(CXX "-fuse-ld=mold" GCC_CAN_LINK_WITH_MOLD)
+    if(GCC_CAN_LINK_WITH_MOLD)
+        target_link_options(logic_options INTERFACE -fuse-ld=mold)
+    endif()
+endif()
+
+set(LOGIC_SANITIZER "" CACHE STRING "Instrument the build: address,undefined or thread")
+if(LOGIC_SANITIZER)
+    if(NOT LOGIC_SANITIZER MATCHES "^(address,undefined|thread)$")
+        message(FATAL_ERROR "Unsupported LOGIC_SANITIZER: ${LOGIC_SANITIZER}")
+    endif()
+    target_compile_options(logic_options INTERFACE
+        -O1 -g "-fsanitize=${LOGIC_SANITIZER}" -fno-omit-frame-pointer)
+    target_link_options(logic_options INTERFACE "-fsanitize=${LOGIC_SANITIZER}")
+else()
+    target_compile_options(logic_options INTERFACE
+        "$<$<CONFIG:Debug>:-Og;-ggdb3;-fno-omit-frame-pointer>")
+    target_compile_definitions(logic_options INTERFACE "$<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>")
+endif()

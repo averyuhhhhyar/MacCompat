@@ -67,7 +67,7 @@ must be implemented before it can use the relocated mapping path.
 
 ### Chained import and bind inspection
 
-`inspect_chained_fixups` in `include/logic_compat/macho/fixups.hpp` reports
+`inspect_chained_fixups` in `libs/macho/include/logic_compat/macho/fixups.hpp` reports
 all three import-table encodings for uncompressed symbol pools, together
 with decoded Intel 64-bit bind slots and rebases. Bind locations are relative
 to the preferred `__TEXT` address. Import indexes, signed library ordinals,
@@ -104,7 +104,7 @@ ASan+UBSan probe decoded the Intel Logic executable to 5,773 imports,
 Intel images linked for macOS 11 or earlier carry `LC_DYLD_INFO` or
 `LC_DYLD_INFO_ONLY` opcode streams instead of chained fixups. The inspector
 reports the five table extents as `Inspection::dyld_info`. `inspect_fixups`
-in `include/logic_compat/macho/fixups.hpp` decodes either encoding into the
+in `libs/macho/include/logic_compat/macho/fixups.hpp` decodes either encoding into the
 same import, bind and rebase records, so mapping, graph binding, initializer
 planning and Objective-C import snapshots are shared. `macho-inspect
 --fixups FILE` prints the decoded records.
@@ -131,7 +131,7 @@ Deliberate limits, all reported as errors rather than skipped:
   decode, but binding still rejects them.
 * The same one-million fixup and 16 MiB name limits as chained fixups apply.
 
-Unit tests in `tests/unit/macho_dyld_info_test.cpp` build images byte by
+Unit tests in `libs/macho/tests/macho_dyld_info_test.cpp` build images byte by
 byte: every rebase opcode, bind opcodes with a wrapping offset and import
 deduplication, lazy entries, 31 rejected streams checked by error code and
 message, inspector validation of the command, and a two-image graph whose
@@ -177,7 +177,7 @@ duplicate images, file precedence and the generated text stub.
 
 ### Export lookup
 
-`lookup_export` in `include/logic_compat/macho/exports.hpp` looks up exact
+`lookup_export` in `libs/macho/include/logic_compat/macho/exports.hpp` looks up exact
 symbol names in `LC_DYLD_EXPORTS_TRIE`. It parses bounded ULEB128 values and
 NUL-terminated edges, validates visited node extents, rejects cycles and
 ambiguous matches, and decodes terminal metadata within each terminal's
@@ -201,7 +201,7 @@ fixture against `llvm-objdump-21 --macho --exports-trie`:
 
 ### Explicit-provider binding
 
-`map_provider` and `bind_image` in `include/logic_compat/macho/binding.hpp`
+`map_provider` and `bind_image` in `libs/macho/include/logic_compat/macho/binding.hpp`
 stage the controlled two-dylib case. The provider must have an install name,
 no dependencies or chained imports, and a modern export trie. The consumer
 must have one regular or weak dependency whose name matches that install name.
@@ -231,7 +231,7 @@ addends on missing weak symbols remain unsupported. No guest code ran.
 ### Dependency discovery
 
 `discover_dependencies(entry, allowed_root)` in
-`include/logic_compat/macho/dependencies.hpp` reads the Intel metadata of
+`libs/macho/include/logic_compat/macho/dependencies.hpp` reads the Intel metadata of
 each reachable dylib. `@loader_path` uses the owning image's directory.
 `@rpath` searches the requester's run paths before its ancestors', preserving
 load-command order. A run-path entry with `@loader_path` uses the directory of
@@ -462,7 +462,7 @@ error before `LC_MAIN`. The combined GUI suite passed 6/6 CTest targets.
 ### Host-backed Darwin `write` fixture
 
 `logic_darwin` exposes a signed 64-bit write result and a thread-local Darwin
-errno slot through `include/logic_compat/darwin/io.hpp`. It performs one
+errno slot through `compat/darwin/include/logic_compat/darwin/io.hpp`. It performs one
 Linux write on the host descriptor, returns the actual byte count on
 success, and returns `-1` with translated Darwin errno on failure. Success
 leaves the guest errno slot unchanged; the adapter preserves the caller's
@@ -1298,17 +1298,18 @@ those reports without disabling leak detection or adding suppressions.
 
 ### Metadata fuzzing
 
-`tests/fuzz/macho_metadata_fuzz.cpp` exercises chained and dyld-info fixup
+`libs/macho/tests/macho_metadata_fuzz.cpp` exercises chained and dyld-info fixup
 inspection and export lookup on arbitrary images. The two SDK-free dylibs above supply
 valid starts, binds and exports. Put copies in a scratch corpus directory;
 the fuzzer modifies that directory. The ordinary GCC build remains unchanged.
 
 ```sh
-clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror -Iinclude \
+clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror \
+    -Ilibs/macho/include -Ilibs/types/include \
     -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
-    src/loader/macho_dependencies.cpp src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp \
-    src/loader/macho_exports.cpp src/loader/macho_initializers.cpp \
-    tests/fuzz/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
+    libs/macho/macho_dependencies.cpp libs/macho/macho_inspector.cpp libs/macho/macho_mapping.cpp \
+    libs/macho/macho_exports.cpp libs/macho/macho_initializers.cpp \
+    libs/macho/macho_dyld_info.cpp libs/macho/tests/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
 "$scratch/fuzz" -runs=20000 -max_len=16384 -seed=42 \
     -artifact_prefix="$scratch/" "$scratch/corpus"
 ```
@@ -1317,10 +1318,10 @@ Clang 21.1.8 completed 20,000 runs in 35 seconds without a sanitizer finding
 on this corpus. A 5,000-run smoke test after graph binding also passed.
 These runs cover metadata, not filesystem graph traversal.
 
-`tests/fuzz/macho_dyld_info_fuzz.cpp` wraps its input in a valid image, so
+`libs/macho/tests/macho_dyld_info_fuzz.cpp` wraps its input in a valid image, so
 mutations land in the data slots and the rebase, bind and lazy-bind tables
-instead of breaking the load commands. Build it the same way, adding
-`src/loader/macho_dyld_info.cpp` to both command lines. Seeded with one input
+instead of breaking the load commands. Build it the same way using that
+harness in place of `macho_metadata_fuzz.cpp`. Seeded with one input
 covering every opcode, 2,000,000 runs (`-max_len=2048 -seed=42`) took 131 s
 and grew the corpus to 379 inputs without a finding. The whole-image fuzzer,
 seeded with chained and `-no_fixup_chains` ColorWindow images, completed

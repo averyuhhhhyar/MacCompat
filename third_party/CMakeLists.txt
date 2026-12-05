@@ -1,3 +1,14 @@
+# Keep sanitizer coverage of native third-party targets without project warning flags.
+if(LOGIC_SANITIZER)
+    add_compile_options(-O1 -g "-fsanitize=${LOGIC_SANITIZER}" -fno-omit-frame-pointer)
+    add_link_options("-fsanitize=${LOGIC_SANITIZER}")
+else()
+    add_compile_definitions("$<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>")
+endif()
+if(GCC_CAN_LINK_WITH_MOLD)
+    add_link_options(-fuse-ld=mold)
+endif()
+
 set(SPDLOG_INSTALL OFF CACHE BOOL "")
 set(SPDLOG_BUILD_EXAMPLE OFF CACHE BOOL "")
 set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "")

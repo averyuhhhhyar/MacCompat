@@ -42,17 +42,17 @@ loading or macOS compatibility behavior.
 
 ## Layout and architecture
 
-- Public parser model/API: `include/logic_compat/macho/inspector.hpp`.
-- Host detector: `include/logic_compat/platform.hpp`.
-- Project logging setup: `include/logic_compat/logging.hpp`,
-  `src/logging/logging.cpp`.
+- Public parser model/API: `libs/macho/include/logic_compat/macho/inspector.hpp`.
+- Host detector: `platform/host/include/logic_compat/platform.hpp`.
+- Project logging setup: `libs/logging/include/logic_compat/logging.hpp`,
+  `libs/logging/logging.cpp`.
 - Logging formatter choice, guarantees, measurements, and real-time restrictions:
   [`docs/research/logging-formatting.md`](research/logging-formatting.md).
-- Byte-level parser and file reader: `src/loader/macho_inspector.cpp`.
-- CLI/report: `src/tools/macho_inspect/main.cpp`.
+- Byte-level parser and file reader: `libs/macho/macho_inspector.cpp`.
+- CLI/report: `tools/macho-inspect/main.cpp`.
 - Synthetic fixture builder and unit/boundary tests:
-  `tests/unit/macho_inspector_test.cpp`.
-- CLI help, valid-image and stderr-error tests: `tests/integration/cli_smoke.cpp`.
+  `libs/macho/tests/macho_inspector_test.cpp`.
+- CLI help, valid-image and stderr-error tests: `tools/macho-inspect/tests/cli_smoke.cpp`.
 - `std::expected<Inspection, ParseError>` separates expected malformed/unsupported
   inputs and file errors from a report. On current GCC/libstdc++, the
   `__cpp_lib_expected` probe returned `202211L`.
@@ -66,6 +66,8 @@ loading or macOS compatibility behavior.
   The source/test were inspected; no upstream code was copied.
 
 ## Files changed for the inspector phase
+
+Paths in this list refer to the historical inspector checkpoint.
 
 - Modified: `CMakeLists.txt`, `.clang-format`, `.clang-tidy`, `README.md`,
   `docs/setup/environment.md`, `docs/setup/verification.md`.

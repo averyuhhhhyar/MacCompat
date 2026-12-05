@@ -1,0 +1,12 @@
+find_package(X11 REQUIRED)
+
+add_library(logic_x11_input_idle x11_input_idle.cpp)
+add_library(MacCompat::x11_input_idle ALIAS logic_x11_input_idle)
+target_include_directories(logic_x11_input_idle PUBLIC include)
+target_link_libraries(logic_x11_input_idle PRIVATE logic_warnings logic_options)
+set_property(TARGET logic_x11_input_idle PROPERTY LOGIC_HAVE_XSS 0)
+if(TARGET X11::Xss)
+    target_compile_definitions(logic_x11_input_idle PRIVATE LOGIC_HAVE_XSS)
+    target_link_libraries(logic_x11_input_idle PRIVATE X11::Xss)
+    set_property(TARGET logic_x11_input_idle PROPERTY LOGIC_HAVE_XSS 1)
+endif()

@@ -35,8 +35,8 @@ scripts/llvm-tool clang-format --version
 echo 'int main(){if(true){return 0;}return 1;}' |
     scripts/llvm-tool clang-format --style=file --assume-filename=sample.cpp
 scripts/format --check
-scripts/llvm-tool clang-tidy -p build/dev src/tools/macho_inspect/main.cpp tests/unit/inspector_smoke.cpp
-clangd --query-driver='/usr/bin/g++,/usr/bin/gcc' --check=src/tools/macho_inspect/main.cpp
+scripts/llvm-tool clang-tidy -p build/dev tools/macho-inspect/main.cpp libs/macho/tests/macho_inspector_test.cpp
+clangd --query-driver='/usr/bin/g++,/usr/bin/gcc' --check=tools/macho-inspect/main.cpp
 ```
 
 **Pass:** clang-format 21.1.8 output matched the following before formatting project files.
@@ -192,8 +192,8 @@ build/dev/bin/macho-inspector-unit-tests --gtest_brief=1
 (cd build/dev/bin && ./macho-inspector-cli-smoke --gtest_brief=1)
 scripts/format --check
 scripts/llvm-tool clang-tidy -p build/dev \
-    src/loader/macho_inspector.cpp src/logging/logging.cpp src/tools/macho_inspect/main.cpp \
-    tests/unit/macho_inspector_test.cpp tests/integration/cli_smoke.cpp
+    libs/macho/macho_inspector.cpp libs/logging/logging.cpp tools/macho-inspect/main.cpp \
+    libs/macho/tests/macho_inspector_test.cpp tools/macho-inspect/tests/cli_smoke.cpp
 ```
 
 **Pass:** both CTest entries passed (unit and CLI integration). GoogleTest reports

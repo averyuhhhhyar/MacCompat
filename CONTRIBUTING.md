@@ -43,9 +43,9 @@ Run clang-tidy against project translation units using GCC's compilation databas
 
 ```sh
 scripts/llvm-tool clang-tidy -p build/dev \
-    src/loader/macho_inspector.cpp src/logging/logging.cpp \
-    src/tools/macho_inspect/main.cpp tests/unit/macho_inspector_test.cpp \
-    tests/unit/logging_test.cpp tests/integration/cli_smoke.cpp
+    libs/macho/macho_inspector.cpp libs/logging/logging.cpp \
+    tools/macho-inspect/main.cpp libs/macho/tests/macho_inspector_test.cpp \
+    libs/logging/tests/logging_test.cpp tools/macho-inspect/tests/cli_smoke.cpp
 ```
 
 Use clang-format 21 and the checked-in Allman style. Neither tidy findings nor editor diagnostics
@@ -59,7 +59,7 @@ C/C++ extension supplies the debugger. Other editors can use the same `.clang-fo
 
 ## Numeric types
 
-Include [`logic_compat/types.hpp`](include/logic_compat/types.hpp) for the
+Include [`logic_compat/types.hpp`](libs/types/include/logic_compat/types.hpp) for the
 unqualified aliases in project-owned C++ interfaces. Use `i8`–`i128` and
 `u8`–`u128` for fixed-width integers, `usize` for sizes, `isize` for pointer
 differences, and `iptr` or `uptr`

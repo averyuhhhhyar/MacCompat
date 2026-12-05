@@ -1,0 +1,12 @@
+add_library(logic_darwin assert.cpp io.cpp process.cpp)
+add_library(MacCompat::darwin ALIAS logic_darwin)
+target_include_directories(logic_darwin PUBLIC include)
+target_link_libraries(logic_darwin PUBLIC MacCompat::types PRIVATE logic_warnings logic_options)
+
+if(BUILD_TESTING)
+    add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp)
+    target_link_libraries(darwin-io-unit-tests
+        PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
+    add_test(NAME darwin-io.unit COMMAND darwin-io-unit-tests)
+    set_tests_properties(darwin-io.unit PROPERTIES LABELS "fast;unit")
+endif()

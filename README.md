@@ -11,6 +11,9 @@ vendored components retain their upstream licenses.
 
 ## Start developing
 
+See the [monorepo architecture](docs/architecture.md) for module targets,
+include boundaries, and independent builds.
+
 Use GCC/G++ with C++23 support, CMake 3.25 or newer, and Ninja. On the verified Ubuntu host:
 
 ```sh

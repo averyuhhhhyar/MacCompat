@@ -380,7 +380,7 @@ ApplicationServices, Security and AVFoundation). Its macOS port and
 process model do not integrate directly with this launcher.
 
 MacCompat adapts the `WKUserScript` initializer and immutable-copy behavior
-and `WKWebViewConfiguration` ownership in `src/appkit/gnustep/webkit.m`,
+and `WKWebViewConfiguration` ownership in `compat/appkit/gnustep/webkit.m`,
 retaining the original notice. The view and callback layer use GNUstep
 AppKit and its run loop. No engine, forwarding stubs, or Darling
 framework dependencies were imported. The SDK-free guest exercises the
@@ -404,7 +404,7 @@ fields and status values were checked in the Apple APSL 2.0
 (no in-file license notices). No headers were copied.
 
 MacCompat adapts the PID check, PSN translation, and output handling in
-`src/runtime/application_services_image.cpp` with its notice intact.
+`compat/runtime/application_services_image.cpp` with its notice intact.
 It uses the canonical guest path and the existing bounded plist reader
 for the current guest, and Linux's executable link for other processes.
 No LaunchServices, XPC, private CoreFoundation, or window-server code
@@ -880,7 +880,7 @@ Library Exception). Facts taken from the sources:
 The sources depend on CF dictionaries, locks and ICU, and APSL code is
 not copied into this GPL project. MacCompat implements the conversion
 rule and an independently chosen list of names in
-`src/runtime/cf_string_encoding.cpp`, with numeric values checked
+`compat/corefoundation/cf_string_encoding.cpp`, with numeric values checked
 against the Apache-licensed headers. No source or header was imported.
 The vendored GNUstep Base uses the same bit-31 numbering for its
 extended `NSStringEncoding` values, so converted results pass straight
