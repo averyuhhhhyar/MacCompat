@@ -367,6 +367,32 @@ framework dependencies were imported. The SDK-free guest exercises the
 adapted ownership and both notes views; Darling's tests depend on its
 runtime and were not run here.
 
+### ApplicationServices Process Manager
+
+At the [Darling parent pin](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/ApplicationServices),
+the umbrella re-exports `HIServices`. Its `src/Processes.cpp` (Lubos
+Dolezel, 2012–2013, GPL-3.0-or-later) checks process existence with
+signal zero and uses `_LSASNCreateWithPid`, `_LSASNExtractHighAndLowParts`,
+and `_LSCopyApplicationInformationItem`. The last three resolve in
+`src/frameworks/CoreServices/src/LaunchServices/LSRunning.m` (Lubos
+Dolezel, 2020, GPL-3.0-or-later): the ASN encodes `{0, pid}`, and the
+display name comes from `proc_pidpath` and bundle metadata. The ABI
+fields and status values were checked in the Apple APSL 2.0
+`basic-headers/MacTypes.h`, and in
+`HIServices/include/HIServices/Processes.h` and
+`src/frameworks/CoreServices/include/CarbonCore/MacErrors.h`
+(no in-file license notices). No headers were copied.
+
+MacCompat adapts the PID check, PSN translation, and output handling in
+`src/runtime/application_services_image.cpp` with its notice intact.
+It uses the canonical guest path and the existing bounded plist reader
+for the current guest, and Linux's executable link for other processes.
+No LaunchServices, XPC, private CoreFoundation, or window-server code
+was imported. The GPL-3.0-or-later `tests/src/process_manager.c` records
+native observations for the error codes and self/bundle name behavior.
+The project fixture exercises those cases through the Mach-O ABI rather
+than linking Darling's full test.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

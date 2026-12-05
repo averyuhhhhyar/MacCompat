@@ -4,6 +4,7 @@
 #include <logic_compat/macho/binding.hpp>
 
 #include <filesystem>
+#include <string>
 
 namespace logic_compat::runtime
 {
@@ -15,6 +16,9 @@ template <typename Function> macho::HostSymbol function(std::string_view name, F
 
 [[nodiscard]] macho::HostImage security_image();
 [[nodiscard]] macho::HostImage service_management_image();
+[[nodiscard]] macho::HostImage application_services_image();
+
+void set_guest_process_display_name(std::string name);
 
 // The canonical path NSApplicationMain uses to find the bundle.
 void set_main_executable(const std::filesystem::path& path);

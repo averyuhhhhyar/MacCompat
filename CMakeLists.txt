@@ -175,7 +175,8 @@ if(LOGIC_GNUSTEP)
     target_link_libraries(logic_objc
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)
     add_library(logic_runtime
-        src/runtime/bundle.cpp src/runtime/elf_exports.cpp src/runtime/gnustep_images.cpp
+        src/runtime/application_services_image.cpp src/runtime/bundle.cpp
+        src/runtime/elf_exports.cpp src/runtime/gnustep_images.cpp
         src/runtime/launch.cpp src/runtime/security_image.cpp src/runtime/service_management_image.cpp)
     target_include_directories(logic_runtime PUBLIC include)
     target_link_libraries(logic_runtime PUBLIC logic_macho

@@ -91,6 +91,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   The weak-library guest verifies a present provider's initialized value,
   a null weak import when the provider is absent, a later required import,
   and rejection of a missing required load in both fixup formats.
+  Its ApplicationServices guest checks owned process names for itself and
+  another live process, bundle-name precedence, and invalid/missing PIDs.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -162,12 +164,21 @@ ASan+UBSan. The release-notes extractor completed 100,000 fuzz iterations
 under ASan+UBSan without a finding. The no-GUI build passed `objc.fixture`
 and `launch.fixture`.
 
+At the ApplicationServices checkpoint, ASan+UBSan with leak detection,
+TSan, Release, and a clean network-isolated dev build each passed 20/20
+under Xvfb. The clean build took 37.71 s at four jobs without ccache, the
+no-op build took 0.01 s, and the tests took 24.58 s. The no-GUI build passed
+`objc.fixture` and `launch.fixture`. The incremental ASan build took
+3.62 s. The process-name guest ran in a median 10.9 ms over 16 fresh
+Release launches. The bounded plist parser, seeded with bundle-name
+fixtures, completed 100,000 out-of-tree ASan+UBSan fuzz iterations.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-webkit)
-   past binding. Sloth's main image now needs two ApplicationServices
-   process APIs; KeyCastr's ShortcutRecorder needs `NSAttributeDescription`
-   from CoreData.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-applicationservices)
+   past binding. Sloth reaches binding and stops at Sparkle's Foundation
+   import `_NSZeroRect`; KeyCastr's ShortcutRecorder needs
+   `NSAttributeDescription` from CoreData.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

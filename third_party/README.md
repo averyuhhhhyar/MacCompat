@@ -128,3 +128,9 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
   needed properties were adapted in [`src/appkit/gnustep/webkit.m`](../src/appkit/gnustep/webkit.m)
   with the original notice. The port drops the other configuration properties
   and the dependency on Darling's WebKit facade and forwarding helpers.
+* [`HIServices/src/Processes.cpp`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/ApplicationServices/HIServices/src/Processes.cpp),
+  Darling commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`: GPL-3.0-or-later,
+  copyright Lubos Dolezel (2012–2013). PID and PSN checks and output handling
+  were adapted in [`src/runtime/application_services_image.cpp`](../src/runtime/application_services_image.cpp)
+  with the original notice. The port drops Darling's LaunchServices,
+  CoreFoundation and CoreGraphics dependencies.

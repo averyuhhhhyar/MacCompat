@@ -28,6 +28,7 @@ the symbols the launcher provides.
 | Security | [Failure-only adapter](#security-failure-behavior) for the Intel Sparkle imports in Sloth and KeyCastr |
 | ServiceManagement | [Job-service unavailable behavior](#servicemanagement-job-failures) and the system/user domain constants |
 | SystemConfiguration | `SCDynamicStoreCopyConsoleUser` with the [no-console-session behavior](#systemconfiguration-console-user) |
+| ApplicationServices | `GetProcessForPID` and `CopyProcessName` from the [Process Manager subset](#applicationservices-process-names) |
 | WebKit | With AppKit enabled, [scrollable text for in-memory release notes](#webkit-release-notes) and the seven classes imported by Sparkle |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
@@ -201,6 +202,30 @@ backing its scroll view, both callback outcomes, cancellation and close.
 The window can emit a GNUstep X11 ordering warning in Xvfb without a
 window manager. No native macOS comparison or complete Sparkle update
 workflow was run.
+
+## ApplicationServices process names
+
+`GetProcessForPID` returns a signed 32-bit `OSStatus`. It checks for a
+positive live PID with a signal-zero probe, then fills an eight-byte
+process serial number with the unsigned 32-bit pair `{0, pid}`.
+The reserved `{0, 2}` means the current guest, so a foreign PID of 2
+cannot be represented. A null output returns `paramErr` (`-50`);
+unavailable PIDs return `procNotFound` (`-600`) and leave the output
+unchanged.
+
+`CopyProcessName` returns an owned Foundation string, releasable with
+`CFRelease`. For the current guest it tries literal ASCII
+`CFBundleDisplayName` and `CFBundleName`, then falls back to the guest
+executable basename. For another process it uses the
+UTF-8 basename of its readable Linux `/proc/<pid>/exe` target. A
+valid output slot is cleared on failure. There is no cross-launcher
+registry or stable process identity across Linux PID reuse. Localized
+bundle strings and foreign bundle metadata are outside the subset.
+
+`launch.fixture` checks both fixup formats, self and foreign process
+lookup, bundle name precedence, owned strings and status/output behavior
+on invalid and missing processes. This reproduces the relevant path
+from the pinned source; native macOS was not rerun for this checkpoint.
 
 ## QuartzCore shape overlays
 

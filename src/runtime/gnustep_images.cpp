@@ -331,6 +331,7 @@ struct Tables
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security_image(),
             service_management_image(),
+            application_services_image(),
             macho::HostImage{"/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/"
                              "SystemConfiguration",
                              system_configuration},
@@ -524,6 +525,8 @@ void set_main_executable(const std::filesystem::path& path)
 #endif
     const auto info = bundle_info(path);
     const auto directory = info && *info ? (*info)->bundle_path : path.parent_path();
+    set_guest_process_display_name(
+        info && *info && (*info)->display_name ? *(*info)->display_name : path.filename().string());
     const ::id text =
         message<::id>(class_object("NSString"), "stringWithUTF8String:", directory.c_str());
     main_bundle =

@@ -119,7 +119,7 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
     }
     skip_space(input);
     std::set<std::string_view> keys;
-    BundleInfo info{{}, "NSApplication", std::nullopt};
+    BundleInfo info{{}, "NSApplication", std::nullopt, std::nullopt};
     if (!take(input, "<dict/>"))
     {
         if (!take(input, "<dict>"))
@@ -154,6 +154,15 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
             if (*key != "CFBundleExecutable" && *key != "NSPrincipalClass" &&
                 *key != "NSMainNibFile")
             {
+                if (*key == "CFBundleDisplayName" || (*key == "CFBundleName" && !info.display_name))
+                {
+                    auto name_input = input;
+                    const auto name = text(name_input, "<string>", "</string>");
+                    if (name && !name->empty())
+                    {
+                        info.display_name = *name;
+                    }
+                }
                 if (!skip_value(input))
                 {
                     return std::unexpected("malformed or unsupported Info.plist value for " +

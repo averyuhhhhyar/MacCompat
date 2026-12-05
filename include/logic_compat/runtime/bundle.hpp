@@ -15,6 +15,7 @@ struct BundleInfo
     std::string principal_class;
     // NSMainNibFile, a resource name without extension.
     std::optional<std::string> main_nib;
+    std::optional<std::string> display_name;
 };
 
 // Returns the Contents directory for a canonical .app/Contents/MacOS executable.

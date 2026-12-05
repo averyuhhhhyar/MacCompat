@@ -421,6 +421,30 @@ discovery, before full binding or `LC_MAIN`:
 Only the fixture executed the WebKit adapter. Neither original app opened
 a window or displayed release notes.
 
+### Sloth after ApplicationServices
+
+Sloth 3.6's [`source/Util/ProcessUtils.m`](https://github.com/sveinbjornt/Sloth/blob/bf18c22fd995c2dfd29ed6242f4e84f29d5148f2/source/Util/ProcessUtils.m)
+checks `GetProcessForPID` before using the low serial word or calling
+`CopyProcessName`; it bridges/releases the copied name. `LsofTask.m`
+uses that name for the optional friendly-name setting and falls back
+when it cannot get one. The generated `ApplicationServices.tbd` matches
+the two Intel imports. The [Process Manager fixture](host-frameworks.md#applicationservices-process-names)
+exercises both calls with self and foreign PIDs in both fixup formats.
+
+Unmodified Sloth finished dependency discovery under Xvfb and reached
+symbol binding, in both ASan+UBSan with leak detection and Release.
+It exited 1 before `LC_MAIN`:
+
+```text
+Sparkle: missing strong import _NSZeroRect from host image /System/Library/Frameworks/Foundation.framework/Versions/C/Foundation
+```
+
+Sparkle's Intel bind table places `_NSZeroRect` in `__DATA,__got`.
+The installed GNUstep Base header defines `NSZeroRect` as a source-level
+`static const`; the native Foundation library has no corresponding
+export. Sloth did not call the ApplicationServices adapter during this
+probe or open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

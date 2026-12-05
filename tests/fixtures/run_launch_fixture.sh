@@ -19,6 +19,8 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_console_user_app.c" -o "$scratch/console_user.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_weak_library_app.c" -o "$scratch/weak_library.o"
+"$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_process_name_app.m" -o "$scratch/process_name.o"
 
 build() {
     directory=$scratch/$1
@@ -135,6 +137,30 @@ check_compression_deferral() {
     echo "libcompression deferral ($compression_fixups): unused load accepted, strong and weak imports rejected"
 }
 
+check_process_names() {
+    process_fixups=$1
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$process_fixups" -e _main \
+        -o "$scratch/ProcessName" "$scratch/process_name.o" "$scratch/stubs/ApplicationServices.tbd" \
+        "$scratch/stubs/Foundation.tbd" "$scratch/stubs/CoreFoundation.tbd" \
+        "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
+    other_executable=$(readlink "/proc/$$/exe")
+    expect 0 "$launcher" "$scratch/ProcessName" ProcessName "$$" "${other_executable##*/}"
+    process_contents=$scratch/ProcessName.app/Contents
+    mkdir -p "$process_contents/MacOS"
+    cp "$scratch/ProcessName" "$process_contents/MacOS/ProcessName"
+    cat > "$process_contents/Info.plist" <<'PLIST'
+<?xml version="1.0"?><plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>ProcessName</string>
+<key>CFBundleDisplayName</key><string>Visible Process</string>
+<key>CFBundleName</key><string>Bundle Fallback</string>
+</dict></plist>
+PLIST
+    expect 0 "$launcher" "$process_contents/MacOS/ProcessName" "Visible Process" "$$" "${other_executable##*/}"
+    sed -i '/CFBundleDisplayName/d' "$process_contents/Info.plist"
+    expect 0 "$launcher" "$process_contents/MacOS/ProcessName" "Bundle Fallback" "$$" "${other_executable##*/}"
+    echo "ApplicationServices ($process_fixups): guest and host process names, ownership and error paths verified"
+}
+
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
     build "$name" "$fixups" standalone
@@ -193,6 +219,7 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/SystemConfiguration.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     expect 0 env USER=fixture-host-user LOGNAME=fixture-host-user "$launcher" "$scratch/ConsoleUser"
     echo "SystemConfiguration ($fixups): no console user and UID/GID slots unchanged"
+    check_process_names "$fixups"
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"
