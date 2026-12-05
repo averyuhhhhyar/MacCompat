@@ -134,7 +134,7 @@ int main(int argc, char** argv)
         }
         else if (!argument.empty() && argument.front() == '-')
         {
-            logic_compat::log_error("unknown option: " + std::string(argument));
+            logic_compat::log_error("unknown option: {}", argument);
             print_usage();
             return EXIT_FAILURE;
         }
@@ -160,8 +160,7 @@ int main(int argc, char** argv)
         logic_compat::macho::inspect_file(file_path, {.collect_symbols = include_symbols});
     if (!inspection)
     {
-        logic_compat::log_error(std::string(file_path) + " at offset " +
-                                std::to_string(inspection.error().offset) + ": " +
+        logic_compat::log_error("{} at offset {}: {}", file_path, inspection.error().offset,
                                 inspection.error().message);
         return EXIT_FAILURE;
     }

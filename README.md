@@ -28,7 +28,13 @@ a debugger. See [Contributing](CONTRIBUTING.md) for all profiles, core dumps, ho
 analysis, cache controls and editor setup.
 
 CLI logging defaults to `info` on stderr. Set `LOGIC_COMPAT_LOG_LEVEL` to `trace`, `debug`,
-`info`, `warn`, `error`, `critical` or `off` to change verbosity.
+`info`, `warn`, `error`, `critical` or `off` to change runtime verbosity. Release and
+RelWithDebInfo builds compile out trace/debug macro calls, so runtime settings cannot restore
+them; Debug builds retain those calls.
+
+The typed project logging API validates literal format strings at compile time using bundled
+fmt. `-DLOGIC_BUILD_BENCHMARKS=ON` enables the separate formatting benchmark; see
+[`docs/research/logging-formatting.md`](docs/research/logging-formatting.md).
 
 | Preset | Purpose |
 | --- | --- |

@@ -25,7 +25,12 @@ loading or macOS compatibility behavior.
 - Compile-time platform detection reports the build host OS/architecture.
 - `logic_logging` configures the spdlog default logger on stderr and supports
   `LOGIC_COMPAT_LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `critical`,
-  `off`); the default is `info`.
+  `off`); the default is `info`. Use `logic_compat::log_info("opened {}", path)`
+  and the corresponding `log_trace/debug/warn/error/critical` functions for
+  compile-time-checked literals. Use `LOGIC_COMPAT_TRACE/DEBUG` when disabled
+  calls must not evaluate their arguments. Runtime-provided format strings must
+  go through the explicitly named `log_runtime(level, format, args...)`.
+  Sol should not need to include or call spdlog directly.
 - GPL-3.0-or-later is in the root [`LICENSE`](../LICENSE). Existing vendor
   licenses and exact pins remain in [`third_party/README.md`](../third_party/README.md).
 - Setup also provides GCC/CMake/Ninja presets, ccache/mold detection, warnings as
@@ -38,6 +43,8 @@ loading or macOS compatibility behavior.
 - Host detector: `include/logic_compat/platform.hpp`.
 - Project logging setup: `include/logic_compat/logging.hpp`,
   `src/logging/logging.cpp`.
+- Logging formatter choice, guarantees, measurements, and real-time restrictions:
+  [`docs/research/logging-formatting.md`](research/logging-formatting.md).
 - Byte-level parser and file reader: `src/loader/macho_inspector.cpp`.
 - CLI/report: `src/tools/macho_inspect/main.cpp`.
 - Synthetic fixture builder and unit/boundary tests:
@@ -97,6 +104,14 @@ ctest --preset tsan --output-on-failure
 scripts/format --check
 scripts/check
 ```
+
+The logging format checks are in `logging.compile-time-format-check`; they verify
+that wrong argument types and invalid specifiers fail compilation, including
+through the Release-disabled debug macro. `logging.unit` covers checked and
+runtime formats and debug-macro argument evaluation. The opt-in benchmark
+instructions and measured Debug/Release results are in the logging research note.
+Ordinary logging and formatting must not be used in future real-time audio
+callbacks.
 
 Each preset remains a separate Ninja build using `/usr/bin/g++` (GCC 15.2).
 GCC C++23 `std::expected` was compiled against the feature macro. Run

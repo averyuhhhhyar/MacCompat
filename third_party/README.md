@@ -18,9 +18,10 @@ hid seven files present in the release archive. GoogleTest and SDL archive hashe
 upstream release-asset digests. For spdlog the hash was measured on the official GitHub tag archive.
 
 **Build:** GoogleTest is used only with `BUILD_TESTING=ON`; GoogleMock, its samples, self-tests
-and install rules are off. spdlog is a compiled static library with its bundled fmt; examples,
-tests, benchmarks and installation are off. Project warning flags are target-local. Sanitizer
-instrumentation covers dependencies as well as project code.
+and install rules are off. spdlog is a compiled static library with bundled fmt by default;
+examples, tests, upstream benchmarks and installation are off. `LOGIC_USE_STD_FORMAT=ON`
+selects spdlog's standard-format backend as an explicit comparison mode. Project warning flags
+are target-local. Sanitizer instrumentation covers dependencies as well as project code.
 
 `LOGIC_BUILD_SDL=ON` builds the shared SDL library with Wayland enabled by default; no project
 target links it yet. X11, KMS/DRM, GPU, Vulkan, camera, joystick, haptic, HID, sensor and power

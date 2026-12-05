@@ -54,9 +54,9 @@ void initialize_logging()
     spdlog::set_default_logger(std::move(logger));
 }
 
-void log_error(std::string_view message)
+void set_log_level(LogLevel level)
 {
-    spdlog::error("{}", message);
+    spdlog::set_level(detail::to_spdlog_level(level));
 }
 
 } // namespace logic_compat

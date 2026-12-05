@@ -42,7 +42,10 @@ This builds a library, not a GUI application. The normal build never configures 
 Run clang-tidy against project translation units using GCC's compilation database:
 
 ```sh
-scripts/llvm-tool clang-tidy -p build/dev src/tools/macho_inspect/main.cpp tests/unit/inspector_smoke.cpp
+scripts/llvm-tool clang-tidy -p build/dev \
+    src/loader/macho_inspector.cpp src/logging/logging.cpp \
+    src/tools/macho_inspect/main.cpp tests/unit/macho_inspector_test.cpp \
+    tests/unit/logging_test.cpp tests/integration/cli_smoke.cpp
 ```
 
 Use clang-format 21 and the checked-in Allman style. Neither tidy findings nor editor diagnostics
@@ -53,6 +56,25 @@ C/C++ extension supplies the debugger. Other editors can use the same `.clang-fo
 `.editorconfig` and `.clangd`. The compilation database is `build/dev/compile_commands.json`.
 `--query-driver` is a **clangd process argument**, not a `.clangd` key: use
 `clangd --query-driver='/usr/bin/gcc,/usr/bin/g++'` in other editors for the preset toolchain.
+
+## Logging format benchmarks
+
+Benchmarks are opt-in and use a null sink (no terminal I/O):
+
+```sh
+cmake --preset dev -B build/bench-dev -DLOGIC_BUILD_BENCHMARKS=ON
+cmake --build build/bench-dev --target logging-bench
+build/bench-dev/bin/logging-bench 100000
+
+cmake --preset release -B build/bench-release -DLOGIC_BUILD_BENCHMARKS=ON
+cmake --build build/bench-release --target logging-bench
+build/bench-release/bin/logging-bench 100000
+```
+
+Compare the std::format-backed spdlog build in its own tree by adding
+`-DLOGIC_USE_STD_FORMAT=ON`. See [formatting and measured results](docs/research/logging-formatting.md).
+The allocation counter is benchmark-only and does not instrument shared-library or kernel
+allocations. Never use these timings to infer real-time audio callback safety.
 
 ## Debugging
 

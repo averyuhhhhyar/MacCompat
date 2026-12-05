@@ -53,6 +53,7 @@ else()
 endif()
 
 option(LOGIC_BUILD_SDL "Build the vendored SDL GUI library" OFF)
+option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
 add_subdirectory(third_party)
 
@@ -62,7 +63,16 @@ target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 
 add_library(logic_logging src/logging/logging.cpp)
 target_include_directories(logic_logging PUBLIC include)
-target_link_libraries(logic_logging PRIVATE logic_warnings logic_options spdlog::spdlog)
+if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+    set(LOGIC_COMPAT_SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_INFO)
+else()
+    set(LOGIC_COMPAT_SPDLOG_ACTIVE_LEVEL SPDLOG_LEVEL_TRACE)
+endif()
+target_compile_definitions(logic_logging PUBLIC
+    SPDLOG_ACTIVE_LEVEL=${LOGIC_COMPAT_SPDLOG_ACTIVE_LEVEL})
+target_link_libraries(logic_logging
+    PUBLIC spdlog::spdlog
+    PRIVATE logic_warnings logic_options)
 
 add_executable(macho-inspect src/tools/macho_inspect/main.cpp)
 target_link_libraries(macho-inspect
@@ -75,6 +85,21 @@ if(BUILD_TESTING)
     add_test(NAME macho-inspector.unit COMMAND macho-inspector-unit-tests)
     set_tests_properties(macho-inspector.unit PROPERTIES LABELS "fast;unit")
 
+    add_executable(logging-unit-tests tests/unit/logging_test.cpp)
+    target_link_libraries(logging-unit-tests
+        PRIVATE logic_warnings logic_options logic_logging GTest::gtest_main)
+    add_test(NAME logging.unit COMMAND logging-unit-tests)
+    set_tests_properties(logging.unit PROPERTIES LABELS "fast;unit")
+
+    add_test(NAME logging.compile-time-format-check
+        COMMAND "${CMAKE_COMMAND}"
+            "-DCXX_COMPILER=${CMAKE_CXX_COMPILER}"
+            "-DSOURCE_DIR=${CMAKE_SOURCE_DIR}"
+            "-DBINARY_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+            "-DLOGIC_USE_STD_FORMAT=${LOGIC_USE_STD_FORMAT}"
+            -P "${CMAKE_SOURCE_DIR}/tests/compile_time_format_check.cmake")
+    set_tests_properties(logging.compile-time-format-check PROPERTIES LABELS "fast;unit")
+
     add_executable(macho-inspector-cli-smoke tests/integration/cli_smoke.cpp)
     target_link_libraries(macho-inspector-cli-smoke
         PRIVATE logic_warnings logic_options GTest::gtest_main)
@@ -82,4 +107,16 @@ if(BUILD_TESTING)
     add_test(NAME macho-inspector.cli-smoke COMMAND macho-inspector-cli-smoke
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:macho-inspect>")
     set_tests_properties(macho-inspector.cli-smoke PROPERTIES LABELS "integration")
+endif()
+
+option(LOGIC_BUILD_BENCHMARKS "Build standalone logging performance benchmarks" OFF)
+if(LOGIC_BUILD_BENCHMARKS)
+    add_executable(logging-bench benchmarks/logging_bench.cpp)
+    target_link_libraries(logging-bench
+        PRIVATE logic_warnings logic_options logic_logging spdlog::spdlog)
+    target_compile_definitions(logging-bench PRIVATE LOGIC_BENCH_WRAP_ALLOCATORS=1)
+    target_link_options(logging-bench PRIVATE
+        "LINKER:--wrap=malloc"
+        "LINKER:--wrap=calloc"
+        "LINKER:--wrap=realloc")
 endif()
