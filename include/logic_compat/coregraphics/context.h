@@ -24,8 +24,8 @@ extern "C"
 
     typedef struct CGContext* CGContextRef;
 
-    // Only the current draw callback's context, opaque RGB, and integral
-    // rectangles are supported. Coordinates use a lower-left origin.
+    // The current draw context supports normal source-over on opaque RGBA8,
+    // with components in [0, 1] and integral rectangles in lower-left coordinates.
     void CGContextSetRGBFillColor(CGContextRef context, double red, double green, double blue,
                                   double alpha);
     void CGContextFillRect(CGContextRef context, CGRect rect);

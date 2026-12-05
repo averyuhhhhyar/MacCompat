@@ -49,20 +49,21 @@ void CGContextSetRGBFillColor(CGContextRef context, double red, double green, do
     {
         return value >= 0.0 && value <= 1.0;
     };
-    context->opaque_fill = alpha == 1.0 && in_range(red) && in_range(green) && in_range(blue);
-    if (context->opaque_fill)
+    if (!in_range(red) || !in_range(green) || !in_range(blue) || !in_range(alpha))
     {
-        const auto byte = [](double value)
-        {
-            return static_cast<unsigned char>(value * 255 + 0.5);
-        };
-        context->color = {byte(red), byte(green), byte(blue), 255};
+        context->color = {};
+        return;
     }
+    const auto byte = [](double value)
+    {
+        return static_cast<unsigned char>(value * 255 + 0.5);
+    };
+    context->color = {byte(red), byte(green), byte(blue), byte(alpha)};
 }
 
 void CGContextFillRect(CGContextRef context, CGRect rect)
 {
-    if (!context || context != current_context || !context->opaque_fill ||
+    if (!context || context != current_context || context->color[3] == 0 ||
         !integral(rect.origin.x) || !integral(rect.origin.y) || !integral(rect.size.width) ||
         !integral(rect.size.height) || rect.size.width <= 0 || rect.size.height <= 0)
     {
@@ -77,13 +78,25 @@ void CGContextFillRect(CGContextRef context, CGRect rect)
     const int bottom = clip(rect.origin.y, context->height);
     const int top = clip(rect.origin.y + rect.size.height, context->height);
     const auto pitch = static_cast<std::size_t>(context->width) * context->color.size();
+    const int alpha = context->color[3];
     for (int y = bottom; y < top; ++y)
     {
         auto* pixel = context->pixels + static_cast<std::size_t>(context->height - 1 - y) * pitch +
                       static_cast<std::size_t>(left) * context->color.size();
         for (int x = left; x < right; ++x)
         {
-            pixel = std::ranges::copy(context->color, pixel).out;
+            if (alpha == 255)
+            {
+                pixel = std::ranges::copy(context->color, pixel).out;
+                continue;
+            }
+            for (std::size_t channel = 0; channel < 3; ++channel)
+            {
+                const int weighted =
+                    context->color[channel] * alpha + pixel[channel] * (255 - alpha);
+                pixel[channel] = static_cast<unsigned char>((weighted + 127) / 255);
+            }
+            pixel += context->color.size();
         }
     }
 }
