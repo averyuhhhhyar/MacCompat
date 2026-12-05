@@ -22,13 +22,40 @@ initial permissions into host protections; gaps stay inaccessible.
 does not protect the host's low addresses.
 
 The API exposes a borrowed host base and a preferred guest base with a uniform
-address delta. It never enters the image. Absolute placement, relocations,
-decryption, shared-cache images, write+execute segments, overlapping host
+address delta. It never enters the image. Absolute placement, decryption,
+shared-cache images, write+execute segments, overlapping host
 pages, and post-fixup `SG_READ_ONLY` sealing are outside this stage. The mapping
 tests check actual host permissions and force a protection failure while
 finalizing the second segment, verifying that both regions are unmapped.
 The Release mapper also staged the SDK-free linked dylib below: guest base
 `0x0`, rounded span `0x3000`, with the Mach-O magic at the returned host base.
+
+### Chained rebase mode
+
+Opt in with `map_image(bytes, MappingMode::chained_rebases)`. The mapper decodes
+version-zero `LC_DYLD_CHAINED_FIXUPS` from `__LINKEDIT` before allocating the
+mapping. It supports `DYLD_CHAINED_PTR_64` (preferred VM address) and
+`DYLD_CHAINED_PTR_64_OFFSET` (image-relative address), with 4 KiB and 16 KiB
+chain pages. Offsets, tables, record overlap, pointer extents, reserved bits
+and target ranges are checked. Chains cannot run off their own page or enter
+zero-fill storage, and rebase destinations must be within declared segment VM
+ranges. The write set is capped at 1,048,576 entries.
+
+Only import-free images are supported. Bind entries, tagged pointers and
+other pointer formats return an unsupported-fixups error; malformed locations
+fail before any mapping is created. Writes occur while the destination is
+writable, before applying initial permissions. The one-argument API still
+returns raw, unmodified image bytes. Controlled tests compare the actual
+host pointer values for both formats and exercise malformed chain rejection.
+
+`tests/fixtures/macho_rebase_probe.c` builds without an SDK using the commands
+below (substitute this source and use `librebase.dylib` as output). LLVM
+identified the generated dylib's format as `DYLD_CHAINED_PTR_64`, with a
+single slot at `__DATA+8`. A Release probe verified the slot at host base
+`+0x1008` was rewritten to host base `+0x1000`, where the target value was 42.
+The Intel Logic executable instead records
+`DYLD_CHAINED_PTR_64_OFFSET`, 16 KiB pages, and 5,773 imports. Its bind records
+must be implemented before it can use the relocated mapping path.
 
 ### Independent fixture
 
@@ -87,7 +114,8 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Stage verified guest ranges with distinct VM and file offsets, an omitted
   page-zero guard, host page rounding, zero-fill and initial permissions.
   Controlled fixtures cover partial-failure cleanup.
-- [ ] Decode x86_64 chained fixups and exports, resolve regular/weak imports,
+- [x] Decode and apply bounded 64-bit chained rebases for import-free images.
+- [ ] Decode chained imports, binds and exports, resolve regular/weak imports,
   and test the observed run-path tokens across an image graph. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

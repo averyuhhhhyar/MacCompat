@@ -147,7 +147,8 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
 - Strict 8-byte command alignment and exact `sizeofcmds` consumption should be
   checked against real supported binaries before relaxing or expanding policy.
 - The [segment mapper](research/loader-baseline.md#segment-mapping) prepares
-  owned, protected raw images. It does not relocate, bind or transfer control.
+  owned, protected raw images or applies the supported chained rebases on
+  import-free images. It cannot bind imports or transfer control.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

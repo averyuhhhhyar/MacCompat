@@ -6,6 +6,12 @@
 namespace logic_compat::macho
 {
 
+enum class MappingMode
+{
+    raw,
+    chained_rebases
+};
+
 class MappedImage
 {
   public:
@@ -31,7 +37,8 @@ class MappedImage
     }
 
   private:
-    friend std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& bytes);
+    friend std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& bytes,
+                                                            MappingMode mode);
     MappedImage(std::byte* base, std::uint64_t guest_base, std::size_t size) noexcept;
     void unmap() noexcept;
 
@@ -43,5 +50,10 @@ class MappedImage
 // Copies the selected Intel image into an anonymous reservation. Does not bind,
 // relocate or invoke the image. The result is independent of the input buffer.
 [[nodiscard]] std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& bytes);
+
+// Chained-rebase mode requires a supported LC_DYLD_CHAINED_FIXUPS payload and
+// rejects imports and bind entries. Relocated pointers refer to this mapping.
+[[nodiscard]] std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& bytes,
+                                                               MappingMode mode);
 
 } // namespace logic_compat::macho

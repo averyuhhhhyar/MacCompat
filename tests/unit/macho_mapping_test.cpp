@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstring>
 #include <fstream>
 #include <sstream>
 #include <string_view>
@@ -26,6 +27,11 @@ constexpr std::size_t text = pagezero + segment_size;
 constexpr std::size_t data = text + segment_size;
 constexpr std::size_t text_file_offset = 513;
 constexpr std::size_t data_file_offset = 521;
+constexpr std::size_t fixup_payload = 768;
+constexpr std::size_t starts = fixup_payload + 32;
+constexpr std::size_t data_starts = starts + 20;
+constexpr std::size_t first_fixup = data_file_offset + 4;
+constexpr std::size_t second_fixup = data_file_offset + 16;
 
 thread_local int calls_before_failure = -1;
 thread_local void* failed_address = nullptr;
@@ -95,6 +101,55 @@ std::vector<std::byte> universal_image()
     put_be(20, thin.size());
     put_be(24, 12);
     std::ranges::copy(thin, bytes.begin() + page);
+    return bytes;
+}
+
+std::vector<std::byte> chained_image(unsigned format, unsigned chain_page_size)
+{
+    auto bytes = image_bytes();
+    constexpr auto linkedit = data + segment_size;
+    constexpr auto fixups_command = linkedit + segment_size;
+    put_le(bytes, 16, 5);
+    put_le(bytes, 20, 4 * segment_size + 16);
+    put_le(bytes, text + 32, page, 8);
+    put_le(bytes, text + 40, 0, 8);
+    put_le(bytes, text + 48, 400, 8);
+    put_le(bytes, data + 48, 40, 8);
+    put_le(bytes, linkedit, 0x19);
+    put_le(bytes, linkedit + 4, segment_size);
+    constexpr std::string_view name = "__LINKEDIT";
+    for (std::size_t index = 0; index < name.size(); ++index)
+    {
+        bytes[linkedit + 8 + index] = static_cast<std::byte>(name[index]);
+    }
+    put_le(bytes, linkedit + 24, image_base + 5 * page, 8);
+    put_le(bytes, linkedit + 32, page, 8);
+    put_le(bytes, linkedit + 40, fixup_payload, 8);
+    put_le(bytes, linkedit + 48, 80, 8);
+    put_le(bytes, linkedit + 56, 1);
+    put_le(bytes, linkedit + 60, 1);
+    put_le(bytes, fixups_command, 0x80000034);
+    put_le(bytes, fixups_command + 4, 16);
+    put_le(bytes, fixups_command + 8, fixup_payload);
+    put_le(bytes, fixups_command + 12, 80);
+
+    put_le(bytes, fixup_payload + 4, 32);
+    put_le(bytes, fixup_payload + 8, 80);
+    put_le(bytes, fixup_payload + 12, 80);
+    put_le(bytes, fixup_payload + 20, 1);
+    put_le(bytes, starts, 4);
+    put_le(bytes, starts + 12, 20);
+    const unsigned page_count = chain_page_size == page ? 2 : 1;
+    put_le(bytes, data_starts, 22 + 2 * page_count);
+    put_le(bytes, data_starts + 4, chain_page_size, 2);
+    put_le(bytes, data_starts + 6, format, 2);
+    put_le(bytes, data_starts + 8, 3 * page, 8);
+    put_le(bytes, data_starts + 20, page_count, 2);
+    put_le(bytes, data_starts + 22, 4, 2);
+    put_le(bytes, data_starts + 24, 0xffff, 2);
+    const auto address_prefix = format == 2 ? image_base : 0;
+    put_le(bytes, first_fixup, (address_prefix + 0x100) | (std::uint64_t{3} << 51), 8);
+    put_le(bytes, second_fixup, address_prefix + 4 * page, 8);
     return bytes;
 }
 
@@ -244,4 +299,60 @@ TEST(MachOMapping, RejectsUnsupportedLayouts)
     rejects(data + 68, 1, 4);
     rejects(pagezero + 32, image_base + page, 8);
     rejects(12, 1, 4);
+}
+
+TEST(MachOMapping, AppliesChainedRebasesBeforeSealingReadOnlyPages)
+{
+    using logic_compat::macho::MappingMode;
+    for (const auto& [format, chain_page_size] : {std::pair{2U, 4096U}, std::pair{6U, 16384U}})
+    {
+        auto bytes = chained_image(format, chain_page_size);
+        put_le(bytes, data + 60, 1);
+        const auto raw = map_image(bytes);
+        ASSERT_TRUE(raw) << raw.error().message;
+        const auto result = map_image(bytes, MappingMode::chained_rebases);
+        ASSERT_TRUE(result) << result.error().message;
+        const auto* base = result->host_base();
+        EXPECT_EQ(permissions_at(reinterpret_cast<std::uintptr_t>(base + 3 * page)), "r--p");
+        const auto pointer_at = [](const std::byte* location)
+        {
+            std::uintptr_t pointer = 0;
+            std::memcpy(&pointer, location, sizeof(pointer));
+            return pointer;
+        };
+        EXPECT_EQ(pointer_at(base + 3 * page + 4), reinterpret_cast<std::uintptr_t>(base + 0x100));
+        EXPECT_EQ(pointer_at(base + 3 * page + 16),
+                  reinterpret_cast<std::uintptr_t>(base + 4 * page));
+        EXPECT_EQ(pointer_at(raw->host_base() + 3 * page + 4),
+                  ((format == 2 ? image_base : 0) + 0x100) | (std::uint64_t{3} << 51));
+    }
+}
+
+TEST(MachOMapping, RejectsMalformedChainsAndUnsupportedBinding)
+{
+    using logic_compat::macho::MappingMode;
+    const auto rejects = [](std::size_t offset, std::uint64_t value, std::size_t width,
+                            ErrorCode expected = ErrorCode::malformed)
+    {
+        auto bytes = chained_image(6, 4096);
+        put_le(bytes, offset, value, width);
+        const auto result = map_image(bytes, MappingMode::chained_rebases);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().code, expected) << result.error().message;
+    };
+    rejects(fixup_payload + 4, 79, 4);
+    rejects(fixup_payload + 16, 1, 4, ErrorCode::unsupported_fixups);
+    rejects(starts, 5, 4);
+    rejects(starts + 12, 4, 4);
+    rejects(data_starts, 0xffffffff, 4);
+    rejects(data_starts + 6, 1, 2, ErrorCode::unsupported_fixups);
+    rejects(data_starts + 8, 2 * page, 8);
+    rejects(data_starts + 22, 4092, 2);
+    rejects(data_starts + 22, 36, 2);
+    rejects(data_starts + 22, 0x8001, 2);
+    rejects(first_fixup, 0x100 | (std::uint64_t{0xfff} << 51), 8);
+    rejects(first_fixup, 0x100 | (std::uint64_t{1} << 51), 8);
+    rejects(first_fixup, std::uint64_t{1} << 44, 8);
+    rejects(first_fixup, 2 * page, 8);
+    rejects(second_fixup, std::uint64_t{1} << 63, 8, ErrorCode::unsupported_fixups);
 }

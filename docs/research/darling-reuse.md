@@ -63,3 +63,16 @@ allows exact copying and rollback without fixed address replacement or an open
 file descriptor. No Darling code or headers were copied. Segment flag values
 were checked against [`xnu-8796.121.2` `loader.h`](https://github.com/apple-oss-distributions/xnu/blob/xnu-8796.121.2/EXTERNAL_HEADERS/mach-o/loader.h)
 (Apple APSL 2.0); only layout facts were used.
+
+## Chained rebases
+
+At dyld pin `d3b7b84eeaa87c5ff666e454996ab7601a369649`, the Apple-origin
+[`fixup-chains.h`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/include/mach-o/fixup-chains.h)
+defines the payload and on-disk pointer fields.
+[`MachOLoaded.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/MachOLoaded.cpp)
+walks and applies chains, while `MachOAnalyzer.cpp` validates starts and import
+records. The files carry Apple Public Source License 2.0 headers. Their loaded
+image casts, private dyld diagnostics/types and Clang blocks make direct reuse
+unsuitable for MacCompat's GCC byte parser. No files or code were imported.
+MacCompat implements the documented Intel rebase layout with explicit byte
+reads, a prevalidated write set, and writes during segment staging.
