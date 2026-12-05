@@ -86,8 +86,9 @@ and its other provider requirements remain outside this tested subset.
    Logic reaches AppKit. Do not substitute a success-returning stub.
 3. Superclass lookup is now [tested for normal Intel super sends](research/loader-baseline.md#intel-objc_msgsendsuper2).
    The [32-byte CGRect super return](research/loader-baseline.md#intel-structure-return-super-send)
-   also preserves the original receiver. Add fixtures for ordinary aggregate
-   returns and ownership across a callback or autorelease
+   also preserves the original receiver, and [ordinary CGRect dispatch](research/loader-baseline.md#ordinary-intel-structure-return-dispatch)
+   selects a compiled subclass override. Add fixtures for other required ABI
+   signatures and ownership across a callback or autorelease
    boundary. Stage metadata and validate every reference before publishing
    new classes. Do not confuse an exported provider address with a live
    Darwin metaclass.

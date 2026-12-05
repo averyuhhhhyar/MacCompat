@@ -493,6 +493,12 @@ without importing the APSL implementation. Cocotron `AppKit/NSView.m`
 (MIT) returns stored geometry from `bounds`; the supported single attached
 view uses its existing zero-origin client bounds.
 
+The same pinned APSL 2.0 messenger's `_objc_msgSend_stret` instead looks up
+the receiver's class directly. Its `ZeroReturnSTRET` puts the result-buffer
+address in `%rax` without clearing memory. MacCompat uses the existing host
+lookup and the same independent argument-preservation path as its super sends;
+no additional upstream implementation was copied.
+
 At the pinned `darling-objc4` revision above, Apple-origin APSL 2.0
 `runtime/objc-runtime-new.mm` enumerates class-reference slots during image
 registration and uses `remapClassRef` to replace a remapped class with its

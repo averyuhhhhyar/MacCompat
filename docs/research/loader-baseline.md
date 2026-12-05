@@ -462,8 +462,28 @@ height only for the exact child instance and selector; the child method
 would return `{3, 4}`. ColorWindow separately calls `[super bounds]` inside
 `drawRect:` and checks all four fields against the dirty rectangle before
 painting. `llvm-nm-21` confirms both normal and stret super imports from
-libobjc. This verifies the two registered CGRect signatures, not ordinary
-`objc_msgSend_stret`, arbitrary aggregate encodings, or a native macOS run.
+libobjc. This verifies the two registered CGRect signatures.
+
+#### Ordinary Intel structure-return dispatch
+
+For `[view bounds]`, the guest imports `_objc_msgSend_stret` from libobjc.
+The messenger uses the dynamic receiver in `%rsi` for ordinary lookup and
+preserves the result buffer in `%rdi` and selector in `%rdx` for the IMP.
+ColorView's compiled override returns `{{-7.5, 11.25}, {43.5, 65.75}}`
+only for the exact allocated view and `bounds` selector. Before painting,
+the guest checks each of those four fields and independently checks the
+base implementation's `{{0, 0}, {320, 200}}` through `[super bounds]`.
+
+The mixed-argument fixture additionally checks `[self rectForIndex:17 scale:-1.25]`
+returns `{{17, -1.25}, {3, 4}}` from the child implementation. A direct nil
+messenger call returns the result-buffer address without writing to it;
+Clang may instead zero the expression result at the caller. Missing IMPs
+still trap. Arbitrary aggregate encodings, forwarding, and native macOS
+runtime behavior are not verified.
+
+Under ASan+UBSan with leak detection, all six GUI CTest targets passed.
+The `BUILD_TESTING=OFF` launcher also passed the external observer checks
+for both 64,000-pixel frames, Space, `DestroyNotify` and exit status 0.
 
 ### CoreFoundation string fixture
 
@@ -759,8 +779,9 @@ superclass binds to the `NSView` metaclass marker. These last two targets
 coincide because the SDK-free declaration makes `NSView` a root. A compiler
 probe with a declared ancestor produced a different metaclass `isa` target.
 This is not the actual AppKit `NSView` ancestry. The tested view has no ivars
-and exactly two relative instance methods (`drawRect:` and `keyDown:`).
-Both records must be valid before registration. Teardown disposes image-owned
+and two required relative instance methods (`drawRect:` and `keyDown:`),
+with an optional `bounds` override. All records must be valid and selectors
+distinct before registration. Teardown disposes image-owned
 classes and leaves the host's `NSView` registered.
 
 This case requires an X11 display and skips in the dummy-driver run. It
