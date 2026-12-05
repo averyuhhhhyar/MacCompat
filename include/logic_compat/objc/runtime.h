@@ -41,6 +41,16 @@ extern "C"
     // handles abort. A stale pointer cannot be distinguished after slot reuse.
     MaccompatObject logic_compat_objc_retain(MaccompatObject object);
     void logic_compat_objc_release(MaccompatObject object);
+    // Serial weak storage: at most 256 non-nil slots across all default-owned instances.
+    // Slots must be aligned, writable and kept at the same address until destroyed or
+    // cleared. Init accepts fresh storage; store accepts nil or an existing registration.
+    // Neither takes ownership. Invalid registrations, referents or capacity overflow abort.
+    MaccompatObject logic_compat_objc_store_weak(MaccompatObject* slot, MaccompatObject value);
+    MaccompatObject logic_compat_objc_init_weak(MaccompatObject* slot, MaccompatObject value);
+    // Destroy unregisters without writing; the slot is then uninitialized.
+    void logic_compat_objc_destroy_weak(MaccompatObject* slot);
+    // Returns +1 or nil (including during dealloc). Disposal clears remaining slots.
+    MaccompatObject logic_compat_objc_load_weak_retained(MaccompatObject* slot);
     // Each thread supports 64 live boundaries and 1024 pending releases across its pools.
     // Pop drains the selected boundary and all younger ones in LIFO order. Tokens are
     // opaque, thread-affine and single-use. Pop all boundaries before thread exit.
