@@ -218,7 +218,8 @@ if(LOGIC_GNUSTEP)
         src/runtime/application_services_image.cpp src/runtime/bundle.cpp
         src/runtime/cf_string_encoding.cpp
         src/runtime/elf_exports.cpp src/runtime/gnustep_images.cpp
-        src/runtime/launch.cpp src/runtime/security_image.cpp src/runtime/service_management_image.cpp)
+        src/runtime/launch.cpp src/runtime/os_log_image.cpp
+        src/runtime/security_image.cpp src/runtime/service_management_image.cpp)
     target_include_directories(logic_runtime PUBLIC include)
     target_link_libraries(logic_runtime PUBLIC logic_macho
         PRIVATE logic_warnings logic_options logic_objc logic_darwin logic_logging
@@ -333,6 +334,10 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_dispatch_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+            add_test(NAME libsystem.os-log
+                COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_os_log_fixture.sh"
+                    "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                    "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
             add_test(NAME corefoundation.classes
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_core_foundation_classes_fixture.sh"
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
@@ -350,7 +355,7 @@ if(LOGIC_GNUSTEP)
                     "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
             set_tests_properties(objc.fixture launch.fixture security.fixture service-management.fixture
-                libsystem.dispatch corefoundation.classes corefoundation.preferences
+                libsystem.dispatch libsystem.os-log corefoundation.classes corefoundation.preferences
                 corefoundation.bundle-info coreservices.uti
                 PROPERTIES LABELS "integration" TIMEOUT 60
                 ENVIRONMENT "${gnustep_test_environment}")

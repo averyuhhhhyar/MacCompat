@@ -331,12 +331,27 @@ jobs without ccache, did no work on a no-op rebuild, and passed 28/28
 in 36.03 s. Release, ASan+UBSan with leak detection, and TSan also
 passed 28/28 each.
 
+The unified logging fixture verifies all four Sparkle imports in both
+fixup formats, also without AppKit. It checks ARC lifetime, handle
+interning, compiler-packed public strings, severity filtering and
+silence for unsupported or private records. The Release incremental
+build took 2.03 s, including 950 ms for `os_log_image.cpp` and 12 ms
+to link `macho-run`. A single-threaded Release Mach-O query probe
+measured about 8 ns per `os_log_type_enabled` call with one handle
+(median of nine paired four-million-call and no-loop launches).
+An out-of-tree ASan+UBSan guest checked 1,035 malformed records in each
+fixup format, including every single-byte change to the record header.
+Release, ASan+UBSan with leak detection, TSan, and the clean
+network-isolated GCC build passed 29/29 each. The offline build took
+42.53 s at four jobs without ccache, did no work on a no-op rebuild and
+tested in 32.52 s.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-byte-clearing-export)
-   past binding. Sparkle now stops at `__os_log_error_impl`. The updated
-   stub audit identified 48 libSystem gaps across Sloth and Sparkle (stdio,
-   descriptors, `stat`, `sysctl`, `os_log`, Mach time). Foundation's
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-unified-logging-exports)
+   past binding. Sparkle now stops at `_arc4random_uniform`. The updated
+   stub audit identified 44 libSystem gaps across Sloth and Sparkle (stdio,
+   descriptors, `stat`, `sysctl`, Mach time). Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.
    `objc_exception_throw` needs the unwinding work in item 3 to be

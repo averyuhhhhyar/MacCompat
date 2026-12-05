@@ -274,6 +274,36 @@ address, the bytes on either side, the returned pointer, and `(NULL, 0)`
 in both Mach-O fixup formats. Sparkle's Intel code uses the import to
 clear 1,024-byte path buffers.
 
+## libSystem unified logging
+
+Sparkle's Intel `os_log_create` call passes the subsystem and category in
+RDI and RSI. It stores the returned handle and releases the old value
+under ARC. The adapter interns copied names, keeps one reference per
+pair until process exit and returns a separate +1 reference on each call.
+`os_log_type_enabled` returns a boolean for a recognized handle and
+level under `LOGIC_COMPAT_LOG_LEVEL`.
+
+The two observed emitters, `_os_log_impl` and `_os_log_error_impl`, take
+the same six register arguments: DSO pointer, log handle, 8-bit type,
+format pointer, record pointer, and 32-bit record size. Both use the
+same implementation. In Sparkle both records are 12 bytes:
+`02 01 42 08` followed by the unaligned 64-bit pointer to the formatted
+`NSString`. The four prefix bytes indicate a non-scalar record, one
+command, a public Objective-C value, and an eight-byte payload. Sparkle's
+format is exactly `%{public}@`.
+
+The adapter emits that form (including nil as `(null)`) with subsystem
+and category through the project logger. Darwin default/info map to
+info, debug to debug, error to error, and fault to critical. Private,
+other-format, malformed and non-string records are dropped. The
+adapter has no `logd` persistence, `OS_ACTIVITY_DT_MODE` output policy,
+or other unified-log entry points or objects.
+
+`libsystem.os-log` uses Clang-generated records and checks ARC handle
+identity and lifetime, public info and error messages, three configured
+thresholds, and silence for private and invalid records in both Mach-O
+fixup formats.
+
 ## libSystem stack protection
 
 The Intel guest imports `___stack_chk_guard` as a data object: eight
@@ -610,6 +640,7 @@ and some contracts:
 |---|---|
 | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr`, `strlen`, `strcmp`, `strncmp`, `strchr`, `strrchr`, `strstr`, `strcpy`, `strncpy`, `malloc`, `calloc`, `free` | The host C library's functions: same types and contract on both systems |
 | `__bzero` | [Exact byte clearing with the Intel return-register behavior](#libsystem-byte-clearing) |
+| `os_log_create`, `os_log_type_enabled`, `_os_log_impl`, `_os_log_error_impl` | [Sparkle's unified-logging subset](#libsystem-unified-logging) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` and Darwin error numbers (`EAGAIN` is 35) |
 | `exit`, `abort` | The host's |

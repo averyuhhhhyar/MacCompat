@@ -406,6 +406,7 @@ struct Tables
              function("_dispatch_source_cancel", &logic_compat_dispatch_source_cancel),
              function("_dispatch_resume", &logic_compat_dispatch_resume)});
         append_shared_c_library(system);
+        append_os_log_exports(system);
         // libobjc2's block runtime and classes follow the Apple block ABI.
         system.push_back(function("__Block_copy", &::_Block_copy));
         system.push_back(function("__Block_release", &::_Block_release));

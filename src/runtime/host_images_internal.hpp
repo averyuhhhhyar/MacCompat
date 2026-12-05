@@ -18,6 +18,8 @@ template <typename Function> macho::HostSymbol function(std::string_view name, F
 [[nodiscard]] macho::HostImage service_management_image();
 [[nodiscard]] macho::HostImage application_services_image();
 
+void append_os_log_exports(std::vector<macho::HostSymbol>& symbols);
+
 void set_guest_process_display_name(std::string name);
 
 // The canonical path NSApplicationMain uses to find the bundle.

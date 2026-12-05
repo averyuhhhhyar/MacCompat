@@ -479,6 +479,27 @@ with no memory access at length zero. No Darling source, SDK headers or
 platform fill dependencies were imported. The project's own guest fixture
 tests the result and neighboring bytes; no native macOS probe was run.
 
+### libSystem unified logging
+
+Darling pins [`darling-libtrace@733930ed`](https://github.com/darlinghq/darling-libtrace/tree/733930ed0a9374c9feb344cfec4e81317b25d2e6).
+`include/os/log.h` declares the six-argument packed emitters.
+`libsystem_trace/os_log.c` forwards `_os_log_error_impl` to
+`_os_log_impl`, which sends an ASL record and optionally echoes to stderr
+in `OS_ACTIVITY_DT_MODE`. `os_log_create.c` interns Darwin OS objects by
+subsystem and category; `unpack_buffer.m` decodes compiler-generated
+commands using `libsbuf` and Foundation. The implementation files carry
+the PureDarwin project's BSD-2-Clause notice, also in `LICENSE.txt`.
+The Mach-O library uses ASL, Darwin OS objects, dispatch and XPC
+headers. The host creation, decoder/pack, and stderr tests passed at
+the pin (`tests/host/run-create.sh`, `run.sh`, `run-stderr.sh`).
+
+MacCompat follows the emitter forwarding and interned-handle behavior.
+The adapter uses retained GNUstep objects and the existing Linux logger;
+it independently recognizes only the record Sparkle emits. It does not
+import the decoder, Darwin headers, ASL or their dependencies. Darling's
+tests cover its own implementation; `libsystem.os-log` exercises this
+adapter through real Mach-O imports. No native macOS comparison was run.
+
 ### libSystem stack protection
 
 The pinned [`darling-Libsystem@13498fbf`](https://github.com/darlinghq/darling-Libsystem/tree/13498fbff4362323471103ecf16ec1a9ef7d99a9)
