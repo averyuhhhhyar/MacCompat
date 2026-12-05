@@ -41,6 +41,22 @@ struct BoundClassImport
     std::uintptr_t target;
 };
 
+enum class ObjcDataBindKind
+{
+    class_object,
+    metaclass
+};
+
+struct BoundObjcDataImport
+{
+    std::size_t image_index;
+    std::uint64_t slot_offset;
+    std::size_t provider_index;
+    std::string class_name;
+    ObjcDataBindKind kind;
+    std::uintptr_t target;
+};
+
 class BoundGraph
 {
   public:
@@ -72,10 +88,17 @@ class BoundGraph
     {
         return main_entry_;
     }
-    // Bind-time snapshot of strong, zero-addend Objective-C class symbol imports.
+    // Bind-time snapshot of strong, zero-addend class imports in __objc_classrefs.
     [[nodiscard]] const std::vector<BoundClassImport>& class_imports() const noexcept
     {
         return class_imports_;
+    }
+    // Strong, zero-addend class/metaclass binds in __objc_data. slot_offset is
+    // image-relative; target is the original bound host address. Before remapping,
+    // validate the containing record, field, provider and current slot value.
+    [[nodiscard]] const std::vector<BoundObjcDataImport>& objc_data_imports() const noexcept
+    {
+        return objc_data_imports_;
     }
     // Resolve a regular data export in the mapped image and bound the whole write.
     [[nodiscard]] std::expected<std::byte*, ParseError>
@@ -86,7 +109,8 @@ class BoundGraph
     bind_graph(const std::filesystem::path&, const std::filesystem::path&, AbsoluteInstallNames);
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                std::vector<Inspection> inspections, InitializerPlan initializers,
-               MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports) noexcept;
+               MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
+               std::vector<BoundObjcDataImport> objc_data_imports) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
@@ -94,6 +118,7 @@ class BoundGraph
     InitializerPlan initializers_;
     MainEntryPlan main_entry_;
     std::vector<BoundClassImport> class_imports_;
+    std::vector<BoundObjcDataImport> objc_data_imports_;
 };
 
 // Discovers and stages the supported acyclic graph. Mapping indices match graph

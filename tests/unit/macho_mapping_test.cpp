@@ -585,9 +585,9 @@ namespace
 
 constexpr std::size_t graph_exports = fixup_payload + 160;
 
-void add_initializer_section(std::vector<std::byte>& bytes, std::size_t segment,
-                             std::uint64_t address, std::uint32_t file_offset, std::uint64_t size,
-                             bool pointer)
+void add_section(std::vector<std::byte>& bytes, std::size_t segment, std::uint64_t address,
+                 std::uint32_t file_offset, std::uint64_t size, std::string_view section_name,
+                 unsigned type)
 {
     constexpr std::size_t section_size = 80;
     std::uint32_t command_size = 0;
@@ -600,7 +600,6 @@ void add_initializer_section(std::vector<std::byte>& bytes, std::size_t segment,
     put_le(bytes, 20, command_size + section_size);
     put_le(bytes, segment + 4, segment_size + section_size);
     put_le(bytes, segment + 64, 1);
-    const std::string_view section_name = pointer ? "__mod_init_func" : "__init_offsets";
     const std::string_view segment_name = segment == data ? "__DATA" : "__TEXT";
     for (std::size_t index = 0; index < section_name.size(); ++index)
     {
@@ -613,14 +612,14 @@ void add_initializer_section(std::vector<std::byte>& bytes, std::size_t segment,
     put_le(bytes, section + 32, address, 8);
     put_le(bytes, section + 40, size, 8);
     put_le(bytes, section + 48, file_offset);
-    put_le(bytes, section + 64, pointer ? 9 : 0x16);
+    put_le(bytes, section + 64, type);
 }
 
 void add_init_offset(std::vector<std::byte>& bytes, std::uint32_t target)
 {
     constexpr std::uint32_t offset = 516;
     put_le(bytes, text + 48, offset + 4, 8);
-    add_initializer_section(bytes, text, image_base + offset, offset, 4, false);
+    add_section(bytes, text, image_base + offset, offset, 4, "__init_offsets", 0x16);
     put_le(bytes, offset, target);
 }
 
@@ -631,7 +630,7 @@ std::vector<std::byte> graph_tail(std::uint64_t initializer_target)
     put_le(bytes, data_starts + 22, 8, 2);
     constexpr std::uint32_t slot = data_file_offset + 8;
     put_le(bytes, slot, initializer_target, 8);
-    add_initializer_section(bytes, data, image_base + 3 * page + 8, slot, 8, true);
+    add_section(bytes, data, image_base + 3 * page + 8, slot, 8, "__mod_init_func", 9);
     return bytes;
 }
 
@@ -723,6 +722,116 @@ class MachOGraph : public ::testing::Test
     std::filesystem::path root_;
 };
 
+std::vector<std::byte> symbol_provider(std::string_view symbol)
+{
+    auto bytes = binding_provider(false);
+    const auto terminal = graph_exports + 4 + symbol.size();
+    std::memcpy(bytes.data() + graph_exports + 2, symbol.data(), symbol.size());
+    bytes[terminal - 2] = std::byte{0};
+    bytes[terminal - 1] = static_cast<std::byte>(terminal - graph_exports);
+    constexpr std::array<unsigned char, 5> export_node{3, 0, 0xa0, 0x60, 0}; // 3 * page + 32
+    std::memcpy(bytes.data() + terminal, export_node.data(), export_node.size());
+    put_le(bytes, first_library + dylib_command_size + 12,
+           terminal + export_node.size() - graph_exports);
+    return bytes;
+}
+
+TEST_F(MachOGraph, SnapshotsOnlyExactStrongObjcDataBindsWithoutChangingTargets)
+{
+    using logic_compat::macho::ObjcDataBindKind;
+    constexpr std::string_view class_symbol = "_OBJC_CLASS_$_Base";
+    constexpr std::string_view meta_symbol = "_OBJC_METACLASS_$_Base";
+    write("class", symbol_provider(class_symbol));
+    write("meta", symbol_provider(meta_symbol));
+    auto root = binding_provider(false);
+    graph_dependency_commands(root, {"@loader_path/entry"}, false);
+    write("root", root);
+    auto entry = binding_image(2);
+    put_le(entry, 12, 6);
+    graph_dependency_commands(entry, {"@loader_path/meta", "@loader_path/class"}, false);
+    constexpr auto symbols = fixup_payload + 96;
+    const auto second_name = class_symbol.size() + 1;
+    std::memcpy(entry.data() + symbols, class_symbol.data(), class_symbol.size() + 1);
+    std::memcpy(entry.data() + symbols + second_name, meta_symbol.data(), meta_symbol.size() + 1);
+    const auto payload_size = 96 + second_name + meta_symbol.size() + 1;
+    put_le(entry, fixups_command + 12, payload_size);
+    put_le(entry, linkedit + 48, payload_size, 8);
+    put_le(entry, fixup_payload + 84, 0);
+    put_le(entry, fixup_payload + 88, 1 | (second_name << 9));
+    put_le(entry, fixup_payload + 92, 0);
+    constexpr auto bind_bit = std::uint64_t{1} << 63;
+    put_le(entry, first_fixup, bind_bit | (std::uint64_t{3} << 51), 8);
+    put_le(entry, second_fixup, bind_bit | 1, 8);
+
+    const auto check = [&](std::string_view section, unsigned size, bool expect_class,
+                           bool expect_meta, unsigned class_addend, unsigned meta_addend)
+    {
+        SCOPED_TRACE(section);
+        auto bytes = entry;
+        add_section(bytes, data, image_base + 3 * page + 4, first_fixup, size, section, 0);
+        put_le(bytes, text + 48, data_file_offset, 8);
+        write("entry", bytes);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "root", root_);
+        ASSERT_TRUE(bound) << bound.error().message;
+        ASSERT_EQ(bound->mappings().size(), 4);
+        const auto class_target =
+            reinterpret_cast<std::uintptr_t>(bound->mappings()[3].host_base() + 3 * page + 32);
+        const auto meta_target =
+            reinterpret_cast<std::uintptr_t>(bound->mappings()[2].host_base() + 3 * page + 32);
+        const auto* mapping = bound->mappings()[1].host_base();
+        EXPECT_EQ(pointer_at(mapping + 3 * page + 4), class_target + class_addend);
+        EXPECT_EQ(pointer_at(mapping + 3 * page + 16), meta_target + meta_addend);
+        const auto& imports = bound->objc_data_imports();
+        ASSERT_EQ(imports.size(),
+                  static_cast<unsigned>(expect_class) + static_cast<unsigned>(expect_meta));
+        if (expect_class)
+        {
+            EXPECT_EQ(imports.front().image_index, 1);
+            EXPECT_EQ(imports.front().slot_offset, 3 * page + 4);
+            EXPECT_EQ(imports.front().provider_index, 3);
+            EXPECT_EQ(imports.front().class_name, "Base");
+            EXPECT_EQ(imports.front().kind, ObjcDataBindKind::class_object);
+            EXPECT_EQ(imports.front().target, class_target);
+        }
+        if (expect_meta)
+        {
+            EXPECT_EQ(imports.back().image_index, 1);
+            EXPECT_EQ(imports.back().slot_offset, 3 * page + 16);
+            EXPECT_EQ(imports.back().provider_index, 2);
+            EXPECT_EQ(imports.back().class_name, "Base");
+            EXPECT_EQ(imports.back().kind, ObjcDataBindKind::metaclass);
+            EXPECT_EQ(imports.back().target, meta_target);
+        }
+        if (section == "__objc_classrefs")
+        {
+            ASSERT_EQ(bound->class_imports().size(), 1);
+            EXPECT_EQ(bound->class_imports().front().slot_offset, 3 * page + 4);
+            EXPECT_EQ(bound->class_imports().front().target, class_target);
+        }
+        else
+        {
+            EXPECT_TRUE(bound->class_imports().empty());
+        }
+    };
+    check("__objc_data", 20, true, true, 0, 0);
+    check("__objc_data", 19, true, false, 0, 0);
+    check("__objc_classrefs", 20, false, false, 0, 0);
+    check("__got", 20, false, false, 0, 0);
+    put_le(entry, fixup_payload + 80, 2 | (1U << 8));
+    check("__objc_data", 20, false, true, 0, 0);
+    put_le(entry, fixup_payload + 80, 2);
+    put_le(entry, fixup_payload + 84, 3);
+    put_le(entry, second_fixup, bind_bit | (std::uint64_t{5} << 24) | 1, 8);
+    check("__objc_data", 20, false, false, 3, 5);
+    put_le(entry, fixup_payload + 84, 0);
+    put_le(entry, fixup_payload + 92, static_cast<std::uint32_t>(-5));
+    check("__objc_data", 20, true, false, 0, 0);
+    constexpr char empty_class[] = "_OBJC_CLASS_$_";
+    std::memcpy(entry.data() + symbols, empty_class, sizeof(empty_class));
+    write("class", symbol_provider(empty_class));
+    check("__objc_data", 20, false, false, 0, 0);
+}
+
 TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)
 {
     write_images(false);
@@ -803,7 +912,8 @@ TEST_F(MachOGraph, RejectsOffsetTableInWritableDataAndOffsetsOutsideCode)
 
     bytes = binding_provider(true);
     put_le(bytes, data + 60, 3);
-    add_initializer_section(bytes, data, image_base + 3 * page + 4, data_file_offset + 4, 4, false);
+    add_section(bytes, data, image_base + 3 * page + 4, data_file_offset + 4, 4, "__init_offsets",
+                0x16);
     check("protection");
 }
 
