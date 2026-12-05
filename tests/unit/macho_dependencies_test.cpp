@@ -34,14 +34,15 @@ void put_u32(std::vector<std::byte>& bytes, std::size_t offset, std::uint32_t va
     }
 }
 
-void write_image(const fs::path& path, std::initializer_list<PathCommand> commands)
+void write_image(const fs::path& path, std::initializer_list<PathCommand> commands,
+                 bool executable = false)
 {
     constexpr std::size_t header_size = 32;
     std::vector<std::byte> bytes(header_size);
     put_u32(bytes, 0, 0xfeedfacf);
     put_u32(bytes, 4, 0x01000007);
     put_u32(bytes, 8, 3);
-    put_u32(bytes, 12, 6);
+    put_u32(bytes, 12, executable ? 2 : 6);
     put_u32(bytes, 16, static_cast<std::uint32_t>(commands.size()));
     for (const auto& command : commands)
     {
@@ -176,6 +177,27 @@ TEST_F(MachODependencies, DiagnosesMissingTransitiveDependencyAndCycle)
     const auto cycle = discover_dependencies(entry, root_);
     ASSERT_FALSE(cycle);
     EXPECT_EQ(cycle.error().code, ErrorCode::dependency_cycle);
+}
+
+TEST_F(MachODependencies, ResolvesExecutableRelativeLoadsAndInheritedRunPathsAtTheMainImage)
+{
+    const auto entry = root_ / "sub/app";
+    write_image(entry, {{run_path, "@executable_path"}, {load, "@loader_path/../middle"}}, true);
+    write_image(root_ / "middle",
+                {{load, "@rpath/first"}, {load, "@executable_path/../lib/second"}});
+    write_image(root_ / "sub/first", {});
+    write_image(root_ / "lib/second", {});
+    const auto graph = discover_dependencies(entry, root_);
+    ASSERT_TRUE(graph) << graph.error().message;
+    ASSERT_EQ(graph->images.size(), 4U);
+    EXPECT_EQ(graph->images[2].path, root_ / "sub/first");
+    EXPECT_EQ(graph->images[3].path, root_ / "lib/second");
+
+    write_image(scratch_ / "outside", {});
+    write_image(root_ / "middle", {{run_path, "@executable_path/../.."}, {load, "@rpath/outside"}});
+    const auto escaped = discover_dependencies(entry, root_);
+    ASSERT_FALSE(escaped);
+    EXPECT_EQ(escaped.error().code, ErrorCode::unsupported_dependency);
 }
 
 TEST_F(MachODependencies, RejectsEscapingSymlinksAndUnsupportedTokens)

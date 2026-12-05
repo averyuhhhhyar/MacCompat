@@ -26,6 +26,7 @@ constexpr std::size_t max_path_bytes = 4095;
 constexpr std::uint64_t max_file_bytes = 64 * 1024 * 1024;
 constexpr std::uint64_t max_source_bytes = 128 * 1024 * 1024;
 constexpr std::string_view loader_prefix = "@loader_path/";
+constexpr std::string_view executable_prefix = "@executable_path/";
 constexpr std::string_view run_path_prefix = "@rpath/";
 
 struct RunPathFrame
@@ -39,6 +40,7 @@ struct ImagePaths
 {
     std::vector<std::string> run_paths;
     std::vector<DynamicLibrary> libraries;
+    bool executable;
 };
 
 std::unexpected<ParseError> error(ErrorCode code, const fs::path& path, std::string message)
@@ -112,9 +114,10 @@ std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, boo
     }
     if (!sources)
     {
-        return ImagePaths{std::move(image->run_paths), std::move(image->dynamic_libraries)};
+        return ImagePaths{std::move(image->run_paths), std::move(image->dynamic_libraries),
+                          image->file_type == "executable"};
     }
-    ImagePaths paths{image->run_paths, image->dynamic_libraries};
+    ImagePaths paths{image->run_paths, image->dynamic_libraries, image->file_type == "executable"};
     remaining_bytes -= bytes->size();
     sources->images.push_back({std::move(*bytes), std::move(*image)});
     return paths;
@@ -153,6 +156,21 @@ class Discovery
     std::expected<fs::path, ParseError> expand(std::string_view path, const fs::path& image,
                                                bool run_path) const
     {
+        if (!executable_directory_.empty())
+        {
+            if (run_path && path == "@executable_path")
+            {
+                return executable_directory_;
+            }
+            if (path.starts_with(executable_prefix))
+            {
+                const auto suffix = path.substr(executable_prefix.size());
+                if (!suffix.empty() && suffix.front() != '/')
+                {
+                    return executable_directory_ / fs::path(suffix);
+                }
+            }
+        }
         auto expanded = expand_path(path, image, run_path);
         if (expanded && path.starts_with('/') &&
             absolute_names_ != AbsoluteInstallNames::host_paths)
@@ -275,6 +293,10 @@ class Discovery
             return std::unexpected(std::move(image.error()));
         }
         graph_.images.push_back({path, {}});
+        if (!parent && image->executable)
+        {
+            executable_directory_ = path.parent_path();
+        }
         active_[index] = true;
         const RunPathFrame frame{path, image->run_paths, parent};
         for (const auto& library : image->libraries)
@@ -314,6 +336,7 @@ class Discovery
     }
 
     fs::path root_;
+    fs::path executable_directory_;
     detail::DependencySources* sources_;
     AbsoluteInstallNames absolute_names_;
     DependencyGraph graph_;
