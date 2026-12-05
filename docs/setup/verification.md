@@ -234,9 +234,9 @@ available. The local 1.2 GiB disk image was not opened or used. See the
 
 ## Public GitHub handoff
 
-With user authorization, `averyuhhhhyar/MacCompat` was created as a public empty
-repository using the OpenCode service credential. The local root commit is
-`8d02e15`. `git push -u origin main` was attempted and GitHub returned HTTP 403;
-the fine-grained token lacks Contents write permission. No source commit is public
-yet. The token was not copied into Git, logs or project configuration. GitHub MCP
-remains read-only.
+With user authorization, `averyuhhhhyar/MacCompat` was created as a public
+repository. The first push received HTTP 403 because the fine-grained token lacked
+Contents write permission. After the token permissions were updated,
+`git push -u origin main` succeeded. GitHub MCP verified the public README and all
+three commits. The GitHub Actions result has not yet been checked. No token was
+copied into Git or the repository configuration.

@@ -149,17 +149,16 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
 4. When a need overlaps Darling, pin and inspect its implementation/tests first.
    Don't port `macho_best_slice` policy based on macOS 26 observations to the
    Logic 10.8 compatibility target without target-specific evidence.
-5. After the user grants the token Contents write permission, retry
-   `git push -u origin main`; then verify the public default branch and CI status.
+5. Check the GitHub Actions workflow result after the latest push. Then obtain a
+   legally redistributable real Mach-O fixture before differential parser work.
 
-## Public-repository publish blocker
+## Public repository
 
-The public repository `https://github.com/averyuhhhhyar/MacCompat` was created
-without an auto-initialized README. A push of local `main` was attempted and
-GitHub rejected it with HTTP 403 (`Permission to averyuhhhhyar/MacCompat.git denied`).
-The credential authenticates the expected account and has permission to create
-the repository, but does not have **Contents: write** for pushing the local commit.
-Grant Contents read/write for `MacCompat` to the fine-grained token in GitHub
-settings. The token is referenced only through OpenCode's service environment;
-no token was written to the repository. Then run `git push -u origin main` from
-the checkout (or ask the agent to retry). No remote commit has been published.
+The user authorized a public GitHub repository. `https://github.com/averyuhhhhyar/MacCompat`
+was created without an auto-initialized README. The first push was rejected with
+HTTP 403 because the fine-grained token lacked **Contents: write**. After the user
+updated token permissions, `git push -u origin main` succeeded; the repository
+contains all three local commits. The GitHub MCP integration remains read-only,
+and no token was committed or included in the remote tree. GitHub MCP confirmed the
+public README and the remote commit history. The Actions workflow status still needs
+checking.
