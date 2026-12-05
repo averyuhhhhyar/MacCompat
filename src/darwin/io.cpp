@@ -2,6 +2,7 @@
 #include <logic_compat/darwin/io.hpp>
 
 #include <cerrno>
+#include <cstdio>
 #include <limits>
 #include <string_view>
 #include <type_traits>
@@ -12,9 +13,6 @@
 
 namespace
 {
-
-using logic_compat::i32;
-using logic_compat::i64;
 
 constinit thread_local i32 darwin_errno = 0;
 constexpr i32 darwin_eio = 5;
@@ -107,8 +105,7 @@ auto logic_compat_darwin_error() noexcept -> i32*
     return &darwin_errno;
 }
 
-auto logic_compat_darwin_write(i32 descriptor, const void* buffer,
-                               logic_compat::usize length) noexcept -> i64
+auto logic_compat_darwin_write(i32 descriptor, const void* buffer, usize length) noexcept -> i64
 {
     return descriptor_syscall(SYS_write, descriptor, buffer, length);
 }
@@ -134,7 +131,7 @@ auto logic_compat::darwin::change_descriptor_owner(i32 descriptor, u32 owner, u3
         descriptor_syscall(SYS_fchownat, descriptor, "", owner, group, AT_EMPTY_PATH));
 }
 
-auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexcept -> std::FILE*
+auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexcept -> void*
 {
     if (!path || !mode)
     {
@@ -153,7 +150,7 @@ auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexc
     return stream;
 }
 
-auto logic_compat::darwin::close_stream(std::FILE* stream) noexcept -> i32
+auto logic_compat::darwin::close_stream(void* stream) noexcept -> i32
 {
     static_assert(EOF == -1);
     if (!stream)
@@ -162,12 +159,12 @@ auto logic_compat::darwin::close_stream(std::FILE* stream) noexcept -> i32
         return EOF;
     }
     const i32 saved_errno = errno;
-    const auto result = std::fclose(stream);
+    const auto result = std::fclose(static_cast<std::FILE*>(stream));
     finish_io_call(saved_errno, result == EOF);
     return result;
 }
 
-auto logic_compat::darwin::stream_descriptor(std::FILE* stream) noexcept -> i32
+auto logic_compat::darwin::stream_descriptor(void* stream) noexcept -> i32
 {
     if (!stream)
     {
@@ -175,13 +172,13 @@ auto logic_compat::darwin::stream_descriptor(std::FILE* stream) noexcept -> i32
         return -1;
     }
     const i32 saved_errno = errno;
-    const auto result = ::fileno(stream);
+    const auto result = ::fileno(static_cast<std::FILE*>(stream));
     finish_io_call(saved_errno, result == -1);
     return result;
 }
 
 auto logic_compat::darwin::write_stream(const void* data, usize size, usize count,
-                                        std::FILE* stream) noexcept -> usize
+                                        void* stream) noexcept -> usize
 {
     if (size == 0 || count == 0)
     {
@@ -199,7 +196,7 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
     }
     const i32 saved_errno = errno;
     errno = 0;
-    const auto written = std::fwrite(data, size, count, stream);
+    const auto written = std::fwrite(data, size, count, static_cast<std::FILE*>(stream));
     finish_io_call(saved_errno, written != count);
     return written;
 }

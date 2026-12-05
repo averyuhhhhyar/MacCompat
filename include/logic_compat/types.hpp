@@ -4,9 +4,6 @@
 #include <cstddef>
 #include <cstdint>
 
-namespace logic_compat
-{
-
 using i8 = std::int8_t;
 using i16 = std::int16_t;
 using i32 = std::int32_t;
@@ -34,5 +31,3 @@ using f128 = __float128;
 #endif
 
 static_assert(sizeof(f32) == 4 && sizeof(f64) == 8);
-
-} // namespace logic_compat
