@@ -140,3 +140,15 @@ records initializer offsets for later use. MacCompat uses its already-bound
 image graph, validates the two modern section formats with byte reads, and
 preserves dependency-first order. `LC_ROUTINES` is reported as unsupported.
 No startup code or upstream source was imported.
+
+## Intel fixture initializer invocation
+
+Darling's pin uses the five-argument initializer signature in
+[`src/ImageLoader.h`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/ImageLoader.h)
+and calls it from
+[`dyld3/AllImages.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/AllImages.cpp)
+(`runAllInitializersInImage`). Both are Apple-origin APSL 2.0. The
+Intel C ABI passes these integer and pointer arguments like the Linux
+x86-64 C ABI. The fixture test uses synthetic argument vectors and an
+opaque, null `ProgramVars` pointer; it neither copies Darling code nor
+implements Darwin process variables, libSystem, or notification hooks.

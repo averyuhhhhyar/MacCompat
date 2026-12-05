@@ -235,7 +235,8 @@ Compile the three SDK-free graph fixture sources with
 `-DMACCOMPAT_GRAPH_INITIALIZERS` and link as above with `-fixup_chains`.
 LLD 21.1.8 automatically emits initializer offset tables when chained
 fixups are enabled. An ASan+UBSan probe matched the planned offsets against
-LLVM's reported sections and the initializer symbols, in this order:
+LLVM's reported sections and the initializer symbols in the original
+metadata-only fixture variant, in this order:
 
 | Image | Initializer offset |
 |---|---:|
@@ -246,8 +247,38 @@ LLVM's reported sections and the initializer symbols, in this order:
 The fixture's side-effect sentinels stayed at `42`, `17` and `19`.
 Deterministic unit fixtures additionally exercise rebased pointer tables,
 a shared dependency, a pointer without a local rebase, invalid file offsets,
-writable offset tables and non-executable targets. Legacy `LC_ROUTINES`,
-Objective-C `+load`, and invocation remain unsupported.
+writable offset tables and non-executable targets. Legacy `LC_ROUTINES`
+and Objective-C `+load` remain unsupported.
+
+### Fixture initializer execution
+
+The opt-in `macho-initializer.fixture` CTest test cross-links the three
+project-owned dylibs in a fresh temporary directory with Clang and Mach-O
+LLD. No Apple SDK is needed. It invokes only those fixture initializers
+in a re-executed GoogleTest child, after comparing the complete plan with
+the fixture's three named initializer symbols. This is process-level crash
+isolation for a trusted fixture, not a sandbox for arbitrary Mach-O.
+
+The fixture verifies the five Intel calling-convention arguments with
+synthetic values. Starting from `42,17,19`, the child checks the complete
+state after each call: `43,17,19`, `43,18,19`, then `43,18,20`. The middle
+and root also read their predecessors' sentinels through the graph's
+bound imports. A copied fixture with the root's initializer offset
+corrupted is rejected before the first call, even though its providers'
+initializer metadata is valid. All three sentinels stay unchanged.
+
+```sh
+cmake --preset asan -B build/asan-guest-fixture \
+    -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+cmake --build build/asan-guest-fixture
+ASAN_OPTIONS=exitcode=86 UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
+    ctest --test-dir build/asan-guest-fixture -V -R '^macho-initializer.fixture$'
+```
+
+Set `LOGIC_FIXTURE_LD64` to the path to `ld64.lld` if it is outside `PATH`.
+The host loader and harness are instrumented in this run; the SDK-free
+guest fixture code is not. Both child cases also pass in an optimized
+Release host build. The library still exposes only the initializer plan.
 
 ### Metadata fuzzing
 
@@ -335,6 +366,7 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Discover a transitive three-dylib graph using `@loader_path` and `@rpath`.
 - [x] Apply ordinal-based binds across a controlled acyclic graph.
 - [x] Discover dependency-first initializer metadata for the controlled graph.
+- [x] Invoke the SDK-free fixture initializers in a dedicated test child.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

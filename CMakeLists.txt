@@ -56,6 +56,7 @@ endif()
 option(LOGIC_BUILD_SDL "Build the vendored SDL GUI library" OFF)
 option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
+option(LOGIC_TEST_GUEST_INITIALIZERS "Test locally cross-linked initializer fixtures" OFF)
 add_subdirectory(third_party)
 
 add_library(logic_macho
@@ -117,6 +118,20 @@ if(BUILD_TESTING)
     add_test(NAME macho-inspector.cli-smoke COMMAND macho-inspector-cli-smoke
         WORKING_DIRECTORY "$<TARGET_FILE_DIR:macho-inspect>")
     set_tests_properties(macho-inspector.cli-smoke PROPERTIES LABELS "integration")
+
+    if(LOGIC_TEST_GUEST_INITIALIZERS)
+        find_program(LOGIC_FIXTURE_CLANG NAMES clang-21 clang REQUIRED)
+        find_program(LOGIC_FIXTURE_LD64 NAMES ld64.lld-21 ld64.lld REQUIRED)
+        find_program(LOGIC_FIXTURE_PYTHON NAMES python3 REQUIRED)
+        add_executable(macho-initializer-fixture-test tests/integration/macho_initializer_fixture.cpp)
+        target_link_libraries(macho-initializer-fixture-test
+            PRIVATE logic_warnings logic_options logic_macho GTest::gtest_main)
+        add_test(NAME macho-initializer.fixture
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_macho_initializer_fixture.sh"
+                "$<TARGET_FILE:macho-initializer-fixture-test>" "${LOGIC_FIXTURE_CLANG}"
+                "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+        set_tests_properties(macho-initializer.fixture PROPERTIES LABELS "integration" TIMEOUT 30)
+    endif()
 endif()
 
 option(LOGIC_BUILD_BENCHMARKS "Build standalone logging performance benchmarks" OFF)

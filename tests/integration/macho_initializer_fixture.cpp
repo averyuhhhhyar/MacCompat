@@ -1,0 +1,199 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/macho/binding.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cstdlib>
+#include <iostream>
+#include <string_view>
+
+#include <gtest/gtest.h>
+
+struct MaccompatFixtureProgramVars;
+
+#if !defined(__linux__) || !defined(__x86_64__)
+#error "The initializer fixture requires x86_64 Linux"
+#endif
+
+namespace
+{
+
+using logic_compat::macho::BoundGraph;
+using logic_compat::macho::ErrorCode;
+
+struct FixtureImage
+{
+    std::size_t index;
+    std::string_view filename;
+    std::string_view initializer;
+    std::string_view sentinel;
+};
+
+constexpr std::array fixtures{
+    FixtureImage{1, "graph_tail.dylib", "_maccompat_tail_init", "_maccompat_graph_tail"},
+    FixtureImage{2, "graph_middle.dylib", "_maccompat_middle_init", "_maccompat_graph_middle"},
+    FixtureImage{0, "graph_root.dylib", "_maccompat_root_init", "_maccompat_root_state"},
+};
+
+using Sentinels = std::array<const std::byte*, fixtures.size()>;
+using Offsets = std::array<std::uint64_t, fixtures.size()>;
+using Values = std::array<unsigned, fixtures.size()>;
+
+constexpr Values initial_values{42, 17, 19};
+constexpr std::array<Values, fixtures.size()> expected_after{Values{43, 17, 19}, Values{43, 18, 19},
+                                                             Values{43, 18, 20}};
+
+std::optional<std::uint64_t> symbol_offset(const logic_compat::macho::Inspection& image,
+                                           const logic_compat::macho::MappedImage& mapping,
+                                           std::string_view name)
+{
+    const auto symbol = std::ranges::find(image.symbols, name, &logic_compat::macho::Symbol::name);
+    if (symbol == image.symbols.end() || symbol->value < mapping.guest_base() ||
+        symbol->value - mapping.guest_base() >= mapping.size())
+    {
+        return std::nullopt;
+    }
+    return symbol->value - mapping.guest_base();
+}
+
+bool locate_fixture_symbols(const BoundGraph& bound, Sentinels& sentinels, Offsets& offsets)
+{
+    if (bound.mappings().size() != fixtures.size())
+    {
+        return false;
+    }
+    for (std::size_t index = 0; index < fixtures.size(); ++index)
+    {
+        const auto& fixture = fixtures[index];
+        const auto& path = bound.graph().images[fixture.index].path;
+        if (path.filename() != fixture.filename)
+        {
+            return false;
+        }
+        const auto image = logic_compat::macho::inspect_file(path, {.collect_symbols = true});
+        if (!image)
+        {
+            return false;
+        }
+        const auto& mapping = bound.mappings()[fixture.index];
+        const auto sentinel = symbol_offset(*image, mapping, fixture.sentinel);
+        const auto initializer = symbol_offset(*image, mapping, fixture.initializer);
+        if (!sentinel || !initializer)
+        {
+            return false;
+        }
+        sentinels[index] = mapping.host_base() + *sentinel;
+        offsets[index] = *initializer;
+    }
+    return true;
+}
+
+Values sentinel_values(const Sentinels& sentinels)
+{
+    return {std::to_integer<unsigned>(*sentinels[0]), std::to_integer<unsigned>(*sentinels[1]),
+            std::to_integer<unsigned>(*sentinels[2])};
+}
+
+bool invoke_fixture_plan(const BoundGraph& bound, const Sentinels& sentinels,
+                         const Offsets& offsets)
+{
+    const auto& plan = bound.initializers();
+    if (!plan || plan->size() != fixtures.size())
+    {
+        return false;
+    }
+    for (std::size_t index = 0; index < fixtures.size(); ++index)
+    {
+        if ((*plan)[index].image_index != fixtures[index].index ||
+            (*plan)[index].target_offset != offsets[index])
+        {
+            return false;
+        }
+    }
+
+    // This uses the Intel Darwin argument shape with synthetic fixture values,
+    // without providing or exposing any process globals.
+    using Entry =
+        void (*)(int, const char**, const char**, const char**, const MaccompatFixtureProgramVars*);
+    const char* argv[]{"fixture", nullptr};
+    const char* envp[]{"environment", nullptr};
+    const char* apple[]{"apple", nullptr};
+    for (std::size_t index = 0; index < fixtures.size(); ++index)
+    {
+        const auto& init = (*plan)[index];
+        auto* const target = bound.mappings()[init.image_index].host_base() + init.target_offset;
+        reinterpret_cast<Entry>(target)(1, argv, envp, apple, nullptr);
+        if (sentinel_values(sentinels) != expected_after[index])
+        {
+            std::cerr << "unexpected sentinels after " << fixtures[index].filename << '\n';
+            return false;
+        }
+    }
+    return true;
+}
+
+int run_case(bool invalid)
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / (invalid ? "invalid" : "valid");
+    const auto bound = logic_compat::macho::bind_graph(root / fixtures.back().filename, root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_fixture_symbols(*bound, sentinels, offsets) ||
+        sentinel_values(sentinels) != initial_values)
+    {
+        std::cerr << "fixture symbols or initial sentinels did not match\n";
+        return EXIT_FAILURE;
+    }
+    const bool called = invoke_fixture_plan(*bound, sentinels, offsets);
+    if (invalid)
+    {
+        if (called || bound->initializers() ||
+            bound->initializers().error().code != ErrorCode::malformed ||
+            bound->initializers().error().message.find("initializer target is outside") ==
+                std::string::npos ||
+            sentinel_values(sentinels) != initial_values)
+        {
+            return EXIT_FAILURE;
+        }
+        std::cerr << "invalid plan rejected; sentinels stayed 42,17,19\n";
+        return EXIT_SUCCESS;
+    }
+    if (!called)
+    {
+        if (!bound->initializers())
+        {
+            std::cerr << bound->initializers().error().message << '\n';
+        }
+        return EXIT_FAILURE;
+    }
+    std::cerr << "tail then middle then root; sentinels reached 43,18,20\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, ExecutesInDependencyOrder)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_case(false)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "tail then middle then root; sentinels reached 43,18,20");
+    std::cout << "Child verified tail then middle then root: 43,18,20\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsInvalidPlanBeforeCallingAnyInitializer)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "invalid plan rejected; sentinels stayed 42,17,19");
+    std::cout << "Child rejected invalid plan: 42,17,19 unchanged\n";
+}
+
+} // namespace

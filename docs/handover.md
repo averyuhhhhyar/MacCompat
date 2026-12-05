@@ -158,7 +158,10 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   [`bind_graph`](research/loader-baseline.md#graph-binding) snapshots and
   stages the supported graph, applies direct imports by ordinal, and owns
   all mappings. Its [initializer plan](research/loader-baseline.md#initializer-discovery)
-  reports validated targets in dependency-first order. It does not run them.
+  reports validated targets in dependency-first order. An opt-in
+  [fixture test](research/loader-baseline.md#fixture-initializer-execution)
+  invokes only the SDK-free graph constructors in a test child. The library
+  has no general execution entry point.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into
