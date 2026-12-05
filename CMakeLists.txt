@@ -69,6 +69,10 @@ add_library(logic_darwin src/darwin/io.cpp src/darwin/process.cpp)
 target_include_directories(logic_darwin PUBLIC include)
 target_link_libraries(logic_darwin PRIVATE logic_warnings logic_options)
 
+add_library(logic_objc src/objc/runtime.cpp)
+target_include_directories(logic_objc PUBLIC include)
+target_link_libraries(logic_objc PRIVATE logic_warnings logic_options)
+
 add_library(logic_logging src/logging/logging.cpp)
 target_include_directories(logic_logging PUBLIC include)
 if(CMAKE_BUILD_TYPE STREQUAL "Release" OR CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
@@ -129,7 +133,7 @@ if(BUILD_TESTING)
         find_program(LOGIC_FIXTURE_PYTHON NAMES python3 REQUIRED)
         add_executable(macho-initializer-fixture-test tests/integration/macho_initializer_fixture.cpp)
         target_link_libraries(macho-initializer-fixture-test
-            PRIVATE logic_warnings logic_options logic_macho logic_darwin GTest::gtest_main)
+            PRIVATE logic_warnings logic_options logic_macho logic_darwin logic_objc GTest::gtest_main)
         add_test(NAME macho-initializer.fixture
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_macho_initializer_fixture.sh"
                 "$<TARGET_FILE:macho-initializer-fixture-test>" "${LOGIC_FIXTURE_CLANG}"

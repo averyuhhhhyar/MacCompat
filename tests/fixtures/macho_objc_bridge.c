@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "macho_objc_fixture.h"
+
+struct MaccompatObjcFixtureBridge maccompat_fixture_host_objc;
+
+MaccompatClass objc_allocateClassPair(MaccompatClass superclass, const char* name, size_t extra)
+{
+    return maccompat_fixture_host_objc.allocate(superclass, name, extra);
+}
+
+void objc_registerClassPair(MaccompatClass cls)
+{
+    maccompat_fixture_host_objc.register_class(cls);
+}
+
+MaccompatObject objc_getClass(const char* name)
+{
+    return (MaccompatObject)maccompat_fixture_host_objc.get_class(name);
+}
+
+MaccompatSelector sel_registerName(const char* name)
+{
+    return maccompat_fixture_host_objc.selector(name);
+}
+
+signed char class_addMethod(MaccompatClass cls, MaccompatSelector selector, MaccompatObjcImp imp,
+                            const char* types)
+{
+    return maccompat_fixture_host_objc.add_method(cls, selector, imp, types);
+}
+
+MaccompatObject class_createInstance(MaccompatClass cls, size_t extra)
+{
+    return maccompat_fixture_host_objc.create_instance(cls, extra);
+}
+
+MaccompatObject object_dispose(MaccompatObject object)
+{
+    return maccompat_fixture_host_objc.dispose_object(object);
+}
+
+void objc_disposeClassPair(MaccompatClass cls)
+{
+    maccompat_fixture_host_objc.dispose_class(cls);
+}
+
+signed char maccompat_fixture_try_send(MaccompatObject object, MaccompatSelector selector,
+                                       MaccompatObjcWord* result)
+{
+    return maccompat_fixture_host_objc.try_send_word(object, selector, result);
+}
+
+MaccompatObjcWord objc_msgSend(MaccompatObject object, MaccompatSelector selector)
+{
+    MaccompatObjcWord result;
+    if (!maccompat_fixture_try_send(object, selector, &result))
+    {
+        __builtin_trap();
+    }
+    return result;
+}

@@ -1,0 +1,226 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/objc/runtime.h>
+
+#include <algorithm>
+#include <array>
+#include <string_view>
+
+namespace
+{
+
+using Name = std::array<char, 128>;
+using WordMethod = MaccompatObjcWord (*)(MaccompatObject, MaccompatSelector);
+
+struct Method
+{
+    MaccompatSelector selector = nullptr;
+    WordMethod implementation = nullptr;
+};
+
+std::string_view bounded_name(const char* name)
+{
+    if (name)
+    {
+        for (std::size_t length = 0; length < Name{}.size(); ++length)
+        {
+            if (name[length] == '\0')
+            {
+                return {name, length};
+            }
+        }
+    }
+    return {};
+}
+
+} // namespace
+
+struct MaccompatObjcClass
+{
+    Name name{};
+    bool registered = false;
+    std::array<Method, 16> methods{};
+};
+
+struct MaccompatObjcSelector
+{
+    Name name{};
+};
+
+struct MaccompatObjcObject
+{
+    MaccompatClass cls = nullptr;
+};
+
+namespace
+{
+
+static_assert(sizeof(MaccompatObjcWord) == 8);
+constinit std::array<MaccompatObjcClass, 16> classes{};
+constinit std::array<MaccompatObjcSelector, 64> selectors{};
+constinit std::array<MaccompatObjcObject, 64> objects{};
+
+template <typename Record, std::size_t Count>
+bool contains_handle(const std::array<Record, Count>& table, const Record* handle)
+{
+    return std::ranges::any_of(table,
+                               [handle](const Record& record)
+                               {
+                                   return &record == handle;
+                               });
+}
+
+bool valid_class(MaccompatClass cls)
+{
+    return contains_handle(classes, cls) && cls->name.front() != '\0';
+}
+
+bool valid_selector(MaccompatSelector selector)
+{
+    return contains_handle(selectors, selector) && selector->name.front() != '\0';
+}
+
+} // namespace
+
+MaccompatClass logic_compat_objc_allocate(MaccompatClass superclass, const char* name,
+                                          size_t extra_bytes)
+{
+    const auto text = bounded_name(name);
+    if (superclass || extra_bytes != 0 || text.empty() ||
+        std::ranges::any_of(classes,
+                            [text](const auto& cls)
+                            {
+                                return text == cls.name.data();
+                            }))
+    {
+        return nullptr;
+    }
+    const auto slot = std::ranges::find_if(classes,
+                                           [](const auto& cls)
+                                           {
+                                               return !cls.name.front();
+                                           });
+    if (slot == classes.end())
+    {
+        return nullptr;
+    }
+    std::ranges::copy(text, slot->name.begin());
+    return &*slot;
+}
+
+void logic_compat_objc_register(MaccompatClass cls)
+{
+    if (valid_class(cls))
+    {
+        cls->registered = true;
+    }
+}
+
+MaccompatClass logic_compat_objc_get_class(const char* name)
+{
+    const auto text = bounded_name(name);
+    const auto slot = std::ranges::find_if(classes,
+                                           [text](const auto& cls)
+                                           {
+                                               return cls.registered && text == cls.name.data();
+                                           });
+    return slot == classes.end() ? nullptr : &*slot;
+}
+
+MaccompatSelector logic_compat_objc_selector(const char* name)
+{
+    const auto text = bounded_name(name);
+    if (text.empty())
+    {
+        return nullptr;
+    }
+    const auto slot =
+        std::ranges::find_if(selectors,
+                             [text](const auto& selector)
+                             {
+                                 return !selector.name.front() || text == selector.name.data();
+                             });
+    if (slot == selectors.end())
+    {
+        return nullptr;
+    }
+    std::ranges::copy(text, slot->name.begin());
+    return &*slot;
+}
+
+signed char logic_compat_objc_add_method(MaccompatClass cls, MaccompatSelector selector,
+                                         MaccompatObjcImp method, const char* types)
+{
+    const auto encoding = bounded_name(types);
+    if (!valid_class(cls) || !valid_selector(selector) || !method ||
+        (encoding != "Q@:" && encoding != "Q16@0:8") ||
+        std::ranges::find(cls->methods, selector, &Method::selector) != cls->methods.end())
+    {
+        return 0;
+    }
+    const auto slot = std::ranges::find(cls->methods, MaccompatSelector{}, &Method::selector);
+    if (slot == cls->methods.end())
+    {
+        return 0;
+    }
+    *slot = {selector, reinterpret_cast<WordMethod>(method)};
+    return 1;
+}
+
+MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes)
+{
+    if (!valid_class(cls) || !cls->registered || extra_bytes != 0)
+    {
+        return nullptr;
+    }
+    const auto slot = std::ranges::find(objects, MaccompatClass{}, &MaccompatObjcObject::cls);
+    if (slot == objects.end())
+    {
+        return nullptr;
+    }
+    slot->cls = cls;
+    return &*slot;
+}
+
+MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object)
+{
+    if (contains_handle(objects, object))
+    {
+        *object = {};
+    }
+    return nullptr;
+}
+
+void logic_compat_objc_dispose_class(MaccompatClass cls)
+{
+    if (valid_class(cls) &&
+        std::ranges::find(objects, cls, &MaccompatObjcObject::cls) == objects.end())
+    {
+        *cls = {};
+    }
+}
+
+signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSelector selector,
+                                            MaccompatObjcWord* result)
+{
+    if (!result || !valid_selector(selector))
+    {
+        return 0;
+    }
+    if (!object)
+    {
+        *result = 0;
+        return 1;
+    }
+    if (!contains_handle(objects, object) || !object->cls)
+    {
+        return 0;
+    }
+    const auto& methods = object->cls->methods;
+    const auto method = std::ranges::find(methods, selector, &Method::selector);
+    if (method == methods.end())
+    {
+        return 0;
+    }
+    *result = method->implementation(object, selector);
+    return 1;
+}

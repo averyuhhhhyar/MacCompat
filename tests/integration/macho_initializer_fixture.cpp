@@ -3,6 +3,7 @@
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/macho/binding.hpp>
 
+#include "../fixtures/macho_objc_fixture.h"
 #include "../fixtures/macho_write_fixture.h"
 
 #include <algorithm>
@@ -531,6 +532,67 @@ TEST(DarwinWriteAdapter, DoesNotOverwriteHostErrno)
     EXPECT_EQ(result, -1);
     EXPECT_EQ(host_error, EINVAL);
     EXPECT_EQ(guest_error, 9);
+}
+
+int run_objc_case()
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / "objc";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_bridge_fixture(*bound, "libmaccompat_objc.dylib", sentinels, offsets))
+    {
+        return EXIT_FAILURE;
+    }
+    const MaccompatObjcFixtureBridge bridge{
+        logic_compat_objc_allocate,       logic_compat_objc_register,
+        logic_compat_objc_get_class,      logic_compat_objc_selector,
+        logic_compat_objc_add_method,     logic_compat_objc_create_instance,
+        logic_compat_objc_dispose_object, logic_compat_objc_dispose_class,
+        logic_compat_objc_try_send_word};
+    auto* const bridge_slot = writable_fixture_slot(*bound, provider_index,
+                                                    "_maccompat_fixture_host_objc", sizeof(bridge));
+    MaccompatObjcFixtureResult result{};
+    auto* const result_slot =
+        writable_fixture_slot(*bound, 0, "_maccompat_fixture_objc_result", sizeof(result));
+    if (!bridge_slot || !result_slot)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(bridge_slot, &bridge, sizeof(bridge));
+    if (invoke_fixture_main(*bound, sentinels, offsets) != 73)
+    {
+        return EXIT_FAILURE;
+    }
+    std::memcpy(&result, result_slot, sizeof(result));
+    if (result.value != MACCOMPAT_FIXTURE_OBJC_VALUE || result.signature_rejected != 1 ||
+        result.missing_rejected != 1)
+    {
+        std::cerr << "unexpected Objective-C fixture result\n";
+        return EXIT_FAILURE;
+    }
+    std::cout << "Mach-O objc_msgSend returned 0x" << std::hex << result.value << std::dec
+              << "; rejected a missing method and unsupported signature\n"
+              << std::flush;
+    std::cerr << "Objective-C fixture dispatch matched\n";
+    return EXIT_SUCCESS;
+}
+
+TEST(MachOInitializerFixtureDeathTest, ObjectiveCRegistersAndDispatchesAWordMethod)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_objc_case()), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "Objective-C fixture dispatch matched");
 }
 
 } // namespace

@@ -41,20 +41,28 @@ build_bridge_fixture() {
     mkdir "$bridge_bundle"
     cp -R -- "$bundle/lib" "$bundle/sub" "$bridge_bundle/"
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
-        -c "$fixtures/$2" -o "$scratch/$1-shim.o"
+        -I "$fixtures/../../include" -c "$fixtures/$2" -o "$scratch/$1-shim.o"
     shim_name=libmaccompat_$1.dylib
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib -fixup_chains \
         -install_name "@rpath/$shim_name" -o "$bridge_bundle/lib/$shim_name" "$scratch/$1-shim.o"
     "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
         -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE "-D$3" \
         -c "$fixtures/macho_graph_root.c" -o "$scratch/$1-main.o"
+    if [ "$#" -eq 4 ]; then
+        "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+            -I "$fixtures/../../include" -c "$fixtures/$4" -o "$scratch/$1-extra.o"
+        set -- "$scratch/$1-main.o" "$scratch/$1-extra.o"
+    else
+        set -- "$scratch/$1-main.o"
+    fi
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
         -e _maccompat_fixture_main -rpath @loader_path/lib -o "$bridge_bundle/graph_main" \
-        "$scratch/$1-main.o" "$tail" "$middle" "$bridge_bundle/lib/$shim_name"
+        "$@" "$tail" "$middle" "$bridge_bundle/lib/$shim_name"
 }
 
 build_bridge_fixture pid macho_darwin_getpid.c MACCOMPAT_GRAPH_GETPID
 build_bridge_fixture write macho_darwin_write.c MACCOMPAT_GRAPH_WRITE
+build_bridge_fixture objc macho_objc_bridge.c MACCOMPAT_GRAPH_OBJC macho_objc_fixture.m
 
 cp -R -- "$bundle" "$scratch/invalid"
 cp -R -- "$startup" "$scratch/invalid-entry"

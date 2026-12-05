@@ -197,3 +197,22 @@ MacCompat implements the limited write behavior with the host Linux syscall,
 an independent thread-local slot, and explicit error mapping. No source
 was imported. The adapter does not implement Darling's cancellation, BPF,
 or socket `SO_NOSIGPIPE` handling.
+
+## Objective-C registration and dispatch
+
+Darling pins [`darling-objc4`](https://github.com/darlinghq/darling-objc4/tree/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e)
+at `e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e`. The inspected
+`runtime/objc-runtime-new.mm`, `runtime/objc-sel.mm` and
+`runtime/Messengers.subproj/objc-msg-x86_64.S` carry Apple APSL 2.0
+notices. The class-pair code registers a constructed class with the
+named-class table; `sel_registerName` interns name identity; the Intel
+messenger reads the receiver's class, finds an implementation, and
+preserves the original receiver and selector arguments. The header and
+the Intel Clang target agree on signed-char `BOOL`.
+
+Darling builds a Mach-O `libobjc` against Mach, Darwin libSystem
+components, libdispatch and the C++ ABI libraries. Reusing that runtime
+directly would require those dependencies and its image-notification
+contracts. MacCompat implements a smaller serial root-class and word
+dispatch subset for an SDK-free fixture. No upstream runtime code was
+copied; this is not the object layout or full messenger of `objc4`.

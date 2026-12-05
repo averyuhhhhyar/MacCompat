@@ -169,6 +169,9 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   The [write fixture](research/loader-baseline.md#host-backed-darwin-write-fixture)
   also exercises `write`, thread-local Darwin errno and Linux-to-Darwin error
   translation through explicitly supplied callbacks.
+  The [Objective-C fixture](research/loader-baseline.md#objective-c-fixture-dispatch)
+  registers a root class and selector, dispatches a word-returning instance
+  method, and verifies that unsupported signatures and missing methods fail.
   C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
   graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into

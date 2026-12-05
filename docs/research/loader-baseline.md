@@ -344,6 +344,31 @@ nonblocking pipe returned `-1` with Darwin `EBADF` (`9`) and `EAGAIN`
 successful write also left the guest's preset errno unchanged, and a
 host-side test verified the separate Linux errno slot was preserved.
 
+### Objective-C fixture dispatch
+
+`logic_objc` supplies bounded, serial C ABI adapters for dynamically
+allocated root classes, class registration and name lookup, selector
+interning, and instance lifetime. The fixture Mach-O dylib exposes the
+corresponding Objective-C imports and a narrow `_objc_msgSend` for a single
+dispatch shape: one 64-bit unsigned result and two pointer arguments
+(`self` and `_cmd`). The SDK-free `.m` fixture calls that symbol through a
+typed declaration and checks the Clang type encoding. It does not depend
+on image metadata registration or compiler-generated selector references.
+
+Under ASan+UBSan, the fixture created and registered `MaccompatFixtureRoot`,
+interned `answer`, installed a method, and sent it to a new instance.
+The method verified the receiver and selector and returned
+`0x0123456789abcdef`. The fixture rejected a `double` method encoding,
+verified that a checked send for the missing method failed without
+changing the output, then disposed of the object and class. The production
+adapter does not provide general message forwarding. In this fixture
+bridge, an unchecked unsupported send traps rather than silently returning
+a value.
+
+The subset relies on opaque handles and serialized use. Metaclasses,
+subclasses, static class and selector metadata, variadic dispatch,
+autorelease, ARC, forwarding, and Foundation remain unsupported.
+
 ### Metadata fuzzing
 
 `tests/fuzz/macho_metadata_fuzz.cpp` exercises chained fixup inspection and
@@ -437,6 +462,8 @@ the executable and the two named samples were analyzed as Mach-O.
   and verify the child's process identity.
 - [x] Bind a fixture's Darwin `write` and `__error` imports and verify pipe
   output and error translation.
+- [x] Dynamically register a fixture Objective-C root class and selector and
+  dispatch a word-returning method.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.
