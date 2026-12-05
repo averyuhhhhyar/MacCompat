@@ -62,9 +62,9 @@ std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, i
     std::vector<std::size_t> order;
     append_dependencies_first(graph, 0, visited, order);
 
+    const auto pool = objc::darwin::pool_push();
     set_main_executable(graph.images.front().path);
     const char* empty[] = {nullptr};
-    const auto pool = objc::darwin::pool_push();
     for (const auto index : order)
     {
         auto registered = objc::darwin::register_image(bound, index);

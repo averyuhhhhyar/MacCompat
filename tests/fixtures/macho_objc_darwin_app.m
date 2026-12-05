@@ -251,6 +251,80 @@ static int lifetime(void)
     return 0;
 }
 
+#ifdef MACCOMPAT_FOUNDATION
+typedef struct
+{
+    unsigned long location;
+    unsigned long length;
+} NSRange;
+
+@interface NSArray : NSObject
+- (unsigned long)count;
+- (id)objectAtIndex:(unsigned long)index;
+- (NSArray*)subarrayWithRange:(NSRange)range;
+@end
+
+@interface NSMutableArray : NSArray
+- (void)addObject:(id)object;
+@end
+
+@interface NSString : NSObject
++ (NSString*)pathWithComponents:(NSArray*)components;
+- (NSArray*)pathComponents;
+- (const char*)UTF8String;
+- (unsigned long)length;
+@end
+
+@interface NSBundle : NSObject
++ (NSBundle*)mainBundle;
+- (NSString*)bundlePath;
+@end
+
+static BOOL same(const char* left, const char* right)
+{
+    while (*left && *left == *right)
+    {
+        ++left;
+        ++right;
+    }
+    return *left == *right;
+}
+
+// The independent launcher's path computation, then a guest object owned by
+// a Foundation collection.
+static int foundation(void)
+{
+    long before = deallocated;
+    @autoreleasepool
+    {
+        NSString* path = [[NSBundle mainBundle] bundlePath];
+        CHECK(path != nil);
+        NSArray* components = [path pathComponents];
+        unsigned long count = [components count];
+        CHECK(count >= 3);
+        NSString* last = [components objectAtIndex:count - 1];
+        CHECK(same([last UTF8String], "chained") || same([last UTF8String], "legacy"));
+        CHECK(same([[components objectAtIndex:0] UTF8String], "/"));
+        NSString* parent =
+            [NSString pathWithComponents:[components subarrayWithRange:(NSRange){0, count - 1}]];
+        CHECK([parent length] + 1 + [last length] == [path length]);
+        NSArray* again = [parent pathComponents];
+        CHECK([again count] == count - 1);
+
+        NSMutableArray* owners = [NSMutableArray new];
+        Base* object = [[Derived alloc] initWithSeed:21];
+        [owners addObject:object];
+        [owners addObject:object];
+        object = nil;
+        CHECK(deallocated == before);
+        CHECK([[owners objectAtIndex:1] score] == 1021);
+        owners = nil;
+        CHECK(deallocated == before + 1 && last_deallocated_seed == 21);
+    }
+    return 0;
+}
+#endif
+
 int main(void)
 {
     CHECK(base_loaded == 1 && category_loaded == 2);
@@ -298,5 +372,12 @@ int main(void)
 
     Base* fresh = [Base new];
     CHECK([fresh score] == 0);
-    return lifetime();
+    int status = lifetime();
+#ifdef MACCOMPAT_FOUNDATION
+    if (status == 0)
+    {
+        status = foundation();
+    }
+#endif
+    return status;
 }

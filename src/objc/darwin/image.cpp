@@ -346,11 +346,14 @@ Staged<std::vector<detail::IvarRecord>> ivars(const ImageView& view, std::uintpt
         auto* const offset = view.record<std::int32_t>(ivar.offset, vm_read | vm_write);
         // An all-ones shift means pointer alignment.
         const auto shift = ivar.alignment_shift == ~std::uint32_t{0} ? 3 : ivar.alignment_shift;
-        if (!offset || shift > 12)
+        const auto* const name = ivar.name ? view.string(ivar.name) : "";
+        const auto* const type = ivar.type ? view.string(ivar.type) : "";
+        if (!offset || shift > 12 || ivar.size > max_instance_size)
         {
             return malformed("invalid Objective-C ivar offset or alignment");
         }
-        result.push_back({offset, std::uint32_t{1} << shift});
+        result.push_back(
+            {offset, std::uint32_t{1} << shift, ivar.size, name ? name : "", type ? type : ""});
     }
     return result;
 }
@@ -483,6 +486,26 @@ Staged<detail::StagedImage> stage(const ImageView& view)
         if (auto result = place(index, 0); !result)
         {
             return std::unexpected(std::move(result.error()));
+        }
+    }
+
+    for (const std::string_view section : {"__objc_classrefs", "__objc_superrefs"})
+    {
+        LOGIC_TRY(references, view.pointers<Class>(section));
+        for (auto& reference : *references)
+        {
+            const auto metaclass = [&](const detail::StagedClass& record)
+            {
+                return record.meta == reference;
+            };
+            if (reference && !known(reference) && std::ranges::none_of(image.classes, metaclass))
+            {
+                return malformed("Objective-C class reference names an unknown class");
+            }
+            if (reference)
+            {
+                image.class_references.push_back(&reference);
+            }
         }
     }
 

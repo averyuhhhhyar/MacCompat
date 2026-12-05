@@ -1,0 +1,7 @@
+# Allocations GCC's libobjc (not built by this project) never frees or loses
+# track of. Scoped to its two entry points so that leaks of objects, pools and
+# adapter state are still reported.
+# Class tree nodes built when a library's Objective-C module is loaded.
+leak:__objc_exec_class
+# A private copy of each method name, dropped after the selector is registered.
+leak:class_addMethod

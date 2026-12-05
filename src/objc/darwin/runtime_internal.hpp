@@ -28,6 +28,10 @@ struct IvarRecord
 {
     std::int32_t* offset;
     std::uint32_t alignment;
+    std::uint32_t size;
+    // Empty when the compiler emitted none.
+    const char* name;
+    const char* type;
 };
 
 struct StagedProtocol
@@ -65,6 +69,9 @@ struct StagedImage
     std::vector<const char**> selector_references;
     std::vector<StagedProtocol> protocols;
     std::vector<std::pair<ProtocolPrefix**, std::string_view>> protocol_references;
+    // Non-null __objc_classrefs and __objc_superrefs slots. Each names a class
+    // or metaclass record of this image or an already known class.
+    std::vector<Class*> class_references;
     std::vector<StagedClass> classes;
     std::vector<StagedCategory> categories;
 };
@@ -74,6 +81,8 @@ using LoadCall = std::pair<Class, Imp>;
 // Publishes the image atomically with respect to other runtime users and
 // returns its +load implementations in calling order. Fails without changes
 // on a duplicate class name or an unregistered superclass or category target.
+// A backend whose class objects are not the compiled records rewrites the
+// class references and returns its own class handles.
 std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage& image);
 
 } // namespace logic_compat::objc::darwin::detail

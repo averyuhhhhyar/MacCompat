@@ -93,6 +93,18 @@ class ObjcDarwinFixture : public ::testing::TestWithParam<const char*>
     _exit(*status == 0 ? 0 : 252);
 }
 
+// The standalone runtime uses the compiled record as the class object; the
+// GNU-runtime adapter converts it into a class of its own.
+bool registered_as(const char* name, const ClassObject* record)
+{
+    const auto cls = logic_compat::objc::darwin::lookup_class(name);
+#ifdef LOGIC_TEST_GNUSTEP
+    return cls && cls != record;
+#else
+    return cls == record;
+#endif
+}
+
 [[noreturn]] void register_twice(const char* variant)
 {
     using namespace logic_compat::objc::darwin;
@@ -102,7 +114,7 @@ class ObjcDarwinFixture : public ::testing::TestWithParam<const char*>
     const bool expected = first && first->classes == 3 && first->categories == 1 &&
                           first->protocols == 3 && !second &&
                           second.error().message.find("already registered") != std::string::npos &&
-                          lookup_class("Derived") == class_named(*bound, "Derived");
+                          registered_as("Derived", class_named(*bound, "Derived"));
     if (!expected)
     {
         std::fprintf(stderr, "first %d, second: %s\n", first.has_value(),
