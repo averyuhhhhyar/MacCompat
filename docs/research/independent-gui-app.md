@@ -796,6 +796,23 @@ The generated-stub audit reports 62 strong misses, including the known
 image: 22 in Sloth and 17 in Sparkle. The descriptor tests ran in SDK-free
 guests; Sloth did not open a window.
 
+### Sloth after the libSystem stream-closure export
+
+The [opaque-stream adapter](host-frameworks.md#libsystem-stream-closure)
+resolved Sparkle's `_fclose` and `_fopen` imports and Sloth's `_fwrite`
+and `_fileno` imports. Unmodified Sloth 3.6 (392) under private Xvfb
+exited 1 before `LC_MAIN` at:
+
+```text
+Sparkle: missing strong import _fread from host image /usr/lib/libSystem.B.dylib
+```
+
+The generated-stub audit reports 58 strong misses across the two
+images, including the known `NSLayoutConstraint` false positive.
+It lists 35 libSystem misses: 20 in Sloth and 15 in Sparkle. Stream
+closure and errors were verified by SDK-free guests. Sloth did not
+open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

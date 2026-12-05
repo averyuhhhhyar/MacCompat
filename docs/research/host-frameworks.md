@@ -339,6 +339,28 @@ descriptor preserves the host errno. An out-of-tree syscall injection
 checks one attempt and translation for `EINTR`, `EDQUOT`, `ENOSPC` and
 `EIO`; it does not simulate a filesystem.
 
+## libSystem stream closure
+
+The Intel Sparkle path opens `SystemVersion.plist` with `fopen("r")`
+and passes the resulting pointer to stdio calls, including
+`fseek`, `ftell`, `rewind`, `fread`, and `fclose`.
+MacCompat exposes its host-backed streams as opaque handles for
+`fopen`, `fclose`, `fwrite` and `fileno`. `fopen` supports `r`, `rb`,
+`w` and `wb`. `fclose` takes the stream pointer in RDI and returns
+zero or Darwin EOF (`-1`) in EAX. It flushes buffered output and
+consumes the handle even if flushing fails. Null returns EOF with
+Darwin `EFAULT`. Failures translate errno; success preserves the
+guest errno, and both preserve host errno.
+
+This subset does not support Darwin's `FILE` layout, inlined stdio
+macros, guest cancellation, or foreign or already-consumed handles.
+It does not yet complete Sparkle's read path. The launcher fixture
+checks buffered bytes written on close, descriptor invalidation on
+success and `/dev/full` failure, `ENOSPC`, a read-only open and close,
+and null, missing-path and invalid-mode errors in both fixup formats.
+A full nonblocking pipe in `darwin-io.unit` verifies Linux `EAGAIN`
+translates to Darwin 35 and the descriptor still closes.
+
 ## libSystem descriptor ownership
 
 `fchown`, imported as `_fchown`, takes a signed 32-bit descriptor in EDI
@@ -724,6 +746,7 @@ and some contracts:
 | `arc4random_uniform` | [Unsigned 32-bit bounded randomness from the host](#libsystem-bounded-random-numbers) |
 | `dlsym` | [`RTLD_DEFAULT` over active mapped and declared host exports](#libsystem-dynamic-symbol-lookup) |
 | `fchown` | [Ownership changes on host file and symlink descriptors](#libsystem-descriptor-ownership) |
+| `fopen`, `fclose`, `fwrite`, `fileno` | [Opaque host-backed streams with Darwin errno](#libsystem-stream-closure) |
 | `realloc` | A zero size returns a minimum-sized block, as on Darwin; glibc alone frees and returns null |
 | `getpid`, `write`, `close`, `__error` | `src/darwin/`: the host process and descriptors, with a per-thread Darwin `errno` for `write` and [descriptor close](#libsystem-descriptor-close) |
 | `exit`, `abort` | The host's |

@@ -405,12 +405,30 @@ launcher fixture passed in all three profiles. The network-isolated
 GCC build took 41.09 s with ccache disabled, had no work on a no-op
 rebuild, and passed 29/29 with the revised fixture in 46.15 s.
 
+The `fclose` checkpoint adds opaque `fopen` stream handles with
+`fclose`, `fwrite` and `fileno`. Both fixture encodings verify output
+flush and descriptor closure after success and `ENOSPC`; a unit case
+checks the distinct Darwin `EAGAIN` value and preserved host errno.
+The focused launcher and I/O tests also passed without AppKit.
+Under Xvfb, the unmodified KeepingYouAwake Launcher still reached
+`LC_MAIN` and exited 0.
+The initial Release incremental build took 1.82 s. After the fixture
+and test additions, Ninja recorded 122 ms for `io.cpp` and 10 ms to
+link `macho-run`. Project integer aliases in `include/logic_compat/types.hpp`
+are used in the updated descriptor and stream interfaces.
+A native open/write/close probe using `/dev/null` measured median
+times of 904 ns with libc close and 925 ns with the adapter. The
+median paired difference was 6 ns over nine 20,000-iteration pairs.
+Release, ASan+UBSan with leak detection, TSan, and the clean
+network-isolated GCC build each passed 29/29. The offline build
+took 41.87 s, did no work on a no-op rebuild, and tested in 40.49 s.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-descriptor-ownership-export)
-   past binding. Sparkle now stops at `_fclose`. The updated stub
-   audit identified 39 libSystem gaps across Sloth and Sparkle (stdio,
-   descriptors, `stat`, `sysctl`, Mach time). Foundation's
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sloth-after-the-libsystem-stream-closure-export)
+   past binding. Sparkle now stops at `_fread`. The stub audit lists
+   35 libSystem misses, including stream reads and positioning, paths
+   and descriptors, `stat`, `sysctl`, and Mach time. Foundation's
    `NSLayoutConstraint` already binds to GNUstep's registered class,
    as verified by a separate guest linked against Foundation only.
    `objc_exception_throw` needs the unwinding work in item 3 to be

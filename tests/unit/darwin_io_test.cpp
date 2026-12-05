@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cerrno>
+#include <cstdio>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -110,6 +111,37 @@ TEST(DarwinClose, ReportsBadDescriptorWithoutTouchingHostErrno)
     EXPECT_EQ(host_errno, EINVAL);
     EXPECT_EQ(*logic_compat_darwin_error(), darwin_ebadf);
     *logic_compat_darwin_error() = 0;
+}
+
+TEST(DarwinStreamClose, TranslatesFlushErrorAndStillClosesDescriptor)
+{
+    Pipe pipe;
+    const int capacity = ::fcntl(pipe.writer(), F_GETPIPE_SZ);
+    ASSERT_GT(capacity, 0);
+    const std::vector<char> padding(static_cast<std::size_t>(capacity));
+    ASSERT_EQ(::write(pipe.writer(), padding.data(), padding.size()), capacity);
+
+    const int descriptor = ::dup(pipe.writer());
+    ASSERT_GE(descriptor, 0);
+    auto* const stream = ::fdopen(descriptor, "w");
+    if (!stream)
+    {
+        ::close(descriptor);
+    }
+    ASSERT_NE(stream, nullptr);
+    const auto written = logic_compat::darwin::write_stream("x", 1, 1, stream);
+    *logic_compat_darwin_error() = 123;
+    errno = EINVAL;
+    const int result = logic_compat::darwin::close_stream(stream);
+    const int host_error = errno;
+    const int guest_error = *logic_compat_darwin_error();
+    *logic_compat_darwin_error() = 0;
+    EXPECT_EQ(written, 1U);
+    EXPECT_EQ(result, EOF);
+    EXPECT_EQ(host_error, EINVAL);
+    EXPECT_EQ(guest_error, darwin_eagain);
+    EXPECT_EQ(::fcntl(descriptor, F_GETFD), -1);
+    EXPECT_EQ(errno, EBADF);
 }
 
 TEST(DarwinProcess, GetpidIsTheHostProcess)

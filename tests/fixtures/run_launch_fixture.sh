@@ -32,6 +32,9 @@ mkdir "$scratch/stubs"
     -c "$fixtures/macho_dlsym_app.c" -o "$scratch/dlsym.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_fchown_app.c" -o "$scratch/fchown.o"
+"$clang" -target x86_64-apple-macos13 -O1 -fno-builtin-fopen -fno-builtin-fwrite \
+    -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_fclose_app.c" -o "$scratch/fclose.o"
 
 build() {
     directory=$scratch/$1
@@ -237,6 +240,11 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 0 "$launcher" "$scratch/$name/Dlsym"
     echo "libSystem ($fixups): dlsym from initializer and LC_MAIN verifies guest and host exports and misses"
     check_fchown "$scratch/$name" "$fixups"
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/$name/Fclose" "$scratch/fclose.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 "$launcher" "$scratch/$name/Fclose" "$scratch/$name/buffered-output" "$scratch/absent"
+    test "$(cat "$scratch/$name/buffered-output")" = 'buffered guest output'
+    echo "libSystem ($fixups): fclose flushes output and consumes streams on success and ENOSPC"
 
     # An initializer pointer outside code is refused before any guest code
     # runs: the dependency's initializer would trap.

@@ -549,6 +549,26 @@ existing I/O boundary while guest cancellation is unavailable. No
 Darling code was imported. The project fixture does not exercise
 kqueue, guarded descriptors, or native macOS behavior.
 
+### libSystem stream closure
+
+In [`darling-Libc@c0cd6950`](https://github.com/darlinghq/darling-Libc/tree/c0cd6950468ffbc0b29ef37322badee49da61054),
+`stdio/FreeBSD/fclose.c` rejects null with `EFAULT`, flushes via
+`__sflush`, calls the stream's close callback even after a flush
+error, and releases the stream. `fopen.c`, `fwrite.c`, `fileno.c`,
+and `flags.c` use the same Darwin stdio internals. These sources
+carry Berkeley notices (including the Chris Torek attribution in
+the close implementation); `include/stdio.h` and `include/_stdio.h`
+carry Apple APSL 2.0 and Berkeley notices. The Darwin structure and
+inline macros access fields such as `_flags` and `_file` directly.
+
+The local draft delegates close to host stdio, which is suitable for
+Sparkle's opaque call path. MacCompat uses that approach with its
+existing Darwin errno slot and exports the stream producer and a small
+set of companion calls. No Darling code or headers were imported.
+The Darwin `tests/fflush.c` ENOSPC test uses `darwintest` and a mounted
+disk image; the Linux fixture instead uses `/dev/full`, and a unit
+test uses a nonblocking pipe. No native macOS test was run.
+
 ### libSystem descriptor ownership
 
 At the [`darling-xnu` pin](https://github.com/darlinghq/darling-xnu/tree/49d79c28140d7621df1ee3926d58a8ea78372c26),
