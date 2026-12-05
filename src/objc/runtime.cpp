@@ -183,6 +183,22 @@ MaccompatClass logic_compat_objc_get_class(const char* name)
     return slot == classes.end() ? nullptr : &*slot;
 }
 
+signed char logic_compat_objc_is_subclass(MaccompatClass cls, MaccompatClass ancestor)
+{
+    if (!valid_class(cls) || !cls->registered || !ancestor)
+    {
+        return 0;
+    }
+    for (; cls; cls = cls->superclass)
+    {
+        if (cls == ancestor)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 MaccompatSelector logic_compat_objc_selector(const char* name)
 {
     const auto text = bounded_name(name);
@@ -248,6 +264,22 @@ void logic_compat_objc_dispose_class(MaccompatClass cls)
     {
         *cls = {};
     }
+}
+
+void logic_compat_objc_dispose_class_tree(MaccompatClass root)
+{
+    if (!valid_class(root))
+    {
+        return;
+    }
+    for (auto& cls : classes)
+    {
+        if (cls.superclass == root)
+        {
+            logic_compat_objc_dispose_class_tree(&cls);
+        }
+    }
+    logic_compat_objc_dispose_class(root);
 }
 
 signed char logic_compat_objc_try_send_word(MaccompatObject object, MaccompatSelector selector,
