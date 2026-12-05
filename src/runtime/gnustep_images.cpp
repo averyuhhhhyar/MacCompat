@@ -239,6 +239,11 @@ const std::uint8_t* cf_data_bytes(::id data)
     return data ? message<const std::uint8_t*>(data, "bytes") : nullptr;
 }
 
+long cf_error_code(::id error)
+{
+    return message<long>(error, "code");
+}
+
 std::int32_t iopm_copy_assertions_by_process(const void** assertions_by_pid) noexcept
 {
     constexpr auto bad_argument = static_cast<std::int32_t>(0xe00002c2U);
@@ -313,11 +318,13 @@ struct Tables
         core_foundation.push_back(function("_CFRetain", &::objc_retain));
         core_foundation.push_back(function("_CFRelease", &::objc_release));
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));
+        core_foundation.push_back(function("_CFErrorGetCode", &cf_error_code));
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security_image(),
+            service_management_image(),
             // Sparkle's in-process framework links this library, but its
             // compression calls are in the separate delta-update helper.
             macho::HostImage{

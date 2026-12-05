@@ -26,6 +26,7 @@ the symbols the launcher provides.
 | IOKit | `IOPMCopyAssertionsByProcess` with the [missing power service behavior](#iokit-power-assertions) |
 | ImageIO | With AppKit enabled, [PNG-backed icon sources and PNG destinations](#imageio-icon-export) |
 | Security | [Failure-only adapter](#security-failure-behavior) for the Intel Sparkle imports in Sloth and KeyCastr |
+| ServiceManagement | [Job-service unavailable behavior](#servicemanagement-job-failures) and the system/user domain constants |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -136,6 +137,25 @@ in both Mach-O fixup formats. A separate guest with a strong
 `SecStaticCodeCheckValidity` import was rejected during binding in both
 formats. This tests MacCompat's failure contract. No native macOS comparison
 or end-to-end Sparkle update was run.
+
+## ServiceManagement job failures
+
+The Intel `SMJobSubmit` and `SMJobRemove` entry points return a zero
+`Boolean` in both launchd domains. If requested, the caller receives a
+retained error in `CFErrorDomainLaunchd` with code `7`
+(`kSMErrorServiceUnavailable`). Removal returns immediately for either
+`wait` value. The adapter does not parse, start, or remove jobs or make
+authorization decisions. The two domain exports are pointer-sized slots
+holding Foundation strings with the values used by Darling.
+
+Sparkle reads and releases these errors through CoreFoundation.
+`CFErrorGetCode` sends `code` to a Foundation-backed error and returns a
+signed 64-bit `CFIndex` on Intel. `service-management.fixture` checks both
+domain strings, job submission and removal with and without an error slot,
+the exact error code/domain, and error ownership in both fixup formats.
+`security.fixture` also checks that `CFErrorGetCode` preserves negative
+codes. The unavailable-service path has not been compared against native
+macOS.
 
 ## QuartzCore shape overlays
 

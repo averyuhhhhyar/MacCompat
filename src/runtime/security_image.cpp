@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "host_images_internal.hpp"
 
-#include "../objc/gnu/runtime_api.hpp"
+#include "gnustep_objects.hpp"
 
 #include <array>
 #include <cstdint>
@@ -14,18 +14,6 @@ namespace
 constexpr std::int32_t authorization_invalid_ref = -60002;
 constexpr std::int32_t authorization_internal = -60008;
 constexpr std::int32_t security_unimplemented = -4;
-
-using objc::gnu::message;
-
-::id allocate(const char* class_name)
-{
-    return message<::id>(objc::gnu::as_object(objc::gnu::lookup_class(class_name)), "alloc");
-}
-
-::id make_string(const char* text)
-{
-    return message<::id>(allocate("NSString"), "initWithUTF8String:", text);
-}
 
 template <typename Pointer> void clear_output(Pointer* output) noexcept
 {
@@ -85,9 +73,8 @@ const void* unavailable_transform(const void** error)
     if (error)
     {
         // Security callers release CFError results through the CF adapter.
-        static const ::id domain = make_string("NSOSStatusErrorDomain");
-        *error = message<::id>(allocate("NSError"), "initWithDomain:code:userInfo:", domain,
-                               static_cast<long>(security_unimplemented), ::id{});
+        static const ::id domain = retained_string("NSOSStatusErrorDomain");
+        *error = retained_error(domain, security_unimplemented);
     }
     return nullptr;
 }
@@ -127,9 +114,9 @@ const void* execute_transform(const void*, const void** error)
 
 macho::HostImage security_image()
 {
-    static const ::id sha1 = make_string("SHA1 Digest");
-    static const ::id input = make_string("INPUT");
-    static const ::id output = make_string("OUTPUT");
+    static const ::id sha1 = retained_string("SHA1 Digest");
+    static const ::id input = retained_string("INPUT");
+    static const ::id output = retained_string("OUTPUT");
     static const std::array exports{
         function("_AuthorizationCreate", &authorize),
         function("_AuthorizationCopyRights", &copy_rights),

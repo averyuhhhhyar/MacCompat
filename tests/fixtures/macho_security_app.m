@@ -33,6 +33,7 @@ extern const void* SecTransformExecute(const void*, const void**);
 extern NSString* const kSecDigestSHA1;
 extern NSString* const kSecTransformInputAttributeName;
 extern NSString* const kSecTransformOutputAttributeName;
+extern long CFErrorGetCode(const void*);
 extern void CFRelease(const void*);
 
 static int check_authorization(void)
@@ -89,7 +90,7 @@ static int check_error(const void* result, const void* error)
 {
     NSError* native = (__bridge NSError*)error;
     const int failed =
-        !result && native && [native code] == -4 &&
+        !result && native && [native code] == -4 && CFErrorGetCode(error) == -4 &&
         [[native domain] isEqualToString:[NSString stringWithUTF8String:"NSOSStatusErrorDomain"]];
     if (error)
     {

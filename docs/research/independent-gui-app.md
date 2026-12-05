@@ -325,8 +325,8 @@ these imports as unavailable in both fixup formats. The statuses cannot
 grant rights or produce a successful verification result.
 
 Both unmodified apps exited 1 under Xvfb, with the same result in
-ASan+UBSan (with leak detection) and Release. The first missing dependency
-for both is now:
+ASan+UBSan (with leak detection) and Release. At that checkpoint the first
+missing dependency for both was:
 
 ```text
 Sparkle: missing dependency /System/Library/Frameworks/ServiceManagement.framework/Versions/A/ServiceManagement
@@ -336,6 +336,31 @@ Both Intel Sparkle builds import `SMJobRemove`, `SMJobSubmit`,
 `kSMDomainSystemLaunchd` and `kSMDomainUserLaunchd` from it. Discovery stopped
 before full graph binding or `LC_MAIN`, so only the fixture exercised the
 Security entry points.
+
+### Sparkle after ServiceManagement
+
+The generated `ServiceManagement.tbd` matched the four imports of both
+Sparkle builds exactly. In `InstallerLauncher/SUInstallerLauncher.m`,
+Sparkle checks `SMJobRemove` before trying to register the installer or
+progress job, inspects the error with `CFErrorGetCode`, and checks the
+Boolean result of `SMJobSubmit` before reporting success. The
+[ServiceManagement fixture](host-frameworks.md#servicemanagement-job-failures)
+verifies the unavailable-service result in both domains and both
+fixup formats. It does not launch or remove any helper.
+
+Unmodified Sloth and KeyCastr exited 1 under Xvfb in Release and in
+ASan+UBSan with leak detection. Both stopped at the next dependency,
+before full graph binding or `LC_MAIN`:
+
+```text
+Sparkle: missing dependency /System/Library/Frameworks/SystemConfiguration.framework/Versions/A/SystemConfiguration
+```
+
+The Intel bind tables of both Sparkle builds list
+`SCDynamicStoreCopyConsoleUser` as their only import from this provider.
+Both call it in the root-user installer path, and both quit the installer
+attempt if it returns null. Sparkle 2.7.0 passes UID/GID output slots;
+2.9.6 passes null for both.
 
 ## Gaps as recorded before that run
 

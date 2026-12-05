@@ -14,6 +14,7 @@ template <typename Function> macho::HostSymbol function(std::string_view name, F
 }
 
 [[nodiscard]] macho::HostImage security_image();
+[[nodiscard]] macho::HostImage service_management_image();
 
 // The canonical path NSApplicationMain uses to find the bundle.
 void set_main_executable(const std::filesystem::path& path);

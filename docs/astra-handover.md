@@ -65,6 +65,9 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `security.fixture`: verifies explicit authorization, key import,
   code-signing and transform failures for the Intel Sparkle imports in
   both fixup formats, including the retained error outputs.
+* `service-management.fixture`: verifies that job submission and removal
+  fail in both launchd domains, with retained errors readable through
+  `CFErrorGetCode`, in both fixup formats.
 * `appkit.carbon-layout`: `KCVisualizer`'s five Carbon imports read an XKB
   keyboard-layout snapshot as Intel `uchr` data, then CoreServices
   `UCKeyTranslate` translates the live buffer. Tests cover ownership,
@@ -115,12 +118,20 @@ under 0.01 s and its 17/17 tests took 22.69 s. The incremental ASan build
 took 3.57 s. With GUI support disabled, `objc.fixture`, `launch.fixture`
 and `security.fixture` passed without `DISPLAY`.
 
+At the ServiceManagement checkpoint, ASan+UBSan with leak detection, TSan
+and Release each passed 18/18 under Xvfb. A clean network-isolated dev
+build took 37.42 s at four jobs without ccache; the no-op rebuild took
+under 0.01 s and its 18/18 tests took 23.08 s. The four runtime fixtures
+(`objc`, `launch`, `security`, and `service-management`) also passed with
+GUI support disabled. The incremental ASan build took 3.63 s at four jobs.
+The new fixture, including fresh Release process startup, took a median
+11.0 ms over 16 runs without a display.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-security)
-   past binding. Both now stop at the ServiceManagement dependency of
-   their bundled Sparkle, which imports two job functions and two domain
-   constants.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-servicemanagement)
+   past binding. Both now stop at the SystemConfiguration dependency of
+   their bundled Sparkle, which imports `SCDynamicStoreCopyConsoleUser`.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

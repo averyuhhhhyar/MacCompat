@@ -281,6 +281,23 @@ No Darling code, headers, or dependencies were imported. The adapter reports
 the unsupported operations with Darwin failure values and creates error
 objects with the existing GNUstep Foundation provider.
 
+### ServiceManagement job submission and removal
+
+At the same [Darling parent pin](https://github.com/darlinghq/darling/tree/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/ServiceManagement):
+
+| Source | Implementation and reuse decision |
+|---|---|
+| `ServiceManagement.c`, `include/ServiceManagement/ServiceManagement.h`, `include/ServiceManagement/SMErrors.h` | No in-file license notices; the parent is GPL-3.0-or-later. These define the two exported domain strings, the legacy C ABI and `kSMErrorServiceUnavailable` (`7`). |
+| `SMLegacy.m`, `SMInternal.h`, `SMAppService.m` | GPL-3.0-or-later notices (Lubos Dolezel or the Darling Team). Legacy submission converts a job dictionary to launchd data, removal submits a label and optionally polls, and the shared transport calls `launch_msg`. Darling uses one launchd for both domains and does not enforce authorization for these calls. MacCompat has no launchd and does not adopt that policy. It implements only the unavailable-service result described by `SMLegacy.m`, with no host job operations. |
+| `tests/src/servicemanagement_legacy.m` (relative to the parent repo) | Lubos Dolezel copyright, no in-file license grant. It exercises real launchd operations and records native observations for bad job descriptors. It requires launchd; MacCompat instead tests the no-service ABI with a separate SDK-free guest. |
+
+Darling pins [`darling-corefoundation`](https://github.com/darlinghq/darling-corefoundation/blob/5e72ecad5758ed2cd78338312e0e88760fb31e27/CFError.c)
+at `5e72ecad5758ed2cd78338312e0e88760fb31e27`. Its Apple-origin APSL 2.0
+`CFError.c` dispatches `CFErrorGetCode` to `-[NSError code]` for bridged
+errors, with a separate path for native CF objects. MacCompat only needs
+the Foundation-backed path and uses GNUstep's `NSError`. No upstream source,
+headers or dependencies were imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation
