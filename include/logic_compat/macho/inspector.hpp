@@ -19,7 +19,9 @@ enum class ErrorCode
     not_mach_o,
     malformed,
     unsupported_architecture,
-    unsupported_byte_order
+    unsupported_byte_order,
+    unsupported_mapping,
+    mapping_failed
 };
 
 struct ParseError
@@ -67,6 +69,7 @@ struct Segment
     std::uint32_t maximum_protection;
     std::uint32_t initial_protection;
     std::vector<Section> sections;
+    std::uint32_t flags = 0;
 };
 
 struct DynamicLibrary

@@ -9,6 +9,27 @@ start outside the fixed command fields and terminate inside the command.
 The dyld data extents are checked against the selected slice; their contents
 are not decoded. The inspector does not resolve paths, relocate, or execute code.
 
+### Segment mapping
+
+`logic_compat::macho::map_image` stages a verified Intel executable, dylib,
+or bundle in a move-only Linux mapping. It selects the same slice as the
+inspector and checks segment size, rounding, overlap and protection bits before
+reserving memory. Its 512 MiB limit applies to the full rounded span, including
+gaps and excluding `__PAGEZERO`. File bytes are copied from the selected slice;
+partially backed pages and BSS remain zero-filled. The mapper translates guest
+initial permissions into host protections; gaps stay inaccessible.
+`__PAGEZERO` is validated and omitted from the relocated reservation, so it
+does not protect the host's low addresses.
+
+The API exposes a borrowed host base and a preferred guest base with a uniform
+address delta. It never enters the image. Absolute placement, relocations,
+decryption, shared-cache images, write+execute segments, overlapping host
+pages, and post-fixup `SG_READ_ONLY` sealing are outside this stage. The mapping
+tests check actual host permissions and force a protection failure while
+finalizing the second segment, verifying that both regions are unmapped.
+The Release mapper also staged the SDK-free linked dylib below: guest base
+`0x0`, rounded span `0x3000`, with the Mach-O magic at the returned host base.
+
 ### Independent fixture
 
 From the repository root, with LLVM 21.1.8 tools available:
@@ -63,9 +84,9 @@ the executable and the two named samples were analyzed as Mach-O.
 
 - [x] Select and inspect the actual Intel executable, a bundled framework,
   and a plug-in. No proprietary bytes are fixtures.
-- [ ] Map verified guest ranges with distinct VM and file offsets, a no-access
-  page-zero region, host page rounding, zero-fill and final permissions. Verify
-  this first on controlled inputs, including failure/cleanup paths.
+- [x] Stage verified guest ranges with distinct VM and file offsets, an omitted
+  page-zero guard, host page rounding, zero-fill and initial permissions.
+  Controlled fixtures cover partial-failure cleanup.
 - [ ] Decode x86_64 chained fixups and exports, resolve regular/weak imports,
   and test the observed run-path tokens across an image graph. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve

@@ -146,8 +146,10 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
   commands are reported, not interpreted; this is inspection, not a dyld validator.
 - Strict 8-byte command alignment and exact `sizeofcmds` consumption should be
   checked against real supported binaries before relaxing or expanding policy.
-- C++23 errors do not model Mach/Darwin errno yet. No loader, Objective-C runtime,
-  Foundation, AppKit, graphics or audio compatibility code has been started.
+- The [segment mapper](research/loader-baseline.md#segment-mapping) prepares
+  owned, protected raw images. It does not relocate, bind or transfer control.
+  C++23 errors do not model Mach/Darwin errno. Objective-C, Foundation, AppKit,
+  graphics and audio compatibility have not started.
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.
 

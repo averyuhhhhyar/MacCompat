@@ -58,7 +58,7 @@ option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
 add_subdirectory(third_party)
 
-add_library(logic_macho src/loader/macho_inspector.cpp)
+add_library(logic_macho src/loader/macho_inspector.cpp src/loader/macho_mapping.cpp)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PRIVATE logic_warnings logic_options)
 
@@ -80,9 +80,15 @@ target_link_libraries(macho-inspect
     PRIVATE logic_warnings logic_options logic_macho logic_logging)
 
 if(BUILD_TESTING)
-    add_executable(macho-inspector-unit-tests tests/unit/macho_inspector_test.cpp)
+    add_executable(macho-inspector-unit-tests
+        tests/unit/macho_inspector_test.cpp tests/unit/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests
         PRIVATE logic_warnings logic_options logic_macho GTest::gtest_main)
+    if(BUILD_SHARED_LIBS)
+        # The linker can only wrap references linked into the test executable.
+        target_sources(macho-inspector-unit-tests PRIVATE src/loader/macho_mapping.cpp)
+    endif()
+    target_link_options(macho-inspector-unit-tests PRIVATE "LINKER:--wrap=mprotect")
     add_test(NAME macho-inspector.unit COMMAND macho-inspector-unit-tests)
     set_tests_properties(macho-inspector.unit PROPERTIES LABELS "fast;unit")
 

@@ -46,3 +46,20 @@ Apple Mach-O layouts and Clang blocks. They were used as behavioral references;
 no code or headers were imported. The inspector extends its existing bounded
 byte readers instead. See the [loader baseline](loader-baseline.md) for
 independent comparisons with real images.
+
+## Segment mapping
+
+The pinned Darling [`mldr/loader.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/startup/mldr/loader.c)
+has no file-local license notice; the parent project distributes it under its GPL
+license. Its `load` routine depends on `mldr.c`'s two-pass architecture macros,
+Mach-O headers, and patched dyld startup state. It skips `__PAGEZERO`, adds
+the slice offset, and explicitly zeros the tail of a partially backed page
+before mapping the rest of BSS. The executable segment protection policy is
+described there as a workaround.
+
+MacCompat adopts the segment and zero-fill semantics with an independent
+implementation using the existing byte parser. A single anonymous reservation
+allows exact copying and rollback without fixed address replacement or an open
+file descriptor. No Darling code or headers were copied. Segment flag values
+were checked against [`xnu-8796.121.2` `loader.h`](https://github.com/apple-oss-distributions/xnu/blob/xnu-8796.121.2/EXTERNAL_HEADERS/mach-o/loader.h)
+(Apple APSL 2.0); only layout facts were used.

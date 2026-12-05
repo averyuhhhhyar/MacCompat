@@ -595,6 +595,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             segment.file_size = read_u64(command_view, 48, ByteOrder::little);
             segment.maximum_protection = read_u32(command_view, 56, ByteOrder::little);
             segment.initial_protection = read_u32(command_view, 60, ByteOrder::little);
+            segment.flags = read_u32(command_view, 68, ByteOrder::little);
             if (!contains(slice.size(), segment.file_offset, segment.file_size))
             {
                 return std::unexpected(malformed("segment file extent exceeds slice bounds",
