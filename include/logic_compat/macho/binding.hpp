@@ -24,6 +24,14 @@ struct Initializer
 
 using InitializerPlan = std::expected<std::vector<Initializer>, ParseError>;
 
+struct MainEntry
+{
+    std::uint64_t target_offset;
+    std::uint64_t stack_size;
+};
+
+using MainEntryPlan = std::expected<std::optional<MainEntry>, ParseError>;
+
 class BoundGraph
 {
   public:
@@ -45,16 +53,23 @@ class BoundGraph
     {
         return initializers_;
     }
+    // A non-executable graph has no main entry. This metadata does not create
+    // a guest stack or transfer control, and is independent of the initializer plan.
+    [[nodiscard]] const MainEntryPlan& main_entry() const noexcept
+    {
+        return main_entry_;
+    }
 
   private:
     friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
                                                             const std::filesystem::path&);
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
-               InitializerPlan initializers) noexcept;
+               InitializerPlan initializers, MainEntryPlan main_entry) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
     InitializerPlan initializers_;
+    MainEntryPlan main_entry_;
 };
 
 // Discovers and stages the supported acyclic graph. Mapping indices match graph

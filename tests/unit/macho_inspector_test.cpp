@@ -485,11 +485,18 @@ TEST(MachOInspector, ParsesMainEntryPointCommand)
     auto fixture = make_thin();
     put_u32(fixture.bytes, segment_command_offset, 0x80000028);
     put_u64(fixture.bytes, segment_command_offset + 8, 0x120);
-    put_u64(fixture.bytes, segment_command_offset + 16, 0);
+    put_u64(fixture.bytes, segment_command_offset + 16, 0x8000);
     const auto result = inspect_bytes(fixture.bytes);
     ASSERT_TRUE(result) << result.error().message;
     EXPECT_TRUE(result->has_main_entry_point);
     EXPECT_EQ(result->main_entry_point, 0x120);
+    EXPECT_EQ(result->main_stack_size, 0x8000);
+
+    put_u32(fixture.bytes, dylib_command_offset, 0x80000028);
+    const auto duplicate = inspect_bytes(fixture.bytes);
+    ASSERT_FALSE(duplicate);
+    EXPECT_EQ(duplicate.error().code, ErrorCode::malformed);
+    EXPECT_EQ(duplicate.error().offset, dylib_command_offset);
 }
 
 TEST(MachOInspector, RejectsInvalidSegmentAndSectionExtents)

@@ -49,7 +49,7 @@ void print_inspection(const logic_compat::macho::Inspection& inspection)
 
     if (inspection.has_main_entry_point)
     {
-        std::cout << "Entry point file offset: 0x" << std::hex << inspection.main_entry_point
+        std::cout << "Entry point image offset: 0x" << std::hex << inspection.main_entry_point
                   << std::dec << '\n';
     }
 

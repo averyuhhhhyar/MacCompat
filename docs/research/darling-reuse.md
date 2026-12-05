@@ -152,3 +152,18 @@ Intel C ABI passes these integer and pointer arguments like the Linux
 x86-64 C ABI. The fixture test uses synthetic argument vectors and an
 opaque, null `ProgramVars` pointer; it neither copies Darling code nor
 implements Darwin process variables, libSystem, or notification hooks.
+
+## Intel `LC_MAIN` startup
+
+At the same dyld pin, `dyld3/MachOAnalyzer.cpp` (`getEntry`) treats
+`LC_MAIN.entryoff` as an offset from the preferred image base and
+distinguishes it from `LC_UNIXTHREAD`. [`src/dyld2.cpp`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/dyld2.cpp)
+resolves `main` and selects libdyld's start glue.
+[`src/dyldStartup.S`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/dyldStartup.S)
+passes `argc`, `argv`, `envp` and the Apple vector in Intel integer argument
+registers, and [`src/start_glue.S`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/start_glue.S)
+passes the returned integer to `exit`. These are Apple-origin APSL 2.0
+files. The parent `mldr/loader.c` forwards startup to the Mach-O dynamic
+linker and uses the stack-size field; it does not directly invoke `LC_MAIN`.
+MacCompat reuses neither bootstrap nor exit glue. The fixture child makes
+the matching x86-64 C call on its host stack and observes the return value.

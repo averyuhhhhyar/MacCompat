@@ -19,4 +19,19 @@ MACCOMPAT_FIXTURE_INITIALIZER(maccompat_root_init)
                                ? 20
                                : 0;
 }
+
+#ifdef MACCOMPAT_GRAPH_EXECUTABLE
+int maccompat_fixture_main(int argc, const char* argv[], const char* envp[], const char* apple[])
+{
+    if (argc != 2 || !argv || !argv[0] || argv[0][0] != 'f' || !argv[1] || argv[1][0] != 'e' ||
+        argv[2] || !envp || !envp[0] || envp[0][0] != 'e' || envp[1] || !apple || !apple[0] ||
+        apple[0][0] != 'a' || apple[1] || maccompat_root_tail[-5] != 43 ||
+        maccompat_root_middle[-7] != 18 || maccompat_root_state != 20)
+    {
+        return 1;
+    }
+    maccompat_root_state = 21;
+    return 73;
+}
+#endif
 #endif

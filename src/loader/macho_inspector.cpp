@@ -33,6 +33,7 @@ constexpr std::uint32_t fat_cigam_64 = 0xbfbafeca;
 constexpr std::uint32_t cpu_type_x86_64 = 0x01000007;
 constexpr std::uint32_t lc_segment_64 = 0x19;
 constexpr std::uint32_t lc_symtab = 0x02;
+constexpr std::uint32_t lc_unixthread = 0x05;
 constexpr std::uint32_t lc_load_dylib = 0x0c;
 constexpr std::uint32_t lc_id_dylib = 0x0d;
 constexpr std::uint32_t lc_load_dylinker = 0x0e;
@@ -795,8 +796,17 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 return std::unexpected(
                     malformed("truncated entry-point command", slice_file_offset + command_offset));
             }
+            if (inspection.has_main_entry_point)
+            {
+                return std::unexpected(
+                    malformed("duplicate LC_MAIN command", slice_file_offset + command_offset));
+            }
             inspection.has_main_entry_point = true;
             inspection.main_entry_point = read_u64(command_view, 8, ByteOrder::little);
+            inspection.main_stack_size = read_u64(command_view, 16, ByteOrder::little);
+            break;
+        case lc_unixthread:
+            inspection.has_thread_entry = true;
             break;
         case lc_routines:
         case lc_routines_64:

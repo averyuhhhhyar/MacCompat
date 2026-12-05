@@ -56,7 +56,8 @@ std::optional<std::uint64_t> symbol_offset(const logic_compat::macho::Inspection
     return symbol->value - mapping.guest_base();
 }
 
-bool locate_fixture_symbols(const BoundGraph& bound, Sentinels& sentinels, Offsets& offsets)
+bool locate_fixture_symbols(const BoundGraph& bound, Sentinels& sentinels, Offsets& offsets,
+                            std::string_view root_name = fixtures.back().filename)
 {
     if (bound.mappings().size() != fixtures.size())
     {
@@ -66,7 +67,8 @@ bool locate_fixture_symbols(const BoundGraph& bound, Sentinels& sentinels, Offse
     {
         const auto& fixture = fixtures[index];
         const auto& path = bound.graph().images[fixture.index].path;
-        if (path.filename() != fixture.filename)
+        const auto expected_name = fixture.index == 0 ? root_name : fixture.filename;
+        if (path.filename() != expected_name)
         {
             return false;
         }
@@ -194,6 +196,95 @@ TEST(MachOInitializerFixtureDeathTest, RejectsInvalidPlanBeforeCallingAnyInitial
     ASSERT_EXIT(std::_Exit(run_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "invalid plan rejected; sentinels stayed 42,17,19");
     std::cout << "Child rejected invalid plan: 42,17,19 unchanged\n";
+}
+
+std::optional<int> invoke_fixture_main(const BoundGraph& bound, const Sentinels& sentinels,
+                                       const Offsets& offsets)
+{
+    const auto& entry = bound.main_entry();
+    if (!entry || !*entry || (*entry)->stack_size != 0)
+    {
+        return std::nullopt;
+    }
+    const auto& mapping = bound.mappings().front();
+    const auto image = logic_compat::macho::inspect_file(bound.graph().images.front().path,
+                                                         {.collect_symbols = true});
+    if (!image ||
+        symbol_offset(*image, mapping, "_maccompat_fixture_main") != (*entry)->target_offset ||
+        !invoke_fixture_plan(bound, sentinels, offsets))
+    {
+        return std::nullopt;
+    }
+    using Entry = int (*)(int, const char**, const char**, const char**);
+    const char* argv[]{"fixture", "entry", nullptr};
+    const char* envp[]{"environment", nullptr};
+    const char* apple[]{"apple", nullptr};
+    auto* const target = mapping.host_base() + (*entry)->target_offset;
+    return reinterpret_cast<Entry>(target)(2, argv, envp, apple);
+}
+
+int run_main_case(bool invalid)
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    if (!directory)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto root = std::filesystem::path(directory) / (invalid ? "invalid-entry" : "startup");
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_main", root);
+    if (!bound)
+    {
+        std::cerr << bound.error().message << '\n';
+        return EXIT_FAILURE;
+    }
+    Sentinels sentinels{};
+    Offsets offsets{};
+    if (!locate_fixture_symbols(*bound, sentinels, offsets, "graph_main") ||
+        sentinel_values(sentinels) != initial_values)
+    {
+        return EXIT_FAILURE;
+    }
+    const auto result = invoke_fixture_main(*bound, sentinels, offsets);
+    if (invalid)
+    {
+        if (result || bound->main_entry() ||
+            bound->main_entry().error().code != ErrorCode::malformed ||
+            bound->main_entry().error().message.find("LC_MAIN target is outside") ==
+                std::string::npos ||
+            !bound->initializers() || bound->initializers()->size() != fixtures.size() ||
+            sentinel_values(sentinels) != initial_values)
+        {
+            return EXIT_FAILURE;
+        }
+        std::cerr << "invalid LC_MAIN rejected; sentinels stayed 42,17,19\n";
+        return EXIT_SUCCESS;
+    }
+    if (!result || sentinel_values(sentinels) != Values{43, 18, 21})
+    {
+        if (!bound->main_entry())
+        {
+            std::cerr << bound->main_entry().error().message << '\n';
+        }
+        return EXIT_FAILURE;
+    }
+    std::cerr << "after tail, middle, and root initializers, LC_MAIN returned " << *result << '\n';
+    return *result;
+}
+
+TEST(MachOInitializerFixtureDeathTest, ReachesExecutableMainAfterInitializers)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_main_case(false)), ::testing::ExitedWithCode(73),
+                "after tail, middle, and root initializers, LC_MAIN returned 73");
+    std::cout << "Child observed fixture LC_MAIN return status 73 after all initializers\n";
+}
+
+TEST(MachOInitializerFixtureDeathTest, RejectsInvalidMainBeforeRunningInitializers)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(run_main_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "invalid LC_MAIN rejected; sentinels stayed 42,17,19");
+    std::cout << "Child rejected invalid LC_MAIN: 42,17,19 unchanged\n";
 }
 
 } // namespace

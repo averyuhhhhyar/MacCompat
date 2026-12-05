@@ -845,10 +845,66 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     return BoundImage(std::move(provider.mapping_), std::move(*consumer));
 }
 
+namespace
+{
+
+MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mapping)
+{
+    if (image.file_type != "executable")
+    {
+        return std::nullopt;
+    }
+    if (!image.has_main_entry_point || image.has_thread_entry)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_entry_point, image.slice_offset,
+                                          "executable needs LC_MAIN without LC_UNIXTHREAD"});
+    }
+    constexpr std::uint32_t instruction_flags = 0x80000400; // PURE_INSTRUCTIONS | SOME_INSTRUCTIONS
+    const auto offset = image.main_entry_point;
+    const auto guest_base = mapping.guest_base();
+    if (offset != 0 && offset < mapping.size())
+    {
+        for (const auto& segment : image.segments)
+        {
+            if ((segment.initial_protection & vm_execute) == 0 ||
+                segment.virtual_address < guest_base)
+            {
+                continue;
+            }
+            const auto begin = segment.virtual_address - guest_base;
+            if (offset < begin || !fits(segment.file_size, offset - begin, 1))
+            {
+                continue;
+            }
+            for (const auto& section : segment.sections)
+            {
+                if (!section.has_file_contents || (section.flags & instruction_flags) == 0 ||
+                    section.segment_name != segment.name ||
+                    section.address < segment.virtual_address)
+                {
+                    continue;
+                }
+                const auto section_offset = section.address - segment.virtual_address;
+                if (fits(segment.file_size, section_offset, section.size) &&
+                    section.file_offset == segment.file_offset + section_offset &&
+                    offset - begin >= section_offset &&
+                    fits(section.size, offset - begin - section_offset, 1))
+                {
+                    return MainEntry{offset, image.main_stack_size};
+                }
+            }
+        }
+    }
+    return std::unexpected(ParseError{ErrorCode::malformed, image.slice_offset,
+                                      "LC_MAIN target is outside file-backed executable code"});
+}
+
+} // namespace
+
 BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
-                       InitializerPlan initializers) noexcept
+                       InitializerPlan initializers, MainEntryPlan main_entry) noexcept
     : graph_(std::move(graph)), mappings_(std::move(mappings)),
-      initializers_(std::move(initializers))
+      initializers_(std::move(initializers)), main_entry_(std::move(main_entry))
 {
 }
 
@@ -863,6 +919,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     InitializerPlan initializers;
+    MainEntryPlan main_entry;
     std::uint64_t remaining_span = max_image_span;
     for (const auto index : sources.staging_order)
     {
@@ -914,6 +971,14 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                 initializers = with_path(std::move(plan.error()));
             }
         }
+        if (index == 0)
+        {
+            main_entry = plan_main_entry(image, *mapping);
+            if (!main_entry)
+            {
+                main_entry = with_path(std::move(main_entry.error()));
+            }
+        }
         remaining_span -= mapping->size();
         staged[index].emplace(std::move(*mapping));
     }
@@ -923,7 +988,8 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     {
         mappings.push_back(std::move(*mapping));
     }
-    return BoundGraph(std::move(*graph), std::move(mappings), std::move(initializers));
+    return BoundGraph(std::move(*graph), std::move(mappings), std::move(initializers),
+                      std::move(main_entry));
 }
 
 } // namespace logic_compat::macho

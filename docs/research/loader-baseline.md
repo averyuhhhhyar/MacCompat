@@ -278,7 +278,32 @@ ASAN_OPTIONS=exitcode=86 UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
 Set `LOGIC_FIXTURE_LD64` to the path to `ld64.lld` if it is outside `PATH`.
 The host loader and harness are instrumented in this run; the SDK-free
 guest fixture code is not. Both child cases also pass in an optimized
-Release host build. The library still exposes only the initializer plan.
+Release host build. The library provides metadata plans and leaves invocation
+to the test harness.
+
+### Fixture `LC_MAIN` execution
+
+The same opt-in test also links `graph_main` as an Intel Mach-O executable
+with `-e _maccompat_fixture_main -fixup_chains`, using the two fixture dylibs.
+It needs no Apple SDK or libSystem. `BoundGraph::main_entry()` reports the
+image-relative target and requested stack size for executable roots. It
+requires an unambiguous `LC_MAIN` without `LC_UNIXTHREAD` and checks that the
+target lies in a file-backed instruction section of an executable segment.
+Dylib roots have no main entry. An invalid entry does not invalidate the
+mapping or the separate initializer plan.
+
+The test child matches the validated entry to the fixture symbol before
+invoking any guest code. After the three initializers finish, it calls the
+entry with synthetic `argc`, `argv`, `envp` and Apple arguments on the host
+stack. The entry checks its four arguments and observes the initialized
+dependency state through bound imports. It changes the root sentinel to
+`21` and returns `73`; GoogleTest verifies that actual child exit status.
+A copy whose `LC_MAIN` points into the mapped Mach-O header rejects startup
+before calling any initializer, leaving `42,17,19` unchanged.
+
+This is fixture startup inside an existing Linux process. The test does not
+load the declared `/usr/lib/dyld`, create a Darwin stack, run terminators,
+provide Darwin runtime services, or start Logic Pro.
 
 ### Metadata fuzzing
 
@@ -367,6 +392,8 @@ the executable and the two named samples were analyzed as Mach-O.
 - [x] Apply ordinal-based binds across a controlled acyclic graph.
 - [x] Discover dependency-first initializer metadata for the controlled graph.
 - [x] Invoke the SDK-free fixture initializers in a dedicated test child.
+- [x] Reach the SDK-free executable's `LC_MAIN` after its initializers and
+  observe its return status.
 - [ ] Implement additional path policies and runtime contracts. System paths
   including `libSystem`, the Objective-C runtime and Swift dylibs must resolve
   to compatible implementations before running this application.

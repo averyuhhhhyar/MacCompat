@@ -26,21 +26,37 @@ middle=$bundle/sub/graph_middle.dylib
     -install_name @rpath/graph_root.dylib -rpath @loader_path/lib \
     -o "$bundle/graph_root.dylib" "$scratch/root.o" "$tail" "$middle"
 
+startup=$scratch/startup
+mkdir "$startup"
+cp -R -- "$bundle/lib" "$bundle/sub" "$startup/"
+"$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+    -DMACCOMPAT_GRAPH_INITIALIZERS -DMACCOMPAT_GRAPH_EXECUTABLE \
+    -c "$fixtures/macho_graph_root.c" -o "$scratch/main.o"
+"$linker" -arch x86_64 -platform_version macos 13.0 13.0 -fixup_chains \
+    -e _maccompat_fixture_main -rpath @loader_path/lib -o "$startup/graph_main" \
+    "$scratch/main.o" "$tail" "$middle"
+
 cp -R -- "$bundle" "$scratch/invalid"
-"$python" - "$scratch/invalid/graph_root.dylib" <<'PY'
+cp -R -- "$startup" "$scratch/invalid-entry"
+"$python" - "$scratch/invalid/graph_root.dylib" "$scratch/invalid-entry/graph_main" <<'PY'
 import pathlib
 import struct
 import sys
 
-# Mutate only the freshly linked root's single initializer offset.
+def commands(image):
+    magic, cpu, _, _, count = struct.unpack_from("<5I", image)
+    assert (magic, cpu) == (0xfeedfacf, 0x01000007)
+    command = 32
+    for _ in range(count):
+        kind, size = struct.unpack_from("<II", image, command)
+        yield kind, command
+        command += size
+
+# Mutate only the freshly linked images, one field in each.
 file = pathlib.Path(sys.argv[1])
 image = bytearray(file.read_bytes())
-magic, cpu, _, _, count = struct.unpack_from("<5I", image)
-assert (magic, cpu) == (0xfeedfacf, 0x01000007)
-command = 32
 tables = []
-for _ in range(count):
-    kind, size = struct.unpack_from("<II", image, command)
+for kind, command in commands(image):
     if kind == 0x19:
         sections, = struct.unpack_from("<I", image, command + 64)
         for index in range(sections):
@@ -49,9 +65,16 @@ for _ in range(count):
                 table_size, offset = struct.unpack_from("<QI", image, section + 40)
                 assert table_size == 4
                 tables.append(offset)
-    command += size
 assert len(tables) == 1
 struct.pack_into("<I", image, tables[0], 0xffffffff)
+file.write_bytes(image)
+
+file = pathlib.Path(sys.argv[2])
+image = bytearray(file.read_bytes())
+entries = [offset for kind, offset in commands(image) if kind == 0x80000028]
+assert len(entries) == 1
+# Offset 1 is mapped by __TEXT, but lies in the Mach-O header, not in code.
+struct.pack_into("<Q", image, entries[0] + 8, 1)
 file.write_bytes(image)
 PY
 

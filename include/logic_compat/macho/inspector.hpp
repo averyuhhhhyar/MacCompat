@@ -30,7 +30,8 @@ enum class ErrorCode
     unsupported_dependency,
     dependency_cycle,
     dependency_limit,
-    unsupported_initializer
+    unsupported_initializer,
+    unsupported_entry_point
 };
 
 struct ParseError
@@ -145,6 +146,8 @@ struct Inspection
     std::optional<LinkEditData> exports_trie;
     std::optional<std::string> dynamic_linker;
     bool has_legacy_initializer = false;
+    std::uint64_t main_stack_size = 0;
+    bool has_thread_entry = false;
 };
 
 struct Options
