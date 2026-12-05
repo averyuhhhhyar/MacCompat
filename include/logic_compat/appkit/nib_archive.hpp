@@ -26,7 +26,7 @@ struct NibValue
         float32,
         float64,
         data,
-        nil,
+        null,
         object
     };
 

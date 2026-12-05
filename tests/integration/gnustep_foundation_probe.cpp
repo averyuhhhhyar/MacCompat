@@ -1,9 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Evidence for docs/research/framework-strategy.md: GCC-compiled C++ can drive
-// the system GNUstep Foundation purely through the GNU Objective-C runtime's C
-// API, which is how an Apple-ABI guest adapter would reach it.
-#include <objc/message.h>
-#include <objc/runtime.h>
+// GCC-compiled C++ drives the vendored GNUstep Foundation purely through the
+// runtime's C API, which is how the Apple-ABI guest adapter reaches it.
+#include "../../src/objc/gnu/runtime_api.hpp"
 
 #include <algorithm>
 #include <string>
@@ -41,7 +39,7 @@ Result send(id receiver, const char* selector, Arguments... arguments)
 
 id class_object(const char* name)
 {
-    return reinterpret_cast<id>(objc_getClass(name));
+    return logic_compat::objc::gnu::as_object(logic_compat::objc::gnu::lookup_class(name));
 }
 
 std::string text(id string)
@@ -99,14 +97,16 @@ long token(id self, SEL)
 void dealloc(id self, SEL name)
 {
     ++deallocated;
-    const auto inherited = class_getMethodImplementation(objc_getClass("NSObject"), name);
+    const auto inherited =
+        class_getMethodImplementation(logic_compat::objc::gnu::lookup_class("NSObject"), name);
     typed<void(id, SEL)>(inherited)(self, name);
 }
 
 // A guest class would be registered this way from its compiled metadata.
 TEST_F(GnustepFoundation, ARuntimeCreatedSubclassIsAnOrdinaryFoundationObject)
 {
-    const Class created = objc_allocateClassPair(objc_getClass("NSObject"), "MCProbeDelegate", 0);
+    const Class created = objc_allocateClassPair(logic_compat::objc::gnu::lookup_class("NSObject"),
+                                                 "MCProbeDelegate", 0);
     ASSERT_NE(created, nullptr);
     ASSERT_TRUE(class_addIvar(created, "_token", sizeof(long), 3, "q"));
     ASSERT_TRUE(
@@ -116,7 +116,7 @@ TEST_F(GnustepFoundation, ARuntimeCreatedSubclassIsAnOrdinaryFoundationObject)
         class_addMethod(created, sel_registerName("dealloc"), untyped(&dealloc), "v16@0:8"));
     objc_registerClassPair(created);
 
-    EXPECT_EQ(objc_getClass("MCProbeDelegate"), created);
+    EXPECT_EQ(logic_compat::objc::gnu::lookup_class("MCProbeDelegate"), created);
     EXPECT_EQ(class_getInstanceSize(created), 16);
     EXPECT_EQ(ivar_getOffset(class_getInstanceVariable(created, "_token")), 8);
     const id object = send<id>(send<id>(reinterpret_cast<id>(created), "alloc"), "init");

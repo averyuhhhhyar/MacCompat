@@ -1,0 +1,7 @@
+# Lock-order inversions ThreadSanitizer reports inside the vendored libobjc2
+# between its selector-table lock and its runtime lock (dtable.c
+# objc_resize_dtables against selector_table.cc). They are upstream's, occur
+# on one thread during class loading, and are tracked in DEFECTS.md. Only
+# lock-order reports whose stack is in that library are suppressed; data
+# races there and all reports in project code remain enabled.
+deadlock:libobjc.so

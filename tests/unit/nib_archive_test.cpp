@@ -49,7 +49,7 @@ TEST(NibArchive, DecodesObjectsKeysAndEveryValueTypeWritten)
     EXPECT_EQ(objects[1].find("NSVisible")->type, Type::boolean_false);
     EXPECT_EQ(objects[1].find("NSCount")->integer, -7);
     EXPECT_EQ(objects[1].find("NSScale")->real, 2.5);
-    EXPECT_EQ(objects[1].find("NSNothing")->type, Type::nil);
+    EXPECT_EQ(objects[1].find("NSNothing")->type, Type::null);
     EXPECT_EQ(objects[1].find("NSMissing"), nullptr);
     EXPECT_EQ(objects[2].find("NSInitializeWithInit")->integer, 1);
     const auto* name = objects[3].find("NS.bytes");

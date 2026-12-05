@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "gnustep_appkit.hpp"
 
+#include "../objc/gnu/runtime_api.hpp"
+
 #include <logic_compat/appkit/nib_archive.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/runtime/bundle.hpp>
-
-#include <objc/message.h>
-#include <objc/runtime.h>
 
 #include <cstdlib>
 #include <fstream>
@@ -35,18 +34,12 @@ std::vector<Object>& nib_objects()
     return *objects;
 }
 
-template <typename Result, typename... Arguments>
-Result message(Object receiver, const char* name, Arguments... arguments)
-{
-    const ::SEL selector = sel_registerName(name);
-    const auto implementation = reinterpret_cast<void (*)()>(objc_msg_lookup(receiver, selector));
-    return reinterpret_cast<Result (*)(Object, ::SEL, Arguments...)>(implementation)(
-        receiver, selector, arguments...);
-}
+using objc::gnu::implementation;
+using objc::gnu::message;
 
 Object class_object(const char* name)
 {
-    return reinterpret_cast<Object>(objc_lookUpClass(name));
+    return reinterpret_cast<Object>(objc::gnu::lookup_class(name));
 }
 
 bool responds(Object object, const char* name)
@@ -59,11 +52,6 @@ Object string(std::string_view text)
     return message<Object>(message<Object>(class_object("NSString"), "alloc"),
                            "initWithBytes:length:encoding:", text.data(), text.size(),
                            utf8_encoding);
-}
-
-template <typename Function> IMP implementation(Function* function)
-{
-    return reinterpret_cast<IMP>(reinterpret_cast<void (*)()>(function));
 }
 
 Object& delegate_of(Object application)
@@ -295,7 +283,7 @@ class NibLoader
             return nullptr;
         }
         const auto class_name = text(record, "NSClassName");
-        const auto cls = class_name ? objc_lookUpClass(class_name->c_str()) : nullptr;
+        const auto cls = class_name ? objc::gnu::lookup_class(class_name->c_str()) : nullptr;
         Object created = nullptr;
         if (index == root_)
         {
@@ -317,7 +305,7 @@ class NibLoader
         {
             const auto* const plain = record.find("NSInitializeWithInit");
             const auto original = text(record, "NSOriginalClassName");
-            const auto base = original ? objc_lookUpClass(original->c_str()) : nullptr;
+            const auto base = original ? objc::gnu::lookup_class(original->c_str()) : nullptr;
             auto ancestor = cls;
             while (ancestor && ancestor != base)
             {
@@ -420,8 +408,8 @@ int application_main(int, const char**)
         return EXIT_FAILURE;
     }
     const std::string principal = *info ? (*info)->principal_class : "NSApplication";
-    auto cls = objc_lookUpClass(principal.c_str());
-    for (auto ancestor = cls; ancestor != objc_lookUpClass("NSApplication");
+    auto cls = objc::gnu::lookup_class(principal.c_str());
+    for (auto ancestor = cls; ancestor != objc::gnu::lookup_class("NSApplication");
          ancestor = class_getSuperclass(ancestor))
     {
         if (!ancestor)
@@ -448,7 +436,7 @@ void set_application_executable(const std::filesystem::path& executable)
 
 void append_gnustep_appkit(std::vector<macho::HostSymbol>& symbols, std::deque<std::string>& names)
 {
-    const auto root = objc_lookUpClass("NSObject");
+    const auto root = objc::gnu::lookup_class("NSObject");
     const auto export_class = [&](::Class cls)
     {
         const std::string name = class_getName(cls);

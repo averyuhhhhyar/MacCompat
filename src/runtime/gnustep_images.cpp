@@ -3,15 +3,12 @@
 #include "host_images_internal.hpp"
 
 #include "../appkit/gnustep_appkit.hpp"
-#include "../objc/gnu/blocks.hpp"
+#include "../objc/gnu/runtime_api.hpp"
 
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/runtime/bundle.hpp>
 #include <logic_compat/runtime/launch.hpp>
-
-#include <objc/message.h>
-#include <objc/runtime.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -24,18 +21,12 @@ namespace
 
 ::id main_bundle;
 
-template <typename Result, typename... Arguments>
-Result message(::id receiver, const char* name, Arguments... arguments)
-{
-    const ::SEL selector = sel_registerName(name);
-    const auto implementation = reinterpret_cast<void (*)()>(objc_msg_lookup(receiver, selector));
-    return reinterpret_cast<Result (*)(::id, ::SEL, Arguments...)>(implementation)(
-        receiver, selector, arguments...);
-}
+using objc::gnu::implementation;
+using objc::gnu::message;
 
 ::id class_object(const char* name)
 {
-    return reinterpret_cast<::id>(objc_lookUpClass(name));
+    return reinterpret_cast<::id>(objc::gnu::lookup_class(name));
 }
 
 [[noreturn]] void dyld_stub_binder()
@@ -60,11 +51,6 @@ Result message(::id receiver, const char* name, Arguments... arguments)
 template <typename Function> macho::HostSymbol function(std::string_view name, Function* target)
 {
     return {name, reinterpret_cast<std::uintptr_t>(target), 0};
-}
-
-template <typename Function> IMP implementation(Function* target)
-{
-    return reinterpret_cast<IMP>(reinterpret_cast<void (*)()>(target));
 }
 
 // What clang emits for an @"…" literal: static storage whose isa is bound to
@@ -125,7 +111,7 @@ unsigned long unlimited(::id, ::SEL)
 ::Class define()
 {
     const auto cls =
-        objc_allocateClassPair(objc_lookUpClass("NSString"), "__NSCFConstantString", 0);
+        objc_allocateClassPair(objc::gnu::lookup_class("NSString"), "__NSCFConstantString", 0);
     const auto add = [&](const char* name, IMP method, const char* types)
     {
         class_addMethod(cls, sel_registerName(name), method, types);
@@ -158,8 +144,18 @@ struct Tables
         appkit::append_gnustep_appkit(appkit, names);
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         system.push_back(function("__Unwind_Resume", &unwind_resume));
-        const auto blocks = objc::gnu::block_symbols();
-        system.insert(system.end(), blocks.begin(), blocks.end());
+        // libobjc2's block runtime and classes follow the Apple block ABI.
+        system.push_back(function("__Block_copy", &::_Block_copy));
+        system.push_back(function("__Block_release", &::_Block_release));
+        system.push_back(function("__Block_object_assign", &::_Block_object_assign));
+        system.push_back(function("__Block_object_dispose", &::_Block_object_dispose));
+        for (const auto& [name, cls] :
+             {std::pair{"__NSConcreteStackBlock", &::_NSConcreteStackBlock},
+              std::pair{"__NSConcreteGlobalBlock", &::_NSConcreteGlobalBlock},
+              std::pair{"__NSConcreteMallocBlock", &::_NSConcreteMallocBlock}})
+        {
+            system.push_back({name, reinterpret_cast<std::uintptr_t>(cls), sizeof(void*)});
+        }
         core_foundation.push_back({"___CFConstantStringClassReference",
                                    reinterpret_cast<std::uintptr_t>(constant_string::define()),
                                    sizeof(void*)});

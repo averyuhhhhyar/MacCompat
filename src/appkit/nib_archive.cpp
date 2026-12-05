@@ -209,7 +209,7 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
             value.data = data.value_or(std::span<const std::byte>{});
             break;
         }
-        case Type::nil:
+        case Type::null:
             break;
         case Type::object:
         {

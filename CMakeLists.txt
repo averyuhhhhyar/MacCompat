@@ -54,6 +54,8 @@ else()
 endif()
 
 option(LOGIC_BUILD_SDL "Build the vendored SDL GUI library" OFF)
+option(LOGIC_GNUSTEP
+    "Build the vendored GNUstep Objective-C runtime and Foundation and the guest runtime on them" ON)
 option(LOGIC_USE_STD_FORMAT "Use GCC libstdc++ std::format in spdlog" OFF)
 include(CTest)
 option(LOGIC_TEST_GUEST_INITIALIZERS "Test locally cross-linked Mach-O fixtures" OFF)
@@ -238,19 +240,9 @@ if(BUILD_TESTING)
     endif()
 endif()
 
-option(LOGIC_GNUSTEP
-    "Build the GNU-runtime adapter and its tests against the system GNUstep base" OFF)
 if(LOGIC_GNUSTEP)
-    # System libraries for now; vendoring is tracked in docs/research/framework-strategy.md.
-    find_library(LOGIC_GNUSTEP_BASE NAMES gnustep-base libgnustep-base.so.1.31 REQUIRED)
-    add_library(logic_gnustep_base INTERFACE)
-    # Nothing references the library's symbols directly; its classes register on load.
-    target_link_libraries(logic_gnustep_base INTERFACE
-        "LINKER:--no-as-needed" "${LOGIC_GNUSTEP_BASE}" objc "LINKER:--as-needed")
-
     add_library(logic_objc_gnustep
-        src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/gnu/adapter.cpp
-        src/objc/gnu/blocks.cpp)
+        src/objc/darwin/image.cpp src/objc/darwin/messenger.S src/objc/gnu/adapter.cpp)
     target_include_directories(logic_objc_gnustep PUBLIC include)
     target_link_libraries(logic_objc_gnustep
         PUBLIC logic_macho logic_gnustep_base PRIVATE logic_warnings logic_options)
@@ -269,8 +261,11 @@ if(LOGIC_GNUSTEP)
         target_link_libraries(gnustep-foundation-probe
             PRIVATE logic_warnings logic_options GTest::gtest_main logic_gnustep_base)
         add_test(NAME gnustep-foundation.probe COMMAND gnustep-foundation-probe)
+        # See the suppression file: one upstream lock-order report, by module.
+        set(gnustep_test_environment
+            "TSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/tsan-gnustep.supp")
         set_tests_properties(gnustep-foundation.probe PROPERTIES LABELS "integration"
-            ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan-gnu-runtime.supp:print_suppressions=0")
+            ENVIRONMENT "${gnustep_test_environment}")
         if(LOGIC_TEST_GUEST_INITIALIZERS)
             add_executable(objc-gnustep-fixture-test tests/integration/objc_darwin_fixture.cpp)
             target_compile_definitions(objc-gnustep-fixture-test PRIVATE LOGIC_TEST_GNUSTEP)
@@ -284,12 +279,9 @@ if(LOGIC_GNUSTEP)
                 COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/run_nib_app_fixture.sh"
                     "$<TARGET_FILE:macho-run-gnustep>" "$<TARGET_FILE:objc-gnustep-fixture-test>"
                     "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
-            set_tests_properties(gnustep-appkit.nib-application PROPERTIES LABELS "integration"
-                TIMEOUT 30 ENVIRONMENT
-                "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan-gnu-runtime.supp:print_suppressions=0")
-            # Two known leaks inside the system libobjc; see the suppression file.
-            set_tests_properties(objc-gnustep.fixture PROPERTIES LABELS "integration" TIMEOUT 30
-                ENVIRONMENT "LSAN_OPTIONS=suppressions=${CMAKE_CURRENT_SOURCE_DIR}/tests/lsan-gnu-runtime.supp:print_suppressions=0")
+            set_tests_properties(objc-gnustep.fixture gnustep-appkit.nib-application
+                PROPERTIES LABELS "integration" TIMEOUT 30
+                ENVIRONMENT "${gnustep_test_environment}")
         endif()
     endif()
 endif()

@@ -139,10 +139,10 @@ fixture's `NSObject` declaration therefore includes the `isa` ivar. Ivar
 sliding is still needed for subclasses of host classes that have ivars, and
 is not yet exercised by a compiled fixture.
 
-## AppKit on the GNU runtime
+## AppKit on the GNUstep runtime
 
-With `LOGIC_GNUSTEP`, Foundation is GNUstep base (see the
-[framework strategy](framework-strategy.md)) and
+Foundation is the vendored GNUstep base (see the
+[framework strategy](framework-strategy.md)); `macho-run-gnustep` uses it, and
 `src/appkit/gnustep_appkit.cpp` registers these classes at run time through
 the runtime's C API. Nothing else of AppKit exists on this path.
 
@@ -200,5 +200,6 @@ terms must be verified before anything is imported):
 Every guest-library option needs a libSystem host image with a real C
 library surface and Darwin headers first. A later probe found a cheaper
 route: [use GNUstep natively behind an adapter](framework-strategy.md).
-That is now the plan, and the declared Foundation classes above will not be
-extended by hand.
+That is now implemented and vendored. The standalone runtime and declared
+classes described at the top of this file remain only behind `macho-run`
+and the unit tests until ColorWindow is ported.

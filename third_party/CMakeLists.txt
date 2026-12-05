@@ -20,3 +20,87 @@ if(LOGIC_BUILD_SDL)
     endforeach()
     add_subdirectory(SDL SYSTEM)
 endif()
+
+if(LOGIC_GNUSTEP)
+    # The GNUstep Objective-C runtime and Foundation are Objective-C, which the
+    # project's GCC cannot compile here, so they are built by clang into
+    # ${CMAKE_BINARY_DIR}/gnustep and used as shared libraries. Changing their
+    # sources needs a fresh build directory.
+    include(ExternalProject)
+    include(ProcessorCount)
+    find_program(LOGIC_OBJC_CLANG NAMES clang-21 clang-20 clang-19 clang-18 clang)
+    find_program(LOGIC_OBJC_CLANGXX NAMES clang++-21 clang++-20 clang++-19 clang++-18 clang++)
+    find_program(LOGIC_GNU_MAKE NAMES gmake make)
+    if(NOT LOGIC_OBJC_CLANG OR NOT LOGIC_OBJC_CLANGXX OR NOT LOGIC_GNU_MAKE)
+        message(FATAL_ERROR "LOGIC_GNUSTEP needs clang, clang++ and GNU make to build the "
+            "vendored Objective-C runtime and Foundation. Install them or pass -DLOGIC_GNUSTEP=OFF.")
+    endif()
+    ProcessorCount(gnustep_jobs)
+    if(gnustep_jobs EQUAL 0)
+        set(gnustep_jobs 2)
+    endif()
+    set(gnustep_prefix "${CMAKE_BINARY_DIR}/gnustep")
+    set(gnustep_objc "${gnustep_prefix}/lib/libobjc.so.4.6")
+    set(gnustep_base "${gnustep_prefix}/lib/libgnustep-base.so.1.32")
+    file(MAKE_DIRECTORY "${gnustep_prefix}/include")
+
+    ExternalProject_Add(vendored_libobjc2
+        SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2"
+        CMAKE_ARGS
+            -DCMAKE_C_COMPILER=${LOGIC_OBJC_CLANG} -DCMAKE_CXX_COMPILER=${LOGIC_OBJC_CLANGXX}
+            -DCMAKE_OBJC_COMPILER=${LOGIC_OBJC_CLANG} -DCMAKE_OBJCXX_COMPILER=${LOGIC_OBJC_CLANGXX}
+            -DCMAKE_ASM_COMPILER=${LOGIC_OBJC_CLANG} -DCMAKE_BUILD_TYPE=RelWithDebInfo
+            -DCMAKE_INSTALL_PREFIX=${gnustep_prefix} -DCMAKE_INSTALL_LIBDIR=lib
+            -DTESTS=OFF -DGNUSTEP_INSTALL_TYPE=NONE
+            # Its hash map dependency comes from the vendored copy, never the network.
+            -DCMAKE_DISABLE_FIND_PACKAGE_tsl-robin-map=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+            -DFETCHCONTENT_SOURCE_DIR_ROBINMAP=${CMAKE_CURRENT_SOURCE_DIR}/robin-map
+        BUILD_BYPRODUCTS "${gnustep_objc}")
+
+    set(gnustep_tool_flags
+        "CC=${LOGIC_OBJC_CLANG}" "CXX=${LOGIC_OBJC_CLANGXX}" "CPPFLAGS=-I${gnustep_prefix}/include"
+        "LDFLAGS=-L${gnustep_prefix}/lib -Wl,-rpath,${gnustep_prefix}/lib")
+    ExternalProject_Add(vendored_gnustep_make
+        DEPENDS vendored_libobjc2
+        SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-make"
+        CONFIGURE_COMMAND <SOURCE_DIR>/configure --prefix=${gnustep_prefix} --with-layout=fhs
+            --with-library-combo=ng-gnu-gnu --with-runtime-abi=gnustep-2.0
+            --disable-importing-config-file --with-config-file=${gnustep_prefix}/etc/GNUstep.conf
+            ${gnustep_tool_flags}
+        BUILD_COMMAND ${LOGIC_GNU_MAKE} -j${gnustep_jobs}
+        INSTALL_COMMAND ${LOGIC_GNU_MAKE} install)
+
+    # gnustep-base builds in its source tree, so it is built from a copy.
+    set(gnustep_environment ${CMAKE_COMMAND} -E env
+        "PATH=${gnustep_prefix}/bin:$ENV{PATH}"
+        "GNUSTEP_MAKEFILES=${gnustep_prefix}/share/GNUstep/Makefiles")
+    ExternalProject_Add(vendored_gnustep_base
+        DEPENDS vendored_gnustep_make
+        DOWNLOAD_COMMAND ${CMAKE_COMMAND} -E copy_directory
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base" <SOURCE_DIR>
+        BUILD_IN_SOURCE ON
+        # Optional features whose libraries this project does not require.
+        CONFIGURE_COMMAND ${gnustep_environment} ./configure --prefix=${gnustep_prefix}
+            --disable-tls --disable-zeroconf --disable-xslt --disable-libdispatch
+            --disable-nsurlsession CC=${LOGIC_OBJC_CLANG}
+        BUILD_COMMAND ${gnustep_environment} ${LOGIC_GNU_MAKE} -j${gnustep_jobs} messages=no
+        INSTALL_COMMAND ${gnustep_environment} ${LOGIC_GNU_MAKE} install messages=no
+        BUILD_BYPRODUCTS "${gnustep_base}")
+
+    add_library(logic_gnustep_objc SHARED IMPORTED GLOBAL)
+    set_target_properties(logic_gnustep_objc PROPERTIES
+        IMPORTED_LOCATION "${gnustep_objc}" IMPORTED_SONAME libobjc.so.4.6)
+    target_include_directories(logic_gnustep_objc SYSTEM INTERFACE "${gnustep_prefix}/include")
+    add_dependencies(logic_gnustep_objc vendored_libobjc2)
+
+    add_library(logic_gnustep_base_library SHARED IMPORTED GLOBAL)
+    set_target_properties(logic_gnustep_base_library PROPERTIES
+        IMPORTED_LOCATION "${gnustep_base}" IMPORTED_SONAME libgnustep-base.so.1.32)
+    add_dependencies(logic_gnustep_base_library vendored_gnustep_base)
+
+    # Foundation is reached through the runtime, not by symbol, so the linker
+    # must keep the library even though nothing references it.
+    add_library(logic_gnustep_base INTERFACE)
+    target_link_libraries(logic_gnustep_base INTERFACE logic_gnustep_objc
+        "LINKER:--no-as-needed" logic_gnustep_base_library "LINKER:--as-needed")
+endif()

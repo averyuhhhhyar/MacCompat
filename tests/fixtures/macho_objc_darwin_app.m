@@ -360,6 +360,38 @@ static int literals(void)
     return 0;
 }
 
+extern void objc_setAssociatedObject(id object, const void* key, id value, unsigned long policy);
+extern id objc_getAssociatedObject(id object, const void* key);
+
+// An associated object is released with its owner; @synchronized balances
+// its lock on the normal path.
+static int associations_and_locks(void)
+{
+    static char key;
+    long before = deallocated;
+    @autoreleasepool
+    {
+        Base* owner = [[Base alloc] initWithSeed:1];
+        Base* attached = [[Base alloc] initWithSeed:2];
+        objc_setAssociatedObject(owner, &key, attached, 1); // OBJC_ASSOCIATION_RETAIN_NONATOMIC
+        attached = nil;
+        CHECK(deallocated == before);
+        CHECK([objc_getAssociatedObject(owner, &key) score] == 2);
+        long entered = 0;
+        @synchronized(owner)
+        {
+            @synchronized(owner)
+            {
+                ++entered;
+            }
+        }
+        CHECK(entered == 1);
+        owner = nil;
+    }
+    CHECK(deallocated == before + 2);
+    return 0;
+}
+
 typedef long (^Adder)(long);
 
 static Adder make_adder(Base* object, long step)
@@ -470,6 +502,10 @@ int main(void)
     if (status == 0)
     {
         status = blocks_and_weak();
+    }
+    if (status == 0)
+    {
+        status = associations_and_locks();
     }
 #endif
     return status;

@@ -1,7 +1,7 @@
 # Independent Intel GUI application trace · 2026-12-05
 
-This records the first application MacCompat did not build itself. With the
-GNUstep-backed build it now runs to completion: its delegate method executes
+This records the first application MacCompat did not build itself. With
+`macho-run-gnustep` in the default build it runs to completion: its delegate method executes
 and it exits 0 through its own `terminate:`. Nothing from the application is
 stored in the repository.
 
@@ -107,8 +107,9 @@ contents were not verified.
 
 ## Complete run (2026-12-05)
 
-`build/asan-gnustep/bin/macho-run-gnustep` on the unmodified file, under
-ASan+UBSan with leak detection, exit status 0:
+`build/asan/bin/macho-run-gnustep` on the unmodified file, on the vendored
+libobjc2 and gnustep-base, under ASan+UBSan with leak detection and no
+suppressions, exit status 0:
 
 ```
 [info] Objective-C: registered 1 classes, 0 categories and 2 protocols from KeepingYouAwake Launcher

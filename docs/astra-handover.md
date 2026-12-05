@@ -111,14 +111,15 @@ and its other provider requirements remain outside this tested subset.
    helper with twelve imports and a ten-message delegate method. Its `main`
    runs and stops in `NSApplicationMain`. Remaining gaps: Foundation
    behavior, nib loading, `NSWorkspace` and `terminate:`.
-6. Foundation is [GNUstep base on the GNU runtime](research/framework-strategy.md),
-   reached through `src/objc/gnu/adapter.cpp` behind the `commit_image`
-   seam. It is opt-in (`LOGIC_GNUSTEP`) because it links system libraries.
-   On it the independent launcher runs to exit and an SDK-free nib
-   application passes under the sanitizers. Next: vendor GNUstep, add weak
-   references, constant strings and blocks, and decide AppKit (GNUstep gui
-   versus growing `src/appkit/gnustep_appkit.cpp` on the project's own
-   window backend). Do not hand-write more Foundation classes.
+6. Foundation is the [vendored GNUstep base on libobjc2](research/framework-strategy.md),
+   built offline by default and reached through `src/objc/gnu/adapter.cpp`
+   behind the `commit_image` seam. ARC, weak references, blocks, string
+   literals, associated objects and `@synchronized` work for compiled
+   guests; the independent launcher runs to exit. Next: decide AppKit
+   (GNUstep gui versus growing `src/appkit/gnustep_appkit.cpp` on the
+   project's own window backend), port ColorWindow and `macho-run` to this
+   path, add an event loop, then unwinding. Do not hand-write Foundation
+   classes.
 7. Port the ColorWindow fixtures and `src/appkit/` to the Darwin-layout
    runtime, then delete the fixture registry and its Mach-O thunk providers.
 

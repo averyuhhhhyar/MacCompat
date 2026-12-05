@@ -15,150 +15,114 @@ best-architected result that is also the fastest to implement.
 | B | Compile an existing Foundation and AppKit (Darling's, Cocotron, GNUstep) as guest Mach-O libraries | A libSystem with the C library, pthread and libdispatch surfaces and Darwin struct layouts, Darwin headers, and a Mach-O cross toolchain in the build. This is most of what Darling itself is. |
 | C | Use a native Linux Foundation (GNUstep base on the GNU Objective-C runtime) and adapt Apple-ABI guests onto it | An adapter that registers guest classes with that runtime and rewrites guest references. The frameworks use glibc directly, so no libSystem is needed for them. |
 
-## Evidence for C
+## Decision and status
 
-`tests/integration/gnustep_foundation_probe.cpp` (CMake option
-`LOGIC_GNUSTEP_PROBE`, off by default) is compiled by the project's GCC with
-the project's warning flags. It contains no Objective-C. It links Ubuntu's
-`libgnustep-base.so.1.31` (1.31.1) and GCC's `libobjc.so.4` and uses only
-the runtime's C API (`objc_msg_lookup`, `objc_allocateClassPair`,
-`class_addIvar`, `class_addMethod`). All three tests pass:
+Foundation is GNUstep base running on the GNUstep Objective-C runtime
+(libobjc2), reached by Apple-ABI guests through an adapter (option C). Both
+are [vendored](../../third_party/README.md) and built offline by default
+(`LOGIC_GNUSTEP=ON`). No Foundation class is hand-written. AppKit is still to
+be decided once GNUstep gui and back have been probed; the alternative is
+growing the project's own AppKit on its window backend.
 
-* The independent launcher's delegate computation, message for message
-  (`pathComponents`, `count`, `subarrayWithRange:`, `pathWithComponents:`),
-  turns `/Applications/Example.app/Contents/Library/LoginItems/Helper.app`
-  into `/Applications/Example.app`. `+[NSBundle mainBundle]` and
-  `-bundlePath` answer.
-* A class created at run time as a subclass of GNUstep's `NSObject`, the
-  way a guest class would be registered, has instance size 16 and its ivar
-  at offset 8. That is the layout clang assumes when it fixes ivar offsets
-  for `NSObject` subclasses at compile time. Its methods are plain C
-  functions, as guest implementations are. An `NSArray` retains it, pools
-  release it, and its `-dealloc` override runs exactly once.
-* The runtime lists 535 classes by name, including `NSDictionary`,
-  `NSNotificationCenter`, `NSUserDefaults`, `NSRunLoop`,
-  `NSKeyedUnarchiver`, `NSFileManager` and `NSThread`. A host image's
-  `_OBJC_CLASS_$_…` table can be generated from that list.
+The first version of the adapter ran on Ubuntu's `libgnustep-base` with
+GCC's `libobjc`. That runtime lacked run-time protocols, a usable
+`class_replaceMethod`, block classes, weak references and associated
+objects, and leaked in two places, so each needed a workaround. libobjc2
+provides all of them and the ARC entry points natively, and it is the
+runtime GNUstep recommends, so the adapter was moved to it and the
+workarounds deleted. Neither needs a Darwin C library underneath.
 
 ```sh
-cmake --preset dev -B build/gnustep-probe -DLOGIC_GNUSTEP_PROBE=ON
-cmake --build build/gnustep-probe --target gnustep-foundation-probe
-ctest --test-dir build/gnustep-probe -R gnustep-foundation.probe
+cmake --preset asan -B build/asan-guest-fixture -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+cmake --build build/asan-guest-fixture
+ctest --test-dir build/asan-guest-fixture
+build/asan-guest-fixture/bin/macho-run-gnustep PATH/TO/App.app/Contents/MacOS/App
 ```
 
-## Status: the adapter exists and runs Mach-O guests
+What exists:
 
-Built with `-DLOGIC_GNUSTEP=ON` (off by default; it links the system
-`libgnustep-base` and GCC `libobjc`):
-
-```sh
-cmake --preset asan -B build/asan-gnustep -DLOGIC_GNUSTEP=ON -DLOGIC_TEST_GUEST_INITIALIZERS=ON
-cmake --build build/asan-gnustep
-ctest --test-dir build/asan-gnustep
-build/asan-gnustep/bin/macho-run-gnustep PATH/TO/App.app/Contents/MacOS/App
-```
-
-* `src/objc/gnu/adapter.cpp` implements the commit seam on the GNU runtime:
-  class conversion with `objc_allocateClassPair`, ivar layout checked
-  against the compiled offsets before anything is registered, selector,
-  protocol and class reference rewriting, categories, `+load`, and the
-  libobjc entry points mapped onto GNUstep messages and GCC's property
-  helpers. Staging and the assembly messengers are shared with the
-  standalone runtime.
-* `objc-gnustep.fixture` runs the compiled ARC program
-  (`tests/fixtures/macho_objc_darwin_app.m`) on it in both fixup encodings.
-  The program additionally calls GNUstep's `NSBundle`, `NSString`, `NSArray`
-  and `NSMutableArray` and has a collection own one of its objects. The 18
-  metadata corruptions are rejected with nothing registered. 7/7 pass
-  under ASan+UBSan with leak detection.
+* `src/objc/gnu/runtime_api.hpp` is the only file that includes the
+  runtime's headers. `src/objc/gnu/adapter.cpp` implements the commit seam:
+  guest classes are created with `objc_allocateClassPair`, their ivar
+  layout is checked against the compiled offsets before anything is
+  registered, and selector, protocol and class references are rewritten.
+  Staging and validation of Apple metadata are shared with the standalone
+  runtime.
+* Guests bind most of libobjc directly to the runtime's own functions:
+  `objc_msgSend`, `_stret` and `_fpret`, retain, release, autorelease and
+  the return-value calls, pools, `objc_storeStrong`, weak references,
+  property accessors, associated objects, `objc_sync_enter`/`exit`. The
+  project's assembly serves `objc_msgSend_fp2ret` and the four super
+  messengers, which the runtime does not export in Apple's form.
+* libSystem's block symbols are the runtime's block classes and functions,
+  which use the Apple block layout.
+* `___CFConstantStringClassReference` is an `NSString` subclass registered
+  at run time over the layout clang emits for `@"…"` literals (8-bit and
+  UTF-16), with inert ownership methods.
 * The Foundation host image is generated from the runtime's class list.
-  `src/appkit/gnustep_appkit.cpp` adds the AppKit pieces listed in
-  [host-frameworks.md](host-frameworks.md#appkit-on-the-gnu-runtime).
-* The [independent launcher](independent-gui-app.md) runs to its own
-  `terminate:` and exits 0.
+* `___objc_personality_v0` and `__Unwind_Resume` are exported as hard
+  errors: nothing can unwind through guest frames.
 
-Things learned about GCC's runtime while doing this:
+Evidence, all in the default build:
 
-* `class_replaceMethod` replaces an inherited method in the superclass that
-  defines it, and crashes on a class under construction. The adapter adds a
-  method and, if the class itself already has one, sets that method's
-  implementation.
-* Protocols cannot be created at run time. The adapter builds protocol
-  objects in the runtime's module-ABI layout; conformance checks work
-  because they compare names. `objc_getProtocol` does not find them.
-* A selector registered with types is a different pointer from the untyped
-  one. Guest references are untyped; a method GNUstep calls with a typed
-  selector receives that pointer as `_cmd`.
-* Two allocations inside `libobjc` are reported by LeakSanitizer: class
-  tree nodes at library load and a copy of each added method's name.
-  `tests/lsan-gnu-runtime.supp` suppresses those two functions only.
+* `gnustep-foundation.probe`: GCC-compiled C++ with no Objective-C runs the
+  independent launcher's Foundation call sequence and registers a run-time
+  subclass of `NSObject` (instance size 16, ivar at offset 8) that
+  collections and pools own correctly.
+* `objc-gnustep.fixture`: the compiled ARC program
+  (`tests/fixtures/macho_objc_darwin_app.m`) in both fixup encodings. Beyond
+  the runtime checks it uses `NSBundle`, `NSString`, `NSArray`,
+  `NSMutableArray` and `NSMutableDictionary`; string literals as dictionary
+  keys equal to built strings; a static block, a heap block capturing an
+  object, a `__block` variable; `__weak` references cleared on
+  deallocation; an associated object released with its owner; nested
+  `@synchronized`. The 18 metadata corruptions are still rejected with
+  nothing registered.
+* `gnustep-appkit.nib-application` and the
+  [independent launcher](independent-gui-app.md), which exits 0.
+* Two scratch faults in the release build were caught by that program: a
+  literal reporting one character too many failed its length check, and an
+  `objc_initWeak` that only stored the pointer crashed at the weak check.
+  Binding the static block class to the stack block class was not noticed;
+  the program does not test block class identity.
+* These pass under ASan+UBSan with leak detection and no suppression, in
+  release, and under TSan with one suppression: TSan reports lock-order
+  inversions inside libobjc2 between its selector-table and runtime locks
+  (`tests/tsan-gnustep.supp`, limited to lock-order reports in that library).
 
-## Decision
+## What the adapter still lacks
 
-Foundation behavior will come from GNUstep base through an adapter (option
-C). No more Foundation classes will be hand-written; the four declared
-placeholder classes go away when the adapter lands. AppKit is decided the
-same way once GNUstep gui and back have been probed: they are not installed
-on the development host, and the alternative is the project's own AppKit on
-the SDL backend.
-
-The existing seam is kept. `src/objc/darwin/image.cpp` (validated staging of
-Apple metadata) and `messenger.S` are shared. The adapter is a second
-implementation of `detail::commit_image`, the three lookup functions the
-messengers call, and the libobjc entry points. The standalone runtime in
-`runtime.cpp` stays as the dependency-free implementation for unit tests
-until the adapter passes the same compiled fixture
-(`tests/fixtures/macho_objc_darwin_app.m`); whether to keep both is decided
-then.
-
-## Adapter design
-
-* **Class identity.** A guest class record is converted into a runtime
-  class with `objc_allocateClassPair`. Its address differs from the record,
-  so `__objc_classrefs`, `__objc_superrefs`, category targets and
-  superclass fields are mapped from record to class during registration.
-  Host classes are exported at their runtime addresses.
-* **Selectors.** Selector references are rewritten to `sel_registerName`
-  results. Guest code never looks inside a selector.
-* **Ivars.** Added with `class_addIvar` in declared order; the resulting
-  offsets are written to the guest's offset variables and must equal the
-  compiled ones, since clang may have used constants.
-* **Messengers.** `objc_msgSend` calls `objc_msg_lookup`;
-  `objc_msgSendSuper2` uses the mapped current class's superclass.
-  Forwarding then comes from GNUstep's hook.
-* **Ownership.** `objc_retain`, `objc_release` and `objc_autorelease` send
-  the messages; pool push and pop create and drain `NSAutoreleasePool`.
-* **Still to write:** zeroing weak references and associated objects (the
-  GCC runtime has neither), `.cxx_destruct` if GNUstep does not call it for
-  this runtime, constant strings (`___CFConstantStringClassReference` as an
-  `NSString` subclass over the Apple literal layout), protocols, blocks,
-  exceptions and unwinding through Mach-O frames.
+* Exceptions: `@throw`, `@try` and C++ exceptions cannot cross guest frames.
+  `objc_exception_throw` is not exported.
+* Protocol method lists are not transferred, so protocol introspection of
+  guest protocols is empty. Property and ivar introspection of guest
+  classes shows only what `class_addIvar` records.
+* `objc_unsafeClaimAutoreleasedReturnValue` is treated as
+  `objc_retainAutoreleasedReturnValue`.
+* Toll-free bridging: a string literal is an `NSString`, but there is no
+  CoreFoundation.
+* Swift metadata is rejected.
 
 ## Risks and open points
 
 * GNUstep is not Apple's Foundation. Behavior differs in places and some
   newer API is missing; each gap shows up as an unrecognized selector or a
-  wrong result and needs a category or a fix. Nothing here has been compared
-  with macOS.
-* Toll-free bridging with CoreFoundation is unsolved. GNUstep corebase
-  exists but is incomplete.
-* `AGENTS.md` requires vendored dependencies and offline builds. The probe
-  uses system packages and is opt-in for that reason. Product use needs
-  GNUstep base vendored under `third_party/` with its notices, and an
-  Objective-C compiler to build it (GCC's `gobjc`, which is not installed,
-  or clang). The library sources state LGPL; the Ubuntu package's copyright
-  file also lists GPL (tools), Expat and Apache-2.0 parts. Per-file terms
-  must be recorded at import.
+  wrong result. Nothing here has been compared with macOS.
+* The vendored libraries are compiled by clang because the host GCC has no
+  Objective-C front end. `AGENTS.md` names GCC as the compiler of record;
+  that still holds for all project code.
+* The GNUstep configuration file path is compiled in as
+  `<build>/gnustep/etc/GNUstep.conf`, so a build tree is not relocatable.
+* gnustep-base is built without TLS, `NSURLSession`, XSLT, zeroconf and
+  libdispatch.
 * Swift, which Logic uses, is outside every option here.
 
 ## Next steps
 
-1. Vendor GNUstep base and the runtime under `third_party/` and make this
-   the default build, so the GNUstep tests run in every configuration.
-2. Add what the GCC runtime lacks: zeroing weak references, associated
-   objects, constant strings and blocks.
-3. Probe GNUstep gui and back, then decide whether AppKit is GNUstep's or
-   the few classes in `gnustep_appkit.cpp` grown on the project's own
-   window backend.
-4. Port ColorWindow to this path and remove the fixture registry and, if no
-   longer needed, the standalone runtime.
+1. Probe GNUstep gui and back, then decide whether AppKit is GNUstep's or
+   the few classes in `src/appkit/gnustep_appkit.cpp` grown on the project's
+   own window backend.
+2. Port ColorWindow and `macho-run` to this path, then remove the fixture
+   registry and the standalone runtime if nothing else needs them.
+3. Give the application an event loop and build menus and windows from nibs.
+4. Unwinding through guest frames, then exceptions.

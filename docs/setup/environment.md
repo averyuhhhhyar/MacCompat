@@ -30,6 +30,12 @@ the user authorized completing the local commit.
 | `perf --version` | 7.0.14; `linux-tools-7.0.0-44-generic` 7.0.0-44.44 matches running kernel |
 | `valgrind`, `rr` | Neither on `PATH`; Valgrind available from Ubuntu |
 
+The default build also compiles the [vendored GNUstep libraries](../../third_party/README.md)
+with `/usr/bin/clang-21` (Ubuntu 21.1.8) and GNU Make 4.4.1, against the installed
+`libffi-dev` 3.5.2, `libicu-dev` 78.2, `libxml2-dev` 2.15.2, `libgmp-dev` 6.3.0 and
+`zlib1g-dev` 1.3.1. `/usr/bin/gcc` has no Objective-C front end here (`cc1obj` is absent).
+Pass `-DLOGIC_GNUSTEP=OFF` to build without them.
+
 The installed CMake 4.2.3 supports all five checked-in presets. Kitware's official
 CMake 4.4.2 Linux x86_64 release was separately unpacked under `/tmp` and passed a
 clean dev configure/build/test; its archive matched SHA-256
