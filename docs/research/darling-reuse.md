@@ -298,6 +298,26 @@ errors, with a separate path for native CF objects. MacCompat only needs
 the Foundation-backed path and uses GNUstep's `NSError`. No upstream source,
 headers or dependencies were imported.
 
+### SystemConfiguration console user
+
+Darling pins [`darling-configd@fb73bb6c`](https://github.com/darlinghq/darling-configd/tree/fb73bb6cd0a3721549cc0ca9965e8b64082a1b6b).
+`SystemConfiguration.fproj/CMakeLists.txt` builds
+`darling/src/SystemConfiguration.fproj/stubs.cpp` (no in-file license
+notice) and excludes `SystemConfiguration.fproj/SCDConsoleUser.c`.
+The built shim uses the caller's POSIX UID/GID and looks at `$USER` or
+the password database. That data does not establish a guest console
+session, so the shim was not reused.
+
+`SystemConfiguration.fproj/SCDConsoleUser.c` and
+`SCDynamicStoreCopySpecific.h` carry Apple APSL 2.0 notices. The Apple
+implementation queries the console-user key via `SCDynamicStoreCopyValue`
+and returns null on a missing record without writing the optional UID/GID
+outputs. The widths of the output slots were checked in the pinned
+Darling XNU `bsd/sys/_types.h`. MacCompat implements this no-record
+behavior independently; it has no dynamic store or `SCError` API, so the
+reference client's `kSCStatusNoKey` side effect is outside the subset.
+No upstream code, headers, or dependencies were imported.
+
 ## Initializer discovery
 
 The pinned Apple APSL 2.0 `dyld3/MachOAnalyzer.cpp` implementation

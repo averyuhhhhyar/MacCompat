@@ -252,6 +252,12 @@ std::int32_t iopm_copy_assertions_by_process(const void** assertions_by_pid) noe
     return assertions_by_pid ? not_found : bad_argument;
 }
 
+const void* sc_dynamic_store_copy_console_user(const void*, std::uint32_t*, std::uint32_t*) noexcept
+{
+    // No guest console session is registered. The launcher's identity is unrelated.
+    return nullptr;
+}
+
 void append_native_exports(const NativeLibrary& library, std::vector<std::string>& names)
 {
     for (const auto& name : elf_exported_symbols(library.path))
@@ -325,6 +331,9 @@ struct Tables
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security_image(),
             service_management_image(),
+            macho::HostImage{"/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/"
+                             "SystemConfiguration",
+                             system_configuration},
             // Sparkle's in-process framework links this library, but its
             // compression calls are in the separate delta-update helper.
             macho::HostImage{
@@ -408,6 +417,8 @@ struct Tables
     std::vector<macho::HostSymbol> core_foundation;
     const std::array<macho::HostSymbol, 1> iokit{
         function("_IOPMCopyAssertionsByProcess", &iopm_copy_assertions_by_process)};
+    const std::array<macho::HostSymbol, 1> system_configuration{
+        function("_SCDynamicStoreCopyConsoleUser", &sc_dynamic_store_copy_console_user)};
 #ifdef LOGIC_GNUSTEP_GUI
     std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
     std::vector<macho::HostSymbol> appkit;

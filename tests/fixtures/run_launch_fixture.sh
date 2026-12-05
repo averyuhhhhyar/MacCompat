@@ -15,6 +15,8 @@ mkdir "$scratch/stubs"
 "$stub_writer" --stubs "$scratch/stubs"
 "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_iokit_app.c" -o "$scratch/iokit.o"
+"$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_console_user_app.c" -o "$scratch/console_user.o"
 
 build() {
     directory=$scratch/$1
@@ -177,6 +179,11 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/libSystem.B.dylib.tbd"
     expect 0 "$launcher" "$scratch/PowerAssertions"
     echo "IOKit ($fixups): missing power service and null argument returned Darwin errors"
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 "$fixups" -e _main \
+        -o "$scratch/ConsoleUser" "$scratch/console_user.o" \
+        "$scratch/stubs/SystemConfiguration.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 env USER=fixture-host-user LOGNAME=fixture-host-user "$launcher" "$scratch/ConsoleUser"
+    echo "SystemConfiguration ($fixups): no console user and UID/GID slots unchanged"
     echo "launch fixture ($fixups): all cases behaved as expected"
 done
 expect 1 "$launcher" "$scratch/does-not-exist"

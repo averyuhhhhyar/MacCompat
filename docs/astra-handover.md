@@ -83,6 +83,8 @@ renderer, Objective-C runtimes and their fixtures were deleted after
   load-only libcompression dependency and rejects strong or weak imports
   targeting it in both fixup formats. Its IOKit guest checks the
   missing-power-service error and unchanged output slot in both formats.
+  Its SystemConfiguration guest verifies a null console-user result and
+  unchanged UID/GID slots, including when the host environment names a user.
 * `macho-inspector.dyld-info-oracle`: decoded fixups of seven freshly linked
   images against `llvm-objdump`.
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
@@ -127,11 +129,19 @@ GUI support disabled. The incremental ASan build took 3.63 s at four jobs.
 The new fixture, including fresh Release process startup, took a median
 11.0 ms over 16 runs without a display.
 
+At the SystemConfiguration checkpoint, the extended `launch.fixture`
+passed without GUI support, and ASan+UBSan with leak detection, TSan,
+and Release each passed 18/18 under Xvfb. A clean network-isolated dev
+build took 37.72 s at four jobs without ccache; its no-op rebuild took
+under 0.01 s and its 18/18 tests took 23.38 s. The ASan incremental
+build took 3.49 s. The console-user guest took a median 10.7 ms over
+16 fresh Release launches without a display.
+
 ## Engineering priorities
 
-1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-servicemanagement)
-   past binding. Both now stop at the SystemConfiguration dependency of
-   their bundled Sparkle, which imports `SCDynamicStoreCopyConsoleUser`.
+1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#sparkle-after-systemconfiguration)
+   past binding. Sloth stops at Sparkle's weak UniformTypeIdentifiers load;
+   KeyCastr stops at Sparkle's required WebKit load. Sloth also requires WebKit.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.

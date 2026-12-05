@@ -362,6 +362,26 @@ Both call it in the root-user installer path, and both quit the installer
 attempt if it returns null. Sparkle 2.7.0 passes UID/GID output slots;
 2.9.6 passes null for both.
 
+### Sparkle after SystemConfiguration
+
+The generated `SystemConfiguration.tbd` matched the single import of each
+Intel Sparkle build. The [console-user fixture](host-frameworks.md#systemconfiguration-console-user)
+verified that lookup returns null and leaves supplied UID/GID outputs
+unchanged in both Mach-O fixup formats.
+
+Unmodified Sloth and KeyCastr both exited 1 under Xvfb in Release and in
+ASan+UBSan with leak detection. Neither reached full binding or `LC_MAIN`.
+The first missing dependency now differs:
+
+| App | First missing dependency in Sparkle | Intel bind/load evidence |
+|---|---|---|
+| Sloth 3.6 | `/System/Library/Frameworks/UniformTypeIdentifiers.framework/Versions/A/UniformTypeIdentifiers` | `LC_LOAD_WEAK_DYLIB` with weak imports `UTTypeApplication`, `UTTypeBundle`, and `UTTypePNG`. The loader does not yet support a missing weak provider. |
+| KeyCastr 0.11.1 | `/System/Library/Frameworks/WebKit.framework/Versions/A/WebKit` | `LC_LOAD_DYLIB` with seven Objective-C class references (`WKContentRuleListStore`, `WKUserContentController`, `WKUserScript`, `WKWebView`, `WKWebViewConfiguration`, `WebPreferences`, `WebView`). |
+
+Sloth's Sparkle also requires WebKit and references the same WebKit
+classes except `WKContentRuleListStore`. The original apps did not
+execute the console-user adapter during these probes.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

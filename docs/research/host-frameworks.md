@@ -27,6 +27,7 @@ the symbols the launcher provides.
 | ImageIO | With AppKit enabled, [PNG-backed icon sources and PNG destinations](#imageio-icon-export) |
 | Security | [Failure-only adapter](#security-failure-behavior) for the Intel Sparkle imports in Sloth and KeyCastr |
 | ServiceManagement | [Job-service unavailable behavior](#servicemanagement-job-failures) and the system/user domain constants |
+| SystemConfiguration | `SCDynamicStoreCopyConsoleUser` with the [no-console-session behavior](#systemconfiguration-console-user) |
 | Foundation, CoreFoundation | The vendored GNUstep base library: C symbols by `dlsym` restricted to symbols that library defines, classes by runtime lookup; `___CFConstantStringClassReference` |
 | AppKit, CoreGraphics | The vendored GNUstep gui library the same way, plus `NSApplicationMain`, graphics-context operations, and mutable path construction |
 | Cocoa | With AppKit enabled, resolves supported AppKit and Foundation re-exports, including MacCompat's `NSApplicationMain`; C and Objective-C class exports must belong to one of those providers |
@@ -156,6 +157,20 @@ the exact error code/domain, and error ownership in both fixup formats.
 `security.fixture` also checks that `CFErrorGetCode` preserves negative
 codes. The unavailable-service path has not been compared against native
 macOS.
+
+## SystemConfiguration console user
+
+MacCompat has no registered guest console session.
+`SCDynamicStoreCopyConsoleUser` returns null and leaves optional Darwin
+32-bit UID/GID output slots unchanged. It does not derive a console user
+from the launcher's environment, account, or X display. No other dynamic
+store or `SCError` API is provided.
+
+`launch.fixture` checks both Sparkle call shapes (null store with both
+output slots or neither), plus each optional slot on its own. It supplies
+a host `USER` and `LOGNAME` while verifying the null result and unchanged
+sentinels in both Mach-O fixup formats. Only the behavior from the pinned
+source has been checked; no native macOS comparison was run.
 
 ## QuartzCore shape overlays
 
