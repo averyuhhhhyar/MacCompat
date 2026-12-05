@@ -29,6 +29,16 @@ extern "C"
                                                    MaccompatObjcImp method, const char* types);
     MaccompatObject logic_compat_objc_create_instance(MaccompatClass cls, size_t extra_bytes);
     MaccompatObject logic_compat_objc_dispose_object(MaccompatObject object);
+    // Each thread supports 64 live boundaries and 1024 pending releases across its pools.
+    // Pop drains the selected boundary and all younger ones in LIFO order. Tokens are
+    // opaque, thread-affine and single-use. Pop all boundaries before thread exit.
+    void* logic_compat_objc_pool_push(void);
+    void logic_compat_objc_pool_pop(void* token);
+    // Returns object unchanged; nil needs no pool. Every other enqueue requires a live
+    // pool and schedules one v16@0:8 release. Release callbacks may enqueue and use
+    // balanced pools of their own. Invalid tokens, capacity exhaustion, missing typed
+    // release and non-nil enqueue outside a pool abort. Registry access remains serial.
+    MaccompatObject logic_compat_objc_autorelease(MaccompatObject object);
     void logic_compat_objc_dispose_class(MaccompatClass cls);
     // Host root teardown after guest execution. Classes with live instances remain protected.
     void logic_compat_objc_dispose_class_tree(MaccompatClass root);
