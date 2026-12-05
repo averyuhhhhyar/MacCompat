@@ -5,6 +5,8 @@
 #import <Foundation/NSString.h>
 
 #include <X11/XKBlib.h>
+#include <pthread.h>
+#include <stdlib.h>
 
 const void* const logic_compat_tis_unicode_layout_data = @"TISPropertyUnicodeKeyLayoutData";
 const void* const logic_compat_tis_keyboard_source_changed =
@@ -63,6 +65,35 @@ static_assert(offsetof(KeyboardLayout, modifiers.tables) == offsetof(KeyboardLay
               "modifier map header size");
 static_assert(offsetof(KeyboardLayout, index.table_offsets) == offsetof(KeyboardLayout, index) + 8,
               "table index header size");
+
+typedef struct LayoutSnapshot
+{
+    KeyboardLayout layout;
+    struct LayoutSnapshot* next;
+} LayoutSnapshot;
+
+// The NSData owns each allocation. Lookup and its deallocator share a lock
+// so UCKeyTranslate can read a live snapshot without dereferencing guest pointers.
+static pthread_mutex_t snapshots_lock = PTHREAD_MUTEX_INITIALIZER;
+static LayoutSnapshot* snapshots;
+
+static void free_snapshot(void* bytes, NSUInteger length)
+{
+    (void)length;
+    LayoutSnapshot* snapshot = bytes;
+    pthread_mutex_lock(&snapshots_lock);
+    LayoutSnapshot** entry = &snapshots;
+    while (*entry && *entry != snapshot)
+    {
+        entry = &(*entry)->next;
+    }
+    if (*entry)
+    {
+        *entry = snapshot->next;
+    }
+    pthread_mutex_unlock(&snapshots_lock);
+    free(snapshot);
+}
 
 static uint16_t layout_character(KeySym symbol)
 {
@@ -130,7 +161,26 @@ static NSData* copy_layout_data(XkbDescPtr keyboard, unsigned group)
             }
         }
     }
-    return [[NSData alloc] initWithBytes:&layout length:sizeof(layout)];
+    LayoutSnapshot* snapshot = malloc(sizeof(*snapshot));
+    if (!snapshot)
+    {
+        return nil;
+    }
+    snapshot->layout = layout;
+    // Expose only the layout prefix, not the registry link.
+    NSData* data = [[NSData alloc] initWithBytesNoCopy:snapshot
+                                                length:sizeof(layout)
+                                          freeFunction:free_snapshot];
+    if (data == nil)
+    {
+        free(snapshot);
+        return nil;
+    }
+    pthread_mutex_lock(&snapshots_lock);
+    snapshot->next = snapshots;
+    snapshots = snapshot;
+    pthread_mutex_unlock(&snapshots_lock);
+    return data;
 }
 
 uint8_t logic_compat_LMGetKbdType(void)
@@ -171,4 +221,82 @@ const void* logic_compat_TISCopyCurrentKeyboardLayoutInputSource(void)
 const void* logic_compat_TISGetInputSourceProperty(const void* source, const void* key)
 {
     return key != NULL ? [(NSDictionary*)source objectForKey:(id)key] : NULL;
+}
+
+/*
+ Direct-character translation adapted from Darling's UnicodeUtilities.cpp.
+
+ Copyright (C) 2013 Lubos Dolezel
+
+ Darling is free software: you can redistribute it and/or modify
+ it under the terms of the GNU General Public License as published by
+ the Free Software Foundation, either version 3 of the License, or
+ (at your option) any later version.
+
+ Darling is distributed in the hope that it will be useful,
+ but WITHOUT ANY WARRANTY; without even the implied warranty of
+ MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+ GNU General Public License for more details.
+
+ You should have received a copy of the GNU General Public License
+ along with Darling. If not, see <http://www.gnu.org/licenses/>.
+*/
+int32_t logic_compat_UCKeyTranslate(const void* layout, uint16_t key, uint16_t action,
+                                    uint32_t modifiers, uint32_t keyboard_type, uint32_t options,
+                                    uint32_t* dead_key_state, unsigned long capacity,
+                                    unsigned long* length, uint16_t* output)
+{
+    enum
+    {
+        param_error = -50,
+        output_buffer_too_small = -25340,
+        auto_key = 2,
+        display = 3
+    };
+
+    // The one default keyboard type has neither dead states nor sequences.
+    (void)keyboard_type;
+    (void)options;
+    if (length)
+    {
+        *length = 0;
+    }
+    if (!layout || !dead_key_state || !length || !output || action > display)
+    {
+        return param_error;
+    }
+
+    pthread_mutex_lock(&snapshots_lock);
+    const LayoutSnapshot* snapshot = snapshots;
+    while (snapshot && snapshot != layout)
+    {
+        snapshot = snapshot->next;
+    }
+    if (!snapshot)
+    {
+        pthread_mutex_unlock(&snapshots_lock);
+        return param_error;
+    }
+    const unsigned table = snapshot->layout.modifiers.tables[modifiers & 0xff];
+    // The API has no buffer length. Read the known layout, never guest offsets.
+    const uint16_t character = key < key_count && table < table_count
+                                   ? snapshot->layout.characters[table][key]
+                                   : no_character;
+    pthread_mutex_unlock(&snapshots_lock);
+
+    if (action != auto_key)
+    {
+        *dead_key_state = 0;
+    }
+    if (character == no_character || character == UINT16_MAX)
+    {
+        return 0;
+    }
+    if (!capacity)
+    {
+        return output_buffer_too_small;
+    }
+    output[0] = character;
+    *length = 1;
+    return 0;
 }

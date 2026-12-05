@@ -17,11 +17,12 @@ mkdir "$scratch/stubs"
 for fixups in -fixup_chains -no_fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "$fixups" \
         -o "$scratch/Layout" "$scratch/layout.o" "$scratch/stubs/Carbon.tbd" \
+        "$scratch/stubs/CoreServices.tbd" \
         "$scratch/stubs/CoreFoundation.tbd" "$scratch/stubs/Foundation.tbd" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     env -u DISPLAY "$launcher" "$scratch/Layout" -
     if [ -n "${DISPLAY:-}" ]; then
         "$launcher" "$scratch/Layout" ${LOGIC_TEST_LAYOUT_Y:+"$LOGIC_TEST_LAYOUT_Y"}
-        echo "Carbon layout ($fixups): decoded XKB snapshot"
+        echo "Carbon layout ($fixups): UCKeyTranslate decoded XKB snapshot"
     fi
 done

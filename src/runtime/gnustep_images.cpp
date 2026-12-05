@@ -354,6 +354,9 @@ struct Tables
         images.push_back(
             {"/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", quartz_core});
         images.push_back({"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", carbon});
+        images.push_back(
+            {"/System/Library/Frameworks/CoreServices.framework/Versions/A/CoreServices",
+             core_services});
 #endif
     }
 
@@ -402,6 +405,8 @@ struct Tables
          reinterpret_cast<std::uintptr_t>(&logic_compat_tis_keyboard_source_changed),
          sizeof(void*)},
     };
+    const std::array<macho::HostSymbol, 1> core_services{
+        function("_UCKeyTranslate", &logic_compat_UCKeyTranslate)};
 #endif
     std::vector<macho::HostImage> images;
 };

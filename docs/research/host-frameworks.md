@@ -28,6 +28,7 @@ the symbols the launcher provides.
 | Quartz | With AppKit enabled, exports the `QCView` class and metaclass. It supports decoding and layout as an `NSView`; composition loading and rendering are unavailable |
 | QuartzCore | With AppKit enabled, provides `CAShapeLayer` and `CABasicAnimation` for [path overlays and opacity fades](#quartzcore-shape-overlays) |
 | Carbon | With AppKit enabled, exports the five [keyboard-layout symbols](#carbon-keyboard-layout) used by `KCVisualizer` |
+| CoreServices | With AppKit enabled, exports `UCKeyTranslate` for live Carbon keyboard-layout snapshots |
 
 `macho-run EXECUTABLE [ARG ...]` binds an executable against these images and
 calls `runtime::run_main`, which registers each image's Objective-C metadata
@@ -94,16 +95,31 @@ in the base, Shift, and Caps Lock layers, including Shift plus Caps Lock.
 Dead keys, character sequences, X11 legacy keysyms beyond Latin-1 and other
 modifier layers are not implemented. The selected-input-source notification
 name exists as a constant; no layout-change notifications are delivered.
-Carbon event and hotkey APIs, and the CoreServices `UCKeyTranslate` decoder,
-remain absent.
+Carbon event and hotkey APIs remain absent.
 
-`appkit.carbon-layout` exercises the five symbols, retained and borrowed
-ownership, unknown properties, absent display, and the `uchr` tables through
-both Mach-O fixup formats. Separate Xvfb runs with US and German maps verify
-different results for the same virtual key, with Shift and Caps Lock. An
-out-of-tree probe compiled the pinned Darling `UCKeyTranslate` decoder
-and independently decoded those snapshots as `y` and `z`, respectively.
-The table has not been tested against Apple's decoder.
+`UCKeyTranslate` adapts Darling's direct-character case. It reads the known
+snapshot storage for the exact live `NSData` buffer address, without
+following offsets from a lengthless guest pointer. The deallocator
+unregisters the buffer under the same lock used for lookup, so even a
+retained data property outliving its input source remains translatable.
+The caller must keep the source or its data alive across calls. Foreign
+buffers (including raw byte copies), interior pointers and unregistered
+addresses are rejected. The API reports invalid parameters or
+insufficient output capacity explicitly and writes a 64-bit `UniCharCount`.
+The generated layouts have no dead states or sequences, and use a single
+default keyboard type regardless of the requested type.
+
+`appkit.carbon-layout` exercises Carbon and CoreServices in both Mach-O
+fixup formats: ownership and release, separate live snapshots, null and
+foreign layouts, insufficient capacity, invalid actions, and direct
+translation. US and German Xvfb maps translate the same virtual key as
+`y` and `z`, including Shift and Caps Lock. An earlier out-of-tree probe
+decoded these snapshots with the pinned Darling decoder. The table has
+not been tested against Apple's decoder.
+
+A native, single-thread probe took 4.07 ms for one million translations
+of a single retained snapshot. It excludes snapshot creation and guest
+launch overhead.
 
 ## Objective-C
 

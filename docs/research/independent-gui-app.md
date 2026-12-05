@@ -218,6 +218,22 @@ KCVisualizer: missing dependency /System/Library/Frameworks/CoreServices.framewo
 `KCVisualizer` imports `UCKeyTranslate` from that image. The launcher still
 stopped before `LC_MAIN`; the original app's overlay was not rendered.
 
+### KeyCastr after CoreServices
+
+With the CoreServices host image providing `UCKeyTranslate` for the
+existing Carbon layout snapshots, the same unmodified KeyCastr 0.11.1
+under Xvfb and ASan+UBSan advanced to its bundled Sparkle and exited 1:
+
+```text
+Sparkle: missing dependency /usr/lib/libcompression.dylib
+```
+
+LLVM lists `libcompression.dylib` as a load dependency of this Sparkle
+binary. Its Intel bind dumps contain no static imports attributed to that
+library; runtime lookups have not been ruled out. KeyCastr still stopped
+before `LC_MAIN`; the CoreServices calls were exercised by the layout
+fixture rather than the original application.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

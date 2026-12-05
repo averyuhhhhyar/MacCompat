@@ -26,6 +26,12 @@ extern "C"
     extern const void* const logic_compat_tis_unicode_layout_data;
     extern const void* const logic_compat_tis_keyboard_source_changed;
 
+    int32_t logic_compat_UCKeyTranslate(const void* layout, uint16_t key, uint16_t action,
+                                        uint32_t modifiers, uint32_t keyboard_type,
+                                        uint32_t options, uint32_t* dead_key_state,
+                                        unsigned long capacity, unsigned long* length,
+                                        uint16_t* output);
+
     typedef struct LogicCompatCGRect
     {
         double x, y, width, height;

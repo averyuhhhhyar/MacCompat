@@ -219,8 +219,12 @@ third-level modifiers, dead keys, and sequences. The parent project's
 reads them. MacCompat reuses the retained dictionary ownership pattern and
 its existing physical keycode map. Its narrow fixed table comes directly
 from the active XKB map using the documented `UCKeyboardLayout` format,
-without the CGS backend or the general encoder and decoder. No upstream
-source was imported.
+without the CGS backend or general encoder. MacCompat adapts the direct
+character, modifier and key-action behavior from `UCKeyTranslate` in the
+pinned decoder. That decoder follows type-table offsets from a pointer
+with no byte length; the adapted path checks live snapshot identity and
+uses fixed layout bounds instead. The upstream notice is preserved in
+`keyboard_layout.m`; see the [dependency record](../../third_party/README.md).
 
 ## Initializer discovery
 

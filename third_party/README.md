@@ -106,3 +106,10 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
   setters were adapted in [`src/appkit/gnustep/quartz_core.m`](../src/appkit/gnustep/quartz_core.m)
   with the original notice. The port uses GNUstep `NSBezierPath` and `NSColor`
   handles and does not bring in Darling's renderer or its dependencies.
+* [`src/frameworks/CoreServices/src/CarbonCore/UnicodeUtilities.cpp`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/CoreServices/src/CarbonCore/UnicodeUtilities.cpp),
+  Darling commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`: GPL-3.0-or-later,
+  copyright Lubos Dolezel (2013). The direct-character translation behavior
+  is adapted with its notice in
+  [`src/appkit/gnustep/keyboard_layout.m`](../src/appkit/gnustep/keyboard_layout.m).
+  The port uses registered snapshots with fixed bounds and imports neither
+  the offset-based decoder nor the collation code.

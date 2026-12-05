@@ -60,9 +60,10 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * `appkit.nib-application`: a bundle with a NIBArchive main nib, outlet
   connection, principal-class selection and `Info.plist` errors.
 * `appkit.carbon-layout`: `KCVisualizer`'s five Carbon imports read an XKB
-  keyboard-layout snapshot as Intel `uchr` data. Tests cover ownership,
-  absent display and modifier tables; US and German Xvfb maps give different
-  characters for the same virtual key.
+  keyboard-layout snapshot as Intel `uchr` data, then CoreServices
+  `UCKeyTranslate` translates the live buffer. Tests cover ownership,
+  absent display, foreign and released pointers, and modifier tables.
+  US and German Xvfb maps give different characters for the same virtual key.
 * `objc.fixture`: a compiled ARC program covering dispatch of every Intel
   messenger form, nil receivers, ownership, Foundation collections, blocks,
   weak references and associated objects; 18 metadata corruptions rejected.
@@ -101,8 +102,8 @@ without ccache took 36.55 s at four jobs; the no-op build took under
 ## Engineering priorities
 
 1. Trace [Sloth or KeyCastr](research/independent-gui-app.md#windowed-application-bind-attempts)
-   past binding. Sloth first needs Sparkle's `libcompression.dylib`
-   dependency; KeyCastr now stops at `KCVisualizer`'s CoreServices dependency.
+   past binding. Both now stop at their bundled Sparkle's
+   `libcompression.dylib` dependency.
 2. Widen libSystem and CoreGraphics from what such applications import, one
    verified function at a time. Do not pass unknown symbols through to
    glibc: constants and layouts differ.
