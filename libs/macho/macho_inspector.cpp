@@ -1135,14 +1135,13 @@ auto detail::read_image_source(const FileDescriptor& file, Options options,
         return failure(ErrorCode::io, info.offset,
                        "selected Mach-O slice exceeds the graph source size limit");
     }
-    if (info.size > std::vector<std::byte>().max_size() ||
-        info.size > static_cast<u64>(std::numeric_limits<ssize_t>::max()))
+    if (info.size > static_cast<u64>(std::numeric_limits<ssize_t>::max()))
     {
         return failure(ErrorCode::io, info.offset,
                        "selected slice is too large to inspect in this process");
     }
-    std::vector<std::byte> slice(static_cast<usize>(info.size));
-    if (!read_at(info.offset, slice))
+    SourceBytes slice(static_cast<usize>(info.size));
+    if (!read_at(info.offset, slice.writable()))
     {
         return short_read(info.offset);
     }
@@ -1160,7 +1159,7 @@ auto detail::read_image_source(const FileDescriptor& file, Options options,
         return failure(ErrorCode::io, info.offset, "cannot fingerprint Mach-O source");
     }
     SymbolTable symbols{};
-    auto inspection = parse_thin(slice, std::move(*selected), options, &symbols);
+    auto inspection = parse_thin(slice.view(), std::move(*selected), options, &symbols);
     if (!inspection)
     {
         return std::unexpected(std::move(inspection.error()));

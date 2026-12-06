@@ -1044,7 +1044,7 @@ TEST_F(MachOGraph, ReadsSizeAndBytesFromTheOpenedDescriptor)
     write("entry", std::vector<std::byte>(bytes.size() + 1));
     const auto source = detail::read_image_source(*opened, {.maximum_file_bytes = bytes.size()});
     ASSERT_TRUE(source) << source.error().message;
-    EXPECT_EQ(source->slice, bytes);
+    EXPECT_TRUE(std::ranges::equal(source->slice.view(), bytes));
 }
 
 TEST_F(MachOGraph, RejectsNonregularSources)
@@ -1542,7 +1542,6 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
 {
     using logic_compat::macho::AbsoluteInstallNames;
     using logic_compat::macho::detail::GraphBinder;
-    constexpr std::uint64_t budget = 4096;
     constexpr std::size_t slice_size = 3072;
     write_umbrella_consumer();
     std::filesystem::resize_file(root_ / "entry", slice_size);
@@ -1560,6 +1559,7 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     constexpr auto strings = symbol + 15;
     constexpr char names[] = "\0_first\0_first_suffix";
     constexpr auto table_bytes = strings + sizeof(names) - symbol;
+    constexpr auto budget = slice_size + 29 + table_bytes;
     put_le(legacy, command, 0x02);
     put_le(legacy, command + 8, symbol);
     put_le(legacy, command + 12, 1);
@@ -1612,6 +1612,12 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     ASSERT_FALSE(short_budget);
     EXPECT_EQ(short_budget.error().code, ErrorCode::dependency_limit);
     EXPECT_NE(short_budget.error().message.find("legacy export reread limit"), std::string::npos);
+    const auto short_live = GraphBinder::bind(
+        root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget - 1, table_bytes);
+    ASSERT_FALSE(short_live);
+    EXPECT_EQ(short_live.error().code, ErrorCode::dependency_limit);
+    EXPECT_NE(short_live.error().message.find("legacy tables exceed live source limit"),
+              std::string::npos);
 }
 
 TEST_F(MachOGraph, ReusesVerifiedLegacyTablesAcrossImportsAndConsumers)
@@ -1659,6 +1665,9 @@ TEST_F(MachOGraph, ReusesVerifiedLegacyTablesAcrossImportsAndConsumers)
         return 0;
     };
     const std::array hosts{HostImage{"@loader_path/host", {}, mutate, &mutation}};
+    // Both 17-byte tables must stay cached beside the active consumer and 29-byte leaf trie.
+    constexpr auto cache_bytes = 2 * (16 + 1);
+    const auto budget = std::filesystem::file_size(root_ / "entry") + 29 + cache_bytes;
     for (const bool mutate_before_first_read : {false, true})
     {
         mutation.calls = 0;
@@ -1680,8 +1689,8 @@ TEST_F(MachOGraph, ReusesVerifiedLegacyTablesAcrossImportsAndConsumers)
                                       false, lc_reexport_dylib);
         }
         write("umbrella", facade);
-        const auto bound = logic_compat::macho::bind_graph(root_ / "root", root_,
-                                                           AbsoluteInstallNames::host_paths, hosts);
+        const auto bound = logic_compat::macho::detail::GraphBinder::bind(
+            root_ / "root", root_, AbsoluteInstallNames::host_paths, hosts, budget, cache_bytes);
         if (mutate_before_first_read)
         {
             ASSERT_FALSE(bound);
@@ -1869,11 +1878,11 @@ TEST_F(MachOGraph, RetainsTheValidatedSliceWhenTheTrieCopyWouldExceedTheBudget)
         write_provider_with_unmapped_trie(name, 1024);
     }
     write_provider_with_unmapped_trie("e", 8192);
-    constexpr std::uint64_t large_slice = 12 * 1024;
+    constexpr std::uint64_t large_slice = 12 * 1024 + 1;
     std::filesystem::resize_file(root_ / "e", large_slice);
     write("entry", five_provider_consumer());
 
-    // Four 1 KiB trie copies plus the 12 KiB slice leave just over 5 KiB:
+    // Four 1 KiB trie copies plus the retained slice leave just over 5 KiB:
     // enough for the consumer but not for copying the fifth provider's 8 KiB trie.
     constexpr std::uint64_t entry_at_cap = 5 * 1024 + 1;
     constexpr std::uint64_t budget = 4 * 1024 + large_slice + entry_at_cap;
@@ -1892,6 +1901,12 @@ TEST_F(MachOGraph, RetainsTheValidatedSliceWhenTheTrieCopyWouldExceedTheBudget)
             reinterpret_cast<std::uintptr_t>(bound->mappings()[5].host_base() + 3 * page + 64 + 7));
     };
     check_bind();
+    // With no room beside the fifth slice, retaining it leaves nothing for the entry.
+    const auto no_spare = GraphBinder::bind(
+        root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget - entry_at_cap);
+    ASSERT_FALSE(no_spare);
+    EXPECT_EQ(no_spare.error().code, ErrorCode::io);
+    EXPECT_NE(no_spare.error().message.find((root_ / "entry").string()), std::string::npos);
     std::filesystem::resize_file(root_ / "entry", entry_at_cap);
     check_bind();
     std::filesystem::resize_file(root_ / "entry", entry_at_cap + 1);
