@@ -1,0 +1,59 @@
+# Darwin Swift string runtime probe
+
+This probe needs actual Intel Mach-O dylibs. It is a manual compatibility
+test; configuring the project or running CTest does not fetch a guest runtime.
+Use a private, empty directory for `$ROOT` and the launcher from a GNUstep
+build. Keep the guest files outside the checkout or under an ignored build
+directory.
+
+## Build the consumer
+
+`main.c` passes −12345 to the separately compiled Swift function, compares the
+UTF-8 byte count with six and returns 73 on a match (21 otherwise). Compile
+and link from the repository root. Set `BUILD` to an absolute GNUstep build
+directory with `objc-fixture-test`, `STDLIB` to the [pinned Darwin module
+directory](../../../docs/research/logic-swiftui-contract.md#swift-guest-through-the-framework-provider),
+and `LD64` to the LLVM Mach-O linker. Place the [three hash-checked
+dylibs](../../../docs/research/swift-core-libcxx.md#binary-providers) as shown
+below before linking. The Darwin frontend sees no host Swift modules; the
+freestanding C compile uses Clang's integer types without a macOS SDK.
+
+```sh
+src=tests/fixtures/swift-core-string
+frontend="$(dirname "$(realpath "$(command -v swiftc)")")/swift-frontend"
+mkdir -p "$ROOT/stubs"
+"$BUILD/bin/objc-fixture-test" --stubs "$ROOT/stubs"
+"$frontend" -target x86_64-apple-macosx13.0 -parse-as-library -O \
+    -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
+    -disable-all-autolinking -module-cache-path "$ROOT/cache" -I "$STDLIB" \
+    -emit-object -module-name CoreGuest "$src/CoreGuest.swift" -o "$ROOT/CoreGuest.o"
+clang-21 -ffreestanding -target x86_64-apple-macos13 -O2 -Wall -Wextra -Wpedantic -Werror \
+    -c "$src/main.c" -o "$ROOT/main.o"
+"$LD64" -arch x86_64 -platform_version macos 13 13 -fixup_chains -e _main \
+    -o "$ROOT/StringGuest" "$ROOT/main.o" "$ROOT/CoreGuest.o" \
+    "$ROOT/usr/lib/swift/libswiftCore.dylib" "$ROOT/stubs/libSystem.B.dylib.tbd"
+"$BUILD/bin/macho-inspect" --fixups "$ROOT/StringGuest"
+"$BUILD/bin/macho-run" "$ROOT/StringGuest"
+```
+
+Repeat the link with `-no_fixup_chains` for classic dyld info. No private
+text stub is needed for Swift core: the executable links to the actual dylib.
+
+## Runtime layout
+
+```text
+$ROOT/StringGuest
+$ROOT/usr/lib/swift/libswiftCore.dylib
+$ROOT/usr/lib/libc++.1.dylib
+$ROOT/usr/lib/libc++abi.dylib
+```
+
+For a standalone executable `macho-run` looks for absolute guest install names
+under the executable's directory. Use files, or symlinks whose targets remain
+inside that directory. Do not put guest libraries in the host's `/usr/lib`.
+
+For the **original discovery guest** linked to `@loader_path/libswiftCore.dylib`,
+place the same Swift dylib directly beside the guest instead. Its `LC_MAIN`
+entry receives `argc` as the integer to convert. Its positive exit status
+would be the UTF-8 length, so distinguish an actual `guest main returned` log
+from a launcher error with the same shell status.
