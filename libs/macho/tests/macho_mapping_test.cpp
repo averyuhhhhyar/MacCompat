@@ -1568,8 +1568,8 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     };
     for (const auto& [description, type, string_index, shadows] :
          {Case{"public absolute _first", 0x03, 1, true},
-          Case{"public _first_suffix", 0x03, 8, false},
-          Case{"undefined _first", 0x01, 1, false}, Case{"local absolute _first", 0x02, 1, false},
+          Case{"public _first_suffix", 0x03, 8, false}, Case{"undefined _first", 0x01, 1, false},
+          Case{"local absolute _first", 0x02, 1, false},
           Case{"private external _first", 0x13, 1, false}, Case{"debug _first", 0x83, 1, false},
           Case{"public indirect _first", 0x0b, 1, true}})
     {
@@ -1747,9 +1747,8 @@ TEST_F(MachOGraph, ChargesReexportTrieUntilFinalConsumerAndReleasesItBeforeLater
     graph_dependency_commands(image, {}, false);
     write("late", image);
     std::filesystem::resize_file(root_ / "late", budget);
-    graph_dependency_commands(image,
-                              {"@loader_path/first", "@loader_path/second", "@loader_path/late"},
-                              false);
+    graph_dependency_commands(
+        image, {"@loader_path/first", "@loader_path/second", "@loader_path/late"}, false);
     write("outer", image);
 
     const auto bind = [&]
