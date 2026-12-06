@@ -340,12 +340,13 @@ class Discovery
             {
                 return error(ErrorCode::dependency_limit, path, "too many dependency edges");
             }
-            if (library.kind != "load" && library.kind != "weak load")
+            const bool weak = library.kind == "weak load";
+            const bool reexport = library.kind == "re-export";
+            if (library.kind != "load" && !weak && !reexport)
             {
                 return error(ErrorCode::unsupported_dependency, path,
                              "unsupported dependency load kind for " + library.path);
             }
-            const bool weak = library.kind == "weak load";
             auto dependency = resolve(library.path, frame);
             if (!dependency && dependency.error().code != ErrorCode::missing_dependency)
             {
@@ -366,7 +367,7 @@ class Discovery
             {
                 return std::unexpected(std::move(target.error()));
             }
-            graph_.images[index].dependencies.push_back({library.path, *target, weak});
+            graph_.images[index].dependencies.push_back({library.path, *target, weak, reexport});
         }
         active_[index] = false;
         if (sources_)

@@ -19,6 +19,8 @@ using logic_compat::macho::ErrorCode;
 constexpr std::uint32_t load = 0x0c;
 constexpr std::uint32_t weak_load = 0x80000018;
 constexpr std::uint32_t run_path = 0x8000001c;
+constexpr std::uint32_t reexport = 0x8000001f;
+constexpr std::uint32_t upward_load = 0x80000023;
 
 struct PathCommand
 {
@@ -133,6 +135,43 @@ TEST_F(MachODependencies, PrioritizesRequestersOwnRunPaths)
     ASSERT_TRUE(graph) << graph.error().message;
     ASSERT_EQ(graph->images.size(), 3);
     EXPECT_EQ(graph->images[2].path, root_ / "sub/leaf");
+}
+
+TEST_F(MachODependencies, KeepsReexportFlagOnItsOwnOrdinalWhenImagesAreReused)
+{
+    const auto entry = root_ / "entry";
+    write_image(entry, {{weak_load, "@loader_path/absent"},
+                        {reexport, "@loader_path/leaf"},
+                        {load, "@loader_path/leaf"}});
+    write_image(root_ / "leaf", {});
+
+    const auto graph = discover_dependencies(entry, root_);
+    ASSERT_TRUE(graph) << graph.error().message;
+    ASSERT_EQ(graph->images.size(), 2U);
+    const auto& edges = graph->images[0].dependencies;
+    ASSERT_EQ(edges.size(), 3U);
+    EXPECT_FALSE(edges[0].image_index);
+    EXPECT_FALSE(edges[0].reexport);
+    EXPECT_EQ(edges[1].image_index, 1U);
+    EXPECT_TRUE(edges[1].reexport);
+    EXPECT_FALSE(edges[1].weak);
+    EXPECT_EQ(edges[2].image_index, 1U);
+    EXPECT_FALSE(edges[2].reexport);
+}
+
+TEST_F(MachODependencies, RequiresReexportProviderAndRejectsUpwardLoads)
+{
+    const auto entry = root_ / "entry";
+    write_image(entry, {{reexport, "@loader_path/leaf"}});
+    const auto missing = discover_dependencies(entry, root_);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::missing_dependency);
+
+    write_image(root_ / "leaf", {});
+    write_image(entry, {{upward_load, "@loader_path/leaf"}});
+    const auto upward = discover_dependencies(entry, root_);
+    ASSERT_FALSE(upward);
+    EXPECT_EQ(upward.error().code, ErrorCode::unsupported_dependency);
 }
 
 TEST_F(MachODependencies, RootedAbsoluteNamesDoNotFallBackOrFollowEscapingSymlinks)
