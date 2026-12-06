@@ -126,7 +126,21 @@ TEST(ImageIOFormat, IgnoresUnsupportedNativeEncodings)
     append_record(icns, "ic08", jpeg2000);
     append_record(icns, "is32", jpeg2000);
     append_record(icns, "ics8", Bytes(256, 0));
-    append_record(icns, "is32", Bytes(256 * 3, 64));
+    // A raw RGB frame can have the same length and bytes as a valid RLE stream.
+    Bytes raw;
+    for (std::uint8_t channel : {64, 96, 128})
+    {
+        for (unsigned packet = 0; packet < 2; ++packet)
+        {
+            raw.push_back(125);
+            raw.insert(raw.end(), 126, channel);
+        }
+        raw.push_back(129);
+        raw.push_back(channel);
+    }
+    ASSERT_EQ(raw.size(), 256 * 3);
+    ASSERT_TRUE(imageio_icns_rgb_planes(raw.data(), raw.size(), 256, nullptr));
+    append_record(icns, "is32", raw);
     EXPECT_EQ(scan(icns, frames, true), 0);
     append_record(icns, "icp4", png_header(16));
     EXPECT_EQ(scan(icns, frames, true), 1);

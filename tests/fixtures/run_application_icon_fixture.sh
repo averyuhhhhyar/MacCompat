@@ -58,6 +58,8 @@ magenta = icns_record(b"icp4", png(16, b"\xff\0\xff"))
 PY
 "$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 -fno-stack-protector \
     -Wall -Wextra -Wpedantic -Werror -c "$fixtures/macho_application_icon.m" -o "$scratch/icon.o"
+mkdir "$scratch/Icon.app/Metadata"
+ln -s "$scratch" "$scratch/LaunchAlias"
 for fixups in -fixup_chains -no_fixup_chains; do
     guest="$contents/MacOS/Icon"
     "$linker" -arch x86_64 -platform_version macos 13 13 -e _main "$fixups" \
@@ -70,11 +72,28 @@ for fixups in -fixup_chains -no_fixup_chains; do
     "$launcher" "$guest" mixed "$contents/Resources/Replacement.png" getter-first
     cp "$contents/modern.plist" "$contents/Info.plist"
     "$launcher" "$guest" green "$contents/Resources/Replacement.png" name-first
+    "$launcher" "$scratch/LaunchAlias/Icon.app/Contents/MacOS/Icon" green \
+        "$contents/Resources/Replacement.png" getter-first
+    mv "$contents/Info.plist" "$scratch/Icon.app/Metadata/Info.plist"
+    ln -s ../Metadata/Info.plist "$contents/Info.plist"
+    "$launcher" "$guest" green "$contents/Resources/Replacement.png" getter-first
+    rm "$contents/Info.plist"
+    cp "$scratch/Icon.app/Metadata/Info.plist" "$scratch/Outside/Info.plist"
+    ln -s ../../Outside/Info.plist "$contents/Info.plist"
+    "$launcher" "$guest" missing
+    rm "$contents/Info.plist"
+    mv "$scratch/Icon.app/Metadata/Info.plist" "$contents/Info.plist"
     mv "$contents/Resources" "$contents/IconResources"
     ln -s IconResources "$contents/Resources"
     "$launcher" "$guest" green "$contents/Resources/Replacement.png" getter-first
     rm "$contents/Resources"
     mv "$contents/IconResources" "$contents/Resources"
+
+    mv "$contents/Resources/Other.icns" "$contents/Resources/LocalIcon.icns"
+    ln -s "$contents/Resources/LocalIcon.icns" "$contents/Resources/Other.icns"
+    "$launcher" "$guest" missing
+    rm "$contents/Resources/Other.icns"
+    mv "$contents/Resources/LocalIcon.icns" "$contents/Resources/Other.icns"
 
     mv "$contents/Resources" "$contents/IconResources"
     ln -s ../../Outside "$contents/Resources"

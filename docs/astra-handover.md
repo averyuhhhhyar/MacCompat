@@ -48,6 +48,19 @@ changes were compared against the exact branch trees. Loader reads are
 descriptor-anchored; tries can borrow a retained slice within the existing
 budget. AppKit bounds PNG and legacy RGB representations under one budget
 and keeps their scale. JPEG 2000 is unsupported in guest application icons.
+The later icon follow-up `1751676db257f49ab57bc0bbc258279f5f7de245`
+retains the registered bundle directory for metadata and icon reads.
+It preserves relative links within the relevant directory and uses the
+default icon for absolute resource links.
+
+At `f6813cc7a58a988276d532dfc207ade6427a59e3`, the reviewed-input build
+passed **45/45 CTests, no skips** in GCC Debug (46.54 s), ASan+UBSan
+(69.08 s) and TSan (108.62 s). The focused live-budget and lease tests
+ran in each build without skips. The large guest still returned 73;
+the SwiftUI register controls returned 0 and 22 in both fixup formats.
+Ten repeat TSan runs of `libsystem.dispatch` passed. A clean network-
+isolated core build passed 12/12. The unmodified KeyCastr and Logic
+attempts still stopped before `LC_MAIN`.
 
 The [Hello App example](../README.md#try-hello-app-on-your-desktop) reached
 `LC_MAIN` with the original launcher, but GNUstep then displayed an exception

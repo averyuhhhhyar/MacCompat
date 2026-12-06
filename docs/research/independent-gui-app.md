@@ -956,8 +956,10 @@ in both fixup formats. Changing `CFBundleIconFile` selects red or green
 from `Contents/Resources`; setting a blue runtime icon changes
 `applicationIconImage` while the named lookup retains the original object
 and pixels. Missing and malformed resources give a nil named lookup and
-keep GNUstep's default application icon. The fixture separately checks
-in-bundle resource-directory links and distinguishes 1× and 2× artwork.
+keep GNUstep's default application icon. Metadata and resource reads start
+from the registered bundle directory. The fixture checks a launch alias,
+relative in-bundle metadata and resource aliases, default fallback for
+absolute resource links, and distinct 1× and 2× artwork.
 The bounded icon decoder supports PNG and legacy RGB/mask records in the
 same ICNS file. An earlier private run used optional GNUstep `libicns`
 to decode KeyCastr's 1024×1024 JPEG 2000 resource. The current guest icon
@@ -1055,6 +1057,13 @@ Sparkle: missing strong import _objc_exception_throw from host image /usr/lib/li
 ```
 
 The queue callbacks ran only in the fixture. KeyCastr did not open a window.
+
+LLVM's `--unwind-info` reports 27 LSDA descriptors and one personality in
+this Sparkle slice. Its personality slot at `0x55090` binds
+`___objc_personality_v0`; it also imports `__Unwind_Resume`.
+This identifies exception metadata the runtime must understand, without
+showing which paths execute during startup. Do not treat exporting the
+throw function alone as guest exception support.
 
 ## Gaps as recorded before that run
 

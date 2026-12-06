@@ -40,6 +40,7 @@ extern void dispatch_source_set_timer(id source, unsigned long long start,
                                       unsigned long long interval, unsigned long long leeway);
 extern void dispatch_resume(id source);
 extern void dispatch_source_cancel(id source);
+extern void* guest_autorelease(void* object) __asm__("_objc_autorelease");
 
 @interface DispatchChecks : NSObject
 {
@@ -89,17 +90,9 @@ static void service_run_loop(void)
 
 @interface QueueCleanupSentinel : NSObject
 @property(nonatomic, copy) void (^onRelease)(void);
-+ (instancetype)sentinelWithReleaseCallback:(void (^)(void))callback;
 @end
 
 @implementation QueueCleanupSentinel
-+ (instancetype)sentinelWithReleaseCallback:(void (^)(void))callback
-{
-    QueueCleanupSentinel* sentinel = [self new];
-    sentinel.onRelease = callback;
-    return sentinel;
-}
-
 - (void)dealloc
 {
     _onRelease();
@@ -118,7 +111,10 @@ static void service_run_loop(void)
 
 - (void)dealloc
 {
-    [QueueCleanupSentinel sentinelWithReleaseCallback:_onRelease];
+    QueueCleanupSentinel* sentinel = [QueueCleanupSentinel new];
+    sentinel.onRelease = _onRelease;
+    // Put an owned reference in the pool without ARC's return-value shortcut.
+    guest_autorelease((__bridge_retained void*)sentinel);
 }
 @end
 
@@ -171,6 +167,7 @@ static int check_private_queue(id main_queue)
           });
         });
     }
+    // The private-queue bridge drains its own pool after releasing each work item.
     dispatch_async(queue, ^{
       const int cleanup_status = cleanup_on_worker == 1 ? 1 : -1;
       dispatch_async(main_queue, ^{

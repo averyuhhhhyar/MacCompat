@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#define _GNU_SOURCE
+
 #import <Foundation/Foundation.h>
 
 #include <logic_compat/corefoundation/cf_bundle.h>
 
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/openat2.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 static const off_t max_info_plist_size = 256 * 1024;
@@ -20,10 +24,23 @@ static void close_descriptor(int* descriptor)
     }
 }
 
-static NSData* read_info_plist(int directory, const char* filename)
+static int open_metadata(int directory, const char* path, int flags, BOOL confined)
+{
+    if (!confined)
+    {
+        return openat(directory, path, flags);
+    }
+    const struct open_how how = {
+        .flags = flags,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS,
+    };
+    return (int)syscall(SYS_openat2, directory, path, &how, sizeof(how));
+}
+
+static NSData* read_info_plist(int directory, const char* filename, BOOL confined)
 {
     int file __attribute__((cleanup(close_descriptor))) =
-        openat(directory, filename, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+        open_metadata(directory, filename, O_RDONLY | O_NONBLOCK | O_CLOEXEC, confined);
     struct stat status;
     if (file < 0 || fstat(file, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size < 0 ||
         status.st_size > max_info_plist_size)
@@ -90,19 +107,13 @@ static NSData* apple_plist_data(NSData* data)
     return nil;
 }
 
-static NSDictionary* read_bundle_dictionary(int bundle, BOOL framework)
+static NSDictionary* read_metadata(int directory, const char* macos_path, const char* generic_path,
+                                   BOOL confined)
 {
-    int metadata __attribute__((cleanup(close_descriptor))) =
-        openat(bundle, framework ? "Resources" : "Contents", directory_flags);
-    if (metadata < 0)
-    {
-        metadata = openat(bundle, framework ? "Contents" : "Resources", directory_flags);
-    }
-    const int directory = metadata >= 0 ? metadata : bundle;
-    NSData* data = read_info_plist(directory, "Info-macos.plist");
+    NSData* data = read_info_plist(directory, macos_path, confined);
     if (!data)
     {
-        data = read_info_plist(directory, "Info.plist");
+        data = read_info_plist(directory, generic_path, confined);
     }
     data = apple_plist_data(data);
     if (!data)
@@ -120,6 +131,28 @@ static NSDictionary* read_bundle_dictionary(int bundle, BOOL framework)
     @catch (NSException* exception)
     {
         return @{};
+    }
+}
+
+static NSDictionary* read_bundle_dictionary(int bundle, BOOL framework)
+{
+    int metadata __attribute__((cleanup(close_descriptor))) =
+        openat(bundle, framework ? "Resources" : "Contents", directory_flags);
+    if (metadata < 0)
+    {
+        metadata = openat(bundle, framework ? "Contents" : "Resources", directory_flags);
+    }
+    const int directory = metadata >= 0 ? metadata : bundle;
+    return read_metadata(directory, "Info-macos.plist", "Info.plist", NO);
+}
+
+const void* logic_compat_cf_bundle_copy_confined_app_info(int bundle)
+{
+    @autoreleasepool
+    {
+        return bundle < 0 ? NULL
+                          : (__bridge_retained const void*)read_metadata(
+                                bundle, "Contents/Info-macos.plist", "Contents/Info.plist", YES);
     }
 }
 

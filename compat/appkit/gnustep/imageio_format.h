@@ -192,9 +192,9 @@ static inline int imageio_frames(const uint8_t* bytes, size_t size, bool include
                     continue;
                 }
                 const size_t prefix = icns_legacy_types[i].prefix_size;
-                if (frame.size > prefix &&
-                    imageio_icns_rgb_planes(payload + prefix, frame.size - prefix,
-                                            (size_t)dimension * dimension, NULL) &&
+                const size_t pixels = (size_t)dimension * dimension;
+                if (frame.size > prefix && frame.size - prefix != pixels * 3 &&
+                    imageio_icns_rgb_planes(payload + prefix, frame.size - prefix, pixels, NULL) &&
                     !imageio_has_complete_png_chunks(payload, frame.size) &&
                     (!prefix ||
                      !imageio_has_complete_png_chunks(payload + prefix, frame.size - prefix)))

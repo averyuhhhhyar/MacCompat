@@ -18,7 +18,7 @@ extern "C"
     void logic_compat_appkit_prepare(void);
 
     extern const void* const logic_compat_application_icon_name;
-    void logic_compat_appkit_set_icon_bundle(const char* path);
+    void logic_compat_appkit_set_icon_bundle(const char* canonical_path);
 
     // X11 physical key code to Mac virtual key code; UINT16_MAX if unmapped.
     uint16_t logic_compat_macos_key_code(unsigned code);

@@ -17,16 +17,26 @@
 #include <unistd.h>
 
 const void* const logic_compat_application_icon_name = @"NSApplicationIcon";
-static NSURL* application_bundle;
+static int application_bundle = -1;
+static const int directory_flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
 
-void logic_compat_appkit_set_icon_bundle(const char* path)
+void logic_compat_appkit_set_icon_bundle(const char* canonical_path)
 {
-    @autoreleasepool
+    int bundle = -1;
+    if (canonical_path)
     {
-        NSString* directory = path ? [NSString stringWithUTF8String:path] : nil;
-        [application_bundle release];
-        application_bundle = directory ? [[NSURL fileURLWithPath:directory] retain] : nil;
+        // The launcher resolves caller-authorized aliases before registering the bundle.
+        const struct open_how how = {
+            .flags = directory_flags,
+            .resolve = RESOLVE_NO_SYMLINKS,
+        };
+        bundle = (int)syscall(SYS_openat2, AT_FDCWD, canonical_path, &how, sizeof(how));
     }
+    if (application_bundle >= 0)
+    {
+        close(application_bundle);
+    }
+    application_bundle = bundle;
 }
 
 static int open_beneath(int directory, const char* path, int flags)
@@ -40,23 +50,15 @@ static int open_beneath(int directory, const char* path, int flags)
 
 static NSData* read_bundle_icon(NSString* name)
 {
-    const char* bundle_path = [[application_bundle path] fileSystemRepresentation];
     const char* icon_name = [name fileSystemRepresentation];
-    if (!bundle_path || !icon_name)
-    {
-        return nil;
-    }
-    const int directory_flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
-    const int bundle = open(bundle_path, directory_flags);
-    if (bundle < 0)
+    if (!icon_name)
     {
         return nil;
     }
 
     // Resolve Resources beneath the bundle, then resolve the icon beneath
     // Resources. If the kernel cannot enforce containment, use the default icon.
-    const int resources = open_beneath(bundle, "Contents/Resources", directory_flags);
-    close(bundle);
+    const int resources = open_beneath(application_bundle, "Contents/Resources", directory_flags);
     if (resources < 0)
     {
         return nil;
@@ -75,7 +77,7 @@ static NSData* read_bundle_icon(NSString* name)
 static NSImage* bundle_icon(void)
 {
     NSDictionary* metadata =
-        [(NSDictionary*)logic_compat_cf_bundle_copy_info_dictionary_in_directory(application_bundle)
+        [(NSDictionary*)logic_compat_cf_bundle_copy_confined_app_info(application_bundle)
             autorelease];
     NSString* name = [metadata objectForKey:@"CFBundleIconFile"];
     if (![name isKindOfClass:[NSString class]] || ![name length] ||
@@ -112,7 +114,7 @@ static NSImage* bundle_icon(void)
 
 - (void)logicCompatLoadApplicationIcon
 {
-    NSImage* icon = application_bundle ? bundle_icon() : nil;
+    NSImage* icon = application_bundle >= 0 ? bundle_icon() : nil;
     if (!icon)
     {
         [self logicCompatLoadApplicationIcon];

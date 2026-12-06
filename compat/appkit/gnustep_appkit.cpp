@@ -170,6 +170,7 @@ int application_main(int, const char**)
 void set_application_executable(const std::filesystem::path& executable)
 {
     executable_path = executable;
+    // Only canonical .app/Contents/MacOS executables have a registered icon bundle.
     const auto contents = bundle_contents(executable);
     logic_compat_appkit_set_icon_bundle(contents ? contents->parent_path().c_str() : nullptr);
 }
