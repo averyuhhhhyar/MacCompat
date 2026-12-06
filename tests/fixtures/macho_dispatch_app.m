@@ -18,6 +18,10 @@ __attribute__((objc_root_class))
 + (signed char)isMainThread;
 + (void)detachNewThreadSelector:(SEL)selector toTarget:(id)target withObject:(id)object;
 @end
+@interface NSLock : NSObject
+- (void)lock;
+- (void)unlock;
+@end
 
 extern struct DispatchQueue _dispatch_main_q;
 extern const struct DispatchType _dispatch_source_type_timer;
@@ -83,44 +87,85 @@ static void service_run_loop(void)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
 }
 
+@interface QueueCapture : NSObject
+@property(nonatomic, copy) void (^onRelease)(void);
+- (void)keepAlive;
+@end
+
+@implementation QueueCapture
+- (void)keepAlive
+{
+}
+
+- (void)dealloc
+{
+    [NSDate dateWithTimeIntervalSinceNow:1];
+    _onRelease();
+}
+@end
+
 static int check_private_queue(id main_queue)
 {
     __weak id weak_attr;
-    id queue;
     @autoreleasepool
     {
         // Sparkle requests this QoS on a serial queue.
         id attr = dispatch_queue_attr_make_with_qos_class(0, 0x19, 0);
         if (!attr)
         {
-            return 0;
+            return 8;
         }
         weak_attr = attr;
-        queue = dispatch_queue_create("org.maccompat.fixture.serial", attr);
     }
-    if (weak_attr || !queue)
+    if (!weak_attr || weak_attr != dispatch_queue_attr_make_with_qos_class(0, 0x19, 0))
     {
-        return 0;
+        return 9;
+    }
+    id queue = dispatch_queue_create("org.maccompat.fixture.serial", weak_attr);
+    if (!queue)
+    {
+        return 10;
     }
 
     __block int worker_order = 0;
     __block int main_result = 0;
+    __block int cleanup_result = 0;
+    NSLock* ready = [NSLock new];
+    [ready lock];
     __weak id weak_queue = queue;
     dispatch_async(queue, ^{
       worker_order = [NSThread isMainThread] ? -1 : 1;
     });
-    dispatch_async(queue, ^{
-      const int worker_ok = worker_order == 1 && ![NSThread isMainThread];
-      dispatch_async(main_queue, ^{
-        main_result = worker_ok && [NSThread isMainThread] ? 1 : -1;
-      });
-    });
+    @autoreleasepool
+    {
+        QueueCapture* capture = [QueueCapture new];
+        capture.onRelease = ^{
+          const int worker_cleanup = ![NSThread isMainThread];
+          dispatch_async(main_queue, ^{
+            cleanup_result = worker_cleanup ? 1 : -1;
+          });
+        };
+        dispatch_async(queue, ^{
+          [ready lock];
+          [ready unlock];
+          [capture keepAlive];
+          const int worker_ok = worker_order == 1 && ![NSThread isMainThread];
+          dispatch_async(main_queue, ^{
+            main_result = worker_ok && [NSThread isMainThread] ? 1 : -1;
+          });
+        });
+    }
     queue = 0;
-    for (unsigned i = 0; i < 100 && !main_result; ++i)
+    [ready unlock];
+    for (unsigned i = 0; i < 100 && (!main_result || !cleanup_result); ++i)
     {
         service_run_loop();
     }
-    return !weak_queue && main_result == 1;
+    if (weak_queue || main_result != 1)
+    {
+        return 11;
+    }
+    return cleanup_result == 1 ? 0 : (cleanup_result == 0 ? 12 : 13);
 }
 
 int main(void)
@@ -238,9 +283,10 @@ int main(void)
     }
     dispatch_source_cancel(timer);
     service_run_loop();
-    if (!check_private_queue(queue))
+    const int private_result = check_private_queue(queue);
+    if (private_result)
     {
-        return 8;
+        return private_result;
     }
     return !checks->failed && checks->order == 3 && checks->worker == 1 && checks->after == 1 &&
                    checks->fires == 1

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <Block.h>
 #import <Foundation/Foundation.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -148,12 +149,35 @@ id logic_compat_dispatch_queue_attr_make_with_qos_class(const void* attr, unsign
     const dispatch_queue_attr_t existing = old.attributes;
     const dispatch_queue_attr_t attributes =
         dispatch_queue_attr_make_with_qos_class(existing, qos, relative_priority);
+    if (!attributes)
+    {
+        return nil;
+    }
     if (attributes == existing)
     {
         return old;
     }
-    // The guest expects a +0 Objective-C result, not a native dispatch pointer.
-    return [[LogicCompatDispatchQueueAttributes alloc] initWithAttributes:attributes];
+    // The native attribute table has process lifetime; borrowed guest handles must too.
+    static NSMutableDictionary<NSValue*, LogicCompatDispatchQueueAttributes*>* wrappers;
+    @autoreleasepool
+    {
+        @synchronized([LogicCompatDispatchQueueAttributes class])
+        {
+            if (!wrappers)
+            {
+                wrappers = [NSMutableDictionary new];
+            }
+            NSValue* key = [NSValue valueWithPointer:attributes];
+            LogicCompatDispatchQueueAttributes* wrapper = [wrappers objectForKey:key];
+            if (!wrapper)
+            {
+                wrapper =
+                    [[LogicCompatDispatchQueueAttributes alloc] initWithAttributes:attributes];
+                [wrappers setObject:wrapper forKey:key];
+            }
+            return wrapper;
+        }
+    }
 }
 
 void* logic_compat_dispatch_queue_create(const char* label, const void* attr)
@@ -222,6 +246,16 @@ void* logic_compat_dispatch_source_create(const void* type, uintptr_t handle, un
     return (__bridge_retained void*)[LogicCompatDispatchTimer new];
 }
 
+static void invoke_private_callback(void* context)
+{
+    @autoreleasepool
+    {
+        __unsafe_unretained dispatch_block_t callback = (__bridge dispatch_block_t)context;
+        callback();
+        _Block_release(context);
+    }
+}
+
 void logic_compat_dispatch_async(const void* queue, const void* block)
 {
     if (queue == logic_compat_dispatch_main_queue())
@@ -235,13 +269,7 @@ void logic_compat_dispatch_async(const void* queue, const void* block)
         fputs("logic-compat: dispatch expected a guest queue\n", stderr);
         abort();
     }
-    dispatch_block_t callback = (__bridge dispatch_block_t)block;
-    dispatch_async(worker.queue, ^{
-      @autoreleasepool
-      {
-          callback();
-      }
-    });
+    dispatch_async_f(worker.queue, _Block_copy(block), invoke_private_callback);
 }
 
 void logic_compat_dispatch_after(uint64_t when, const void* queue, const void* block)

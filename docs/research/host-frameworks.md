@@ -623,10 +623,11 @@ the queue behavior. A native probe obtained QoS `0x19`, relative priority
 `0`, and two ordered callbacks on worker threads.
 
 The guest bridge holds native queue attributes and owned queues in
-Objective-C objects. Private `dispatch_async` callbacks run with
-an autorelease pool, and can submit work back to the main queue. The
-compiled `libsystem.dispatch` fixture verifies FIFO worker callbacks,
-main-queue completion, and ARC release of attribute and queue objects.
+Objective-C objects. A borrowed attribute can be reused after its
+autorelease pool drains. Private `dispatch_async` callbacks run and release
+their captured objects inside a worker autorelease pool, and can submit
+work back to the main queue. The compiled `libsystem.dispatch` fixture
+verifies FIFO worker callbacks, main-queue completion, and ARC lifetimes.
 This subset does not expose global queues, guest concurrent queue
 attributes, synchronous submission, or delayed work on private queues.
 It does not establish macOS kernel scheduling equivalence. No additional

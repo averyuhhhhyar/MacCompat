@@ -106,7 +106,8 @@ DISPATCH_ALWAYS_INLINE
 static inline bool
 _dispatch_object_is_global(dispatch_object_t dou)
 {
-	return dou._do->do_ref_cnt == DISPATCH_OBJECT_GLOBAL_REFCNT;
+	return os_atomic_load2o(dou._do, do_ref_cnt, relaxed) ==
+			DISPATCH_OBJECT_GLOBAL_REFCNT;
 }
 
 DISPATCH_ALWAYS_INLINE

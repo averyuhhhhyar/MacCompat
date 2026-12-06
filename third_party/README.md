@@ -46,11 +46,12 @@ classes, copy and release functions. The Linux library uses libc,
 pthreads and epoll, eventfd and timerfd. There is no Swift compiler
 dependency or separately linked Blocks runtime.
 
-Local patches to `src/inline_internal.h`, `src/queue.c` and
+Local patches to `src/inline_internal.h`, `src/object_internal.h`, `src/queue.c` and
 `src/shims/yield.c` publish queue links with release operations and
 consume them with acquire operations, and make concurrently read queue
-probes atomic. The Linux backend also accepts the anonymous workloop
-handle used by its manager. `dispatch/once.h` uses the native atomic
+probes atomic. Private-queue submission also loads the global-object
+sentinel through the atomic reference-count field. The Linux backend
+accepts the anonymous workloop handle used by its manager. `dispatch/once.h` uses the native atomic
 path on Linux; `src/shims/lock.c` acquires the initializer's writes when
 a waiting caller observes completion. These changes apply in normal
 and sanitizer builds; the native library and bridge are both

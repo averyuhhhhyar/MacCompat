@@ -103,6 +103,7 @@ if(LOGIC_GNUSTEP)
         DEPENDERS build
         DEPENDS "${dispatch_source}/CMakeLists.txt" "${dispatch_source}/dispatch/once.h"
             "${dispatch_source}/src/inline_internal.h" "${dispatch_source}/src/queue.c"
+            "${dispatch_source}/src/object_internal.h"
             "${dispatch_source}/src/shims/lock.c" "${dispatch_source}/src/shims/yield.c")
     add_library(logic_native_dispatch SHARED IMPORTED GLOBAL)
     set_target_properties(logic_native_dispatch PROPERTIES
