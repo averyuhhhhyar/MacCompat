@@ -29,7 +29,8 @@ For a fresh Ubuntu 26.04 installation, the core build and hook prerequisites are
 `sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21`. ccache and mold
 are optional. No system GoogleTest or spdlog package is required. The GNUstep libraries are
 built by clang and need the development packages listed in the
-[dependency record](third_party/README.md); `-DLOGIC_GNUSTEP=OFF` builds the inspector alone.
+[dependency record](third_party/README.md); `-DLOGIC_GNUSTEP=OFF` builds the inspector
+and core libraries without configuring the guest runtime.
 
 Use `scripts/format` for changed project sources and `scripts/check` for a formatting check
 and the full dev and ASan+UBSan builds/tests. `gdb --args build/dev/bin/macho-inspect` starts

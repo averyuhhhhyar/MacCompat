@@ -52,6 +52,8 @@ unpacked with `dpkg-deb -x` into `.local-tools/sysroot`; their dangling `lib*.so
 pointed at the runtime libraries already in `/usr/lib/x86_64-linux-gnu`. The build picks that
 directory up by itself. `sudo apt install libtiff-dev libxt-dev libxmu-dev` is the ordinary
 equivalent. `-DLOGIC_GNUSTEP_GUI=OFF` builds without AppKit.
+For the standalone X11 input backends, use `-DLOGIC_GNUSTEP=OFF -DLOGIC_BUILD_X11=ON`
+with X11 development files and optionally the XScreenSaver development files.
 
 `DISPLAY` is `:1` in this session, the user's desktop. Tests that start AppKit were run under
 `xvfb-run`; without it they would connect to that desktop.

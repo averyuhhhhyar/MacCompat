@@ -645,16 +645,17 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 ## Monorepo checkpoint
 
 The [module map](architecture.md) describes independently buildable targets
-and their public include paths. The full suite passed 32/32 in a clean,
+and their public include paths. The full suite passed 41/41 in a clean,
 network-isolated GCC Debug build and in Release, ASan+UBSan with leak
-detection, and TSan builds. The generated CMake graph was checked for
-cycles. A clean `--target logic_appkit` build produced no
-guest-runtime archive or launcher; the inspector's dynamic dependencies
-contain neither GNUstep nor X11. `LOGIC_GNUSTEP_GUI=OFF` passed 24/24 and
-its launcher has no GNUstep GUI or X11 dependency. The core-only static
-and shared builds passed 10/10 (fixtures on) and 9/9 (fixtures off),
-respectively. The relocated Mach-O metadata harness ran 20,000
-ASan+UBSan iterations without a sanitizer finding.
+detection, and TSan builds. The GUI-enabled CMake graph had 64 targets
+and no cycles. A clean `--target logic_appkit` build produced no guest
+runtime, launcher, or libdispatch. `LOGIC_GNUSTEP_GUI=OFF` passed 32/32;
+its launcher has no GNUstep GUI or X11 dependency. The core-only build
+passed 10/10 with X11 discovery disabled. `LOGIC_BUILD_X11=ON` with
+`LOGIC_GNUSTEP=OFF` built and passed the X11 backend test without
+building GNUstep or the launcher. The relocated Mach-O metadata
+harness ran 20,000 ASan+UBSan iterations without a sanitizer finding
+during the migration.
 
 The application-icon experiment is parked on the local
 `wip/app-icon-before-monorepo` branch (`36dc369`). Its fixture exposed the

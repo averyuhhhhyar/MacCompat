@@ -4,6 +4,17 @@ MacCompat uses one Git repository and a single root CMake configuration.
 Each library is a separately buildable target; changing or building one
 does not require building its reverse dependencies.
 
+```text
+libs/         Shared types, Mach-O, and logging
+compat/       macOS ABI adapters, framework bridges, and guest runtime
+platform/     Linux host identification, ELF, and X11
+tools/        Inspector and launcher entry points
+tests/        Cross-module integration tests and SDK-free guest fixtures
+third_party/  Vendored source, notices, and provenance
+cmake/        Shared build policy
+docs/         Architecture, setup, and compatibility research
+```
+
 | Module | Build target | Responsibility |
 |---|---|---|
 | `libs/types` | `logic_types` (headers) | Shared fixed-width, pointer-sized, and floating-point aliases |
@@ -68,9 +79,10 @@ in the table on the command line.
   checks, keyboard layout encoding, and GNUstep run-loop integration. The
   guest runtime reaches those APIs through AppKit.
 - The guest runtime combines these components into explicit host
-  images. A build with `LOGIC_GNUSTEP_GUI=OFF` has no AppKit or X11
-  adapter, and `LOGIC_GNUSTEP=OFF` also omits Objective-C registration
-  and `macho-run`.
+  images. `LOGIC_GNUSTEP_GUI=OFF` removes AppKit and the X11 dependency
+  from the launcher. `LOGIC_GNUSTEP=OFF` also omits Objective-C
+  registration and `macho-run`. Native X11 targets can still be built
+  by enabling `LOGIC_BUILD_X11`.
 - The Objective-C glue targets use Clang and the locally built vendored
   GNUstep libraries. GCC builds the C/C++ targets. SDL remains unused by
   the compatibility runtime.
@@ -106,10 +118,15 @@ use `LOGIC_GNUSTEP_GUI=OFF`. There is no standalone install/export
 package per module; target builds share the root toolchain and the
 vendored dependency configuration.
 
-To build and test the X11 backends without building AppKit or the launcher:
+The runtime still owns the host-image registry and small inline adapters,
+including IOKit and SystemConfiguration fallback behavior. The vendored
+GNUstep builds and project Objective-C glue use the existing Clang
+build rules; the root compilation database covers the C/C++ targets.
+
+To configure, build, and test the X11 backends without GNUstep:
 
 ```sh
-cmake --preset dev -B build/x11
+cmake --preset dev -B build/x11 -DLOGIC_GNUSTEP=OFF -DLOGIC_BUILD_X11=ON
 cmake --build build/x11 --target x11-backend-unit-tests
 ctest --test-dir build/x11 --output-on-failure -R '^x11-backend\.'
 ```
