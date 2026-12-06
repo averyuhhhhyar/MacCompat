@@ -223,12 +223,25 @@ auto logic_compat::darwin::read_statfs64(const char* path, void* output) noexcep
     {
         error = errno;
     }
-    else if (restricted && host.f_type == AUTOFS_SUPER_MAGIC)
-    {
-        error = EOPNOTSUPP;
-    }
     else
     {
+        if (restricted && host.f_type == AUTOFS_SUPER_MAGIC)
+        {
+            ::close(descriptor);
+            // LOOKUP_DIRECTORY triggers the terminal directory automount even
+            // with O_PATH. Collect both answers from this second descriptor.
+            descriptor = ::open(name, O_PATH | O_DIRECTORY | O_CLOEXEC);
+            if (descriptor < 0)
+            {
+                return errno;
+            }
+            if (::fstatfs(descriptor, &host) < 0)
+            {
+                error = errno;
+                ::close(descriptor);
+                return error;
+            }
+        }
         error = statfs_for_descriptor(descriptor, host, output);
     }
     ::close(descriptor);

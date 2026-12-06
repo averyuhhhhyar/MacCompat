@@ -1085,8 +1085,9 @@ delegates to `guest_mount_statfs` after per-thread vchroot resolution. Its
 guest volume names and raw negative syscall errors do not match this runtime's
 host-path/libc boundary. No upstream source was imported. MacCompat snapshots
 the pathname and uses a non-cloning `open_tree` descriptor for both statistics
-and the `statx` mount ID. When `open_tree` is restricted, `O_PATH` can serve
-ordinary mounts but an autofs result fails as unsupported. Live automounts
+and the `statx` mount ID. When `open_tree` is restricted, `O_PATH` serves
+ordinary mounts; an autofs result is reopened with `O_DIRECTORY` to request
+terminal automount resolution. Live automounts
 have not been tested. Mount names are decoded from the
 calling thread's mountinfo. `f_fsid` identifies the Linux device; mounter UID
 and Darwin VFS type/subtype are undefined (all ones). Only read-only, sync,
