@@ -1,6 +1,7 @@
 # Tests here exercise multiple modules together. Each module owns its unit tests.
 if(LOGIC_TEST_GUEST_INITIALIZERS)
-    add_executable(macho-initializer-fixture-test integration/macho_initializer_fixture.cpp)
+    add_executable(macho-initializer-fixture-test integration/macho_initializer_fixture.cpp
+        integration/macho_compact_exception_fixture.cpp)
     target_link_libraries(macho-initializer-fixture-test
         PRIVATE logic_warnings logic_options MacCompat::macho GTest::gtest_main)
     add_test(NAME macho-initializer.fixture

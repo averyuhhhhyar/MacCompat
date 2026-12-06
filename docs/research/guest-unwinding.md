@@ -72,6 +72,15 @@ start and end offsets and encodings (1,400 boundary PC lookups), all 27 LSDAs,
 and personality slot `0x55090`. Neither this comparison nor the fixture
 exercises exception propagation.
 
+`macho-initializer.fixture` also links `tests/fixtures/macho_unwind_cleanup.m`
+and `tests/fixtures/macho_unwind_catch.m` as separate translation units,
+with chained and dyld-info fixups. Each frame has an RBP compact record,
+a distinct LSDA in `__gcc_except_tab`, and a personality slot bound to
+`___objc_personality_v0`. Neither has a DWARF frame description entry.
+The test inspects these dylibs without executing them. The intended runtime
+check is that `guest_catch` returns 73 after the `@finally` block increments
+an initially zero counter exactly once and execution continues past `@catch`.
+
 To fuzz the decoder with Clang, use a scratch corpus of little-endian `u32`
 PC offsets followed by raw `__unwind_info` bytes. The initial run, seeded
 with a synthetic regular page and the compiled tail and Sparkle sections,

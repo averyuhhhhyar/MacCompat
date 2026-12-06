@@ -81,4 +81,37 @@ struct.pack_into("<Q", image, entries[0] + 8, 1)
 file.write_bytes(image)
 PY
 
+# Link declarations only: the exception fixture is inspected, never executed.
+for frame in cleanup catch; do
+    "$clang" -target x86_64-apple-macos13 -O1 -fno-omit-frame-pointer -fexceptions \
+        -fobjc-exceptions -Wall -Wextra -Wpedantic -Werror \
+        -c "$fixtures/macho_unwind_$frame.m" -o "$scratch/$frame.o"
+done
+cat > "$scratch/objc.tbd" <<'STUB'
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libobjc.A.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ ___objc_personality_v0, _objc_begin_catch, _objc_end_catch,
+               _objc_exception_rethrow, _objc_exception_throw, _objc_terminate ]
+...
+STUB
+cat > "$scratch/system.tbd" <<'STUB'
+--- !tapi-tbd
+tbd-version: 4
+targets: [ x86_64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ x86_64-macos ]
+    symbols: [ dyld_stub_binder, __Unwind_Resume ]
+...
+STUB
+for fixups in fixup_chains no_fixup_chains; do
+    "$linker" -arch x86_64 -platform_version macos 13.0 13.0 -dylib "-$fixups" \
+        -o "$scratch/$fixups.dylib" "$scratch/cleanup.o" "$scratch/catch.o" \
+        "$scratch/objc.tbd" "$scratch/system.tbd"
+done
+
 MACCOMPAT_TEST_FIXTURE_DIR=$scratch "$runner"
