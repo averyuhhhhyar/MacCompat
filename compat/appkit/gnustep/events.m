@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#import "gnustep_support.h"
 #import <AppKit/AppKit.h>
-#import <logic_compat/appkit/gnustep_support.h>
 
 // The X11 backend reports the X keycode, which is the Linux evdev code plus
 // eight. Guests expect the macOS virtual key code of the same physical key.

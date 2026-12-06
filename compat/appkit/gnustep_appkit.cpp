@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/appkit/gnustep_appkit.hpp>
-#include <logic_compat/appkit/gnustep_support.h>
+
+#include "gnustep/gnustep_support.h"
+
 #include <logic_compat/appkit/nib_archive.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>

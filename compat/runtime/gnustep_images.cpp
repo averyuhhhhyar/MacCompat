@@ -34,7 +34,7 @@
 
 #ifdef LOGIC_GNUSTEP_GUI
 #include <logic_compat/appkit/gnustep_appkit.hpp>
-#include <logic_compat/appkit/gnustep_support.h>
+#include <logic_compat/appkit/guest_exports.hpp>
 #endif
 
 namespace logic_compat::runtime
@@ -427,12 +427,11 @@ struct Tables
         core_foundation.push_back(function("_CFErrorGetCode", &cf_error_code));
         core_foundation.push_back(function("_CFBooleanGetValue", &cf_boolean_value));
 #ifdef LOGIC_GNUSTEP_GUI
-        core_foundation.push_back(function("_CFNotificationCenterGetDistributedCenter",
-                                           &logic_compat_cf_distributed_center));
-        core_foundation.push_back(
-            function("_CFNotificationCenterAddObserver", &logic_compat_cf_add_observer));
-        core_foundation.push_back(
-            function("_CFNotificationCenterRemoveObserver", &logic_compat_cf_remove_observer));
+        const auto gui = appkit::guest_exports();
+        core_foundation.insert(core_foundation.end(), gui.core_foundation.begin(),
+                               gui.core_foundation.end());
+        core_services.insert(core_services.end(), gui.core_services.begin(),
+                             gui.core_services.end());
 #endif
         core_foundation.push_back(
             function("_CFStringConvertIANACharSetNameToEncoding", &cf_encoding_from_iana_name));
@@ -491,30 +490,13 @@ struct Tables
                 core_services},
         };
 #ifdef LOGIC_GNUSTEP_GUI
-        appkit.push_back(function("_NSApplicationMain", &appkit::application_main));
-        core_graphics = {
-            function("_CGEventSourceSecondsSinceLastEventType", &appkit::seconds_since_last_input),
-            function("_CGContextSaveGState", &logic_compat_CGContextSaveGState),
-            function("_CGContextRestoreGState", &logic_compat_CGContextRestoreGState),
-            function("_CGContextTranslateCTM", &logic_compat_CGContextTranslateCTM),
-            function("_CGContextScaleCTM", &logic_compat_CGContextScaleCTM),
-            function("_CGContextClipToRect", &logic_compat_CGContextClipToRect),
-            function("_CGContextSetRGBFillColor", &logic_compat_CGContextSetRGBFillColor),
-            function("_CGContextFillRect", &logic_compat_CGContextFillRect),
-            function("_CGPathCreateMutable", &logic_compat_CGPathCreateMutable),
-            function("_CGPathRelease", &logic_compat_CGPathRelease),
-            function("_CGPathMoveToPoint", &logic_compat_CGPathMoveToPoint),
-            function("_CGPathAddLineToPoint", &logic_compat_CGPathAddLineToPoint),
-            function("_CGPathAddCurveToPoint", &logic_compat_CGPathAddCurveToPoint),
-            function("_CGPathCloseSubpath", &logic_compat_CGPathCloseSubpath),
-        };
-        images.push_back({"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit", appkit,
-                          &resolve_native, &*appkit_library});
-        images.push_back({"/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa", appkit,
+        images.push_back({"/System/Library/Frameworks/AppKit.framework/Versions/C/AppKit",
+                          gui.appkit, &resolve_native, &*appkit_library});
+        images.push_back({"/System/Library/Frameworks/Cocoa.framework/Versions/A/Cocoa", gui.appkit,
                           &resolve_cocoa, this});
         images.push_back(
             {"/System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics",
-             core_graphics});
+             gui.core_graphics});
         append_class(quartz, "_OBJC_CLASS_$_QCView", "_OBJC_METACLASS_$_QCView");
         images.push_back({"/System/Library/Frameworks/Quartz.framework/Versions/A/Quartz", quartz});
         append_class(quartz_core, "_OBJC_CLASS_$_CABasicAnimation",
@@ -522,9 +504,10 @@ struct Tables
         append_class(quartz_core, "_OBJC_CLASS_$_CAShapeLayer", "_OBJC_METACLASS_$_CAShapeLayer");
         images.push_back(
             {"/System/Library/Frameworks/QuartzCore.framework/Versions/A/QuartzCore", quartz_core});
-        images.push_back({"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", carbon});
         images.push_back(
-            {"/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO", imageio});
+            {"/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon", gui.carbon});
+        images.push_back(
+            {"/System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO", gui.image_io});
         append_class(webkit, "_OBJC_CLASS_$_WKWebView", "_OBJC_METACLASS_$_WKWebView");
         append_class(webkit, "_OBJC_CLASS_$_WKWebViewConfiguration",
                      "_OBJC_METACLASS_$_WKWebViewConfiguration");
@@ -591,46 +574,16 @@ struct Tables
     ::id const uti_application = retained_string("com.apple.application");
     ::id const uti_bundle = retained_string("com.apple.bundle");
     ::id const uti_png = retained_string("public.png");
-    const std::vector<macho::HostSymbol> core_services{
+    std::vector<macho::HostSymbol> core_services{
         {"_kUTTypeApplication", reinterpret_cast<std::uintptr_t>(&uti_application), sizeof(::id)},
         {"_kUTTypeBundle", reinterpret_cast<std::uintptr_t>(&uti_bundle), sizeof(::id)},
         {"_kUTTypePNG", reinterpret_cast<std::uintptr_t>(&uti_png), sizeof(::id)},
-#ifdef LOGIC_GNUSTEP_GUI
-        function("_UCKeyTranslate", &logic_compat_UCKeyTranslate),
-#endif
     };
 #ifdef LOGIC_GNUSTEP_GUI
     std::optional<NativeLibrary> appkit_library{std::in_place, "libgnustep-gui.so.0.33"};
-    std::vector<macho::HostSymbol> appkit;
-    std::vector<macho::HostSymbol> core_graphics;
     std::vector<macho::HostSymbol> quartz;
     std::vector<macho::HostSymbol> quartz_core;
     std::vector<macho::HostSymbol> webkit;
-    const std::array<macho::HostSymbol, 5> carbon{
-        function("_LMGetKbdType", &logic_compat_LMGetKbdType),
-        function("_TISCopyCurrentKeyboardLayoutInputSource",
-                 &logic_compat_TISCopyCurrentKeyboardLayoutInputSource),
-        function("_TISGetInputSourceProperty", &logic_compat_TISGetInputSourceProperty),
-        {"_kTISPropertyUnicodeKeyLayoutData",
-         reinterpret_cast<std::uintptr_t>(&logic_compat_tis_unicode_layout_data), sizeof(void*)},
-        {"_kTISNotifySelectedKeyboardInputSourceChanged",
-         reinterpret_cast<std::uintptr_t>(&logic_compat_tis_keyboard_source_changed),
-         sizeof(void*)},
-    };
-    const std::array<macho::HostSymbol, 8> imageio{
-        function("_CGImageSourceCreateWithURL", &logic_compat_CGImageSourceCreateWithURL),
-        function("_CGImageSourceGetCount", &logic_compat_CGImageSourceGetCount),
-        function("_CGImageSourceCopyPropertiesAtIndex",
-                 &logic_compat_CGImageSourceCopyPropertiesAtIndex),
-        function("_CGImageDestinationCreateWithURL", &logic_compat_CGImageDestinationCreateWithURL),
-        function("_CGImageDestinationAddImageFromSource",
-                 &logic_compat_CGImageDestinationAddImageFromSource),
-        function("_CGImageDestinationFinalize", &logic_compat_CGImageDestinationFinalize),
-        {"_kCGImagePropertyPixelWidth",
-         reinterpret_cast<std::uintptr_t>(&logic_compat_imageio_pixel_width), sizeof(void*)},
-        {"_kCGImagePropertyPixelHeight",
-         reinterpret_cast<std::uintptr_t>(&logic_compat_imageio_pixel_height), sizeof(void*)},
-    };
 #endif
     std::vector<macho::HostImage> images;
 };

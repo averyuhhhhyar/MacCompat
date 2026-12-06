@@ -31,9 +31,8 @@ set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
 set(webkit_object "${CMAKE_CURRENT_BINARY_DIR}/webkit.o")
 set(keyboard_observer_object "${CMAKE_CURRENT_BINARY_DIR}/keyboard_observer.o")
 set(appkit_support_flags ${gnustep_support_flags} -DGNU_GUI_LIBRARY=1
-    "-I${CMAKE_CURRENT_SOURCE_DIR}/include"
     "-I$<TARGET_PROPERTY:MacCompat::x11_keyboard,INTERFACE_INCLUDE_DIRECTORIES>")
-set(support_header include/logic_compat/appkit/gnustep_support.h)
+set(support_header gnustep/gnustep_support.h)
 set(keyboard_header
     "$<TARGET_PROPERTY:MacCompat::x11_keyboard,INTERFACE_INCLUDE_DIRECTORIES>/logic_compat/platform/x11_keyboard.h")
 add_custom_command(OUTPUT "${webkit_object}"
@@ -72,10 +71,20 @@ set_target_properties(logic_appkit_support PROPERTIES
     IMPORTED_LOCATION "${appkit_support}" IMPORTED_SONAME liblogic_appkit_support.so)
 add_dependencies(logic_appkit_support logic_appkit_support_build)
 
-add_library(logic_appkit gnustep_appkit.cpp)
+add_library(logic_appkit gnustep_appkit.cpp guest_exports.cpp)
 add_library(MacCompat::appkit ALIAS logic_appkit)
 target_include_directories(logic_appkit PUBLIC include)
 target_link_libraries(logic_appkit
-    PUBLIC logic_appkit_support
-    PRIVATE logic_warnings logic_options MacCompat::bundle MacCompat::logging MacCompat::nib
+    PUBLIC MacCompat::macho
+    PRIVATE logic_appkit_support logic_warnings logic_options
+        MacCompat::bundle MacCompat::logging MacCompat::nib
         MacCompat::objc_host MacCompat::x11_input_idle logic_gnustep_gui)
+
+if(BUILD_TESTING)
+    add_executable(appkit-guest-exports-tests tests/guest_exports_test.cpp)
+    target_link_libraries(appkit-guest-exports-tests PRIVATE
+        logic_warnings logic_options MacCompat::appkit GTest::gtest_main)
+    add_test(NAME appkit.guest-exports COMMAND appkit-guest-exports-tests)
+    set_tests_properties(appkit.guest-exports PROPERTIES LABELS "fast;unit"
+        ENVIRONMENT "${gnustep_test_environment}")
+endif()

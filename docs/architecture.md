@@ -77,7 +77,9 @@ in the table on the command line.
   interface, and the X11 keyboard and input-idle backends. Xlib and XKB
   calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
   checks, keyboard layout encoding, and GNUstep run-loop integration. The
-  guest runtime reaches those APIs through AppKit.
+  guest runtime consumes AppKit's read-only guest export lists through
+  `logic_compat/appkit/guest_exports.hpp`. AppKit's GNUstep C bridge header
+  and support-library dependency are private to the module.
 - The guest runtime combines these components into explicit host
   images. `LOGIC_GNUSTEP_GUI=OFF` removes AppKit and the X11 dependency
   from the launcher. `LOGIC_GNUSTEP=OFF` also omits Objective-C
@@ -129,6 +131,14 @@ To configure, build, and test the X11 backends without GNUstep:
 cmake --preset dev -B build/x11 -DLOGIC_GNUSTEP=OFF -DLOGIC_BUILD_X11=ON
 cmake --build build/x11 --target x11-backend-unit-tests
 ctest --test-dir build/x11 --output-on-failure -R '^x11-backend\.'
+```
+
+To build and test the AppKit export interface without the launcher:
+
+```sh
+cmake --preset dev -B build/appkit
+cmake --build build/appkit --target appkit-guest-exports-tests
+ctest --test-dir build/appkit --output-on-failure -R '^appkit\.guest-exports$'
 ```
 
 To build and test the GNUstep CoreFoundation bridge by itself:

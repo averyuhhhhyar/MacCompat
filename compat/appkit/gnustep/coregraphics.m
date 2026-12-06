@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // CoreGraphics calls expressed as GNUstep graphics-context operators, so they
 // draw through whichever backend the window uses.
-#import <logic_compat/appkit/gnustep_support.h>
+#import "gnustep_support.h"
 
 #import <AppKit/AppKit.h>
 #import <AppKit/DPSOperators.h>

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#import "gnustep_support.h"
 #import "imageio_format.h"
 #import <AppKit/NSBitmapImageRep.h>
 #import <Foundation/Foundation.h>
-#import <logic_compat/appkit/gnustep_support.h>
 
 #include <errno.h>
 #include <fcntl.h>

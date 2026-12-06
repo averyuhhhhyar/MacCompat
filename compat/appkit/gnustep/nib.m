@@ -4,7 +4,7 @@
 // keyed-archive nib in another container, so a coder that answers
 // NSKeyedUnarchiver's questions from the parsed file is enough for GNUstep's
 // -initWithCoder: methods and NSIBObjectData to do the rest.
-#import <logic_compat/appkit/gnustep_support.h>
+#import "gnustep_support.h"
 
 #import <AppKit/AppKit.h>
 #import <GNUstepGUI/GSModelLoaderFactory.h>

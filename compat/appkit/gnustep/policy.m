@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#import <logic_compat/appkit/gnustep_support.h>
+#import "gnustep_support.h"
 
 #import <AppKit/AppKit.h>
 

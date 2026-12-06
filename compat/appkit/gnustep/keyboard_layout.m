@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#import "gnustep_support.h"
 #import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
-#import <logic_compat/appkit/gnustep_support.h>
 #include <logic_compat/platform/x11_keyboard.h>
 
 #include <pthread.h>

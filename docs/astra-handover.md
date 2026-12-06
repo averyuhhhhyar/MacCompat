@@ -645,11 +645,13 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 ## Monorepo checkpoint
 
 The [module map](architecture.md) describes independently buildable targets
-and their public include paths. The full suite passed 41/41 in a clean,
+and their public include paths. The full suite passed 42/42 in a clean,
 network-isolated GCC Debug build and in Release, ASan+UBSan with leak
-detection, and TSan builds. The GUI-enabled CMake graph had 64 targets
+detection, and TSan builds. The GUI-enabled shared CMake graph had 65 targets
 and no cycles. A clean `--target logic_appkit` build produced no guest
-runtime, launcher, or libdispatch. `LOGIC_GNUSTEP_GUI=OFF` passed 32/32;
+runtime, launcher, or libdispatch. The standalone AppKit export test also
+passed in a shared-library build; it links to AppKit without a direct
+dependency on the GNUstep support library. `LOGIC_GNUSTEP_GUI=OFF` passed 32/32;
 its launcher has no GNUstep GUI or X11 dependency. The core-only build
 passed 10/10 with X11 discovery disabled. `LOGIC_BUILD_X11=ON` with
 `LOGIC_GNUSTEP=OFF` built and passed the X11 backend test without
