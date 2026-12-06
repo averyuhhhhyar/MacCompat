@@ -1474,6 +1474,50 @@ TEST_F(MachOGraph, TrieLessReexportLeafDoesNotHideItsFollowingSibling)
               reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
 }
 
+TEST_F(MachOGraph, EarlierTrieSatisfiesImportsWithoutRetainingLegacySiblingTables)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::detail::GraphBinder;
+    constexpr std::uint64_t budget = 4096;
+    constexpr std::uint64_t leaf_trie = 512;
+    write_umbrella_consumer();
+    std::filesystem::resize_file(root_ / "entry", budget - leaf_trie);
+    auto umbrella = binding_provider(false);
+    graph_dependency_commands(umbrella, {"@loader_path/leaf", "@loader_path/legacy"}, false,
+                              lc_reexport_dylib);
+    write("umbrella", umbrella);
+    write_provider_with_unmapped_trie("leaf", leaf_trie);
+
+    // Replace the padded trie command with LC_SYMTAB. Probing this public _first
+    // would block binding; retaining its tables would crowd out the entry slice.
+    auto legacy = binding_provider(false);
+    constexpr auto command = first_library + dylib_command_size;
+    const auto symbol = legacy.size();
+    const auto strings = symbol + 16;
+    legacy.resize(strings + 512);
+    put_le(legacy, linkedit + 48, legacy.size() - fixup_payload, 8);
+    put_le(legacy, command, 0x02);
+    put_le(legacy, command + 8, symbol);
+    put_le(legacy, command + 12, 1);
+    put_le(legacy, command + 16, strings);
+    put_le(legacy, command + 20, legacy.size() - strings);
+    put_le(legacy, symbol, 1);
+    put_le(legacy, symbol + 4, 0x03, 1); // N_ABS | N_EXT
+    std::memcpy(legacy.data() + strings + 1, "_first", sizeof("_first"));
+    write("legacy", legacy);
+
+    const auto bound =
+        GraphBinder::bind(root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 4U);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* leaf = bound->mappings()[2].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(entry + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 64));
+}
+
 TEST_F(MachOGraph, DirectProviderWithoutTrieOrReexportsRemainsUnsupported)
 {
     write_umbrella_consumer();
