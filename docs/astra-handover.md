@@ -49,10 +49,11 @@ compiler temporaries directly on disk; they don't need a short path.
 For focused verification, use the same CTest invocation with
 `-R '^(darwin-io\.unit|macho-inspector\.unit|launch\.fixture|coredata\.descriptors)$'`.
 Both `launch.fixture` and `coredata.descriptors` link and run chained
-and legacy-fixup guests. For a clean offline check, have the fixture tools
-on `PATH` outside `/tmp` (the sandbox replaces `/tmp` with a fresh tmpfs).
-If using an extracted development prefix, export its absolute path as
-`LOGIC_GNUSTEP_DEV_PREFIX`; installed system headers need no override:
+and legacy-fixup guests. The offline recipe below replaces `/tmp` with a
+fresh tmpfs. Run it from a checkout outside `/tmp`, with the toolchain and
+fixture tools on `PATH` outside `/tmp` too. If using an extracted development
+prefix, export its absolute path outside `/tmp` as `LOGIC_GNUSTEP_DEV_PREFIX`;
+installed system headers need no override:
 
 ```sh
 mkdir -p build

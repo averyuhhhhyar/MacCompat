@@ -119,6 +119,9 @@ it refuses partially staged sources. CI builds and tests the dev and ASan preset
 
 Optional Git hooks, OpenCode configuration, installed agent skills, and VS Code workspace
 settings are local to each developer. They are ignored at the repository root.
+Older clones may still have `core.hooksPath=.githooks`. Check with
+`git config --local --get core.hooksPath`. Keep that setting if you use hooks there;
+if it is `.githooks` and you want to stop using it, run `git config --local --unset core.hooksPath`.
 
 Keep application binaries, frameworks, SDKs, disk images, cores and build products out of Git.
 The vendored trees retain upstream formatting and notices.
