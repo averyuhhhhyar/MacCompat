@@ -640,6 +640,7 @@ namespace
 {
 
 constexpr std::size_t graph_exports = fixup_payload + 160;
+constexpr std::uint32_t lc_reexport_dylib = 0x8000001f;
 
 void add_section(std::vector<std::byte>& bytes, std::size_t segment, std::uint64_t address,
                  std::uint32_t file_offset, std::uint64_t size, std::string_view section_name,
@@ -765,6 +766,13 @@ class MachOGraph : public ::testing::Test
         add_init_offset(middle, 0x108);
         write("middle", middle);
         write("tail", graph_tail(0x100));
+    }
+
+    void write_umbrella_consumer()
+    {
+        auto entry = single_dependency_consumer();
+        graph_dependency_commands(entry, {"@loader_path/umbrella"}, false);
+        write("entry", entry);
     }
 
     void write(const char* name, const std::vector<std::byte>& bytes)
@@ -1394,6 +1402,72 @@ TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 32 + 257 + 255));
     EXPECT_EQ(pointer_at(middle + 3 * page + 16),
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, BindsThroughNestedWholeLibraryReexportsAtTheDefiningImage)
+{
+    write_umbrella_consumer();
+    auto forwarder = binding_provider(false);
+    graph_dependency_commands(forwarder, {"@loader_path/middle"}, false);
+    put_le(forwarder, first_library, lc_reexport_dylib);
+    // The adjusted _first address fits only in the defining image's __DATA segment.
+    put_le(forwarder, data + 32, 128, 8);
+    write("umbrella", forwarder);
+    graph_dependency_commands(forwarder, {"@loader_path/leaf"}, false);
+    put_le(forwarder, first_library, lc_reexport_dylib);
+    write("middle", forwarder);
+    write("leaf", binding_provider(true));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 4U);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* leaf = bound->mappings()[3].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(entry + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 64));
+
+    auto small_leaf = binding_provider(true);
+    put_le(small_leaf, data + 32, 128, 8);
+    write("leaf", small_leaf);
+    const auto out_of_bounds = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(out_of_bounds);
+    EXPECT_EQ(out_of_bounds.error().code, ErrorCode::unsupported_binding);
+}
+
+TEST_F(MachOGraph, PrefersDirectExportBeforeWholeLibraryReexport)
+{
+    write_umbrella_consumer();
+    auto umbrella = binding_provider(false); // defines _first only
+    graph_dependency_commands(umbrella, {"@loader_path/leaf"}, true);
+    put_le(umbrella, first_library, lc_reexport_dylib);
+    write("umbrella", umbrella);
+    write("leaf", binding_provider(true));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 3U);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* direct = bound->mappings()[1].host_base();
+    const auto* leaf = bound->mappings()[2].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(direct + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(entry + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, OrdinaryDependencyKeepsLeafExportsPrivate)
+{
+    write_umbrella_consumer();
+    auto umbrella = binding_provider(false);
+    graph_dependency_commands(umbrella, {"@loader_path/leaf"}, true);
+    write("umbrella", umbrella);
+    write("leaf", binding_provider(true));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + 3 * page + 16), 0U);
 }
 
 TEST_F(MachOGraph, BindsMoreThan128MiBOfSelectedSlices)
