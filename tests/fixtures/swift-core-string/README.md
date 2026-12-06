@@ -43,6 +43,29 @@ clang-21 -ffreestanding -target x86_64-apple-macos13 -O2 -Wall -Wextra -Wpedanti
 Repeat the link with `-no_fixup_chains` for classic dyld info. No private
 text stub is needed for Swift core: the executable links to the actual dylib.
 
+## Reproduce the current weak-bind stop without Swift
+
+In a GNUstep guest-fixture build with LLVM objdump, run:
+
+```sh
+ctest --test-dir "$BUILD" -R '^launch\.weak-definition$' -V
+```
+
+The pinned libc++abi defines [replaceable `new` and `delete` operators](https://github.com/darlinghq/darling-libcxxabi/blob/e39adff5ef119bc52e66290a87b19c2459fd494e/src/stdlib_new_delete.cpp).
+`llvm-objdump --macho --arch=x86_64 --weak-bind "$ROOT/usr/lib/libc++abi.dylib"`
+shows 20 zero-addend pointer writes in `__DATA,__la_symbol_ptr`. The
+[SDK-free fixture](../run_weak_definition_fixture.sh) generates one such
+slot: a dylib calls its own weak function (returns 41), and the executable
+exports a strong replacement (returns 73). LLVM verifies both the dylib's
+slot and the executable's strong-definition marker. Neither is a missing
+weak import.
+
+The current launcher rejects the weak dylib before entry. Replacing only
+the dylib with a strong build moves the rejection to the original executable;
+relinking the executable against that strong build returns 41. The intended
+result for the weak dylib is 73, **not** the strong-control result of 41.
+This fixture tests the loader contract, not allocation or Swift semantics.
+
 ## Runtime layout
 
 ```text
