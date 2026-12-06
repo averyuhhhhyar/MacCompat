@@ -404,7 +404,7 @@ fields and status values were checked in the Apple APSL 2.0
 (no in-file license notices). No headers were copied.
 
 MacCompat adapts the PID check, PSN translation, and output handling in
-`compat/runtime/application_services_image.cpp` with its notice intact.
+`compat/application_services/application_services_image.cpp` with its notice intact.
 It uses the canonical guest path and the existing bounded plist reader
 for the current guest, and Linux's executable link for other processes.
 No LaunchServices, XPC, private CoreFoundation, or window-server code

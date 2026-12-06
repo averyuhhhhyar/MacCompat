@@ -19,8 +19,7 @@ You should have received a copy of the GNU General Public License
 along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-#include "host_images_internal.hpp"
-
+#include <logic_compat/application_services/image.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/objc/gnu/foundation_objects.hpp>
 
@@ -36,7 +35,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <signal.h>
 #include <unistd.h>
 
-namespace logic_compat::runtime
+namespace logic_compat::application_services
 {
 namespace
 {
@@ -134,13 +133,13 @@ void set_guest_process_display_name(std::string name)
     guest_process_display_name = std::move(name);
 }
 
-macho::HostImage application_services_image()
+macho::HostImage image()
 {
-    static const std::array exports{function("_GetProcessForPID", &get_process_for_pid),
-                                    function("_CopyProcessName", &copy_process_name)};
+    static const std::array exports{macho::host_function("_GetProcessForPID", &get_process_for_pid),
+                                    macho::host_function("_CopyProcessName", &copy_process_name)};
     return {
         "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/ApplicationServices",
         exports};
 }
 
-} // namespace logic_compat::runtime
+} // namespace logic_compat::application_services

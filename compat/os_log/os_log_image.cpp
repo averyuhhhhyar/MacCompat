@@ -1,18 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "host_images_internal.hpp"
-
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
+#include <logic_compat/os_log/exports.hpp>
 
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <string>
 #include <type_traits>
 #include <utility>
 
-namespace logic_compat::runtime
+namespace logic_compat::os_log
 {
 namespace
 {
@@ -158,11 +159,12 @@ void emit_log(const void*, ::id handle, std::uint8_t type, const char* format,
 }
 } // namespace
 
-void append_os_log_exports(std::vector<macho::HostSymbol>& symbols)
+std::span<const macho::HostSymbol> exports() noexcept
 {
-    symbols.insert(symbols.end(), {function("_os_log_create", &create_log),
-                                   function("_os_log_type_enabled", &log_type_enabled),
-                                   function("__os_log_impl", &emit_log),
-                                   function("__os_log_error_impl", &emit_log)});
+    static const std::array symbols{macho::host_function("_os_log_create", &create_log),
+                                    macho::host_function("_os_log_type_enabled", &log_type_enabled),
+                                    macho::host_function("__os_log_impl", &emit_log),
+                                    macho::host_function("__os_log_error_impl", &emit_log)};
+    return symbols;
 }
-} // namespace logic_compat::runtime
+} // namespace logic_compat::os_log

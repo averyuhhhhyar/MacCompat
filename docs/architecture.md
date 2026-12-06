@@ -16,6 +16,8 @@ does not require building its reverse dependencies.
 | `compat/corefoundation` | `logic_cf_encoding`, `logic_corefoundation_build` | Standalone string-encoding conversions; GNUstep-backed guest bundle dictionaries and preferences |
 | `compat/coredata` | `logic_coredata_build` | Core Data descriptor classes and their class handles |
 | `compat/dispatch` | `logic_dispatch_build` | Guest main-queue and timer adapters over native libdispatch and the GNUstep run loop |
+| `compat/application_services` | `logic_application_services` | Process Manager PID and process-name queries |
+| `compat/os_log` | `logic_os_log` | Guest unified-logging exports backed by project logging |
 | `compat/security` | `logic_security` | Failure-only Security and Authorization host image |
 | `compat/service_management` | `logic_service_management` | ServiceManagement host image for unavailable job submission and removal |
 | `compat/objc` | `logic_objc`, `logic_objc_host` (headers) | Intel Objective-C metadata and dispatch; scoped access to libobjc2 |
@@ -51,6 +53,10 @@ in the table on the command line.
   the Mach-O library's host-image type and use the Objective-C host
   interface privately to construct Foundation strings and errors. Neither
   provider needs the launcher, AppKit, or libdispatch.
+- ApplicationServices uses the Darwin process module and GNUstep Base
+  for its Process Manager subset. Its Linux process lookup is private
+  to the implementation. The guest `os_log` bridge uses project logging
+  and libobjc2; the runtime adds its read-only export table to libSystem.
 - AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
   interface, and the X11 keyboard and input-idle backends. Xlib and XKB
   calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
@@ -125,4 +131,11 @@ providers independently:
 ```sh
 cmake --build build/corefoundation --target security-unit-tests service-management-unit-tests
 ctest --test-dir build/corefoundation --output-on-failure -R '^(security|service-management)\.unit$'
+```
+
+ApplicationServices and `os_log` also build and test headlessly:
+
+```sh
+cmake --build build/corefoundation --target application-services-unit-tests os-log-unit-tests
+ctest --test-dir build/corefoundation --output-on-failure -R '^(application-services|os-log)\.unit$'
 ```

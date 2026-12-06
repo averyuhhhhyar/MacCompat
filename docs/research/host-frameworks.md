@@ -734,6 +734,8 @@ workflow was run.
 
 ## ApplicationServices process names
 
+The provider is in `compat/application_services/`.
+
 `GetProcessForPID` returns a signed 32-bit `OSStatus`. It checks for a
 positive live PID with a signal-zero probe, then fills an eight-byte
 process serial number with the unsigned 32-bit pair `{0, pid}`.

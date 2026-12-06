@@ -4,6 +4,7 @@
 
 #include "elf_exports.hpp"
 
+#include <logic_compat/application_services/image.hpp>
 #include <logic_compat/coredata/descriptors.h>
 #include <logic_compat/corefoundation/cf_bundle.h>
 #include <logic_compat/corefoundation/cf_preferences.h>
@@ -15,6 +16,7 @@
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
+#include <logic_compat/os_log/exports.hpp>
 #include <logic_compat/runtime/bundle.hpp>
 #include <logic_compat/runtime/launch.hpp>
 #include <logic_compat/security/image.hpp>
@@ -435,7 +437,8 @@ struct Tables
              function("_dispatch_source_cancel", &logic_compat_dispatch_source_cancel),
              function("_dispatch_resume", &logic_compat_dispatch_resume)});
         append_shared_c_library(system);
-        append_os_log_exports(system);
+        const auto log_exports = os_log::exports();
+        system.insert(system.end(), log_exports.begin(), log_exports.end());
         // libobjc2's block runtime and classes follow the Apple block ABI.
         system.push_back(function("__Block_copy", &::_Block_copy));
         system.push_back(function("__Block_release", &::_Block_release));
@@ -500,7 +503,7 @@ struct Tables
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security::image(),
             service_management::image(),
-            application_services_image(),
+            application_services::image(),
             macho::HostImage{"/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/"
                              "SystemConfiguration",
                              system_configuration},
@@ -730,7 +733,7 @@ void set_main_executable(const std::filesystem::path& path)
 #endif
     const auto info = bundle_info(path);
     const auto directory = info && *info ? (*info)->bundle_path : path.parent_path();
-    set_guest_process_display_name(
+    application_services::set_guest_process_display_name(
         info && *info && (*info)->display_name ? *(*info)->display_name : path.filename().string());
     const ::id text =
         message<::id>(class_object("NSString"), "stringWithUTF8String:", directory.c_str());
