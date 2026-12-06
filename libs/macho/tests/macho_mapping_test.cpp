@@ -693,14 +693,14 @@ std::vector<std::byte> graph_tail(std::uint64_t initializer_target)
 
 void graph_dependency_commands(std::vector<std::byte>& bytes,
                                std::initializer_list<std::string_view> dependencies,
-                               bool has_exports)
+                               bool has_exports, std::uint32_t load_command = 0x0c)
 {
     constexpr std::size_t command_size = 48;
     std::fill(bytes.begin() + first_library, bytes.begin() + text_file_offset, std::byte{0});
     auto offset = first_library;
     for (const auto path : dependencies)
     {
-        put_le(bytes, offset, 0x0c);
+        put_le(bytes, offset, load_command);
         put_le(bytes, offset + 4, command_size);
         put_le(bytes, offset + 8, 24);
         for (std::size_t index = 0; index < path.size(); ++index)
@@ -1408,15 +1408,13 @@ TEST_F(MachOGraph, BindsThroughNestedWholeLibraryReexportsAtTheDefiningImage)
 {
     write_umbrella_consumer();
     auto forwarder = binding_provider(false);
-    graph_dependency_commands(forwarder, {"@loader_path/middle"}, false);
-    put_le(forwarder, first_library, lc_reexport_dylib);
+    graph_dependency_commands(forwarder, {"@loader_path/middle"}, false, lc_reexport_dylib);
     // The adjusted _first address fits only in the defining image's __DATA segment.
     put_le(forwarder, data + 32, 128, 8);
     write("umbrella", forwarder);
-    graph_dependency_commands(forwarder, {"@loader_path/leaf"}, false);
-    put_le(forwarder, first_library, lc_reexport_dylib);
+    graph_dependency_commands(forwarder, {"@loader_path/leaf"}, false, lc_reexport_dylib);
     write("middle", forwarder);
-    write("leaf", binding_provider(true));
+    write_provider_with_unmapped_trie("leaf", 29);
 
     const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
     ASSERT_TRUE(bound) << bound.error().message;
@@ -1440,8 +1438,7 @@ TEST_F(MachOGraph, PrefersDirectExportBeforeWholeLibraryReexport)
 {
     write_umbrella_consumer();
     auto umbrella = binding_provider(false); // defines _first only
-    graph_dependency_commands(umbrella, {"@loader_path/leaf"}, true);
-    put_le(umbrella, first_library, lc_reexport_dylib);
+    graph_dependency_commands(umbrella, {"@loader_path/leaf"}, true, lc_reexport_dylib);
     write("umbrella", umbrella);
     write("leaf", binding_provider(true));
 
@@ -1468,6 +1465,74 @@ TEST_F(MachOGraph, OrdinaryDependencyKeepsLeafExportsPrivate)
     const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
     ASSERT_TRUE(bound) << bound.error().message;
     EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + 3 * page + 16), 0U);
+}
+
+TEST_F(MachOGraph, ProbesSharedHostOnlyOncePerImportAcrossWholeLibraryReexportDiamond)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::HostImage;
+    write_umbrella_consumer();
+    auto facade = binding_provider(false);
+    graph_dependency_commands(facade, {"@loader_path/left", "@loader_path/right"}, false,
+                              lc_reexport_dylib);
+    write("umbrella", facade);
+    graph_dependency_commands(facade, {"@loader_path/host"}, false, lc_reexport_dylib);
+    write("left", facade);
+    graph_dependency_commands(facade, {"@loader_path/host", "@loader_path/leaf"}, false,
+                              lc_reexport_dylib);
+    write("right", facade);
+    write("leaf", binding_provider(false));
+
+    std::vector<std::string> probes;
+    const auto miss = [](std::string_view symbol, void* context) -> std::uintptr_t
+    {
+        static_cast<std::vector<std::string>*>(context)->emplace_back(symbol);
+        return 0;
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, miss, &probes}};
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_,
+                                                       AbsoluteInstallNames::host_paths, hosts);
+    ASSERT_TRUE(bound) << bound.error().message;
+    EXPECT_EQ(std::ranges::count(probes, "_first"), 1);
+    EXPECT_EQ(std::ranges::count(probes, "_second"), 1);
+    ASSERT_EQ(bound->mappings().size(), 6U);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* leaf = bound->mappings()[5].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(entry + 3 * page + 16), 0U);
+}
+
+TEST_F(MachOGraph, ChargesReexportTrieUntilFinalConsumerAndReleasesItBeforeLaterSibling)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::detail::GraphBinder;
+    constexpr std::uint64_t budget = 4096;
+    constexpr std::uint64_t leaf_trie = 512;
+    write_provider_with_unmapped_trie("leaf", leaf_trie);
+    auto image = binding_provider(false);
+    graph_dependency_commands(image, {"@loader_path/leaf"}, false, lc_reexport_dylib);
+    write("umbrella", image);
+    write_umbrella_consumer();
+    std::filesystem::resize_file(root_ / "entry", budget - leaf_trie);
+    graph_dependency_commands(image, {}, false);
+    write("late", image);
+    std::filesystem::resize_file(root_ / "late", budget);
+    graph_dependency_commands(image, {"@loader_path/entry", "@loader_path/late"}, false);
+    write("outer", image);
+
+    const auto bind = [&]
+    {
+        return GraphBinder::bind(root_ / "outer", root_, AbsoluteInstallNames::host_paths, {},
+                                 budget);
+    };
+    const auto bound = bind();
+    ASSERT_TRUE(bound) << bound.error().message;
+    std::filesystem::resize_file(root_ / "entry", budget - leaf_trie + 1);
+    const auto excess = bind();
+    ASSERT_FALSE(excess);
+    EXPECT_EQ(excess.error().code, ErrorCode::io);
+    EXPECT_NE(excess.error().message.find("graph source size limit"), std::string::npos);
 }
 
 TEST_F(MachOGraph, BindsMoreThan128MiBOfSelectedSlices)
