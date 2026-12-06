@@ -3,6 +3,7 @@
 
 #include <logic_compat/macho/inspector.hpp>
 
+#include <span>
 #include <system_error>
 
 namespace logic_compat::macho::detail
@@ -60,8 +61,11 @@ using SourceDigest = std::array<unsigned char, 32>;
                                      SourceDigest* digest = nullptr)
     -> std::expected<ImageSource, ParseError>;
 
-[[nodiscard]] auto read_verified_slice(const FileDescriptor& file, u64 slice_budget,
-                                       const SourceDigest& expected_digest)
-    -> std::expected<std::vector<std::byte>, ParseError>;
+[[nodiscard]] auto fingerprint_range(std::span<const std::byte> bytes, u64 offset)
+    -> std::expected<SourceDigest, ParseError>;
+[[nodiscard]] auto read_verified_range(const FileDescriptor& file, u64 offset,
+                                       std::span<std::byte> destination,
+                                       const SourceDigest& expected)
+    -> std::expected<void, ParseError>;
 
 } // namespace logic_compat::macho::detail

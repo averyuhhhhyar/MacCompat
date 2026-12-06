@@ -26,10 +26,16 @@ struct SourceAuthorities
         -> std::expected<FileDescriptor, ParseError>;
 };
 
+struct DiscoveredSource
+{
+    SourceDigest digest;
+    u64 slice_size;
+};
+
 struct DependencySources
 {
     SourceAuthorities authorities;
-    std::vector<SourceDigest> digests;
+    std::vector<DiscoveredSource> images;
     std::vector<std::size_t> staging_order;
 };
 

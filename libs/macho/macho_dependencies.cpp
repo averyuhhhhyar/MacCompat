@@ -117,7 +117,7 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
     }
     if (sources)
     {
-        sources->digests.push_back(digest);
+        sources->images.push_back({digest, image.slice_size});
     }
     return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
                       image.file_type == "executable"};
@@ -398,7 +398,7 @@ class Discovery
         graph_.images.push_back({install_name, {}, true});
         if (sources_)
         {
-            sources_->digests.emplace_back();
+            sources_->images.emplace_back();
             sources_->staging_order.push_back(index);
         }
         return index;

@@ -1547,6 +1547,89 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     }
 }
 
+TEST_F(MachOGraph, ReusesVerifiedLegacyTablesAcrossImportsAndConsumers)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::HostImage;
+    write_umbrella_consumer();
+    std::filesystem::copy_file(root_ / "entry", root_ / "second");
+    auto facade = binding_provider(false);
+    graph_dependency_commands(facade, {"@loader_path/entry", "@loader_path/second"}, false);
+    write("root", facade);
+    graph_dependency_commands(facade, {"@loader_path/host", "@loader_path/leaf"}, false,
+                              lc_reexport_dylib);
+    write("tail", facade);
+    write("leaf", binding_provider(true));
+
+    auto legacy = binding_provider(false);
+    constexpr auto command = first_library + dylib_command_size;
+    constexpr auto symbol = fixup_payload + 208;
+    constexpr auto strings = symbol + 16;
+    put_le(legacy, command, 0x02);
+    put_le(legacy, command + 8, symbol);
+    put_le(legacy, command + 12, 1);
+    put_le(legacy, command + 16, strings);
+    put_le(legacy, command + 20, 1);
+    write("a", legacy);
+
+    struct Mutation
+    {
+        std::filesystem::path path;
+        unsigned calls = 0;
+    };
+    Mutation mutation{root_ / "b"};
+    const auto mutate = [](std::string_view, void* context) -> std::uintptr_t
+    {
+        auto& state = *static_cast<Mutation*>(context);
+        if (++state.calls == 1)
+        {
+            std::fstream file(state.path, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekp(far_slice_offset + strings);
+            file.put('x');
+            file.close();
+            EXPECT_TRUE(file);
+        }
+        return 0;
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, mutate, &mutation}};
+    for (const bool mutate_before_first_read : {false, true})
+    {
+        mutation.calls = 0;
+        write_sparse_universal(mutation.path, legacy);
+        // Put the host probe before or after b, with a leaf last to resolve both imports.
+        if (mutate_before_first_read)
+        {
+            graph_dependency_commands(facade,
+                                      {"@loader_path/host", "@loader_path/b", "@loader_path/leaf"},
+                                      false, lc_reexport_dylib);
+            write("tail", facade);
+            graph_dependency_commands(facade, {"@loader_path/a", "@loader_path/tail"}, false,
+                                      lc_reexport_dylib);
+        }
+        else
+        {
+            graph_dependency_commands(facade,
+                                      {"@loader_path/a", "@loader_path/b", "@loader_path/tail"},
+                                      false, lc_reexport_dylib);
+        }
+        write("umbrella", facade);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "root", root_,
+                                                           AbsoluteInstallNames::host_paths, hosts);
+        if (mutate_before_first_read)
+        {
+            ASSERT_FALSE(bound);
+            EXPECT_EQ(bound.error().code, ErrorCode::io);
+            EXPECT_EQ(bound.error().offset, far_slice_offset + strings);
+            EXPECT_NE(bound.error().message.find(mutation.path.string()), std::string::npos);
+        }
+        else
+        {
+            ASSERT_TRUE(bound) << bound.error().message;
+            EXPECT_EQ(mutation.calls, 4U);
+        }
+    }
+}
+
 TEST_F(MachOGraph, OrdinaryDependencyKeepsLeafExportsPrivate)
 {
     write_umbrella_consumer();

@@ -1064,15 +1064,31 @@ auto detail::open_image_file(const FileDescriptor& directory,
 
 namespace
 {
-struct FileSlice
+bool read_exact(const detail::FileDescriptor& file, u64 offset, std::span<std::byte> pending)
 {
-    std::vector<std::byte> bytes;
-    SelectedSlice selected;
-};
+    while (!pending.empty())
+    {
+        const auto count =
+            ::pread(file.get(), pending.data(), pending.size(), static_cast<off_t>(offset));
+        if (count < 0 && errno == EINTR)
+        {
+            continue;
+        }
+        if (count <= 0)
+        {
+            return false;
+        }
+        offset += static_cast<u64>(count);
+        pending = pending.subspan(static_cast<usize>(count));
+    }
+    return true;
+}
 
-auto read_file_slice(const detail::FileDescriptor& file, Options options,
-                     std::optional<u64> graph_slice_budget, detail::SourceDigest* digest)
-    -> std::expected<FileSlice, ParseError>
+} // namespace
+
+auto detail::read_image_source(const FileDescriptor& file, Options options,
+                               std::optional<u64> graph_slice_budget, SourceDigest* digest)
+    -> std::expected<ImageSource, ParseError>
 {
     struct stat properties{};
     if (::fstat(file.get(), &properties) < 0)
@@ -1097,23 +1113,8 @@ auto read_file_slice(const detail::FileDescriptor& file, Options options,
     }
     const auto read_at = [&](u64 offset, std::span<std::byte> destination)
     {
-        auto pending = destination;
-        while (!pending.empty())
-        {
-            const auto count =
-                ::pread(file.get(), pending.data(), pending.size(), static_cast<off_t>(offset));
-            if (count < 0 && errno == EINTR)
-            {
-                continue;
-            }
-            if (count <= 0)
-            {
-                return false;
-            }
-            offset += static_cast<u64>(count);
-            pending = pending.subspan(static_cast<usize>(count));
-        }
-        return !hash || EVP_DigestUpdate(hash.get(), destination.data(), destination.size()) == 1;
+        return read_exact(file, offset, destination) &&
+               (!hash || EVP_DigestUpdate(hash.get(), destination.data(), destination.size()) == 1);
     };
     auto selected = select_slice(file_size, read_at,
                                  graph_slice_budget ? max_graph_architectures
@@ -1152,44 +1153,46 @@ auto read_file_slice(const detail::FileDescriptor& file, Options options,
     {
         return failure(ErrorCode::io, info.offset, "cannot fingerprint Mach-O source");
     }
-    return FileSlice{std::move(slice), std::move(*selected)};
-}
-} // namespace
-
-auto detail::read_image_source(const FileDescriptor& file, Options options,
-                               std::optional<u64> graph_slice_budget, SourceDigest* digest)
-    -> std::expected<ImageSource, ParseError>
-{
-    auto slice = read_file_slice(file, options, graph_slice_budget, digest);
-    if (!slice)
-    {
-        return std::unexpected(std::move(slice.error()));
-    }
     SymbolTable symbols{};
-    auto inspection = parse_thin(slice->bytes, std::move(slice->selected), options, &symbols);
+    auto inspection = parse_thin(slice, std::move(*selected), options, &symbols);
     if (!inspection)
     {
         return std::unexpected(std::move(inspection.error()));
     }
-    return ImageSource{std::move(slice->bytes), std::move(*inspection), symbols};
+    return ImageSource{std::move(slice), std::move(*inspection), symbols};
 }
 
-auto detail::read_verified_slice(const FileDescriptor& file, u64 slice_budget,
-                                 const SourceDigest& expected_digest)
-    -> std::expected<std::vector<std::byte>, ParseError>
+auto detail::fingerprint_range(Bytes bytes, u64 offset) -> std::expected<SourceDigest, ParseError>
 {
     SourceDigest digest;
-    auto slice = read_file_slice(file, {}, slice_budget, &digest);
-    if (!slice)
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+    if (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1 ||
+        EVP_DigestUpdate(hash.get(), bytes.data(), bytes.size()) != 1 ||
+        EVP_DigestFinal_ex(hash.get(), digest.data(), nullptr) != 1)
     {
-        return std::unexpected(std::move(slice.error()));
+        return failure(ErrorCode::io, offset, "cannot fingerprint legacy table");
     }
-    if (digest != expected_digest)
+    return digest;
+}
+
+auto detail::read_verified_range(const FileDescriptor& file, u64 offset,
+                                 std::span<std::byte> destination, const SourceDigest& expected)
+    -> std::expected<void, ParseError>
+{
+    if (!read_exact(file, offset, destination))
     {
-        return failure(ErrorCode::io, slice->selected.info().offset,
-                       "Mach-O source changed since dependency discovery");
+        return short_read(offset);
     }
-    return std::move(slice->bytes);
+    auto actual = fingerprint_range(destination, offset);
+    if (!actual)
+    {
+        return std::unexpected(std::move(actual.error()));
+    }
+    if (*actual != expected)
+    {
+        return failure(ErrorCode::io, offset, "legacy table changed since staging");
+    }
+    return {};
 }
 
 auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)
