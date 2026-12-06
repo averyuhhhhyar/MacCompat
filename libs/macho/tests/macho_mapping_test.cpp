@@ -1454,6 +1454,38 @@ TEST_F(MachOGraph, PrefersDirectExportBeforeWholeLibraryReexport)
               reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 64));
 }
 
+TEST_F(MachOGraph, TrieLessReexportLeafDoesNotHideItsFollowingSibling)
+{
+    write_umbrella_consumer();
+    auto image = binding_provider(false);
+    graph_dependency_commands(image, {"@loader_path/empty", "@loader_path/leaf"}, false,
+                              lc_reexport_dylib);
+    write("umbrella", image);
+    graph_dependency_commands(image, {}, false);
+    write("empty", image);
+    write("leaf", binding_provider(true));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 4U);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* leaf = bound->mappings()[3].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
+}
+
+TEST_F(MachOGraph, DirectProviderWithoutTrieOrReexportsRemainsUnsupported)
+{
+    write_umbrella_consumer();
+    auto empty = binding_provider(false);
+    graph_dependency_commands(empty, {}, false);
+    write("umbrella", empty);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding);
+}
+
 TEST_F(MachOGraph, OrdinaryDependencyKeepsLeafExportsPrivate)
 {
     write_umbrella_consumer();
