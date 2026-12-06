@@ -768,11 +768,11 @@ class MachOGraph : public ::testing::Test
         write("tail", graph_tail(0x100));
     }
 
-    void write_umbrella_consumer()
+    void write_umbrella_consumer(const char* name = "entry")
     {
         auto entry = single_dependency_consumer();
         graph_dependency_commands(entry, {"@loader_path/umbrella"}, false);
-        write("entry", entry);
+        write(name, entry);
     }
 
     void write(const char* name, const std::vector<std::byte>& bytes)
@@ -1545,12 +1545,15 @@ TEST_F(MachOGraph, ChargesReexportTrieUntilFinalConsumerAndReleasesItBeforeLater
     auto image = binding_provider(false);
     graph_dependency_commands(image, {"@loader_path/leaf"}, false, lc_reexport_dylib);
     write("umbrella", image);
-    write_umbrella_consumer();
-    std::filesystem::resize_file(root_ / "entry", budget - leaf_trie);
+    write_umbrella_consumer("first");
+    write_umbrella_consumer("second");
+    std::filesystem::resize_file(root_ / "second", budget - leaf_trie);
     graph_dependency_commands(image, {}, false);
     write("late", image);
     std::filesystem::resize_file(root_ / "late", budget);
-    graph_dependency_commands(image, {"@loader_path/entry", "@loader_path/late"}, false);
+    graph_dependency_commands(image,
+                              {"@loader_path/first", "@loader_path/second", "@loader_path/late"},
+                              false);
     write("outer", image);
 
     const auto bind = [&]
@@ -1560,10 +1563,23 @@ TEST_F(MachOGraph, ChargesReexportTrieUntilFinalConsumerAndReleasesItBeforeLater
     };
     const auto bound = bind();
     ASSERT_TRUE(bound) << bound.error().message;
-    std::filesystem::resize_file(root_ / "entry", budget - leaf_trie + 1);
+    ASSERT_EQ(bound->mappings().size(), 6U);
+    const auto* first = bound->mappings()[1].host_base();
+    const auto* leaf = bound->mappings()[3].host_base();
+    const auto* second = bound->mappings()[4].host_base();
+    for (const auto* consumer : {first, second})
+    {
+        EXPECT_EQ(pointer_at(consumer + 3 * page + 4),
+                  reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
+        EXPECT_EQ(pointer_at(consumer + 3 * page + 16),
+                  reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 64));
+    }
+
+    std::filesystem::resize_file(root_ / "second", budget - leaf_trie + 1);
     const auto excess = bind();
     ASSERT_FALSE(excess);
     EXPECT_EQ(excess.error().code, ErrorCode::io);
+    EXPECT_NE(excess.error().message.find((root_ / "second").string()), std::string::npos);
     EXPECT_NE(excess.error().message.find("graph source size limit"), std::string::npos);
 }
 
