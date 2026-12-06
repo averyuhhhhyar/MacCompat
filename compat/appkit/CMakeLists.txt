@@ -31,12 +31,15 @@ set(appkit_support "${CMAKE_BINARY_DIR}/lib/liblogic_appkit_support.so")
 set(appkit_support_flags ${gnustep_support_flags} -DGNU_GUI_LIBRARY=1
     "-I$<TARGET_PROPERTY:MacCompat::x11_keyboard,INTERFACE_INCLUDE_DIRECTORIES>")
 set(appkit_support_objects)
-foreach(name IN ITEMS coregraphics events imageio keyboard_layout nib policy
+foreach(name IN ITEMS application_icon coregraphics events imageio keyboard_layout nib policy
         quartz_composer quartz_core webkit keyboard_observer)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/gnustep/${name}.m")
     set(object "${CMAKE_CURRENT_BINARY_DIR}/${name}.o")
     set(source_flags)
-    if(name STREQUAL "webkit")
+    if(name STREQUAL "application_icon")
+        set(source_flags ${gnustep_support_sanitizer}
+            "-I$<TARGET_PROPERTY:MacCompat::corefoundation,INTERFACE_INCLUDE_DIRECTORIES>")
+    elseif(name STREQUAL "webkit")
         set(source_flags -fobjc-arc)
     elseif(name STREQUAL "keyboard_observer")
         set(source_flags ${gnustep_support_sanitizer})
@@ -54,13 +57,15 @@ add_custom_command(OUTPUT "${appkit_support}"
     COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/lib"
     COMMAND ${LOGIC_OBJC_CLANG} -shared -pthread ${appkit_support_objects}
         "$<TARGET_FILE:logic_webkit_notes>" "$<TARGET_FILE:MacCompat::x11_keyboard>"
+        "$<TARGET_FILE:MacCompat::corefoundation>"
         -L "${gnustep_prefix}/lib" -lgnustep-gui -lgnustep-base -lobjc
         "$<TARGET_FILE:LibXml2::LibXml2>"
         "-Wl,-rpath,$<TARGET_FILE_DIR:MacCompat::x11_keyboard>"
+        "-Wl,-rpath,$<TARGET_FILE_DIR:MacCompat::corefoundation>"
         "-Wl,-rpath,${gnustep_prefix}/lib" -Wl,-soname,liblogic_appkit_support.so
         -o "${appkit_support}"
-    DEPENDS ${appkit_support_objects} logic_webkit_notes logic_x11_keyboard LibXml2::LibXml2
-        vendored_gnustep_back
+    DEPENDS ${appkit_support_objects} logic_webkit_notes logic_x11_keyboard
+        MacCompat::corefoundation LibXml2::LibXml2 vendored_gnustep_back
     COMMENT "Linking GNUstep AppKit support"
     VERBATIM)
 add_custom_target(logic_appkit_support_build DEPENDS "${appkit_support}")

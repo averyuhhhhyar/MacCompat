@@ -7,6 +7,39 @@ inspector and build-system history.
 The [monorepo architecture](architecture.md) lists current paths,
 module targets, and build boundaries.
 
+## Intel application checkpoint · 2026-12-06
+
+The integration worktree combines these three revisions on `26007ce`:
+
+| Branch | Exact revision |
+|---|---|
+| `maccompat/loader-retention` | `587f55cc1861e6524a7ca9265d35b544daa0fb95` |
+| `maccompat/appkit-icon` | `b6025f0bb4df9f2b429427e10895e4384b4637df` |
+| `maccompat/swiftui-contract` | `1d29e0bc66e08ebe9ea6df01b1be7c87ea0d67f1` |
+
+GCC 15.2 under Xvfb passed **44/44 CTests, no skips**, in Debug (47.87 s),
+ASan+UBSan (67.06 s) and TSan (118.89 s). In every profile the 157,332,976-byte
+compiled loader fixture returned 73 after its initializers; the two SwiftUI
+register controls returned 0 and 22 in each fixup format. On the same Debug
+launcher the unmodified KeepingYouAwake login helper reached `LC_MAIN`,
+loaded `MainMenu.nib` and exited 0; KeyCastr stopped at Sparkle's CoreFoundation
+`NSInputStream` bind (exit 1); Logic stopped at SwiftUI (exit 1). Neither
+windowed app reached `LC_MAIN`.
+
+The exact-SHA reviews of all three input branches are **review blocked**:
+the reviewer rejected its API key and no reports were produced. The inputs
+and the combined validation tree are retained separately from `main`.
+
+The [MASwiftUtilities audit](research/logic-swiftui-contract.md) maps all 88
+strong SwiftUI imports to their ABI roles and records the Darling submodule
+and OpenSwiftUI source pins. The private Intel caller at `0xd2e6` uses
+`UnitPoint.center` as a two-register return. A standalone pinned-source ELF
+probe returned `(0.5, 0.5)`. A compiled Mach-O fixture checked those values
+and rejected a wrong second register in both fixup encodings. A missing
+`PreviewProvider` declaration and missing `Material.ultraThick` getter in
+the staged source are concrete gaps even before integrating a Darwin Swift
+runtime. Real Logic still stops in dependency discovery before any guest code.
+
 ## Where to resume
 
 `macho-run EXECUTABLE [ARG ...]` (`tools/macho-run/main.cpp`) is the one
@@ -600,7 +633,7 @@ with AppKit disabled.
 The `sscanf` checkpoint verifies the observed Intel version scan,
 matching failure, EOF and a call with stack-passed outputs in both
 fixup formats. Release rebuilt in 1.82 s (179 ms to compile `io.cpp`,
-10 ms to link `macho-run`). Unmodified KeyCastr now stops at
+10 ms to link `macho-run`). At that checkpoint unmodified KeyCastr stopped at
 `_NSImageNameApplicationIcon` before `LC_MAIN`.
 A native version-scan benchmark measured 52.3 ns through libc and
 58.0 ns through the adapter (nine paired runs of 200,000 scans;
@@ -617,9 +650,10 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
    stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
    in item 3 before treating that symbol as supported.
-   In parallel, [KeyCastr](research/independent-gui-app.md#keycastr-after-formatted-string-input)
-   stops at Sparkle's `_NSImageNameApplicationIcon`. Check its AppKit
-   ABI and named-image behavior before adding the data export.
+   [KeyCastr](research/independent-gui-app.md#keycastr-after-the-application-icon)
+   now stops at Sparkle's strong CoreFoundation import of `NSInputStream`.
+   Check the consumer's stream operations and the corresponding GNUstep
+   class behavior before exposing it through this provider.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one
@@ -639,9 +673,9 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 4. Guest pthread ABI and dispatch behavior beyond the main queue.
 5. Extend the guest dyld surface beyond `dlsym(RTLD_DEFAULT)`: `dlopen`,
    error state, image callbacks and loading bundled frameworks at run time.
-6. Logic's Intel slice now fits the graph reader. `macho-run` first stops at
-   SwiftUI in `MASwiftUtilities`; the linked app slices together exceed the
-   128 MiB aggregate budget. The [dependency inventory](research/loader-baseline.md#logic-dependency-discovery-on-linux)
+6. `macho-run` first stops at SwiftUI in `MASwiftUtilities`. The linked app
+   slices exceed the former aggregate limit; the loader now budgets only
+   simultaneously retained source bytes. The [dependency inventory](research/loader-baseline.md#logic-dependency-discovery-on-linux)
    distinguishes missing providers from missing symbols. SwiftUI, Metal,
    Core Audio and Audio Units remain unimplemented.
 

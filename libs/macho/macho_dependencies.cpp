@@ -22,8 +22,6 @@ constexpr std::size_t max_edges = 1024;
 constexpr std::size_t max_run_paths = 64;
 constexpr std::size_t max_candidates = 8192;
 constexpr std::size_t max_path_bytes = 4095;
-constexpr std::uint64_t max_slice_bytes = 64 * 1024 * 1024;
-constexpr std::uint64_t max_source_bytes = 128 * 1024 * 1024;
 constexpr std::string_view loader_prefix = "@loader_path/";
 constexpr std::string_view executable_prefix = "@executable_path/";
 constexpr std::string_view run_path_prefix = "@rpath/";
@@ -79,11 +77,12 @@ std::expected<fs::path, ParseError> expand_path(std::string_view path, const fs:
                  "unsupported dependency path: " + std::string(path.substr(0, max_path_bytes)));
 }
 
-std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, bool dependency,
-                                                       detail::DependencySources* sources,
-                                                       std::uint64_t& remaining_bytes)
+auto read_image_paths(const fs::path& path, bool dependency, detail::DependencySources* sources)
+    -> std::expected<ImagePaths, ParseError>
 {
-    auto source = detail::read_image_source(path, {}, std::min(max_slice_bytes, remaining_bytes));
+    detail::SourceDigest digest;
+    auto source =
+        detail::read_image_source(path, {}, detail::max_slice_bytes, sources ? &digest : nullptr);
     if (!source)
     {
         auto reason = std::move(source.error());
@@ -105,15 +104,12 @@ std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, boo
     {
         return error(ErrorCode::unsupported_dependency, path, "invalid run path or dylib name");
     }
-    if (!sources)
+    if (sources)
     {
-        return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
-                          image.file_type == "executable"};
+        sources->digests.push_back(digest);
     }
-    ImagePaths paths{image.run_paths, image.dynamic_libraries, image.file_type == "executable"};
-    remaining_bytes -= source->slice.size();
-    sources->images.push_back(std::move(*source));
-    return paths;
+    return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
+                      image.file_type == "executable"};
 }
 
 class Discovery
@@ -286,7 +282,7 @@ class Discovery
             return error(ErrorCode::dependency_limit, path,
                          "dependency graph size or depth exceeds limit");
         }
-        auto image = read_image_paths(path, parent != nullptr, sources_, remaining_bytes_);
+        auto image = read_image_paths(path, parent != nullptr, sources_);
         if (!image)
         {
             return std::unexpected(std::move(image.error()));
@@ -365,7 +361,7 @@ class Discovery
         graph_.images.push_back({install_name, {}, true});
         if (sources_)
         {
-            sources_->images.emplace_back();
+            sources_->digests.emplace_back();
             sources_->staging_order.push_back(index);
         }
         return index;
@@ -380,7 +376,6 @@ class Discovery
     std::array<bool, max_images> active_{};
     std::size_t edges_ = 0;
     std::size_t candidates_ = 0;
-    std::uint64_t remaining_bytes_ = max_source_bytes;
 };
 
 std::expected<DependencyGraph, ParseError>

@@ -27,6 +27,11 @@ with `/usr/bin/clang-21` (Ubuntu 21.1.8) and GNU Make 4.4.1, against the install
 `zlib1g-dev` 1.3.1. `/usr/bin/gcc` has no Objective-C front end here (`cc1obj` is absent).
 Pass `-DLOGIC_GNUSTEP=OFF` to build without them.
 
+The Mach-O target also needs the system OpenSSL 3 development package
+(`libssl-dev` on Ubuntu), including in a core-only build. It uses libcrypto
+to verify that the selected input has not changed since discovery. See the
+[verified system package](../../third_party/README.md#system-openssl).
+
 `NSURLSession` additionally needs libcurl development files (7.61 or
 newer). Install `libcurl4-openssl-dev`, or unpack it into the
 `LOGIC_GNUSTEP_DEV_PREFIX` described below and point its `libcurl.so`
@@ -61,6 +66,51 @@ installed system-wide; `/usr/bin/cmake` remains unchanged.
 `perf stat -e cycles:u -- true` was denied (`perf_event_paranoid=4`). This user lacks the
 hardware-counter access needed for `rr` recording. AMD vendor/family alone does not establish
 working PMU support; no `rr` install, recording or kernel reconfiguration was attempted.
+
+## Swift compiler and package manager
+
+The [SwiftUI research probes](../research/logic-swiftui-contract.md) use Swift;
+it is not a prerequisite for the normal GCC build. This host uses the
+[Swift 6.3.3 Ubuntu 24.04 x86_64 toolchain](https://download.swift.org/swift-6.3.3-release/ubuntu2404/swift-6.3.3-RELEASE/swift-6.3.3-RELEASE-ubuntu24.04.tar.gz)
+under `~/.local/share/swift-toolchains/`, with `swift`, `swiftc` and
+`swift-demangle` on the login `PATH` through `~/.local/bin`. The release
+signature verified with fingerprint `52BB7E3DE28A71BE22EC05FFEF80A866B47A981F`;
+archive SHA-256 `da8272a5fddccd65b1529ed0e52e04526e2eadd4237d58d6220efeb973c6cd19`.
+
+On Ubuntu 26.04, the toolchain's `libFoundationXML.so` needs `libxml2.so.2`,
+whereas the system provides `.so.16`. Three runtime files were installed only
+in the toolchain's `usr/lib/swift/linux/`:
+
+| File(s) | Ubuntu noble-updates amd64 package | Package SHA-256 |
+|---|---|---|
+| `libxml2.so.2` | `libxml2` `2.9.14+dfsg-1.3ubuntu3.10` | `c5a065f85c1e6f605741e365e40cad71c3ceb0e85e2791400bd35b8896e12ad1` |
+| `libicuuc.so.74`, `libicudata.so.74` | `libicu74` `74.2-1ubuntu3.2` | `1a4465788cd7b4dc9ebb48d1111794c00d3404c3a25c4b899c909258f95e1f8b` |
+
+The package hashes came from `main/binary-amd64/Packages.xz` verified against
+the Ubuntu archive's signed `InRelease`. To reproduce the local layout, extract
+the authenticated packages with `dpkg-deb -x`, copy the three files (dereference
+the package symlinks), and use `patchelf --set-rpath '$ORIGIN'` on the local
+`libxml2.so.2` and `libicuuc.so.74` copies so they find one another. Keep
+the packages' copyright notices. No system symlink or `LD_LIBRARY_PATH` is
+needed. In a new directory `swift package init --type executable`, `swift build`
+and `swift run --skip-build` printed `Hello, world!` with networking disabled.
+
+Swift 6.3.3 also read the x86_64 Darwin textual standard-library interfaces
+from the pinned `darling-swift` tree. Ubuntu Swift 6.1.3 failed to parse them.
+The following is a **guest-target** compile, separate from the host package:
+
+```sh
+printf 'public func identity(_ x: Double) -> Double { x }\n' > Target.swift
+frontend="$(dirname "$(realpath "$(command -v swiftc)")")/swift-frontend"
+"$frontend" -emit-object -parse-as-library -target x86_64-apple-macosx13.0 \
+    -I "$darling_swift/stdlib-modules" -module-name Target Target.swift -o Target.o
+```
+
+The resulting x86_64 Mach-O object has no undefined symbols. Linked into a
+private dylib, its Swift function returned `0.375` and `-9.5` unchanged to a
+compiled caller under `macho-run` (chained and classic fixups, exit 73).
+That scalar function needs no guest Swift runtime. The pinned source tree's
+`libswiftCore.dylib` is a Git LFS pointer, not an installed runtime.
 
 ## Display stack
 

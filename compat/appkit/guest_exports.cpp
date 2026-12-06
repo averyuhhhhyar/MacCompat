@@ -14,7 +14,12 @@ GuestExports guest_exports() noexcept
 {
     using macho::host_function;
     using macho::HostSymbol;
-    static const std::array appkit{host_function("_NSApplicationMain", &application_main)};
+    static const std::array appkit{
+        host_function("_NSApplicationMain", &application_main),
+        HostSymbol{"_NSImageNameApplicationIcon",
+                   reinterpret_cast<uptr>(&logic_compat_application_icon_name),
+                   sizeof(logic_compat_application_icon_name)},
+    };
     static const std::array core_graphics{
         host_function("_CGEventSourceSecondsSinceLastEventType", &seconds_since_last_input),
         host_function("_CGContextSaveGState", &logic_compat_CGContextSaveGState),

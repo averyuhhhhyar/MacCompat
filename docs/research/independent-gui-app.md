@@ -939,8 +939,36 @@ No window opened. Sloth still stops at `_objc_exception_throw`.
 Sparkle loads the contents of the missing pointer slot and passes
 the resulting name to `+[NSImage imageNamed:]`. GNUstep's
 `NSApplication` names its application icon `NSApplicationIcon`;
-an adapter still needs to verify that the guest lookup returns the
-appropriate icon.
+the next checkpoint verified the pixels returned for this name.
+
+### KeyCastr after the application icon
+
+KeyCastr 0.11.1's bundled Sparkle 2.9.6 (2061) loads the AppKit pointer
+slot via GOT entry `0x55108` and dereferences it at `0x1b06b` before
+`+[NSImage imageNamed:]`. This agrees with Sparkle's
+[`bestIconForHost:`](https://github.com/sparkle-project/Sparkle/blob/ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a/Sparkle/SUApplicationInfo.m#L22-L34).
+The export is an eight-byte data slot holding `@"NSApplicationIcon"`.
+Darling's pinned [Cocotron named-image lookup](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/AppKit/NSImage.m#L407-L417)
+was a behavioral reference (MIT); no code was copied.
+
+The `appkit.application-icon` compiled Intel guest checks actual bitmap pixels
+in both fixup formats. Changing `CFBundleIconFile` selects red or green
+from `Contents/Resources`; setting a blue runtime icon changes
+`applicationIconImage` while the named lookup retains the original object
+and pixels. Missing and malformed resources give a nil named lookup.
+A separate private guest used KeyCastr's actual plist and 1024×1024 JPEG
+2000 ICNS. Only the build with GNUstep's optional `libicns` decoder matched
+the four sampled RGBA values; the default build did not decode this file.
+
+The unmodified app itself advanced past the icon bind and exited 1:
+
+```text
+Sparkle: missing strong import _OBJC_CLASS_$_NSInputStream from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+It did not execute `imageNamed:`, reach `LC_MAIN`, or open a window. The
+release ZIP SHA-256 was `71fb7dd90a9bb96de2990499da280ce03e13cbd559a77477515191864977a65c`;
+the original app and ICNS remain outside the repository.
 
 ## Gaps as recorded before that run
 

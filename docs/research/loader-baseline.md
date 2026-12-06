@@ -281,16 +281,23 @@ canonical alias deduplication, out-of-root symlink rejection, and the bounds.
 
 ### Graph binding
 
-`bind_graph(entry, allowed_root)` retains the same selected-slice bytes used for
-discovery, then stages providers before consumers. For each image, positive
+`bind_graph(entry, allowed_root)` fingerprints the validated inputs during
+discovery and releases the slice before visiting the next image. In staging
+order it rereads the file, checks the fingerprint (file length, container and
+architecture-header reads, and selected bytes), then decodes and maps from
+that same owned buffer. A changed input is rejected. For each image, positive
 library ordinals select its own dependency edges in load-command order.
 The resolver uses the selected provider's export trie; it never falls back
 to another image with the same symbol. Each canonical image is staged once.
 The returned `BoundGraph` owns the mappings, indexed by the discovery graph.
 On failure, all staged mappings are released before returning an error
-containing the failing image path. Input snapshots total at most 128 MiB
-and mapped spans total at most 512 MiB. Graph discovery and explicit
-single-provider binding remain available independently.
+containing the failing image path. The live slice plus original provider trie
+copies cost at most 128 MiB, including simultaneous source and copy. A trie
+is released after its last consumer; a graph may therefore span more than
+128 MiB of input files. The per-image limit remains 64 MiB. Inspections and
+Objective-C import records have a separate 128 MiB accounting limit, and
+mapped spans total at most 512 MiB. These are not process RSS limits. Graph
+discovery and explicit single-provider binding remain available independently.
 
 The SDK-free fixtures `tests/fixtures/macho_graph_{tail,middle,root}.c` use
 the Intel Clang/LLD commands above. Give the tail the install name
@@ -1317,7 +1324,7 @@ clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror \
     -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
     libs/macho/macho_dependencies.cpp libs/macho/macho_inspector.cpp libs/macho/macho_mapping.cpp \
     libs/macho/macho_exports.cpp libs/macho/macho_initializers.cpp \
-    libs/macho/macho_dyld_info.cpp libs/macho/tests/macho_metadata_fuzz.cpp -o "$scratch/fuzz"
+    libs/macho/macho_dyld_info.cpp libs/macho/tests/macho_metadata_fuzz.cpp -lcrypto -o "$scratch/fuzz"
 "$scratch/fuzz" -runs=20000 -max_len=16384 -seed=42 \
     -artifact_prefix="$scratch/" "$scratch/corpus"
 ```
@@ -1412,14 +1419,15 @@ llvm-objdump-21 --macho --arch=x86_64 --chained-fixups \
 **Static inventory:** all 49 binaries at the top level of `Contents/Frameworks`
 were inspected. Following load commands from the Intel main by bundled install
 name reaches all 46 frameworks; the three standalone dylibs are not on those
-edges. These 47 Intel slices total 153,803,296 bytes, above the 128 MiB graph
-snapshot budget. They reference 92 distinct absolute install names; 19 match
+edges. These 47 Intel slices total 153,803,296 bytes. That exceeded the former
+whole-graph snapshot limit; binding now limits simultaneously live source bytes.
+They reference 92 distinct absolute install names; 19 match
 the 20 host images in the GUI build. This excludes dynamic loads, plug-ins,
 and dependencies of the absent macOS system frameworks.
 
 LLVM's `--chained-fixups` reports 34,861 import records across the 47 images.
 Of these, 7,258 use the special weak-lookup ordinal `-3`. For positive
-ordinals naming absolute providers, comparing `(install name, symbol)` with
+ordinals naming absolute providers at baseline `26007ce`, comparing `(install name, symbol)` with
 the text stubs from `objc-fixture-test --stubs DIRECTORY` yields 5,655 distinct
 strong pairs absent from those stubs. `MASwiftUtilities` has 88 strong SwiftUI
 imports. A matching symbol name does not establish ABI or runtime behavior.
@@ -1443,12 +1451,23 @@ The default inspection reports compared byte-for-byte equal, as did the
 The sparse `MachOGraph` regressions bind a consumer and provider beyond a
 4 GiB container offset, check mapped pointer values and absolute diagnostics,
 and reject an oversized Intel slice, an oversized architecture table, and a
-mismatched foreign header. A separate three-file probe retained two 64 MiB
+mismatched foreign header. At baseline `26007ce`, a three-file probe retained two 64 MiB
 Intel slices and rejected the third (32 bytes) at the aggregate limit. The
 Mach-O unit binary passed 68/68 with the high-byte regression. Full GCC
 Debug, ASan+UBSan and TSan suites with guest fixtures under Xvfb each passed
 43/43 with no skips. The Clang 21 metadata fuzzer completed 100,000 runs with
 ASan+UBSan (`-max_len=32768 -seed=42`).
+
+With the live-source limit, `MachOGraph.BindsMoreThan128MiBOfSelectedSlices`
+binds 64, 48 and 35 MiB images and reads back both the entry-to-middle and
+the middle-to-tail pointers. The other `MachOGraph` tests cover an exactly
+full live budget, a one-byte excess, and changed inputs between passes.
+A separately linked executable and two dylibs totaled 157,332,976 bytes:
+adding a file-backed 50 MiB constant to each of the three `macho_graph_*.c`
+initializer fixture objects reproduced the original failure. The same files
+then ran all initializers and returned 73 from `LC_MAIN`. The updated
+parser also completed 100,000 ASan+UBSan metadata fuzz runs and 200,000
+dyld-opcode runs (seed 5895).
 
 ### Compatibility checklist
 
@@ -1497,8 +1516,8 @@ APIs run at startup or which providers are loaded later.
   It is a background helper; its request to launch the enclosing app fails.
 - [ ] Run an unmodified windowed Intel application through startup, input,
   repaint and close. [Sloth](../../DEFECTS.md) still stops during binding;
-  [KeyCastr](independent-gui-app.md#keycastr-after-coredata-binding-descriptors)
-  passes CoreData discovery and stops binding a notification-center import.
+   [KeyCastr](independent-gui-app.md#keycastr-after-the-application-icon)
+   passes the AppKit icon bind and stops at Sparkle's CoreFoundation `NSInputStream` import.
   Neither has reached `LC_MAIN`.
 
 #### Logic requirements still unverified

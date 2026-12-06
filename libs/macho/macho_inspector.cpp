@@ -10,6 +10,7 @@
 #include <array>
 #include <fstream>
 #include <limits>
+#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -17,6 +18,8 @@
 #include <system_error>
 #include <utility>
 #include <vector>
+
+#include <openssl/evp.h>
 
 namespace logic_compat::macho
 {
@@ -930,7 +933,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
 } // namespace
 
 auto detail::read_image_source(const std::filesystem::path& path, Options options,
-                               std::optional<u64> graph_slice_budget)
+                               std::optional<u64> graph_slice_budget, SourceDigest* digest)
     -> std::expected<ImageSource, ParseError>
 {
     std::error_code error;
@@ -953,11 +956,19 @@ auto detail::read_image_source(const std::filesystem::path& path, Options option
     {
         return failure(ErrorCode::io, 0, "cannot open file for reading");
     }
+    std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(
+        digest ? EVP_MD_CTX_new() : nullptr, EVP_MD_CTX_free);
+    if (digest && (!hash || EVP_DigestInit_ex(hash.get(), EVP_sha256(), nullptr) != 1 ||
+                   EVP_DigestUpdate(hash.get(), &file_size, sizeof(file_size)) != 1))
+    {
+        return failure(ErrorCode::io, 0, "cannot fingerprint Mach-O source");
+    }
     const auto read_at = [&](u64 offset, std::span<std::byte> destination)
     {
         input.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-        return static_cast<bool>(input.read(reinterpret_cast<char*>(destination.data()),
-                                            static_cast<std::streamsize>(destination.size())));
+        return input.read(reinterpret_cast<char*>(destination.data()),
+                          static_cast<std::streamsize>(destination.size())) &&
+               (!hash || EVP_DigestUpdate(hash.get(), destination.data(), destination.size()) == 1);
     };
     auto selected = select_slice(file_size, read_at,
                                  graph_slice_budget ? max_graph_architectures
@@ -993,6 +1004,10 @@ auto detail::read_image_source(const std::filesystem::path& path, Options option
     if (!inspection)
     {
         return std::unexpected(std::move(inspection.error()));
+    }
+    if (hash && EVP_DigestFinal_ex(hash.get(), digest->data(), nullptr) != 1)
+    {
+        return failure(ErrorCode::io, inspection->slice_offset, "cannot fingerprint Mach-O source");
     }
     return ImageSource{std::move(slice), std::move(*inspection)};
 }

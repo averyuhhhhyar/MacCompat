@@ -9,11 +9,11 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* bytes, std::size_t siz
 {
     ImageIOFrame frames[imageio_max_frames];
     const auto count = imageio_png_frames(bytes, size, frames);
-    if (count > imageio_max_frames)
+    if (count < -1 || count > imageio_max_frames)
     {
         std::abort();
     }
-    for (std::size_t index = 0; index < count; ++index)
+    for (int index = 0; index < count; ++index)
     {
         const auto& frame = frames[index];
         if (frame.offset > size || frame.size > size - frame.offset ||

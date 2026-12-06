@@ -7,9 +7,10 @@ add_library(logic_macho
     macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
     macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
+find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PUBLIC MacCompat::utils MacCompat::macho_host
-    PRIVATE logic_warnings logic_options)
+    PRIVATE logic_warnings logic_options OpenSSL::Crypto)
 
 if(BUILD_TESTING)
     add_executable(macho-inspector-unit-tests

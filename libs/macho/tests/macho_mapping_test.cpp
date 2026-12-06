@@ -843,6 +843,55 @@ TEST_F(MachOGraph, ReportsContainerOffsetsAndValidatesUnselectedHeaders)
     EXPECT_EQ(mismatch.error().offset, page + 4);
 }
 
+TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::HostImage;
+    auto entry = binding_provider(false);
+    graph_dependency_commands(entry, {"@loader_path/middle"}, false);
+    auto middle = single_dependency_consumer();
+    graph_dependency_commands(middle, {"@loader_path/host"}, false);
+    put_le(middle, fixup_payload + 84, 0);
+    put_le(middle, first_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{3} << 51), 8);
+    write("middle", middle);
+
+    struct Mutation
+    {
+        std::filesystem::path path;
+        std::uint64_t offset;
+        char value;
+        bool written = false;
+    };
+    const auto check = [&](std::uint64_t position, char value, ErrorCode code,
+                           std::uint64_t error_offset, std::string_view message)
+    {
+        Mutation mutation{root_ / "entry", position, value};
+        write_sparse_universal(mutation.path, entry);
+        const auto resolve = [](std::string_view, void* context) -> std::uintptr_t
+        {
+            auto& state = *static_cast<Mutation*>(context);
+            std::fstream file(state.path, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekp(state.offset);
+            file.put(state.value);
+            file.close();
+            state.written = static_cast<bool>(file);
+            return reinterpret_cast<std::uintptr_t>(context);
+        };
+        const std::array hosts{HostImage{"@loader_path/host", {}, resolve, &mutation}};
+        const auto bound = logic_compat::macho::bind_graph(mutation.path, root_,
+                                                           AbsoluteInstallNames::host_paths, hosts);
+        ASSERT_TRUE(mutation.written);
+        ASSERT_FALSE(bound);
+        EXPECT_EQ(bound.error().code, code);
+        EXPECT_EQ(bound.error().offset, error_offset);
+        EXPECT_NE(bound.error().message.find(message), std::string::npos) << bound.error().message;
+    };
+    check(far_slice_offset + data_file_offset, 'X', ErrorCode::io, far_slice_offset,
+          "changed since dependency discovery");
+    check(page + 4, '\0', ErrorCode::malformed, page + 4, "does not match");
+    check(35, 11, ErrorCode::io, far_slice_offset, "changed since dependency discovery");
+}
+
 TEST_F(MachOGraph, BoundsSelectedBytesAndUniversalTableWorkIndependently)
 {
     const auto path = root_ / "entry";
@@ -855,6 +904,10 @@ TEST_F(MachOGraph, BoundsSelectedBytesAndUniversalTableWorkIndependently)
     ASSERT_FALSE(large_slice);
     EXPECT_EQ(large_slice.error().code, ErrorCode::io);
     EXPECT_EQ(large_slice.error().offset, page);
+    const auto oversized_bind = logic_compat::macho::bind_graph(path, root_);
+    ASSERT_FALSE(oversized_bind);
+    EXPECT_EQ(oversized_bind.error().code, ErrorCode::io);
+    EXPECT_EQ(oversized_bind.error().offset, page);
 
     constexpr unsigned count = 257;
     bytes.resize(8 + count * 20);
@@ -1048,6 +1101,127 @@ TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 32 + 257 + 255));
     EXPECT_EQ(pointer_at(middle + 3 * page + 16),
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, BindsMoreThan128MiBOfSelectedSlices)
+{
+    write_images(false);
+    constexpr std::uint64_t mib = 1024 * 1024;
+    std::filesystem::resize_file(root_ / "entry", 64 * mib);
+    std::filesystem::resize_file(root_ / "tail", 48 * mib);
+    std::filesystem::resize_file(root_ / "middle", 35 * mib);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 3U);
+    ASSERT_EQ(bound->inspections().size(), 3U);
+    EXPECT_EQ(bound->inspections()[0].slice_size, 64 * mib);
+    EXPECT_EQ(bound->inspections()[1].slice_size, 48 * mib);
+    EXPECT_EQ(bound->inspections()[2].slice_size, 35 * mib);
+    const auto* entry = bound->mappings()[0].host_base();
+    const auto* tail = bound->mappings()[1].host_base();
+    const auto* middle = bound->mappings()[2].host_base();
+    EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(middle + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(middle + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, ChargesRetainedProviderTriesAlongsideTheActiveSlice)
+{
+    // Keep five providers live: three 16 MiB tries, one almost 16 MiB
+    // and one 29-byte trie. The valid trie data begins outside __LINKEDIT.
+    constexpr std::uint64_t mib = 1024 * 1024;
+    const auto write_provider = [&](const char* name, std::uint64_t size)
+    {
+        auto bytes = binding_provider(true);
+        constexpr auto trie_offset = 1024U;
+        bytes.resize(trie_offset + 29);
+        std::copy_n(bytes.begin() + graph_exports, 29, bytes.begin() + trie_offset);
+        put_le(bytes, first_library + dylib_command_size + 8, trie_offset);
+        put_le(bytes, first_library + dylib_command_size + 12, size);
+        write(name, bytes);
+        std::filesystem::resize_file(root_ / name, trie_offset + size);
+    };
+    write_provider("a", 16 * mib);
+    write_provider("b", 16 * mib);
+    write_provider("c", 16 * mib);
+    write_provider("d", 16 * mib - 29);
+    write_provider("e", 29);
+
+    auto entry = binding_image(2);
+    put_le(entry, 12, 6);
+    // Move the original data bytes beyond the five load commands.
+    constexpr auto relocated_data = 640U;
+    std::copy_n(entry.begin() + data_file_offset, 40, entry.begin() + relocated_data);
+    put_le(entry, data + 40, relocated_data, 8);
+    graph_dependency_commands(
+        entry,
+        {"@loader_path/a", "@loader_path/b", "@loader_path/c", "@loader_path/d", "@loader_path/e"},
+        false);
+    put_le(entry, fixup_payload + 88, 5 | (7U << 9));
+    put_le(entry, fixup_payload + 92, 0);
+    write("entry", entry);
+    std::filesystem::resize_file(root_ / "entry", 64 * mib);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 6U);
+    EXPECT_EQ(
+        pointer_at(bound->mappings()[0].host_base() + 3 * page + 16),
+        reinterpret_cast<std::uintptr_t>(bound->mappings()[5].host_base() + 3 * page + 64 + 7));
+    write_provider("e", 30);
+    const auto rejected = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(rejected);
+    EXPECT_EQ(rejected.error().code, ErrorCode::io);
+    EXPECT_NE(rejected.error().message.find("graph source size limit"), std::string::npos);
+
+    // The active provider itself fits. Copying its original trie while its
+    // source is still live must also fit, before that source can be released.
+    write_provider("d", 16 * mib);
+    write_provider("e", 16 * mib);
+    std::filesystem::resize_file(root_ / "e", 64 * mib);
+    const auto overlap = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(overlap);
+    EXPECT_EQ(overlap.error().code, ErrorCode::dependency_limit);
+    EXPECT_EQ(overlap.error().offset, 1024U);
+    EXPECT_NE(overlap.error().message.find("export trie exceeds"), std::string::npos);
+}
+
+TEST_F(MachOGraph, BoundsDurableInspectionMetadataAcrossImages)
+{
+    // These otherwise small images map only a few pages, but the dynamic
+    // linker names are owned by the inspections returned with the graph.
+    constexpr unsigned command_size = 44 * 1024 * 1024;
+    for (const std::string name : {"a", "b", "c"})
+    {
+        auto bytes = binding_provider(false);
+        if (name == "a")
+        {
+            graph_dependency_commands(bytes, {"@loader_path/b", "@loader_path/c"}, false);
+        }
+        else
+        {
+            graph_dependency_commands(bytes, {}, false);
+        }
+        std::uint32_t command_bytes = 0;
+        std::memcpy(&command_bytes, bytes.data() + 20, sizeof(command_bytes));
+        const auto command = 32 + command_bytes;
+        // Put the fixups before the large string; those bytes are still part
+        // of __LINKEDIT and must not double as the path terminator.
+        put_le(bytes, command, 0x0e); // LC_LOAD_DYLINKER
+        put_le(bytes, command + 4, command_size);
+        put_le(bytes, command + 8, 1024 - command);
+        put_le(bytes, 16, name == "a" ? 8 : 6);
+        put_le(bytes, 20, command_bytes + command_size);
+        bytes.resize(command + command_size, std::byte{'x'});
+        bytes.back() = std::byte{0};
+        write(name.c_str(), bytes);
+    }
+    const auto bound = logic_compat::macho::bind_graph(root_ / "a", root_);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::dependency_limit);
+    EXPECT_NE(bound.error().message.find("graph inspection metadata"), std::string::npos);
 }
 
 TEST_F(MachOGraph, MissingWeakLibraryNullsOnlyWeakImports)

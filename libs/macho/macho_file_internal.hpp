@@ -13,8 +13,12 @@ struct ImageSource
     Inspection inspection;
 };
 
+// Covers the file length, every container/header read, and the selected slice.
+using SourceDigest = std::array<unsigned char, 32>;
+
 [[nodiscard]] auto read_image_source(const std::filesystem::path& path, Options options,
-                                     std::optional<u64> graph_slice_budget = std::nullopt)
+                                     std::optional<u64> graph_slice_budget = std::nullopt,
+                                     SourceDigest* digest = nullptr)
     -> std::expected<ImageSource, ParseError>;
 
 } // namespace logic_compat::macho::detail

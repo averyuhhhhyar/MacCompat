@@ -59,6 +59,8 @@ if(LOGIC_GNUSTEP_URLSESSION)
 endif()
 
 if(LOGIC_GNUSTEP_GUI)
+    add_runtime_fixture(appkit.application-icon run_application_icon_fixture.sh
+        "${LOGIC_FIXTURE_PYTHON}")
     add_runtime_fixture(appkit.webkit run_webkit_fixture.sh)
     add_runtime_fixture(appkit.imageio run_imageio_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
     add_runtime_fixture(appkit.carbon-layout run_carbon_layout_fixture.sh)
@@ -77,6 +79,6 @@ if(LOGIC_GNUSTEP_GUI)
             "$<TARGET_FILE:x11-window-observer>" "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
     set_tests_properties(appkit.window PROPERTIES LABELS "integration" TIMEOUT 60
         ENVIRONMENT "${gnustep_test_environment}")
-    set_tests_properties(appkit.webkit appkit.keyboard-observer appkit.nib-application appkit.window
-        PROPERTIES SKIP_RETURN_CODE 77)
+    set_tests_properties(appkit.application-icon appkit.webkit appkit.keyboard-observer
+        appkit.nib-application appkit.window PROPERTIES SKIP_RETURN_CODE 77)
 endif()

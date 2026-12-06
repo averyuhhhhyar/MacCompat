@@ -51,44 +51,43 @@ static inline int imageio_icns_image_type(const uint8_t* tag)
            (memcmp(tag, "ic1", 3) == 0 && tag[3] >= '0' && tag[3] <= '4');
 }
 
-// Index only PNG frames, preserving ICNS record order. The caller must
-// provide imageio_max_frames entries. Zero means unsupported or malformed.
-static inline size_t imageio_png_frames(const uint8_t* bytes, size_t size, ImageIOFrame* frames)
+// Index PNG frames in order. Zero is a well-framed ICNS without PNGs;
+// -1 means invalid or unsupported input. frames has imageio_max_frames entries.
+static inline int imageio_png_frames(const uint8_t* bytes, size_t size, ImageIOFrame* frames)
 {
     if (!bytes || size < 8 || size > imageio_max_input)
     {
-        return 0;
+        return -1;
     }
     if (imageio_is_png(bytes, size))
     {
         frames[0].offset = 0;
         frames[0].size = size;
-        return imageio_png_frame(bytes, frames) ? 1 : 0;
+        return imageio_png_frame(bytes, frames) ? 1 : -1;
     }
-    if (memcmp(bytes, "icns", 4) != 0 || imageio_big_endian(bytes + 4) != size)
+    if (size == 8 || memcmp(bytes, "icns", 4) != 0 || imageio_big_endian(bytes + 4) != size)
     {
-        return 0;
+        return -1;
     }
-
-    size_t count = 0;
+    int count = 0;
     size_t remaining_pixels = imageio_max_pixels;
     for (size_t offset = 8; offset < size;)
     {
         if (size - offset < 8)
         {
-            return 0;
+            return -1;
         }
         const uint8_t* record = bytes + offset;
         const size_t record_size = imageio_big_endian(record + 4);
         if (record_size < 8 || record_size > size - offset)
         {
-            return 0;
+            return -1;
         }
         if (imageio_icns_image_type(record) && imageio_is_png(record + 8, record_size - 8))
         {
             if (count == imageio_max_frames)
             {
-                return 0;
+                return -1;
             }
             ImageIOFrame* frame = &frames[count];
             frame->offset = offset + 8;
@@ -96,7 +95,7 @@ static inline size_t imageio_png_frames(const uint8_t* bytes, size_t size, Image
             if (!imageio_png_frame(record + 8, frame) ||
                 (size_t)frame->width * frame->height > remaining_pixels)
             {
-                return 0;
+                return -1;
             }
             remaining_pixels -= (size_t)frame->width * frame->height;
             ++count;

@@ -47,7 +47,7 @@ Real-time audio paths must avoid memory allocation, filesystem access, blocking 
 
 ## 5. Language, compiler, and coding style
 
-The primary implementation language is C++23. **GCC/G++ is the compiler of record.** Use C where a C ABI or low-level interface makes it appropriate. Use Objective-C or Objective-C++ only where compatibility work genuinely requires it and the available toolchain supports it reliably. Do not introduce Zig, Rust, Swift, or another implementation language without an explicit architectural decision.
+The primary implementation language is C++23. **GCC/G++ is the compiler of record.** Use C where a C ABI or low-level interface makes it appropriate. Use Objective-C or Objective-C++ where compatibility work genuinely requires it and the available toolchain supports it reliably. Swift is approved where it fits the contract better than Objective-C, particularly for Swift framework behavior, compiler-generated metadata, protocol conformances and guest probes. Distinguish Swift code built for the Linux host from code built for the Darwin guest. Other implementation languages require an explicit architectural decision.
 
 Prefer readable modern C++23: RAII, explicit ownership, strong types, clear error handling, small focused functions, narrow interfaces, and standard-library facilities where appropriate. Avoid unnecessary templates, metaprogramming, global state, and abstraction layers that make debugging harder.
 

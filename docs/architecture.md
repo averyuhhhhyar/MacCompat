@@ -53,7 +53,9 @@ in the table on the command line.
   depends only on shared utilities. AppKit, ApplicationServices, `os_log`,
   Security, and ServiceManagement can publish exports without compiling
   or linking the Mach-O loader. `MacCompat::macho` re-exports those same
-  declarations through its existing binding header.
+  declarations through its existing binding header. The implementation privately
+  uses OpenSSL Crypto to fingerprint file-backed images between dependency
+  discovery and mapping; `macho_host` does not link Crypto.
 - The CLI inspector links Mach-O, logging, and host identification.
   It has no GNUstep or X11 dependency.
 - Objective-C registration uses the Mach-O graph and libobjc2. Its
@@ -84,7 +86,9 @@ in the table on the command line.
   checks, keyboard layout encoding, and GNUstep run-loop integration. The
   guest runtime consumes AppKit's read-only guest export lists through
   `logic_compat/appkit/guest_exports.hpp`. AppKit's GNUstep C bridge header
-  and support-library dependency are private to the module.
+  and support-library dependency are private to the module. For the application
+  icon it reads `CFBundleIconFile` through the CoreFoundation bundle bridge and
+  registers the decoded resource with GNUstep under `NSApplicationIcon`.
 - The guest runtime combines these components into explicit host
   images. `LOGIC_GNUSTEP_GUI=OFF` removes AppKit and the X11 dependency
   from the launcher. `LOGIC_GNUSTEP=OFF` also omits Objective-C

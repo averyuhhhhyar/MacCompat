@@ -10,8 +10,8 @@ jobs:
         profile: [dev, asan]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install GoogleTest
-        run: sudo apt-get update && sudo apt-get install -y libgtest-dev
+      - name: Install build dependencies
+        run: sudo apt-get update && sudo apt-get install -y libgtest-dev libssl-dev
       - name: Configure
         run: cmake --preset "${{ matrix.profile }}"
       - name: Build

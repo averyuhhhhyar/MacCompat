@@ -40,7 +40,7 @@ void append_record(Bytes& icns, std::string_view type, const Bytes& contents)
     put32(icns, 4, static_cast<std::uint32_t>(icns.size()));
 }
 
-std::size_t scan(const Bytes& bytes, Frames& frames)
+int scan(const Bytes& bytes, Frames& frames)
 {
     return imageio_png_frames(bytes.data(), bytes.size(), frames.data());
 }
@@ -53,9 +53,9 @@ TEST(ImageIOFormat, IndexesStandalonePngAndChecksHeaderBounds)
     EXPECT_EQ(frames[0].offset, 0);
     EXPECT_EQ(frames[0].width, 32);
     png.pop_back();
-    EXPECT_EQ(scan(png, frames), 0);
-    EXPECT_EQ(scan(png_header(0), frames), 0);
-    EXPECT_EQ(scan(png_header(imageio_max_dimension + 1), frames), 0);
+    EXPECT_EQ(scan(png, frames), -1);
+    EXPECT_EQ(scan(png_header(0), frames), -1);
+    EXPECT_EQ(scan(png_header(imageio_max_dimension + 1), frames), -1);
 }
 
 TEST(ImageIOFormat, IndexesPngRecordsInOrderAndRejectsTruncatedRecords)
@@ -63,6 +63,7 @@ TEST(ImageIOFormat, IndexesPngRecordsInOrderAndRejectsTruncatedRecords)
     Frames frames;
     Bytes icns{'i', 'c', 'n', 's', 0, 0, 0, 0};
     append_record(icns, "TOC ", {});
+    EXPECT_EQ(scan(icns, frames), 0);
     append_record(icns, "icp5", png_header(32));
     append_record(icns, "icp4", png_header(16));
     ASSERT_EQ(scan(icns, frames), 2);
@@ -71,7 +72,7 @@ TEST(ImageIOFormat, IndexesPngRecordsInOrderAndRejectsTruncatedRecords)
     const auto truncated = frames[1].offset - 1;
     icns.resize(truncated);
     put32(icns, 4, static_cast<std::uint32_t>(truncated));
-    EXPECT_EQ(scan(icns, frames), 0);
+    EXPECT_EQ(scan(icns, frames), -1);
 }
 
 TEST(ImageIOFormat, EnforcesFrameAndPixelBudgets)
@@ -84,13 +85,13 @@ TEST(ImageIOFormat, EnforcesFrameAndPixelBudgets)
     }
     EXPECT_EQ(scan(icons, frames), imageio_max_frames);
     append_record(icons, "icp4", png_header(16));
-    EXPECT_EQ(scan(icons, frames), 0);
+    EXPECT_EQ(scan(icons, frames), -1);
 
     Bytes large_icons{'i', 'c', 'n', 's', 0, 0, 0, 0};
     for (int i = 0; i < 5; ++i)
     {
         append_record(large_icons, "ic10", png_header(imageio_max_dimension));
     }
-    EXPECT_EQ(scan(large_icons, frames), 0);
+    EXPECT_EQ(scan(large_icons, frames), -1);
 }
 } // namespace

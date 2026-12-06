@@ -35,6 +35,7 @@ constexpr auto vm_access = vm_read | vm_write | vm_execute;
 constexpr std::uint32_t supported_flags = 0x04 | 0x10; // SG_NORELOC | SG_READ_ONLY
 constexpr std::uint64_t max_image_span = 512 * 1024 * 1024;
 constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
+constexpr u64 max_graph_metadata_bytes = 128 * 1024 * 1024;
 
 struct Region
 {
@@ -809,7 +810,8 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<Provide
             }
             continue;
         }
-        if (!provider.inspection.exports_trie || provider.trie.size() > max_provider_trie_size)
+        if (!provider.inspection.exports_trie ||
+            provider.inspection.exports_trie->size > max_provider_trie_size)
         {
             return unsupported("provider needs a bounded export trie for " + import.symbol);
         }
@@ -936,6 +938,46 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
 
 namespace
 {
+
+// Charge reserved record storage and owned strings; inline strings are conservatively
+// counted again. The graph reader does not collect individual symbol records.
+u64 inspection_storage(const Inspection& image)
+{
+    const auto records = [](const auto& items)
+    {
+        return items.capacity() * sizeof(items.front());
+    };
+    u64 bytes = sizeof(image) + image.container_kind.capacity() + image.file_type.capacity() +
+                image.architecture.name.capacity() + records(image.slices) +
+                records(image.unknown_required_commands) + records(image.segments) +
+                records(image.dynamic_libraries) + records(image.build_versions) +
+                records(image.run_paths);
+    if (image.dynamic_linker)
+    {
+        bytes += image.dynamic_linker->capacity();
+    }
+    for (const auto& slice : image.slices)
+    {
+        bytes += slice.architecture.name.capacity();
+    }
+    for (const auto& segment : image.segments)
+    {
+        bytes += segment.name.capacity() + records(segment.sections);
+        for (const auto& section : segment.sections)
+        {
+            bytes += section.name.capacity() + section.segment_name.capacity();
+        }
+    }
+    for (const auto& library : image.dynamic_libraries)
+    {
+        bytes += library.path.capacity() + library.kind.capacity();
+    }
+    for (const auto& path : image.run_paths)
+    {
+        bytes += path.capacity();
+    }
+    return bytes;
+}
 
 MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mapping)
 {
@@ -1163,6 +1205,8 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         }
         host_names.push_back(host.install_name);
     }
+    // Discovery keeps only fingerprints and dependency paths; staging trusts only a
+    // matching, freshly inspected slice, including its original container headers.
     detail::DependencySources sources;
     auto graph = detail::discover_dependency_sources(entry, allowed_root, sources, absolute_names,
                                                      host_names);
@@ -1171,17 +1215,30 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         return std::unexpected(std::move(graph.error()));
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
+    std::vector<Inspection> inspections(graph->images.size());
+    std::vector<std::vector<std::byte>> export_tries(graph->images.size());
+    std::vector<usize> remaining_consumers(graph->images.size());
+    for (const auto& node : graph->images)
+    {
+        for (const auto& edge : node.dependencies)
+        {
+            if (edge.image_index)
+            {
+                ++remaining_consumers[*edge.image_index];
+            }
+        }
+    }
     std::vector<BoundGraph::HostExports> host_exports(graph->images.size());
     InitializerPlan initializers;
     MainEntryPlan main_entry;
     std::vector<BoundClassImport> class_imports;
     std::vector<BoundObjcDataImport> objc_data_imports;
     std::uint64_t remaining_span = max_image_span;
+    u64 remaining_source = detail::max_source_bytes;
+    u64 remaining_metadata = max_graph_metadata_bytes;
     for (const auto index : sources.staging_order)
     {
         const auto& node = graph->images[index];
-        const auto& source = sources.images[index];
-        const auto& image = source.inspection;
         if (node.host_provided)
         {
             staged[index].emplace(detail::ImageStager::host_placeholder());
@@ -1199,7 +1256,27 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
             error.message = node.path.string() + ": " + error.message;
             return std::unexpected(std::move(error));
         };
-        auto fixups = decode_fixups(source.slice, image, false);
+        detail::SourceDigest digest;
+        auto source = detail::read_image_source(
+            node.path, {}, std::min(remaining_source, detail::max_slice_bytes), &digest);
+        if (!source)
+        {
+            return with_path(std::move(source.error()));
+        }
+        const auto& image = source->inspection;
+        if (digest != sources.digests[index])
+        {
+            return with_path({ErrorCode::io, image.slice_offset,
+                              "Mach-O source changed since dependency discovery"});
+        }
+        const auto metadata_bytes = inspection_storage(image);
+        if (metadata_bytes > remaining_metadata)
+        {
+            return with_path({ErrorCode::dependency_limit, image.slice_offset,
+                              "graph inspection metadata exceeds size limit"});
+        }
+        remaining_metadata -= metadata_bytes;
+        auto fixups = decode_fixups(source->slice, image, false);
         if (!fixups)
         {
             return with_path(std::move(fixups.error()));
@@ -1214,16 +1291,9 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                 continue;
             }
             const auto provider_index = *edge.image_index;
-            const auto& provider = sources.images[provider_index];
-            const auto& info = provider.inspection;
+            const auto& info = inspections[provider_index];
             const auto& provider_node = graph->images[provider_index];
-            Bytes trie;
-            if (info.exports_trie)
-            {
-                const auto [offset, size] = *info.exports_trie;
-                trie = Bytes(provider.slice).subspan(offset, size);
-            }
-            ProviderView view{*staged[provider_index], info, trie,
+            ProviderView view{*staged[provider_index], info, export_tries[provider_index],
                               provider_node.dependencies.size()};
             if (provider_node.host_provided)
             {
@@ -1237,7 +1307,17 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         {
             return with_path(std::move(binds.error()));
         }
-        auto mapping = detail::ImageStager::stage(source.slice, image, fixups->rebases, *binds,
+        providers.clear();
+        for (const auto& edge : node.dependencies)
+        {
+            if (edge.image_index && --remaining_consumers[*edge.image_index] == 0)
+            {
+                auto& trie = export_tries[*edge.image_index];
+                remaining_source += trie.size();
+                std::vector<std::byte>().swap(trie);
+            }
+        }
+        auto mapping = detail::ImageStager::stage(source->slice, image, fixups->rebases, *binds,
                                                   remaining_span);
         if (!mapping)
         {
@@ -1278,7 +1358,17 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                         *node.dependencies[import.library_ordinal - 1].image_index;
                     const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
                     const auto target = (*binds)[slot].value;
-                    std::string name(symbol.substr(prefix.size()));
+                    const auto class_name = symbol.substr(prefix.size());
+                    const auto import_bytes =
+                        class_name.size() + 1 +
+                        (classrefs ? sizeof(BoundClassImport) : sizeof(BoundObjcDataImport));
+                    if (import_bytes > remaining_metadata)
+                    {
+                        return with_path({ErrorCode::dependency_limit, image.slice_offset,
+                                          "graph Objective-C imports exceed metadata limit"});
+                    }
+                    remaining_metadata -= import_bytes;
+                    std::string name(class_name);
                     if (classrefs)
                     {
                         class_imports.push_back(
@@ -1313,18 +1403,28 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         }
         remaining_span -= mapping->size();
         staged[index].emplace(std::move(*mapping));
+        if (remaining_consumers[index] != 0 && image.exports_trie &&
+            image.exports_trie->size <= max_provider_trie_size)
+        {
+            // Binds use original trie bytes even when the range isn't in readable
+            // mapped __LINKEDIT. During extraction both the slice and copy are live.
+            const auto [offset, size] = *image.exports_trie;
+            if (size > remaining_source - source->slice.size())
+            {
+                return with_path({ErrorCode::dependency_limit, image.slice_offset + offset,
+                                  "export trie exceeds remaining graph source budget"});
+            }
+            const auto trie = Bytes(source->slice).subspan(offset, size);
+            export_tries[index] = std::vector<std::byte>(trie.begin(), trie.end());
+            remaining_source -= size;
+        }
+        inspections[index] = std::move(source->inspection);
     }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());
     for (auto& mapping : staged)
     {
         mappings.push_back(std::move(*mapping));
-    }
-    std::vector<Inspection> inspections;
-    inspections.reserve(sources.images.size());
-    for (auto& source : sources.images)
-    {
-        inspections.push_back(std::move(source.inspection));
     }
     return BoundGraph(std::move(*graph), std::move(mappings), std::move(inspections),
                       std::move(initializers), std::move(main_entry), std::move(class_imports),

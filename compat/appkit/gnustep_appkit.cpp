@@ -170,6 +170,8 @@ int application_main(int, const char**)
 void set_application_executable(const std::filesystem::path& executable)
 {
     executable_path = executable;
+    const auto contents = bundle_contents(executable);
+    logic_compat_appkit_set_icon_bundle(contents ? contents->parent_path().c_str() : nullptr);
 }
 
 double seconds_since_last_input(std::int32_t state, std::uint32_t event) noexcept

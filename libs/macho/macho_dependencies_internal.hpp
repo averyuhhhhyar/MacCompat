@@ -11,13 +11,16 @@
 namespace logic_compat::macho::detail
 {
 
+inline constexpr u64 max_slice_bytes = 64 * 1024 * 1024;
+inline constexpr u64 max_source_bytes = 128 * 1024 * 1024;
+
 struct DependencySources
 {
-    std::vector<ImageSource> images;
+    std::vector<SourceDigest> digests;
     std::vector<std::size_t> staging_order;
 };
 
-// A host-provided image has an empty source at its graph index.
+// A host-provided image has an unused digest at its graph index.
 std::expected<DependencyGraph, ParseError>
 discover_dependency_sources(const std::filesystem::path& entry,
                             const std::filesystem::path& allowed_root, DependencySources& sources,

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #import "gnustep_support.h"
+#import "image_file.h"
 #import "imageio_format.h"
 #import <AppKit/NSBitmapImageRep.h>
 #import <Foundation/Foundation.h>
@@ -27,7 +28,7 @@ static BOOL is_local_file_url(id url)
     return [host length] == 0 || [host caseInsensitiveCompare:@"localhost"] == NSOrderedSame;
 }
 
-static NSData* read_image_file(NSURL* url)
+NSData* logic_compat_read_image_file(NSURL* url)
 {
     const char* path = [[url path] fileSystemRepresentation];
     if (!path)
@@ -69,6 +70,30 @@ static NSData* read_image_file(NSURL* url)
     return offset == length ? data : nil;
 }
 
+NSArray* logic_compat_image_representations(NSData* data, bool include_native_icns)
+{
+    ImageIOFrame frames[imageio_max_frames];
+    const int count = imageio_png_frames([data bytes], [data length], frames);
+    if (count <= 0)
+    {
+        return count == 0 && include_native_icns ? [NSBitmapImageRep imageRepsWithData:data] : nil;
+    }
+    NSMutableArray* representations = [NSMutableArray arrayWithCapacity:count];
+    for (int index = 0; index < count; ++index)
+    {
+        const ImageIOFrame frame = frames[index];
+        NSData* png = [data subdataWithRange:NSMakeRange(frame.offset, frame.size)];
+        NSBitmapImageRep* rep = [[[NSBitmapImageRep alloc] initWithData:png] autorelease];
+        if (!rep || [rep pixelsWide] != (NSInteger)frame.width ||
+            [rep pixelsHigh] != (NSInteger)frame.height)
+        {
+            return nil;
+        }
+        [representations addObject:rep];
+    }
+    return representations;
+}
+
 // Source handles are retained immutable arrays of decoded representations.
 const void* logic_compat_CGImageSourceCreateWithURL(const void* url, const void* options)
 {
@@ -78,27 +103,8 @@ const void* logic_compat_CGImageSourceCreateWithURL(const void* url, const void*
     }
     @autoreleasepool
     {
-        NSData* data = read_image_file((NSURL*)url);
-        ImageIOFrame frames[imageio_max_frames];
-        const size_t count = imageio_png_frames([data bytes], [data length], frames);
-        if (count == 0)
-        {
-            return NULL;
-        }
-        NSMutableArray* representations = [NSMutableArray arrayWithCapacity:count];
-        for (size_t index = 0; index < count; ++index)
-        {
-            const ImageIOFrame frame = frames[index];
-            NSData* png = [data subdataWithRange:NSMakeRange(frame.offset, frame.size)];
-            NSBitmapImageRep* rep = [[[NSBitmapImageRep alloc] initWithData:png] autorelease];
-            if (!rep || [rep pixelsWide] != (NSInteger)frame.width ||
-                [rep pixelsHigh] != (NSInteger)frame.height)
-            {
-                return NULL;
-            }
-            [representations addObject:rep];
-        }
-        return [representations copy];
+        NSData* data = logic_compat_read_image_file((NSURL*)url);
+        return [logic_compat_image_representations(data, false) copy];
     }
 }
 
