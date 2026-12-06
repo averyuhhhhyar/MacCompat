@@ -338,6 +338,7 @@ void append_core_foundation_classes(std::vector<macho::HostSymbol>& exports)
     append_class(exports, "_OBJC_CLASS_$_NSDate", "_OBJC_METACLASS_$_NSDate");
     append_class(exports, "_OBJC_CLASS_$_NSDictionary", "_OBJC_METACLASS_$_NSDictionary");
     append_class(exports, "_OBJC_CLASS_$_NSException", "_OBJC_METACLASS_$_NSException");
+    append_class(exports, "_OBJC_CLASS_$_NSInputStream", "_OBJC_METACLASS_$_NSInputStream");
     append_class(exports, "_OBJC_CLASS_$_NSInvocation", "_OBJC_METACLASS_$_NSInvocation");
     append_class(exports, "_OBJC_CLASS_$_NSLocale", "_OBJC_METACLASS_$_NSLocale");
     append_class(exports, "_OBJC_CLASS_$_NSMutableArray", "_OBJC_METACLASS_$_NSMutableArray");

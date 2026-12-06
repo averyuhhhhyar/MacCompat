@@ -25,6 +25,15 @@ __attribute__((objc_root_class))
 @end
 @interface NSException : NSObject
 @end
+@class NSString;
+@interface NSInputStream : NSObject
++ (instancetype)inputStreamWithFileAtPath:(NSString*)path;
+- (void)open;
+- (void)close;
+- (unsigned long)streamStatus;
+- (id)streamError;
+- (long)read:(unsigned char*)buffer maxLength:(unsigned long)length;
+@end
 @interface NSInvocation : NSObject
 @end
 @interface NSLocale : NSObject
@@ -61,6 +70,7 @@ extern unsigned long CFStringConvertEncodingToNSStringEncoding(unsigned int enco
 @end
 @interface NSString (Fixture)
 + (instancetype)alloc;
++ (instancetype)stringWithUTF8String:(const char*)text;
 - (instancetype)initWithData:(NSData*)data encoding:(unsigned long)encoding;
 - (unsigned long)length;
 - (unsigned short)characterAtIndex:(unsigned long)index;
@@ -104,6 +114,40 @@ static int check_string_encodings(void)
 
 static int initialized;
 
+static int check_file_stream(const char* path, const char* missing_path)
+{
+    enum
+    {
+        not_open = 0,
+        open = 2,
+        at_end = 5,
+        closed = 6,
+        error = 7
+    };
+    NSInputStream* stream =
+        [NSInputStream inputStreamWithFileAtPath:[NSString stringWithUTF8String:path]];
+    if (!stream || ![stream isKindOfClass:[NSInputStream class]] ||
+        [stream streamStatus] != not_open)
+    {
+        return 0;
+    }
+    [stream open];
+    unsigned char buffer[3] = {0};
+    if ([stream streamStatus] != open || [stream read:buffer maxLength:2] != 2 ||
+        buffer[0] != 'a' || buffer[1] != 0 || [stream read:buffer maxLength:3] != 1 ||
+        buffer[0] != 'b' || [stream read:buffer maxLength:3] != 0 ||
+        [stream streamStatus] != at_end)
+    {
+        return 0;
+    }
+    [stream close];
+    NSInputStream* missing =
+        [NSInputStream inputStreamWithFileAtPath:[NSString stringWithUTF8String:missing_path]];
+    [missing open];
+    return [stream streamStatus] == closed && [missing streamStatus] == error &&
+           [missing streamError] != 0;
+}
+
 __attribute__((constructor)) static void check_empty_collections(void)
 {
     initialized = [__NSArray0__ isKindOfClass:[NSArray class]] && [__NSArray0__ count] == 0 &&
@@ -111,7 +155,7 @@ __attribute__((constructor)) static void check_empty_collections(void)
                   [__NSDictionary0__ count] == 0;
 }
 
-int main(void)
+int main(int argc, const char** argv)
 {
     if (!initialized)
     {
@@ -127,6 +171,7 @@ int main(void)
         {[NSDate class], "NSDate"},
         {[NSDictionary class], "NSDictionary"},
         {[NSException class], "NSException"},
+        {[NSInputStream class], "NSInputStream"},
         {[NSInvocation class], "NSInvocation"},
         {[NSLocale class], "NSLocale"},
         {[NSMutableArray class], "NSMutableArray"},
@@ -165,6 +210,10 @@ int main(void)
         if (!check_string_encodings())
         {
             return 5;
+        }
+        if (argc != 3 || !check_file_stream(argv[1], argv[2]))
+        {
+            return 6;
         }
     }
     return 0;

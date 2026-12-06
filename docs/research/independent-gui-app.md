@@ -987,6 +987,23 @@ both file-to-memory and memory-to-file checks as native Linux code. It does
 not exercise the CoreFoundation bind or the Security bridge. No upstream
 stream code was imported.
 
+### KeyCastr after the CoreFoundation stream class
+
+The CoreFoundation host image now exports the same GNUstep `NSInputStream`
+class and metaclass as Foundation. A compiled Intel guest verifies the
+CoreFoundation binding ordinal, class identity, partial reads (including
+an embedded zero), end-of-file, close and the missing-file error in both
+fixup formats. The unmodified KeyCastr 0.11.1 advanced past Sparkle's class
+import and exited 1 before `LC_MAIN` at:
+
+```text
+Sparkle: missing strong import _CFArrayGetCount from host image /System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation
+```
+
+No KeyCastr stream read or update verification ran. The test uses the
+Objective-C stream methods directly and does not establish CFReadStream
+toll-free bridging.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
