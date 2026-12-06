@@ -839,8 +839,12 @@ auto direct_target(const BindProvider& candidate, const std::string& name, u64 c
         return std::nullopt;
     }
     const auto& trie = provider.inspection.exports_trie;
-    if (!trie && searching_reexports)
+    if (searching_reexports && (!trie || trie->size == 0))
     {
+        if (provider.inspection.symbol_count != 0)
+        {
+            return unsupported("cannot search legacy symbol table for " + name);
+        }
         return std::nullopt;
     }
     if (!trie || trie->size > max_provider_trie_size)

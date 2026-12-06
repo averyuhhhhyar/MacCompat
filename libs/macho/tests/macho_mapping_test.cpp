@@ -1486,6 +1486,38 @@ TEST_F(MachOGraph, DirectProviderWithoutTrieOrReexportsRemainsUnsupported)
     EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding);
 }
 
+TEST_F(MachOGraph, TrieLessLegacyExportBlocksLookupInLaterReexportSibling)
+{
+    write_umbrella_consumer();
+    auto umbrella = binding_provider(false);
+    graph_dependency_commands(umbrella, {"@loader_path/legacy", "@loader_path/leaf"}, false,
+                              lc_reexport_dylib);
+    write("umbrella", umbrella);
+    write("leaf", binding_provider(true));
+
+    auto legacy = binding_provider(false);
+    // Replace the padded export trie command with LC_SYMTAB and one external absolute _first.
+    constexpr auto command = first_library + dylib_command_size;
+    constexpr auto symbol = fixup_payload + 208;
+    constexpr auto strings = symbol + 16;
+    constexpr char names[] = "\0_first";
+    put_le(legacy, command, 0x02);
+    put_le(legacy, command + 8, symbol);
+    put_le(legacy, command + 12, 1);
+    put_le(legacy, command + 16, strings);
+    put_le(legacy, command + 20, sizeof(names));
+    put_le(legacy, symbol, 1);
+    put_le(legacy, symbol + 4, 0x03, 1); // N_ABS | N_EXT
+    put_le(legacy, symbol + 8, 42, 8);
+    std::memcpy(legacy.data() + strings, names, sizeof(names));
+    write("legacy", legacy);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding);
+    EXPECT_NE(bound.error().message.find("legacy symbol table for _first"), std::string::npos);
+}
+
 TEST_F(MachOGraph, OrdinaryDependencyKeepsLeafExportsPrivate)
 {
     write_umbrella_consumer();
