@@ -38,7 +38,7 @@ for host, guest in [(os.ST_RDONLY,1), (os.ST_SYNCHRONOUS,2), (os.ST_NOEXEC,4),
     assert bool(flags & guest) == bool(v.f_flag & host)
 if path.endswith('/proc-link'):
     assert data[72:77] == b'proc\0' and data[88:94] == b'/proc\0'
-assert data[1112] and data[2136:] == bytes(32)
+assert b'\0' in data[1112:2136] and data[2136:] == bytes(32)
 PY
     done
     echo "$fixups: 2168-byte Intel statfs, mount flags, symlink target, ENOENT/ELOOP/EFAULT/ENAMETOOLONG verified"

@@ -1084,8 +1084,10 @@ The [Darling syscall](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d
 delegates to `guest_mount_statfs` after per-thread vchroot resolution. Its
 guest volume names and raw negative syscall errors do not match this runtime's
 host-path/libc boundary. No upstream source was imported. MacCompat snapshots
-the pathname, follows links once with `O_PATH` and uses that descriptor for
-both statistics and the `statx` mount ID. Mount names are decoded from the
+the pathname, follows links with `O_PATH` and uses the resolved descriptor for
+both statistics and the `statx` mount ID. A terminal autofs mount causes one
+pathname `statfs` and reopen; live automount behavior has not been tested.
+Mount names are decoded from the
 calling thread's mountinfo. `f_fsid` identifies the Linux device; mounter UID
 and Darwin VFS type/subtype are undefined (all ones). Only read-only, sync,
 noexec, nosuid, nodev, noatime and known-local flags are translated. There is

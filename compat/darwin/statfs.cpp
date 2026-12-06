@@ -11,6 +11,7 @@
 #include <string_view>
 
 #include <fcntl.h>
+#include <linux/magic.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
@@ -64,7 +65,12 @@ template <usize N> void copy_mount_name(char (&out)[N], std::string_view field)
 auto describe_mount(u64 id, Statfs64& result) -> i32
 {
     std::ifstream table("/proc/thread-self/mountinfo");
+    if (!table.is_open())
+    {
+        return errno ? errno : EIO;
+    }
     const auto wanted = std::to_string(id);
+    errno = 0;
     for (std::string line; std::getline(table, line);)
     {
         std::string_view fields(line);
@@ -84,7 +90,7 @@ auto describe_mount(u64 id, Statfs64& result) -> i32
         fields.remove_prefix(separator + 3);
         const auto type = next_field(fields);
         const auto source = next_field(fields);
-        if (type.empty() || source.empty())
+        if (type.empty() || fields.empty())
         {
             return EIO;
         }
@@ -100,15 +106,21 @@ auto describe_mount(u64 id, Statfs64& result) -> i32
         }
         return 0;
     }
-    return EIO;
+    return table.bad() && errno ? errno : EIO;
 }
 
-auto statfs_for_descriptor(i32 descriptor, void* output) noexcept -> i32
+constexpr auto mount_flags(long host) noexcept -> u32
 {
-    struct statfs host;
+    return (host & ST_RDONLY ? 1U : 0U) | (host & ST_SYNCHRONOUS ? 2U : 0U) |
+           (host & ST_NOEXEC ? 4U : 0U) | (host & ST_NOSUID ? 8U : 0U) |
+           (host & ST_NODEV ? 16U : 0U) | (host & ST_NOATIME ? 0x10000000U : 0U);
+}
+static_assert(mount_flags(ST_NOSUID) == 8 && mount_flags(ST_RDONLY | ST_NOSUID) == 9);
+
+auto statfs_for_descriptor(i32 descriptor, const struct statfs& host, void* output) noexcept -> i32
+{
     struct statx identity;
-    if (::fstatfs(descriptor, &host) < 0 ||
-        ::statx(descriptor, "", AT_EMPTY_PATH, STATX_MNT_ID, &identity) < 0)
+    if (::statx(descriptor, "", AT_EMPTY_PATH, STATX_MNT_ID, &identity) < 0)
     {
         return errno;
     }
@@ -136,10 +148,7 @@ auto statfs_for_descriptor(i32 descriptor, void* output) noexcept -> i32
     // statfs(2) specifies -1 for undefined fields. Linux has no Darwin
     // VFS type number or subtype, and mountinfo does not identify the mounter.
     result.owner = result.type = result.subtype = std::numeric_limits<u32>::max();
-    result.flags =
-        (host.f_flags & ST_RDONLY ? 1U : 0U) | (host.f_flags & ST_SYNCHRONOUS ? 2U : 0U) |
-        (host.f_flags & ST_NOEXEC ? 4U : 0U) | (host.f_flags & ST_NOSUID ? 8U : 0U) |
-        (host.f_flags & ST_NODEV ? 16U : 0U) | (host.f_flags & ST_NOATIME ? 0x10000000U : 0U);
+    result.flags = mount_flags(host.f_flags);
     try
     {
         if (const auto error = describe_mount(identity.stx_mnt_id, result))
@@ -175,13 +184,38 @@ auto logic_compat::darwin::read_statfs64(const char* path, void* output) noexcep
     {
         return length == sizeof(name) ? ENAMETOOLONG : EFAULT;
     }
-    // Mount names and block statistics must describe the same path resolution.
-    const auto descriptor = ::open(name, O_PATH | O_CLOEXEC);
-    if (descriptor < 0)
+    struct statfs host;
+    bool resolved_autofs = false;
+    for (unsigned attempt = 0; attempt < 2; ++attempt)
     {
-        return errno;
+        const auto descriptor = ::open(name, O_PATH | O_CLOEXEC);
+        if (descriptor < 0)
+        {
+            return errno;
+        }
+        if (::fstatfs(descriptor, &host) < 0)
+        {
+            const auto error = errno;
+            ::close(descriptor);
+            return error;
+        }
+        if (host.f_type != AUTOFS_SUPER_MAGIC || resolved_autofs)
+        {
+            const auto error = statfs_for_descriptor(descriptor, host, output);
+            ::close(descriptor);
+            return error;
+        }
+        ::close(descriptor);
+        // Unlike O_PATH, pathname statfs triggers a terminal automount. Reopen
+        // to get both statistics and mount identity from the resolved mount.
+        if (attempt == 0)
+        {
+            if (::statfs(name, &host) < 0)
+            {
+                return errno;
+            }
+            resolved_autofs = host.f_type == AUTOFS_SUPER_MAGIC;
+        }
     }
-    const auto error = statfs_for_descriptor(descriptor, output);
-    ::close(descriptor);
-    return error;
+    return EAGAIN;
 }
