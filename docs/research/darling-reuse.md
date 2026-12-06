@@ -27,6 +27,13 @@ Its cctools submodule points at revision `3580428d4ccc2bf791831da8381d21dabffe69
 porting an entire toolchain dependency solely to parse one file would exceed the
 current need.
 
+For file-backed slice selection, the pinned `macho_utils_slices.cpp` uses
+[`fstat` and a read-only mapping of the whole file](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/darling/src/macho_utils_slices.cpp#L263-L281).
+Its callback borrows bytes from that mapping. Graph binding needs an owned,
+size-limited snapshot that survives discovery. MacCompat therefore reuses its
+own selector for both memory and random-access file reads, validates all
+architecture entries, and retains only the selected slice. No source imported.
+
 ## Current project's scope and confidence
 
 The C++ parser defines the needed on-disk field widths and reads by byte order;

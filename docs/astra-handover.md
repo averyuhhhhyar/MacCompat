@@ -195,7 +195,7 @@ renderer, Objective-C runtimes and their fixtures were deleted after
 * The unmodified [KeepingYouAwake Launcher](research/independent-gui-app.md)
   exits 0. It is a background helper; neither Sloth nor KeyCastr has
   reached `LC_MAIN`.
-* Logic Pro 10.8 build 5895 has only been inspected. Its Intel main has
+* Logic Pro 10.8 build 5895 reaches dependency discovery, not guest code. Its Intel main has
   5,773 chained import records across 77 providers, including SwiftUI and
   Metal. See the [counts and checklist](research/loader-baseline.md#logic-pro-108-static-observations).
 
@@ -639,11 +639,11 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 4. Guest pthread ABI and dispatch behavior beyond the main queue.
 5. Extend the guest dyld surface beyond `dlsym(RTLD_DEFAULT)`: `dlopen`,
    error state, image callbacks and loading bundled frameworks at run time.
-6. Logic's whole universal executable exceeds the graph reader's
-   64 MiB per-file limit even though its Intel slice fits. Revisit the
-   bounded snapshot strategy before auditing Logic's full transitive
-   graph. Swift, SwiftUI, Metal, Core Audio and Audio Units remain
-   unimplemented; see the [static checklist](research/loader-baseline.md#logic-pro-108-static-observations).
+6. Logic's Intel slice now fits the graph reader. `macho-run` first stops at
+   SwiftUI in `MASwiftUtilities`; the linked app slices together exceed the
+   128 MiB aggregate budget. The [dependency inventory](research/loader-baseline.md#logic-dependency-discovery-on-linux)
+   distinguishes missing providers from missing symbols. SwiftUI, Metal,
+   Core Audio and Audio Units remain unimplemented.
 
 ## Monorepo checkpoint
 

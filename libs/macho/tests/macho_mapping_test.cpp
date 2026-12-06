@@ -95,24 +95,26 @@ std::vector<std::byte> image_bytes()
     return bytes;
 }
 
+void put_be(std::vector<std::byte>& bytes, std::size_t offset, std::uint64_t value,
+            std::size_t width = 4)
+{
+    for (std::size_t index = 0; index < width; ++index)
+    {
+        bytes[offset + width - 1 - index] = static_cast<std::byte>(value >> (8 * index));
+    }
+}
+
 std::vector<std::byte> universal_image()
 {
     const auto thin = image_bytes();
     std::vector<std::byte> bytes(page + thin.size());
-    const auto put_be = [&](std::size_t offset, std::uint32_t value)
-    {
-        for (std::size_t index = 0; index < 4; ++index)
-        {
-            bytes[offset + index] = static_cast<std::byte>(value >> (8 * (3 - index)));
-        }
-    };
-    put_be(0, 0xcafebabe);
-    put_be(4, 1);
-    put_be(8, 0x01000007);
-    put_be(12, 3);
-    put_be(16, page);
-    put_be(20, thin.size());
-    put_be(24, 12);
+    put_be(bytes, 0, 0xcafebabe);
+    put_be(bytes, 4, 1);
+    put_be(bytes, 8, 0x01000007);
+    put_be(bytes, 12, 3);
+    put_be(bytes, 16, page);
+    put_be(bytes, 20, thin.size());
+    put_be(bytes, 24, 12);
     std::ranges::copy(thin, bytes.begin() + page);
     return bytes;
 }
@@ -732,6 +734,104 @@ class MachOGraph : public ::testing::Test
 
     std::filesystem::path root_;
 };
+
+constexpr std::uint64_t far_slice_offset = (std::uint64_t{1} << 32) + page;
+
+void write_sparse_universal(const std::filesystem::path& path, const std::vector<std::byte>& intel)
+{
+    std::vector<std::byte> header(page + 32);
+    put_be(header, 0, 0xcafebabf);
+    put_be(header, 4, 2);
+    put_be(header, 8, 0x0100000c);
+    put_be(header, 16, page, 8);
+    put_be(header, 24, far_slice_offset - page, 8);
+    put_be(header, 32, 12);
+    put_be(header, 40, 0x01000007);
+    put_be(header, 44, 3);
+    put_be(header, 48, far_slice_offset, 8);
+    put_be(header, 56, intel.size(), 8);
+    put_be(header, 64, 12);
+    put_le(header, page, 0xfeedfacf);
+    put_le(header, page + 4, 0x0100000c);
+    std::ofstream stream(path, std::ios::binary);
+    stream.write(reinterpret_cast<const char*>(header.data()), header.size());
+    stream.seekp(far_slice_offset);
+    stream.write(reinterpret_cast<const char*>(intel.data()), intel.size());
+    ASSERT_TRUE(stream);
+}
+
+TEST_F(MachOGraph, BindsSelectedSlicesWithoutReadingLargeForeignPayloads)
+{
+    auto entry = single_dependency_consumer();
+    graph_dependency_commands(entry, {"@loader_path/tail"}, false);
+    write_sparse_universal(root_ / "entry", entry);
+    write_sparse_universal(root_ / "tail", binding_provider(true));
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 2U);
+    for (const auto& image : bound->inspections())
+    {
+        EXPECT_EQ(image.slice_offset, far_slice_offset);
+        EXPECT_EQ(image.slice_size, entry.size());
+        EXPECT_EQ(image.slices.size(), 2U);
+    }
+    const auto* consumer = bound->mappings()[0].host_base();
+    const auto* provider = bound->mappings()[1].host_base();
+    EXPECT_EQ(pointer_at(consumer + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(provider + 3 * page + 32 + 257 + 255));
+    EXPECT_EQ(pointer_at(consumer + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(provider + 3 * page + 64));
+
+    const auto limited = logic_compat::macho::inspect_file(
+        root_ / "entry", {.maximum_file_bytes = far_slice_offset});
+    ASSERT_FALSE(limited);
+    EXPECT_EQ(limited.error().code, ErrorCode::io);
+}
+
+TEST_F(MachOGraph, ReportsContainerOffsetsAndValidatesUnselectedHeaders)
+{
+    const auto path = root_ / "entry";
+    auto intel = image_bytes();
+    put_le(intel, 20, intel.size());
+    write_sparse_universal(path, intel);
+    const auto malformed = logic_compat::macho::discover_dependencies(path, root_);
+    ASSERT_FALSE(malformed);
+    EXPECT_EQ(malformed.error().code, ErrorCode::malformed);
+    EXPECT_EQ(malformed.error().offset, far_slice_offset + 20);
+
+    std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+    file.seekp(page + 4);
+    file.put('\0');
+    file.close();
+    ASSERT_TRUE(file);
+    const auto mismatch = logic_compat::macho::discover_dependencies(path, root_);
+    ASSERT_FALSE(mismatch);
+    EXPECT_EQ(mismatch.error().code, ErrorCode::malformed);
+    EXPECT_EQ(mismatch.error().offset, page + 4);
+}
+
+TEST_F(MachOGraph, BoundsSelectedBytesAndUniversalTableWorkIndependently)
+{
+    const auto path = root_ / "entry";
+    auto bytes = universal_image();
+    constexpr std::uint64_t oversized = 64 * 1024 * 1024 + 1;
+    put_be(bytes, 20, oversized);
+    write("entry", bytes);
+    std::filesystem::resize_file(path, page + oversized);
+    const auto large_slice = logic_compat::macho::discover_dependencies(path, root_);
+    ASSERT_FALSE(large_slice);
+    EXPECT_EQ(large_slice.error().code, ErrorCode::io);
+    EXPECT_EQ(large_slice.error().offset, page);
+
+    constexpr unsigned count = 257;
+    bytes.resize(8 + count * 20);
+    put_be(bytes, 4, count);
+    write("entry", bytes);
+    const auto many_slices = logic_compat::macho::discover_dependencies(path, root_);
+    ASSERT_FALSE(many_slices);
+    EXPECT_EQ(many_slices.error().code, ErrorCode::dependency_limit);
+    EXPECT_EQ(many_slices.error().offset, 4U);
+}
 
 std::vector<std::byte> symbol_provider(std::string_view symbol)
 {

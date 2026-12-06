@@ -7,6 +7,7 @@
 #include "macho_file_internal.hpp"
 
 #include <algorithm>
+#include <array>
 #include <fstream>
 #include <limits>
 #include <optional>
@@ -33,6 +34,7 @@ constexpr u32 fat_magic_64 = 0xcafebabf;
 constexpr u32 fat_cigam = 0xbebafeca;
 constexpr u32 fat_cigam_64 = 0xbfbafeca;
 constexpr u32 cpu_type_x86_64 = 0x01000007;
+constexpr u32 max_graph_architectures = 256;
 constexpr u32 lc_segment_64 = 0x19;
 constexpr u32 lc_symtab = 0x02;
 constexpr u32 lc_unixthread = 0x05;
@@ -190,27 +192,42 @@ bool valid_x86_64_subtype(u32 subtype)
 
 struct SelectedSlice
 {
-    u64 offset;
-    u64 size;
+    usize index;
     std::vector<SliceInfo> slices;
     std::string container_kind;
+
+    [[nodiscard]] const SliceInfo& info() const
+    {
+        return slices[index];
+    }
 };
 
-std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
+auto short_read(u64 offset) -> std::unexpected<ParseError>
 {
-    if (file.size() < 4)
+    return failure(ErrorCode::io, offset, "file changed or could not be read completely");
+}
+
+auto select_slice(u64 file_size, const auto& read_at, u32 maximum_architectures)
+    -> std::expected<SelectedSlice, ParseError>
+{
+    if (file_size < 4)
     {
         return failure(ErrorCode::not_mach_o, 0, "file is too small to contain a Mach-O magic");
     }
+    std::array<std::byte, 32> header{};
+    if (!read_at(0, std::span(header).first(std::min<u64>(file_size, header.size()))))
+    {
+        return short_read(0);
+    }
 
-    const auto magic_little = read_u32(file, 0, ByteOrder::little);
+    const auto magic_little = read_u32(header, 0, ByteOrder::little);
     if (magic_little == mach_magic_32 || magic_little == mach_magic_64)
     {
-        if (magic_little == mach_magic_32 && file.size() < 28)
+        if (magic_little == mach_magic_32 && file_size < 28)
         {
             return std::unexpected(malformed("truncated 32-bit Mach-O header", 0));
         }
-        if (file.size() < 8)
+        if (file_size < 8)
         {
             return std::unexpected(malformed("truncated Mach-O header", 0));
         }
@@ -219,19 +236,19 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
             return failure(ErrorCode::unsupported_architecture, 0,
                            "32-bit Mach-O files are not supported");
         }
-        if (file.size() < 32)
+        if (file_size < 32)
         {
             return std::unexpected(malformed("truncated 64-bit Mach-O header", 0));
         }
-        const auto cpu_type = read_u32(file, 4, ByteOrder::little);
-        const auto cpu_subtype = read_u32(file, 8, ByteOrder::little);
+        const auto cpu_type = read_u32(header, 4, ByteOrder::little);
+        const auto cpu_subtype = read_u32(header, 8, ByteOrder::little);
         const auto architecture = make_architecture(cpu_type, cpu_subtype);
         if (cpu_type != cpu_type_x86_64 || !valid_x86_64_subtype(cpu_subtype))
         {
             return failure(ErrorCode::unsupported_architecture, 4,
                            "unsupported Mach-O CPU architecture");
         }
-        return SelectedSlice{0, file.size(), {{architecture, 0, file.size()}}, "thin Mach-O"};
+        return SelectedSlice{0, {{architecture, 0, file_size}}, "thin Mach-O"};
     }
 
     if (magic_little == mach_cigam_32 || magic_little == mach_cigam_64)
@@ -240,7 +257,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
                        "big-endian Mach-O files are not supported");
     }
 
-    const auto fat_magic_be = read_u32(file, 0, ByteOrder::big);
+    const auto fat_magic_be = read_u32(header, 0, ByteOrder::big);
     if (fat_magic_be == fat_cigam || fat_magic_be == fat_cigam_64)
     {
         return failure(ErrorCode::unsupported_byte_order, 0,
@@ -250,16 +267,16 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
     {
         return failure(ErrorCode::not_mach_o, 0, "unrecognized Mach-O magic");
     }
-    if (file.size() < 8)
+    if (file_size < 8)
     {
         return std::unexpected(malformed("truncated universal header", 0));
     }
 
     const bool fat64 = fat_magic_be == fat_magic_64;
-    const u32 slice_count = read_u32(file, 4, ByteOrder::big);
+    const u32 slice_count = read_u32(header, 4, ByteOrder::big);
     const u64 entry_size = fat64 ? 32 : 20;
     const u64 table_size = static_cast<u64>(slice_count) * entry_size;
-    if (!byte_range_fits(file.size(), 8, table_size))
+    if (!byte_range_fits(file_size, 8, table_size))
     {
         return std::unexpected(malformed("universal architecture table exceeds file bounds", 4));
     }
@@ -267,17 +284,23 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
     {
         return std::unexpected(malformed("universal file contains no architecture slices", 4));
     }
+    if (slice_count > maximum_architectures)
+    {
+        return failure(ErrorCode::dependency_limit, 4,
+                       "universal architecture count exceeds graph limit");
+    }
 
     const u64 table_end = 8 + table_size;
     std::vector<SliceInfo> slices;
-    slices.reserve(slice_count);
     std::vector<std::pair<u64, u64>> ranges;
-    ranges.reserve(slice_count);
     for (u32 index = 0; index < slice_count; ++index)
     {
         const auto entry_offset = static_cast<u64>(8) + static_cast<u64>(index) * entry_size;
-        const auto entry =
-            file.subspan(static_cast<usize>(entry_offset), static_cast<usize>(entry_size));
+        std::array<std::byte, 32> entry{};
+        if (!read_at(entry_offset, std::span(entry).first(entry_size)))
+        {
+            return short_read(entry_offset);
+        }
         const auto cpu_type = read_u32(entry, 0, ByteOrder::big);
         const auto cpu_subtype = read_u32(entry, 4, ByteOrder::big);
         const auto offset =
@@ -291,7 +314,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
             return std::unexpected(
                 malformed("universal slice alignment exponent is out of range", entry_offset));
         }
-        if (size == 0 || offset < table_end || !byte_range_fits(file.size(), offset, size))
+        if (size == 0 || offset < table_end || !byte_range_fits(file_size, offset, size))
         {
             return std::unexpected(
                 malformed("universal slice has an invalid file extent", entry_offset + 8));
@@ -303,11 +326,15 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
                           entry_offset + (fat64 ? 24 : 16)));
         }
 
-        const auto slice = file.subspan(static_cast<usize>(offset), static_cast<usize>(size));
-        if (slice.size() < 28)
+        if (size < 28)
         {
             return std::unexpected(
                 malformed("universal slice is too small for a Mach-O header", offset));
+        }
+        std::array<std::byte, 12> slice{};
+        if (!read_at(offset, slice))
+        {
+            return short_read(offset);
         }
         const auto slice_magic = read_u32(slice, 0, ByteOrder::little);
         if (slice_magic != mach_magic_32 && slice_magic != mach_magic_64)
@@ -315,7 +342,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
             return std::unexpected(
                 malformed("universal slice does not contain a little-endian Mach-O image", offset));
         }
-        if (slice_magic == mach_magic_64 && slice.size() < 32)
+        if (slice_magic == mach_magic_64 && size < 32)
         {
             return std::unexpected(malformed("truncated 64-bit universal slice header", offset));
         }
@@ -354,9 +381,10 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
         }
     }
 
-    std::optional<SliceInfo> selected;
-    for (const auto& slice : slices)
+    std::optional<usize> selected;
+    for (usize index = 0; index < slices.size(); ++index)
     {
+        const auto& slice = slices[index];
         if (slice.architecture.cpu_type != cpu_type_x86_64 ||
             !valid_x86_64_subtype(slice.architecture.cpu_subtype))
         {
@@ -364,7 +392,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
         }
         if (!selected || (slice.architecture.cpu_subtype & ~cpu_subtype_capability_mask) == 3)
         {
-            selected = slice;
+            selected = index;
         }
     }
     if (!selected)
@@ -372,7 +400,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
         return failure(ErrorCode::unsupported_architecture, 0,
                        "universal file has no supported x86_64 slice");
     }
-    return SelectedSlice{selected->offset, selected->size, std::move(slices),
+    return SelectedSlice{*selected, std::move(slices),
                          fat64 ? "64-bit universal Mach-O" : "universal Mach-O"};
 }
 
@@ -455,8 +483,8 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
 std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice selected,
                                                  Options options)
 {
-    const auto slice_file_offset = selected.offset;
-    const auto slice_file_size = selected.size;
+    const auto& declared = selected.info();
+    const auto slice_file_offset = declared.offset;
     if (slice.size() < 4)
     {
         return std::unexpected(malformed("truncated Mach-O magic", slice_file_offset));
@@ -484,12 +512,12 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
 
     const auto cpu_type = read_u32(slice, 4, ByteOrder::little);
     const auto cpu_subtype = read_u32(slice, 8, ByteOrder::little);
-    if (cpu_type != cpu_type_x86_64 || !valid_x86_64_subtype(cpu_subtype))
+    if (cpu_type != declared.architecture.cpu_type ||
+        cpu_subtype != declared.architecture.cpu_subtype)
     {
-        return failure(ErrorCode::unsupported_architecture, slice_file_offset + 4,
-                       "selected slice is not a supported Intel x86_64 architecture");
+        return failure(ErrorCode::io, slice_file_offset + 4,
+                       "selected slice architecture changed while reading");
     }
-
     const auto file_type = read_u32(slice, 12, ByteOrder::little);
     const auto command_count = read_u32(slice, 16, ByteOrder::little);
     const auto command_bytes = read_u32(slice, 20, ByteOrder::little);
@@ -511,7 +539,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     inspection.file_type = file_type_name(file_type);
     inspection.architecture = make_architecture(cpu_type, cpu_subtype);
     inspection.slice_offset = slice_file_offset;
-    inspection.slice_size = slice_file_size;
+    inspection.slice_size = declared.size;
     inspection.flags = flags;
     inspection.load_command_count = command_count;
     inspection.slices = std::move(selected.slices);
@@ -901,8 +929,9 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
 
 } // namespace
 
-auto detail::read_macho_file(const std::filesystem::path& path, const Options& options)
-    -> std::expected<std::vector<std::byte>, ParseError>
+auto detail::read_image_source(const std::filesystem::path& path, Options options,
+                               std::optional<u64> graph_slice_budget)
+    -> std::expected<ImageSource, ParseError>
 {
     std::error_code error;
     const auto file_size = std::filesystem::file_size(path, error);
@@ -914,8 +943,7 @@ auto detail::read_macho_file(const std::filesystem::path& path, const Options& o
     {
         return failure(ErrorCode::io, 0, "file exceeds the inspection size limit");
     }
-    if (file_size > std::vector<std::byte>().max_size() ||
-        file_size > static_cast<u64>(std::numeric_limits<std::streamsize>::max()))
+    if (file_size > static_cast<u64>(std::numeric_limits<std::streamoff>::max()))
     {
         return failure(ErrorCode::io, 0, "file is too large to inspect in this process");
     }
@@ -925,43 +953,78 @@ auto detail::read_macho_file(const std::filesystem::path& path, const Options& o
     {
         return failure(ErrorCode::io, 0, "cannot open file for reading");
     }
-    std::vector<std::byte> bytes(static_cast<usize>(file_size));
-    if (!bytes.empty())
+    const auto read_at = [&](u64 offset, std::span<std::byte> destination)
     {
-        input.read(reinterpret_cast<char*>(bytes.data()),
-                   static_cast<std::streamsize>(bytes.size()));
-        if (input.gcount() != static_cast<std::streamsize>(bytes.size()))
-        {
-            return failure(ErrorCode::io, 0, "file changed or could not be read completely");
-        }
+        input.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+        return static_cast<bool>(input.read(reinterpret_cast<char*>(destination.data()),
+                                            static_cast<std::streamsize>(destination.size())));
+    };
+    auto selected = select_slice(file_size, read_at,
+                                 graph_slice_budget ? max_graph_architectures
+                                                    : std::numeric_limits<u32>::max());
+    if (!selected)
+    {
+        return std::unexpected(std::move(selected.error()));
     }
-    return bytes;
+    const auto& info = selected->info();
+    if (graph_slice_budget && info.size > *graph_slice_budget)
+    {
+        return failure(ErrorCode::io, info.offset,
+                       "selected Mach-O slice exceeds the graph source size limit");
+    }
+    if (info.size > std::vector<std::byte>().max_size() ||
+        info.size > static_cast<u64>(std::numeric_limits<std::streamsize>::max()))
+    {
+        return failure(ErrorCode::io, info.offset,
+                       "selected slice is too large to inspect in this process");
+    }
+    std::vector<std::byte> slice(static_cast<usize>(info.size));
+    if (!read_at(info.offset, slice))
+    {
+        return short_read(info.offset);
+    }
+    // Foreign slice extents were checked against this length, even if their payloads were skipped.
+    input.seekg(0, std::ios::end);
+    if (input.tellg() != static_cast<std::streamoff>(file_size))
+    {
+        return failure(ErrorCode::io, 0, "file size changed while reading Mach-O slices");
+    }
+    auto inspection = parse_thin(slice, std::move(*selected), options);
+    if (!inspection)
+    {
+        return std::unexpected(std::move(inspection.error()));
+    }
+    return ImageSource{std::move(slice), std::move(*inspection)};
 }
 
 auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)
     -> std::expected<Inspection, ParseError>
 {
     const Bytes file(bytes);
-    auto selected = select_slice(file);
+    const auto read_at = [&](u64 offset, std::span<std::byte> destination)
+    {
+        std::ranges::copy(file.subspan(offset, destination.size()), destination.begin());
+        return true;
+    };
+    auto selected = select_slice(file.size(), read_at, std::numeric_limits<u32>::max());
     if (!selected)
     {
         return std::unexpected(std::move(selected.error()));
     }
 
-    const auto slice =
-        file.subspan(static_cast<usize>(selected->offset), static_cast<usize>(selected->size));
+    const auto slice = file.subspan(selected->info().offset, selected->info().size);
     return parse_thin(slice, std::move(*selected), options);
 }
 
 auto inspect_file(const std::filesystem::path& path, Options options)
     -> std::expected<Inspection, ParseError>
 {
-    auto bytes = detail::read_macho_file(path, options);
-    if (!bytes)
+    auto source = detail::read_image_source(path, options);
+    if (!source)
     {
-        return std::unexpected(std::move(bytes.error()));
+        return std::unexpected(std::move(source.error()));
     }
-    return inspect_bytes(*bytes, options);
+    return std::move(source->inspection);
 }
 
 } // namespace logic_compat::macho

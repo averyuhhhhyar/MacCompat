@@ -431,8 +431,7 @@ std::unexpected<ParseError> os_failure(std::uint64_t offset, const char* operati
 class detail::ImageStager
 {
   public:
-    static std::expected<MappedImage, ParseError> stage(const std::vector<std::byte>& bytes,
-                                                        const Inspection& image,
+    static std::expected<MappedImage, ParseError> stage(Bytes slice, const Inspection& image,
                                                         std::span<const ChainedRebase> rebases,
                                                         std::span<const ResolvedBind> binds,
                                                         std::uint64_t span_limit = max_image_span);
@@ -513,21 +512,21 @@ std::expected<MappedImage, ParseError> map_image(const std::vector<std::byte>& b
     {
         return std::unexpected(image.error());
     }
+    const auto slice = Bytes(bytes).subspan(image->slice_offset, image->slice_size);
     if (mode == MappingMode::chained_rebases)
     {
-        auto decoded = decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size),
-                                     *image, true);
+        auto decoded = decode_fixups(slice, *image, true);
         if (!decoded)
         {
             return std::unexpected(std::move(decoded.error()));
         }
-        return detail::ImageStager::stage(bytes, *image, decoded->rebases, {});
+        return detail::ImageStager::stage(slice, *image, decoded->rebases, {});
     }
-    return detail::ImageStager::stage(bytes, *image, {}, {});
+    return detail::ImageStager::stage(slice, *image, {}, {});
 }
 
 std::expected<MappedImage, ParseError>
-detail::ImageStager::stage(const std::vector<std::byte>& bytes, const Inspection& image,
+detail::ImageStager::stage(Bytes slice, const Inspection& image,
                            std::span<const ChainedRebase> rebases,
                            std::span<const ResolvedBind> binds, std::uint64_t span_limit)
 {
@@ -637,7 +636,7 @@ detail::ImageStager::stage(const std::vector<std::byte>& bytes, const Inspection
                 return os_failure(file_offset, "cannot make segment writable for copying", errno);
             }
             // Anonymous backing leaves the partial last file page and BSS zero-filled.
-            std::memcpy(destination, bytes.data() + file_offset, segment.file_size);
+            std::memcpy(destination, slice.data() + segment.file_offset, segment.file_size);
             while (rebase != rebases.end() && rebase->location < region.end - guest_base)
             {
                 const auto pointer =
@@ -693,7 +692,7 @@ std::expected<MappedProvider, ParseError> map_provider(const std::vector<std::by
     {
         return std::unexpected(fixups.error());
     }
-    auto mapping = detail::ImageStager::stage(bytes, *image, fixups->rebases, {});
+    auto mapping = detail::ImageStager::stage(slice, *image, fixups->rebases, {});
     if (!mapping)
     {
         return std::unexpected(std::move(mapping.error()));
@@ -917,8 +916,8 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     {
         return unsupported("consumer dependency does not match provider install name");
     }
-    auto fixups =
-        decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size), *image, false);
+    const auto slice = Bytes(bytes).subspan(image->slice_offset, image->slice_size);
+    auto fixups = decode_fixups(slice, *image, false);
     if (!fixups)
     {
         return std::unexpected(std::move(fixups.error()));
@@ -930,7 +929,7 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     {
         return std::unexpected(std::move(binds.error()));
     }
-    auto consumer = detail::ImageStager::stage(bytes, *image, fixups->rebases, *binds);
+    auto consumer = detail::ImageStager::stage(slice, *image, fixups->rebases, *binds);
     if (!consumer)
     {
         return std::unexpected(std::move(consumer.error()));
@@ -1203,8 +1202,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
             error.message = node.path.string() + ": " + error.message;
             return std::unexpected(std::move(error));
         };
-        auto fixups = decode_fixups(
-            Bytes(source.bytes).subspan(image.slice_offset, image.slice_size), image, false);
+        auto fixups = decode_fixups(source.slice, image, false);
         if (!fixups)
         {
             return with_path(std::move(fixups.error()));
@@ -1226,7 +1224,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
             if (info.exports_trie)
             {
                 const auto [offset, size] = *info.exports_trie;
-                trie = Bytes(provider.bytes).subspan(info.slice_offset + offset, size);
+                trie = Bytes(provider.slice).subspan(offset, size);
             }
             ProviderView view{*staged[provider_index], info, trie,
                               provider_node.dependencies.size()};
@@ -1242,7 +1240,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         {
             return with_path(std::move(binds.error()));
         }
-        auto mapping = detail::ImageStager::stage(source.bytes, image, fixups->rebases, *binds,
+        auto mapping = detail::ImageStager::stage(source.slice, image, fixups->rebases, *binds,
                                                   remaining_span);
         if (!mapping)
         {

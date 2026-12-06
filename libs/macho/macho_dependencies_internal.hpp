@@ -3,17 +3,13 @@
 
 #include <logic_compat/macho/dependencies.hpp>
 
+#include "macho_file_internal.hpp"
+
 #include <span>
 #include <string_view>
 
 namespace logic_compat::macho::detail
 {
-
-struct ImageSource
-{
-    std::vector<std::byte> bytes;
-    Inspection inspection;
-};
 
 struct DependencySources
 {

@@ -6,7 +6,15 @@
 namespace logic_compat::macho::detail
 {
 
-[[nodiscard]] auto read_macho_file(const std::filesystem::path& path, const Options& options)
-    -> std::expected<std::vector<std::byte>, ParseError>;
+struct ImageSource
+{
+    // Only the selected slice is retained. Inspection offsets still refer to the container.
+    std::vector<std::byte> slice;
+    Inspection inspection;
+};
+
+[[nodiscard]] auto read_image_source(const std::filesystem::path& path, Options options,
+                                     std::optional<u64> graph_slice_budget = std::nullopt)
+    -> std::expected<ImageSource, ParseError>;
 
 } // namespace logic_compat::macho::detail

@@ -242,7 +242,12 @@ distinct errors. An absent weak provider keeps its edge and ordinal but
 has no `image_index`. File and host providers still resolve in the
 usual order.
 
-The operation reads at most 64 MiB per image and caps images at 64, depth at
+For each file it checks the container and architecture headers (up to 256
+entries), then reads at most 64 MiB of **selected slice** data. Padding and
+other architectures' payloads do not consume the source budget. File offsets
+in inspections and diagnostics still refer to the original container;
+`inspect_file`'s explicit `maximum_file_bytes` still limits the whole file.
+Discovery caps images at 64, depth at
 32 images, edges at 1,024, run paths at 64 per image, and candidate probes at
 8,192. Canonical files must be within the supplied root. This checks
 containment for a stable on-disk fixture, not hostile concurrent filesystem
@@ -273,7 +278,7 @@ canonical alias deduplication, out-of-root symlink rejection, and the bounds.
 
 ### Graph binding
 
-`bind_graph(entry, allowed_root)` snapshots the same file bytes used for
+`bind_graph(entry, allowed_root)` retains the same selected-slice bytes used for
 discovery, then stages providers before consumers. For each image, positive
 library ordinals select its own dependency edges in load-command order.
 The resolver uses the selected provider's export trie; it never falls back
@@ -1376,8 +1381,61 @@ and 92 regular plus 9 weak direct library loads. Its `__TEXT` starts at
 guest VM address `0x100000000` and slice file offset zero, following a 4 GiB
 file-empty `__PAGEZERO` range. Run paths are `@loader_path/../Frameworks` and
 `@executable_path/../Frameworks`. The archive lists 49 immediate entries under
-`Frameworks` and 18 under `PlugIns` (including a MIDI plug-in directory); only
-the executable and the two named samples were analyzed as Mach-O.
+`Frameworks` and 18 under `PlugIns` (including a MIDI plug-in directory).
+
+### Logic dependency discovery on Linux
+
+On the supplied 10.8 build 5895, `macho-run` previously rejected the
+77,224,464-byte main executable before reading its first dependency. With
+the 41,121,648-byte Intel snapshot and the original framework binaries in
+their bundle locations, discovery reaches:
+
+```text
+Logic Pro X → MAApplication → MASwiftUtilities
+MASwiftUtilities: missing dependency /System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI
+```
+
+Debug and ASan+UBSan exited 1 before binding or guest initialization. To
+repeat on a local copy, set `app` to the `.app` directory with its original
+`Contents/Frameworks` layout:
+
+```sh
+build/dev/bin/macho-run "$app/Contents/MacOS/Logic Pro X"
+llvm-objdump-21 --macho --universal-headers "$app/Contents/MacOS/Logic Pro X"
+llvm-objdump-21 --macho --arch=x86_64 --chained-fixups \
+    "$app/Contents/Frameworks/MASwiftUtilities.framework/Versions/A/MASwiftUtilities"
+```
+
+**Static inventory:** all 49 binaries at the top level of `Contents/Frameworks`
+were inspected. Following load commands from the Intel main by bundled install
+name reaches all 46 frameworks; the three standalone dylibs are not on those
+edges. These 47 Intel slices total 153,803,296 bytes, above the 128 MiB graph
+snapshot budget. They reference 92 distinct absolute install names; 19 match
+the 20 host images in the GUI build. This excludes dynamic loads, plug-ins,
+and dependencies of the absent macOS system frameworks.
+
+LLVM's `--chained-fixups` reports 34,861 import records across the 47 images.
+Of these, 7,258 use the special weak-lookup ordinal `-3`. For positive
+ordinals naming absolute providers, comparing `(install name, symbol)` with
+the text stubs from `objc-fixture-test --stubs DIRECTORY` yields 5,655 distinct
+strong pairs absent from those stubs. `MASwiftUtilities` has 88 strong SwiftUI
+imports. A matching symbol name does not establish ABI or runtime behavior.
+The inventory used LLVM's import **tables**: MacCompat's full fixup walk still
+rejects a tagged chained rebase in `MAPlugInGUISwift`.
+
+On this host, `/usr/bin/time` on the GCC Release `macho-inspect` of the same
+main measured 79,896 KiB peak RSS before slice reads and 44,432 KiB after;
+the two inspection reports compared byte-for-byte equal. This measures static
+inspection, not guest startup.
+
+The sparse `MachOGraph` regressions bind a consumer and provider beyond a
+4 GiB container offset, check mapped pointer values and absolute diagnostics,
+and reject an oversized Intel slice, an oversized architecture table, and a
+mismatched foreign header. A separate three-file probe retained two 64 MiB
+Intel slices and rejected the third (32 bytes) at the aggregate limit. The
+Mach-O unit binary passed 67/67; full GCC Debug, ASan+UBSan and TSan suites
+with guest fixtures under Xvfb each passed 43/43. The Clang 21 metadata
+fuzzer completed 50,000 runs with ASan+UBSan (`-max_len=32768 -seed=42`).
 
 ### Compatibility checklist
 
@@ -1432,14 +1490,11 @@ APIs run at startup or which providers are loaded later.
 
 #### Logic requirements still unverified
 
-- [ ] Make the unmodified universal executable eligible for graph discovery
-  and inventory its transitive Intel dependencies and unresolved imports.
-  Source review shows that [dependency discovery](#dependency-discovery)
-  caps the **whole input file** at 64 MiB before slice selection. The supplied
-  main is approximately 77 MB even though its Intel slice fits. This is a
-  size mismatch inferred from source and the static inventory; no Logic
-  launch was attempted. The three-image inventory does not establish a
-  complete bindable graph.
+- [x] Read the unmodified universal executable in graph discovery and
+  [inventory the linked app frameworks and host import gaps](#logic-dependency-discovery-on-linux).
+- [ ] Resolve the system dependencies and bind the graph within a bounded
+  memory budget. Discovery currently stops at SwiftUI; linking and runtime
+  compatibility have not been established.
 - [ ] Verify Objective-C registration, initializers, `LC_MAIN` and
   `NSApplicationMain` for Logic. The main contains `__init_offsets` and Swift
   metadata; the current Objective-C adapter rejects Swift class metadata,

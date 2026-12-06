@@ -2,7 +2,6 @@
 #include <logic_compat/macho/dependencies.hpp>
 
 #include "macho_dependencies_internal.hpp"
-#include "macho_file_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -23,7 +22,7 @@ constexpr std::size_t max_edges = 1024;
 constexpr std::size_t max_run_paths = 64;
 constexpr std::size_t max_candidates = 8192;
 constexpr std::size_t max_path_bytes = 4095;
-constexpr std::uint64_t max_file_bytes = 64 * 1024 * 1024;
+constexpr std::uint64_t max_slice_bytes = 64 * 1024 * 1024;
 constexpr std::uint64_t max_source_bytes = 128 * 1024 * 1024;
 constexpr std::string_view loader_prefix = "@loader_path/";
 constexpr std::string_view executable_prefix = "@executable_path/";
@@ -84,42 +83,36 @@ std::expected<ImagePaths, ParseError> read_image_paths(const fs::path& path, boo
                                                        detail::DependencySources* sources,
                                                        std::uint64_t& remaining_bytes)
 {
-    auto bytes = detail::read_macho_file(
-        path, {.maximum_file_bytes =
-                   sources ? std::min(max_file_bytes, remaining_bytes) : max_file_bytes});
-    if (!bytes)
+    auto source = detail::read_image_source(path, {}, std::min(max_slice_bytes, remaining_bytes));
+    if (!source)
     {
-        return std::unexpected(ParseError{bytes.error().code, bytes.error().offset,
-                                          path.string() + ": " + bytes.error().message});
+        auto reason = std::move(source.error());
+        reason.message = path.string() + ": " + reason.message;
+        return std::unexpected(std::move(reason));
     }
-    auto image = inspect_bytes(*bytes);
-    if (!image)
-    {
-        return std::unexpected(ParseError{image.error().code, image.error().offset,
-                                          path.string() + ": " + image.error().message});
-    }
-    if (image->file_type != "dynamic library" &&
-        (dependency || (image->file_type != "executable" && image->file_type != "bundle")))
+    auto& image = source->inspection;
+    if (image.file_type != "dynamic library" &&
+        (dependency || (image.file_type != "executable" && image.file_type != "bundle")))
     {
         return error(ErrorCode::unsupported_dependency, path, "unexpected dependency image type");
     }
-    if (image->run_paths.size() > max_run_paths || image->dynamic_libraries.size() > max_edges + 1)
+    if (image.run_paths.size() > max_run_paths || image.dynamic_libraries.size() > max_edges + 1)
     {
         return error(ErrorCode::dependency_limit, path, "too many run paths or dylib commands");
     }
-    if (!std::ranges::all_of(image->run_paths, valid_path) ||
-        !std::ranges::all_of(image->dynamic_libraries, valid_path, &DynamicLibrary::path))
+    if (!std::ranges::all_of(image.run_paths, valid_path) ||
+        !std::ranges::all_of(image.dynamic_libraries, valid_path, &DynamicLibrary::path))
     {
         return error(ErrorCode::unsupported_dependency, path, "invalid run path or dylib name");
     }
     if (!sources)
     {
-        return ImagePaths{std::move(image->run_paths), std::move(image->dynamic_libraries),
-                          image->file_type == "executable"};
+        return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
+                          image.file_type == "executable"};
     }
-    ImagePaths paths{image->run_paths, image->dynamic_libraries, image->file_type == "executable"};
-    remaining_bytes -= bytes->size();
-    sources->images.push_back({std::move(*bytes), std::move(*image)});
+    ImagePaths paths{image.run_paths, image.dynamic_libraries, image.file_type == "executable"};
+    remaining_bytes -= source->slice.size();
+    sources->images.push_back(std::move(*source));
     return paths;
 }
 
