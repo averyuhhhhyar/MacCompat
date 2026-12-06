@@ -201,6 +201,9 @@ Window find_window(Display* display, Window root, unsigned long pid, std::string
     Window parent = None;
     Window* children = nullptr;
     unsigned count = 0;
+    Window found = None;
+    // A dismissed panel can be destroyed between XQueryTree and the property reads.
+    XGrabServer(display);
     const auto result = XQueryTree(display, root, &reported_root, &parent, &children, &count);
     const std::unique_ptr<Window, decltype(&XFree)> list(children, XFree);
     for (unsigned i = 0; result && i < count; ++i)
@@ -211,10 +214,13 @@ Window find_window(Display* display, Window root, unsigned long pid, std::string
             XGetWindowAttributes(display, children[i], &attributes) &&
             attributes.map_state == IsViewable && matches(children[i], attributes))
         {
-            return children[i];
+            found = children[i];
+            break;
         }
     }
-    return None;
+    XUngrabServer(display);
+    XFlush(display);
+    return found;
 }
 
 bool within_three_seconds(auto action)
