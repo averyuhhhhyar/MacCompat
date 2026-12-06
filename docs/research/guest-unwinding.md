@@ -137,6 +137,13 @@ and libobjc2's existing retain/release operations; it does not import Apple's
 class type-info implementation or forward a Darwin rethrow to libobjc2's
 different signature. No third-party source was copied.
 
+**Catch result ABI:** The pinned [objc4 `objc_begin_catch`](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/objc-exception.mm#L609-L617)
+returns `__cxa_begin_catch` directly and explicitly says that its return is
+not an `id` for `catch (...)`. Both generated landing pads discard `%rax`
+after that call. A typed catch binding a guest object would require pointer
+adjustment during type matching; unwrapping every begin-catch result is
+not the Darwin ABI. The LSDA validator rejects non-null type entries.
+
 With GNUstep and guest fixture builds enabled, reproduce the executable and
 negative table tests with `ctest --test-dir BUILD -R '^objc\.(compact-exception|exception-table)$' -V`.
 `compat/objc/tests/exception_table_fuzz.cpp` also checks that each accepted

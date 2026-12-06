@@ -592,6 +592,8 @@ auto libobjc_symbols() -> std::span<const macho::HostSymbol>
             function("_objc_enumerationMutation", &::objc_enumerationMutation),
             function("___objc_personality_v0", &catchall_personality),
             function("_objc_exception_throw", &guest::exception_throw),
+            // Darwin forwards the C++ payload unchanged for catch (...).
+            // Object pointer adjustment belongs to typed matching, not begin_catch.
             function("_objc_begin_catch", &__cxxabiv1::__cxa_begin_catch),
             function("_objc_end_catch", &__cxxabiv1::__cxa_end_catch),
             function("_objc_exception_rethrow", &__cxxabiv1::__cxa_rethrow),
