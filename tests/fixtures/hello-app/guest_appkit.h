@@ -88,4 +88,21 @@ __attribute__((objc_root_class))
 - (long)runModal;
 @end
 
+@class NSLayoutManager, NSTextStorage, NSTextView;
+
+@interface NSTextContainer : NSObject
+- (NSTextView*)textView;
+- (void)replaceLayoutManager:(NSLayoutManager*)manager;
+@end
+
+@interface NSLayoutManager : NSObject
+- (void)textContainerChangedTextView:(NSTextContainer*)container;
+@end
+
+@interface NSTextView : NSView
+- (instancetype)initWithFrame:(NSRect)frame;
+- (NSTextContainer*)textContainer;
+- (NSTextStorage*)textStorage;
+@end
+
 extern void NSLog(NSString* format, ...);

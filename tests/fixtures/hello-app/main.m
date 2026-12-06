@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #ifdef MACCOMPAT_SDK_FREE
 #import "guest_appkit.h"
+extern BOOL check_text_network_teardown(void);
 #else
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
@@ -65,6 +66,13 @@ int main(void)
         {
             return 1;
         }
+#ifdef MACCOMPAT_SDK_FREE
+        if (!check_text_network_teardown())
+        {
+            NSLog(@"Text network teardown failed");
+            return 2;
+        }
+#endif
         [app run];
     }
     return 0;

@@ -170,10 +170,11 @@ Evidence, all in the default build:
 * Protocol method lists are not transferred, so protocol introspection of
   guest protocols is empty. Property and ivar introspection of guest
   classes shows only what `class_addIvar` records.
-* The Darwin `objc_unsafeClaimAutoreleasedReturnValue` bridge uses libobjc2's
-  return-value claim and balances its retain immediately. Leaving that
-  retain in place leaked the button returned by `NSAlert addButtonWithTitle:`
-  when the compiled ARC guest discarded the result.
+* Darwin `objc_unsafeClaimAutoreleasedReturnValue` gives the caller no owner.
+  The bridge leaves the result for libobjc2's normal autorelease processing.
+  Claiming and immediately releasing by object identity can consume a
+  pending return from an earlier call. A mixed MRC/ARC guest verifies that a
+  discarded borrowed result does not deallocate the object before pool pop.
 * Toll-free bridging: a string literal is an `NSString`, but there is no
   CoreFoundation.
 * Swift metadata is rejected.

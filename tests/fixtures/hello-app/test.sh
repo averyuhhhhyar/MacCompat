@@ -1,11 +1,15 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
-launcher=$1 stub_writer=$2 clang=$3 linker=$4 observer=$5
-if [ -z "${DISPLAY:-}" ]; then
-    echo "Hello App needs an X11 display"
-    exit 77
+if [ "$1" != --on-xvfb ]; then
+    if ! command -v xvfb-run >/dev/null; then
+        echo "Hello App needs xvfb-run to isolate automated mouse input"
+        exit 77
+    fi
+    exec xvfb-run -a -s '-screen 0 1024x768x24 -noreset' sh "$0" --on-xvfb "$@"
 fi
+shift
+launcher=$1 stub_writer=$2 clang=$3 linker=$4 observer=$5
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 pid=

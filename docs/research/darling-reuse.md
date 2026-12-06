@@ -24,9 +24,10 @@ No Cocotron code imported; Linux Dock and policy transitions were not tested.
 Apple-origin
 [`runtime/NSObject.mm`](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/NSObject.mm)
 at Darling's objc4 pin (APSL 2.0) shows that
-`objc_unsafeClaimAutoreleasedReturnValue` leaves a +0 result. The GNUstep
-bridge uses libobjc2's existing +1 claim and immediately balances it; it
-does not copy objc4's return-address or thread-local protocol.
+`objc_unsafeClaimAutoreleasedReturnValue` leaves a +0 result. Without Apple's
+call-site hand-off, the GNUstep bridge leaves the object for ordinary
+autorelease processing; it does not claim a pending object by identity or
+copy objc4's return-address protocol.
 
 | Source at inspected revision | What it does | License / test evidence | Reuse decision |
 |---|---|---|---|

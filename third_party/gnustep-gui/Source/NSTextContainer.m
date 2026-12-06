@@ -247,6 +247,7 @@ framework intact.
       // The view already balanced this retain in its owning initializer.
       // Releasing it now would require entering -dealloc a second time.
       _textView = nil;
+      [(NSLayoutManager *)_layoutManager textContainerChangedTextView: self];
     }
 }
 

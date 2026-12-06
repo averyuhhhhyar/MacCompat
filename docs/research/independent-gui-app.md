@@ -999,6 +999,29 @@ revisions should be reviewed for items 2, 5 and 6 before writing code.
 
 ## Reproduction
 
+### GNUstep Calculator reference
+
+[`gnustep/tests-examples` at `33ee754736e5df3c019b0b5d70970c646e8d92ba`](https://github.com/gnustep/tests-examples/tree/33ee754736e5df3c019b0b5d70970c646e8d92ba/gui/Calculator)
+provides `gui/Calculator`. The six C/Objective-C source and header files
+retain their FSF copyright and GPL-2.0-or-later grants in the upstream tree;
+no source or images were imported here. The fetched GitHub source archive had
+SHA-256 `608f6275f0c1664d4e62deda6de2777a109784a8e2de47336b643df1701ed2fc`.
+
+With Clang 21 and the vendored GNUstep GUI/Base/libobjc2, the unmodified source
+built as Linux ELF. Its `Calculator.app` window mapped at 225×111 under
+Xvfb. Independent pointer events for `2`, `+`, `3`, `=` produced `5` both
+in `-[CalcFace setDisplayedNumber:withSeparator:fractionalDigits:]` and in
+the rendered display.
+
+A separate SDK-free probe cross-compiled the same three `.m` files using
+scratch headers for their Darwin declarations and GNUstep's pool macros.
+The generated macOS x86_64 executable needed a declaration for `_pow` in
+its libSystem link stub. `macho-run` then exited 1 before `LC_MAIN`, reporting
+`missing strong import _pow from host image /usr/lib/libSystem.B.dylib`.
+Only the Linux reference run demonstrated calculator behavior.
+
+### KeepingYouAwake
+
 ```sh
 curl -fsSLO https://github.com/newmarcel/KeepingYouAwake/releases/download/1.6.8/KeepingYouAwake-1.6.8.zip
 sha256sum KeepingYouAwake-1.6.8.zip

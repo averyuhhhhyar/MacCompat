@@ -232,14 +232,16 @@ bool within_three_seconds(auto action)
     return false;
 }
 
-bool wait_for_event(Display* display, Window window, int type)
+bool wait_for_window_close(Display* display, Window window, bool unmap_is_enough = false)
 {
     return within_three_seconds(
         [&]
         {
             XEvent event{};
             XSync(display, False);
-            return XCheckTypedWindowEvent(display, window, type, &event) != 0;
+            return XCheckTypedWindowEvent(display, window, DestroyNotify, &event) != 0 ||
+                   (unmap_is_enough &&
+                    XCheckTypedWindowEvent(display, window, UnmapNotify, &event) != 0);
         });
 }
 
@@ -319,13 +321,13 @@ bool observe_hello(Display* display, unsigned long pid, std::string_view window_
         XWindowAttributes panel{};
         if (!XGetWindowAttributes(display, alert, &panel) ||
             !click(display, alert, panel.width - 40, panel.height - 20) ||
-            !wait_for_event(display, alert, DestroyNotify))
+            !wait_for_window_close(display, alert, true))
         {
             std::cerr << "OK did not dismiss the alert\n";
             return false;
         }
     }
-    if (!send_close(display, main) || !wait_for_event(display, main, DestroyNotify))
+    if (!send_close(display, main) || !wait_for_window_close(display, main))
     {
         std::cerr << "Could not close Hello App's last window\n";
         return false;
@@ -388,7 +390,7 @@ bool observe(unsigned long pid, std::string_view window_class, bool overlay, boo
     {
         return false;
     }
-    const bool closed = wait_for_event(display.get(), window, DestroyNotify);
+    const bool closed = wait_for_window_close(display.get(), window);
     std::cout << "External observer: repaint " << (painted ? "verified" : "missing")
               << ", DestroyNotify " << (closed ? "received" : "missing") << '\n'
               << std::flush;

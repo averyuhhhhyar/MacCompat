@@ -6,6 +6,14 @@ typedef signed char BOOL;
 #define nil ((id)0)
 @class Protocol;
 
+extern id borrowed_return(void);
+extern int check_borrowed_return(void);
+
+void discard_borrowed_return(void)
+{
+    borrowed_return();
+}
+
 // The isa is declared because clang fixes the ivar offsets of NSObject
 // subclasses at compile time from this layout.
 __attribute__((objc_root_class))
@@ -271,6 +279,7 @@ __attribute__((objc_root_class))
 
 static int lifetime(void)
 {
+    CHECK(check_borrowed_return() == 0);
     long before = deallocated;
     @autoreleasepool
     {

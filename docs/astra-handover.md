@@ -36,12 +36,20 @@ The [Hello App example](../README.md#try-hello-app-on-your-desktop) reached
 `LC_MAIN` with the original launcher, but GNUstep then displayed an exception
 for the missing `-[NSApplication setActivationPolicy:]`. The Regular request
 now accepts the ordinary windowed backend; other policies return `NO`.
-The sample displayed a 300×150 window on XWayland, and the Xvfb regression
-clicks its `NSButton`, observes the modal, dismisses it with **OK** and closes
-the last window. The guest logs the actual alert message and modal return
-(1000). This is a project-built AppKit guest, not an unmodified release.
-The backend has logged `RenderBadPicture` after modal dismissal even on runs
-where input, the modal response and exit all succeeded.
+The sample displayed a 300×150 window on XWayland. The automated test uses its
+own Xvfb display: it clicks `NSButton`, opens and dismisses the alert twice,
+then closes the last window. Both alert responses are 1000. The mixed
+MRC/ARC fixture checks that discarding a borrowed return leaves its lifetime
+intact. Another fixture keeps the alert's kind of text-storage network alive
+while its owning view is destroyed and checks the layout manager's detach
+notification. The backend has logged `RenderBadPicture` on alert dismissal
+even where input, the modal response and exit succeeded.
+
+The [GNUstep Calculator reference](research/independent-gui-app.md#gnustep-calculator-reference)
+rendered `5` after four independent clicks on its native Linux build. The
+Intel Mach-O probe of those same sources stops at libSystem `_pow` before
+`LC_MAIN`. The Hello App is a project-built guest. The KeepingYouAwake login
+helper is the only unmodified release binary here that ran to completion.
 
 The [MASwiftUtilities audit](research/logic-swiftui-contract.md) maps all 88
 strong SwiftUI imports to their ABI roles and records the Darling submodule

@@ -80,8 +80,8 @@ LOGIC_COMPAT_HOME="$PWD/build/hello-app/home" build/dev/bin/macho-run build/hell
 ```
 
 Click **Say Hello**, then **OK** in the “Hello, World!” alert. Closing the main
-window exits the guest. For an automated run on a separate display, use
-`xvfb-run -a ctest --test-dir build/dev -R '^appkit\.hello-app$' -V`.
+window exits the guest. `ctest --test-dir build/dev -R '^appkit\.hello-app$' -V`
+uses `xvfb-run` to isolate automated pointer input from your desktop.
 
 [`HelloApp.swift`](tests/fixtures/hello-app/HelloApp.swift) (Cocoa) and
 [`HelloWorldApp.swift`](tests/fixtures/hello-app/HelloWorldApp.swift) (SwiftUI)

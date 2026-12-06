@@ -11,6 +11,8 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 "$clang" -target x86_64-apple-macos13 -DMACCOMPAT_SDK_FREE -fobjc-arc -O1 \
     -Wall -Wextra -Wpedantic -Werror -c "$here/main.m" -o "$work/app.o"
+"$clang" -target x86_64-apple-macos13 -fobjc-arc -O1 \
+    -Wall -Wextra -Wpedantic -Werror -c "$here/text_network.m" -o "$work/text_network.o"
 "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
-    -o "$output" "$work/app.o" "$stubs/AppKit.tbd" "$stubs/Foundation.tbd" \
+    -o "$output" "$work/app.o" "$work/text_network.o" "$stubs/AppKit.tbd" "$stubs/Foundation.tbd" \
     "$stubs/CoreFoundation.tbd" "$stubs/libobjc.A.dylib.tbd" "$stubs/libSystem.B.dylib.tbd"

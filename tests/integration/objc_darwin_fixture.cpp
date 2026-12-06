@@ -109,7 +109,7 @@ bool registered_as(const char* name, const ClassObject* record)
     const auto bound = bind(variant);
     const auto first = register_image(*bound, 0);
     const auto second = register_image(*bound, 0);
-    const bool expected = first && first->classes == 3 && first->categories == 1 &&
+    const bool expected = first && first->classes == 4 && first->categories == 1 &&
                           first->protocols == 3 && !second &&
                           second.error().message.find("already registered") != std::string::npos &&
                           registered_as("Derived", class_named(*bound, "Derived"));
