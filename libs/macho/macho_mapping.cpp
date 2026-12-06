@@ -329,11 +329,6 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
                 }
                 else
                 {
-                    if ((raw & (std::uint64_t{0xff} << 36)) != 0)
-                    {
-                        return error(ErrorCode::unsupported_fixups, file_location,
-                                     "tagged chained pointer is unsupported");
-                    }
                     if ((raw & (std::uint64_t{0x7f} << 44)) != 0)
                     {
                         return error(ErrorCode::malformed, file_location,
@@ -362,7 +357,8 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
                         return error(ErrorCode::malformed, file_location,
                                      "rebase target outside segments");
                     }
-                    fixups.rebases.push_back({segment_offset + segment_location, target});
+                    fixups.rebases.push_back({segment_offset + segment_location, target,
+                                              static_cast<std::uint8_t>(raw >> 36)});
                 }
                 const auto stride = ((raw >> 51) & 0xfff) * 4;
                 if (stride == 0)
@@ -639,8 +635,9 @@ detail::ImageStager::stage(Bytes slice, const Inspection& image,
             std::memcpy(destination, slice.data() + segment.file_offset, segment.file_size);
             while (rebase != rebases.end() && rebase->location < region.end - guest_base)
             {
-                const auto pointer =
+                const auto address =
                     reinterpret_cast<std::uintptr_t>(mapping.host_base() + rebase->target);
+                const auto pointer = address + (std::uint64_t{rebase->high8} << 56);
                 std::memcpy(mapping.host_base() + rebase->location, &pointer, sizeof(pointer));
                 ++rebase;
             }

@@ -47,7 +47,12 @@ bool print_fixups(const std::string& path)
               << std::hex;
     for (const auto& rebase : fixups->rebases)
     {
-        std::cout << "  rebase 0x" << rebase.location << " -> 0x" << rebase.target << '\n';
+        std::cout << "  rebase 0x" << rebase.location << " -> 0x" << rebase.target;
+        if (rebase.high8 != 0)
+        {
+            std::cout << " high8 0x" << static_cast<unsigned>(rebase.high8);
+        }
+        std::cout << '\n';
     }
     for (const auto& bind : fixups->binds)
     {

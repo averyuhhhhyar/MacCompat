@@ -92,6 +92,14 @@ unsuitable for MacCompat's GCC byte parser. No files or code were imported.
 MacCompat implements the documented Intel rebase layout with explicit byte
 reads, a prevalidated write set, and writes during segment staging.
 
+For the upper byte observed in `MAPlugInGUISwift`, the same pin's
+[`Generic64::unpackedTarget`](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/MachOLoaded.cpp#L1068-L1071)
+places the 8-bit field in bits 56–63. The [rebase application](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/MachOLoaded.cpp#L1294-L1302)
+distinguishes address and offset formats. MacCompat validates only the address
+part against the image and restores the high byte in the stored integer word.
+The [LLVM comparison](loader-baseline.md#logic-dependency-discovery-on-linux)
+covers all seven such rebases in that framework. No code was imported.
+
 For import and bind inspection, the same pin's APSL 2.0 sources
 `MachOAnalyzer.cpp` (`forEachChainedFixupTarget`) and `MachOLoaded.cpp`
 (`Generic64` and `isBind`) distinguish the library ordinal in an import

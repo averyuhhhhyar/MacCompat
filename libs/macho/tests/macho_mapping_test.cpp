@@ -480,6 +480,39 @@ TEST(MachOMapping, RejectsMalformedChainsAndUnsupportedBinding)
     rejects(second_fixup, std::uint64_t{1} << 63, 8, ErrorCode::unsupported_fixups);
 }
 
+TEST(MachOMapping, PreservesHighByteOfChainedRebasesAndBoundsTheirUntaggedTargets)
+{
+    using logic_compat::macho::MappingMode;
+    constexpr std::uint64_t high8 = 0x80;
+    for (const unsigned format : {2U, 6U})
+    {
+        SCOPED_TRACE(format);
+        auto bytes = chained_image(format, page);
+        const auto untagged = (format == 2 ? image_base : 0) + 0x100;
+        put_le(bytes, first_fixup, untagged | (high8 << 36) | (std::uint64_t{3} << 51), 8);
+        const auto fixups = logic_compat::macho::inspect_fixups(bytes);
+        ASSERT_TRUE(fixups) << fixups.error().message;
+        ASSERT_EQ(fixups->rebases.size(), 2U);
+        EXPECT_EQ(fixups->rebases[0].target, 0x100U);
+        EXPECT_EQ(fixups->rebases[0].high8, high8);
+        EXPECT_EQ(fixups->rebases[1].high8, 0U);
+        const auto mapped = map_image(bytes, MappingMode::chained_rebases);
+        ASSERT_TRUE(mapped) << mapped.error().message;
+        const auto* base = mapped->host_base();
+        EXPECT_EQ(pointer_at(base + 3 * page + 4),
+                  reinterpret_cast<std::uintptr_t>(base + 0x100) + (high8 << 56));
+        EXPECT_EQ(pointer_at(base + 3 * page + 16),
+                  reinterpret_cast<std::uintptr_t>(base + 4 * page));
+
+        const auto gap = (format == 2 ? image_base : 0) + 2 * page;
+        put_le(bytes, first_fixup, gap | (high8 << 36), 8);
+        const auto outside = map_image(bytes, MappingMode::chained_rebases);
+        ASSERT_FALSE(outside);
+        EXPECT_EQ(outside.error().code, ErrorCode::malformed);
+        EXPECT_EQ(outside.error().offset, first_fixup);
+    }
+}
+
 TEST(MachOFixups, DecodesThreeImportFormatsAndTwoBindSlots)
 {
     using logic_compat::macho::inspect_chained_fixups;
@@ -1080,6 +1113,7 @@ TEST_F(MachOGraph, ReportsMalformedInitializerTargetsAndSectionsWithoutReadingOu
         EXPECT_NE(bound->initializers().error().message.find(message), std::string::npos);
     };
     check(graph_tail(3 * page), "executable");
+    check(graph_tail(0x100 | (std::uint64_t{0x80} << 36)), "nonzero high byte");
 
     auto bad_layout = graph_tail(0x100);
     put_le(bad_layout, data + segment_size + 48, data_file_offset + 9);

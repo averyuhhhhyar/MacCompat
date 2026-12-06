@@ -113,6 +113,10 @@ std::expected<void, ParseError> append_initializers(std::vector<Initializer>& pl
                         {
                             return malformed("initializer pointer has no local chained rebase");
                         }
+                        if (rebase->high8 != 0)
+                        {
+                            return malformed("initializer pointer has a nonzero high byte");
+                        }
                         target = rebase->target;
                         ++rebase;
                     }

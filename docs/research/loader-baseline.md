@@ -49,8 +49,11 @@ and target ranges are checked. Chains cannot run off their own page or enter
 zero-fill storage, and rebase destinations must be within declared segment VM
 ranges. The write set is capped at 1,048,576 entries.
 
-Only import-free images can be mapped in this mode. Bind entries, tagged pointers and
-other pointer formats return an unsupported-fixups error; malformed locations
+Only import-free images can be mapped in this mode. The top byte of a generic
+64-bit rebase is preserved in the relocated word, separately from range
+validation of the image-relative target. Such a tagged word is not accepted
+as a callable initializer. Bind entries and other pointer formats return an
+unsupported-fixups error; malformed locations
 fail before any mapping is created. Writes occur while the destination is
 writable, before applying initial permissions. The one-argument API still
 returns raw, unmodified image bytes. Controlled tests compare the actual
@@ -1395,7 +1398,7 @@ Logic Pro X → MAApplication → MASwiftUtilities
 MASwiftUtilities: missing dependency /System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI
 ```
 
-Debug and ASan+UBSan exited 1 before binding or guest initialization. To
+Debug, Release and ASan+UBSan exited 1 before binding or guest initialization. To
 repeat on a local copy, set `app` to the `.app` directory with its original
 `Contents/Frameworks` layout:
 
@@ -1420,22 +1423,32 @@ ordinals naming absolute providers, comparing `(install name, symbol)` with
 the text stubs from `objc-fixture-test --stubs DIRECTORY` yields 5,655 distinct
 strong pairs absent from those stubs. `MASwiftUtilities` has 88 strong SwiftUI
 imports. A matching symbol name does not establish ABI or runtime behavior.
-The inventory used LLVM's import **tables**: MacCompat's full fixup walk still
-rejects a tagged chained rebase in `MAPlugInGUISwift`.
+The inventory used LLVM's import tables. MacCompat's full fixup walk also
+completes for all 47 images: `scripts/missing-imports.py` counts 15,684 missing
+strong `(requesting image, absolute provider, symbol)` combinations.
+
+The Intel `MAPlugInGUISwift` dylib contains 37,471 rebases, 4,464 binds and
+2,439 imports. All rebase locations and reconstructed target words matched
+`llvm-objdump-21 --macho --arch=x86_64 --dyld-info`, including seven with a
+nonzero high byte. For example, slot `0x7742f0` encodes target `0x6a6630`
+and high byte `0x80`; LLVM reports `0x80000000006a6630`. Mapping tests verify
+the stored word after relocation in both supported pointer formats. The real
+framework was inspected, not mapped or executed.
 
 On this host, `/usr/bin/time` on the GCC Release `macho-inspect` of the same
-main measured 79,896 KiB peak RSS before slice reads and 44,432 KiB after;
-the two inspection reports compared byte-for-byte equal. This measures static
-inspection, not guest startup.
+main measured 79,896 KiB peak RSS before slice reads and 44,432 KiB after.
+The default inspection reports compared byte-for-byte equal, as did the
+`--symbols` reports. The memory measurement used the default inspection.
 
 The sparse `MachOGraph` regressions bind a consumer and provider beyond a
 4 GiB container offset, check mapped pointer values and absolute diagnostics,
 and reject an oversized Intel slice, an oversized architecture table, and a
 mismatched foreign header. A separate three-file probe retained two 64 MiB
 Intel slices and rejected the third (32 bytes) at the aggregate limit. The
-Mach-O unit binary passed 67/67; full GCC Debug, ASan+UBSan and TSan suites
-with guest fixtures under Xvfb each passed 43/43. The Clang 21 metadata
-fuzzer completed 50,000 runs with ASan+UBSan (`-max_len=32768 -seed=42`).
+Mach-O unit binary passed 68/68 with the high-byte regression. Full GCC
+Debug, ASan+UBSan and TSan suites with guest fixtures under Xvfb each passed
+43/43 with no skips. The Clang 21 metadata fuzzer completed 100,000 runs with
+ASan+UBSan (`-max_len=32768 -seed=42`).
 
 ### Compatibility checklist
 

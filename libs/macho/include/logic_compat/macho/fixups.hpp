@@ -25,6 +25,7 @@ struct ChainedRebase
 {
     std::uint64_t location;
     std::uint64_t target;
+    std::uint8_t high8 = 0;
 };
 
 struct ChainedFixups
@@ -34,7 +35,8 @@ struct ChainedFixups
     std::vector<ChainedRebase> rebases;
 };
 
-// Locations and rebase targets are relative to the preferred __TEXT address.
+// Locations and untagged rebase targets are relative to the preferred __TEXT address.
+// Generic 64-bit chained rebases carry a separate high byte in the relocated word.
 // Positive library ordinals are one-based dependency indexes, excluding LC_ID_DYLIB.
 // Ordinals 0, -1, -2 and -3 identify self, main executable, flat and weak lookup.
 // Bind entries index imports from zero. The table and inline addends are separate.
