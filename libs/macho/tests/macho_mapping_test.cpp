@@ -898,10 +898,17 @@ TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
         bool written = false;
     };
     const auto check = [&](std::uint64_t position, char value, ErrorCode code,
-                           std::uint64_t error_offset, std::string_view message)
+                           std::uint64_t error_offset, std::string_view message, bool thin = false)
     {
         Mutation mutation{root_ / "entry", position, value};
-        write_sparse_universal(mutation.path, entry);
+        if (thin)
+        {
+            write("entry", entry);
+        }
+        else
+        {
+            write_sparse_universal(mutation.path, entry);
+        }
         const auto resolve = [](std::string_view, void* context) -> std::uintptr_t
         {
             auto& state = *static_cast<Mutation*>(context);
@@ -925,6 +932,7 @@ TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
           "changed since dependency discovery");
     check(page + 4, '\0', ErrorCode::malformed, page + 4, "does not match");
     check(35, 11, ErrorCode::io, far_slice_offset, "changed since dependency discovery");
+    check(entry.size(), 'X', ErrorCode::io, 0, "changed since dependency discovery", true);
 }
 
 TEST_F(MachOGraph, ConfinesStagingToTheValidatedProviderRoot)
@@ -1548,7 +1556,8 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     // Replace the padded export trie command with LC_SYMTAB and one nlist_64 record.
     constexpr auto command = first_library + dylib_command_size;
     constexpr auto symbol = fixup_payload + 208;
-    constexpr auto strings = symbol + 16;
+    // The string table's leading NUL overlaps the final (zero) byte of n_value.
+    constexpr auto strings = symbol + 15;
     constexpr char names[] = "\0_first\0_first_suffix";
     put_le(legacy, command, 0x02);
     put_le(legacy, command + 8, symbol);

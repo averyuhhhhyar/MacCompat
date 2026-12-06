@@ -58,14 +58,15 @@ using SourceDigest = std::array<unsigned char, 32>;
     -> std::expected<FileDescriptor, ParseError>;
 [[nodiscard]] auto read_image_source(const FileDescriptor& file, Options options,
                                      std::optional<u64> graph_slice_budget = std::nullopt,
-                                     SourceDigest* digest = nullptr)
+                                     SourceDigest* digest = nullptr,
+                                     std::optional<u64> expected_slice_size = std::nullopt)
     -> std::expected<ImageSource, ParseError>;
 
 [[nodiscard]] auto fingerprint_range(std::span<const std::byte> bytes, u64 offset)
     -> std::expected<SourceDigest, ParseError>;
 [[nodiscard]] auto read_verified_range(const FileDescriptor& file, u64 offset,
                                        std::span<std::byte> destination,
-                                       const SourceDigest& expected)
+                                       const SourceDigest& expected, usize verified_prefix)
     -> std::expected<void, ParseError>;
 
 } // namespace logic_compat::macho::detail

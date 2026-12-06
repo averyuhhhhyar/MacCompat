@@ -942,8 +942,7 @@ class LegacyLookup
         }
         const auto& path = graph_.images[index].path;
         const auto size = tables.storage_size();
-        const auto cost = tables.symbols.size + tables.strings.size;
-        if (size > budget_ || cost > remaining_reads_)
+        if (size > budget_ || size > remaining_reads_)
         {
             return std::unexpected(
                 ParseError{ErrorCode::dependency_limit, tables.symbols.file_offset,
@@ -951,22 +950,27 @@ class LegacyLookup
                                           : "legacy export reread limit exceeded"});
         }
         trim(budget_ - size);
-        remaining_reads_ -= cost;
+        remaining_reads_ -= size;
         auto file = authorities_.open(path);
         if (!file)
         {
             return std::unexpected(std::move(file.error()));
         }
         std::vector<std::byte> bytes(size);
-        for (const auto& range : {tables.symbols, tables.strings})
+        std::array ranges{&tables.symbols, &tables.strings};
+        std::ranges::sort(ranges, {}, &TableRange::file_offset);
+        usize filled = 0;
+        for (const auto* range : ranges)
         {
+            const auto prefix = std::min(range->size, filled - range->cache_offset);
             auto result = detail::read_verified_range(
-                *file, range.file_offset, std::span(bytes).subspan(range.cache_offset, range.size),
-                range.digest);
+                *file, range->file_offset,
+                std::span(bytes).subspan(range->cache_offset, range->size), range->digest, prefix);
             if (!result)
             {
                 return std::unexpected(std::move(result.error()));
             }
+            filled += range->size - prefix;
         }
         cached_bytes_ += bytes.capacity();
         cached = entries_.emplace(entries_.begin(), index, std::move(bytes));
@@ -1663,7 +1667,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         detail::SourceDigest digest;
         const auto slice_budget = std::min(remaining_source, sources.images[index].slice_size);
         legacy.set_budget(remaining_source - slice_budget);
-        auto source = detail::read_image_source(*file, {}, slice_budget, &digest);
+        auto source = detail::read_image_source(*file, {}, slice_budget, &digest,
+                                                sources.images[index].slice_size);
         if (!source)
         {
             return with_path(std::move(source.error()));

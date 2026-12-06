@@ -1087,7 +1087,8 @@ bool read_exact(const detail::FileDescriptor& file, u64 offset, std::span<std::b
 } // namespace
 
 auto detail::read_image_source(const FileDescriptor& file, Options options,
-                               std::optional<u64> graph_slice_budget, SourceDigest* digest)
+                               std::optional<u64> graph_slice_budget, SourceDigest* digest,
+                               std::optional<u64> expected_slice_size)
     -> std::expected<ImageSource, ParseError>
 {
     struct stat properties{};
@@ -1124,6 +1125,11 @@ auto detail::read_image_source(const FileDescriptor& file, Options options,
         return std::unexpected(std::move(selected.error()));
     }
     const auto& info = selected->info();
+    if (expected_slice_size && info.size != *expected_slice_size)
+    {
+        return failure(ErrorCode::io, info.offset,
+                       "Mach-O source changed since dependency discovery");
+    }
     if (graph_slice_budget && info.size > *graph_slice_budget)
     {
         return failure(ErrorCode::io, info.offset,
@@ -1176,10 +1182,10 @@ auto detail::fingerprint_range(Bytes bytes, u64 offset) -> std::expected<SourceD
 }
 
 auto detail::read_verified_range(const FileDescriptor& file, u64 offset,
-                                 std::span<std::byte> destination, const SourceDigest& expected)
-    -> std::expected<void, ParseError>
+                                 std::span<std::byte> destination, const SourceDigest& expected,
+                                 usize verified_prefix) -> std::expected<void, ParseError>
 {
-    if (!read_exact(file, offset, destination))
+    if (!read_exact(file, offset + verified_prefix, destination.subspan(verified_prefix)))
     {
         return short_read(offset);
     }
