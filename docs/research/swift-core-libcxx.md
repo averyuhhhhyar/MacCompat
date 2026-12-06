@@ -87,3 +87,23 @@ December dylibs under `Contents/usr/lib/` reproduced it too. Its main executable
 remained byte-identical to the stock bundle, which still failed in
 `MASwiftUtilities` at the missing core runtime. None of these runs reached
 an initializer or `LC_MAIN`.
+
+## After whole-library re-export binding
+
+With the loader change, the compiled `launch.reexport` client calls its leaf
+implementation through the umbrella and returns 67 in each fixup encoding.
+Changing only the umbrella edge to an ordinary load hides the symbol. For
+the real pinned C++ libraries the Intel export tries contain all 20 names,
+in the same 16/4 split as June. Both libraries also contain nonempty legacy
+weak-bind streams. The pinned libc++abi stream is 464 bytes at Intel-slice
+offset 180688; LLVM shows 20 writes to 20 slots for new/delete-family names.
+It is not safe to ignore these streams or resolve each weak definition in
+isolation. There are also four special weak-lookup imports in Swift core.
+
+The original string guest and both signed-integer guests now exit 1 while
+staging `libc++abi.dylib`: **`weak-definition coalescing (dyld-info weak binds)
+is unsupported`**. No Swift string length was returned. The provisioned copy
+of Logic's bundle instead fails in `MASwiftUtilities` at
+`/usr/lib/swift/libswiftCoreFoundation.dylib`: dependency discovery for the
+whole graph precedes staging. The stock Logic bundle still fails at the
+absent `libswiftCore.dylib`. Neither run reached `LC_MAIN`.

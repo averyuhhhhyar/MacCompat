@@ -90,6 +90,10 @@ are two Swift versions of the same demo. The [current toolchain and runtime
 limits](docs/setup/environment.md#swift-compiler-and-package-manager) prevent
 running these two through MacCompat today.
 
+The [interactive SwiftUI Hello App](tests/fixtures/hello-app/SwiftUI.md) is
+the next GUI acceptance target: the Intel Swift guest opens the window, shows
+the alert from `@State`, dismisses it, and opens it again on a second click.
+
 **Setup records:** [host inventory](docs/setup/environment.md) ·
 [verification results](docs/setup/verification.md) ·
 [engineering handover](docs/handover.md) ·

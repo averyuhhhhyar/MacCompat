@@ -294,3 +294,6 @@ and its `CustomStringConvertible` witness. Its private link stub pointed to
 object. With that file present the loader stopped **inside that dylib** at
 `missing dependency /usr/lib/libc++.1.dylib`. This is a different executable
 from Logic. No runtime binary was installed, committed or executed.
+
+The [libc++ follow-up](swift-core-libcxx.md) traces those 20 imports and
+reruns the guest with both the libc++ and libc++abi files present.

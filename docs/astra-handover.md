@@ -102,6 +102,12 @@ runtime. Real Logic still stops in dependency discovery before any guest code.
 
 ## Where to resume
 
+The immediate GUI target is the [unchanged SwiftUI HelloWorldApp](../tests/fixtures/hello-app/SwiftUI.md).
+Use the already running Objective-C version as a behavioral comparison;
+the acceptance run must execute the Swift app's `WindowGroup`, button action,
+`@State` binding and alert dismissal. The [Swift string runtime probe](research/swift-core-libcxx.md)
+isolates the Darwin loader and runtime prerequisites from those GUI behaviors.
+
 `macho-run EXECUTABLE [ARG ...]` (`tools/macho-run/main.cpp`) is the one
 launcher. It binds an Intel executable and the Mach-O libraries inside its
 application against host-implemented system images, then runs it in the

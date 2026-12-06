@@ -11,10 +11,14 @@ directory.
 `main.c` passes −12345 to the separately compiled Swift function, compares the
 UTF-8 byte count with six and returns 73 on a match (21 otherwise). Compile
 and link from the repository root. Set `BUILD` to an absolute GNUstep build
-directory with `objc-fixture-test`, `STDLIB` to the [pinned Darwin module
-directory](../../../docs/research/logic-swiftui-contract.md#swift-guest-through-the-framework-provider),
-and `LD64` to the LLVM Mach-O linker. Place the [three hash-checked
-dylibs](../../../docs/research/swift-core-libcxx.md#binary-providers) as shown
+directory with `objc-fixture-test`, `STDLIB` to `stdlib-modules` in
+[Darling Swift `bdbb128`](https://github.com/darlinghq/darling-swift/tree/bdbb128bf285736857aa7405caa584f5ec021b3a),
+and `LD64` to the LLVM Mach-O linker. Use that tree's LFS `libswiftCore.dylib`
+(SHA-256 `30b5c17c4605133b01d265bdd5801b9eec43a3a751f0951a49c3dda23c34348a`).
+The tested [Darling core package](https://github.com/darlinghq/darling/actions/runs/47161598289)
+supplies `libc++.1.dylib` (`fffd35cfb477ba52c18af4b89d9204f588b2aae92e5ab6d025fba920f915cf05`)
+and `libc++abi.dylib` (`52a3f86d10b2e4c59cc36354f6fa9326f0f4d4c4417f6997d35fe3e38df882d4`).
+Place these three complete universal files as shown
 below before linking. The Darwin frontend sees no host Swift modules; the
 freestanding C compile uses Clang's integer types without a macOS SDK.
 
