@@ -46,14 +46,16 @@ run_client() {
     fi
 }
 
-impl=$scratch/libImplementation.dylib
-umbrella=$scratch/libUmbrella.dylib
+frameworks=$scratch/Frameworks
+mkdir "$frameworks"
+impl=$frameworks/libImplementation.dylib
+umbrella=$frameworks/libUmbrella.dylib
 for fixups in -fixup_chains -no_fixup_chains; do
     link -dylib -install_name @loader_path/libImplementation.dylib \
         -o "$impl" "$scratch/implementation.o"
-    link -dylib -install_name @executable_path/libUmbrella.dylib \
+    link -dylib -install_name @executable_path/Frameworks/libUmbrella.dylib \
         -o "$umbrella" "$scratch/umbrella.o" -reexport_library "$impl"
-    link -e _main -L"$scratch" -o "$scratch/Client" "$scratch/client.o" "$umbrella" \
+    link -e _main -L"$frameworks" -o "$scratch/Client" "$scratch/client.o" "$umbrella" \
         "$scratch/stubs/libSystem.B.dylib.tbd"
     run_client 67 'guest main returned 67'
 
@@ -79,4 +81,6 @@ struct.pack_into('<I', image, reexports[0], 0xc)  # LC_LOAD_DYLIB
 path.write_bytes(image)
 PY
     run_client 1 'missing strong import _reexport_answer'
+    rm "$impl"
+    run_client 1 'libUmbrella.dylib: missing dependency @loader_path/libImplementation.dylib'
 done
