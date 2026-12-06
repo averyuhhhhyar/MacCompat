@@ -66,7 +66,7 @@ See [the C++23 style policy](CONTRIBUTING.md#c23-style) for return types,
 - Add concise comments when explaining *why* a non-obvious decision exists, a subtle invariant, an ABI/platform constraint, observed undocumented behavior, or a workaround that must not be removed casually.
 - Document public contracts where they are not self-evident.
 - Keep comments accurate as code changes. Remove commented-out code, redundant TODOs, and conversational notes.
-- Put architecture explanations and research history in `docs/`, not in large source-code comment blocks.
+- Put architecture explanations and research history in the sibling private repository at `../MacCompat-internal/docs/`, not in large source-code comment blocks.
 
 Do not create abstractions solely to make code appear sophisticated. Prefer the simplest design that preserves the required compatibility behavior.
 
@@ -127,8 +127,8 @@ Build a configurable compatibility API tracing facility as the project matures. 
 
 Keep macOS-facing compatibility APIs separate from Linux implementation details. Higher-level compatibility code must not depend directly on SDL, PipeWire, JACK, ALSA, or other backend-specific APIs.
 
-See [the module map](docs/architecture.md) for the current layout and target
-dependencies. Keep reusable libraries under `libs/`, macOS-facing components
+Follow the target dependencies declared in each module's `CMakeLists.txt`.
+Keep reusable libraries under `libs/`, macOS-facing components
 under `compat/`, host backends under `platform/`, and executable entry points
 under `tools/`. Each library owns its headers and unit tests; `tests/` holds
 cross-module compatibility and integration fixtures. Keep shared build policy
@@ -155,7 +155,7 @@ For every Apple API or behavior being implemented:
 3. Separate documented facts, experimentally observed behavior, and assumptions.
 4. Implement the smallest useful compatible subset.
 5. Add tests for the observed contract and important failure cases.
-6. Record unsupported behavior, deviations, and confidence in `docs/`.
+6. Record unsupported behavior, deviations, and confidence in the private compatibility research notes under `../MacCompat-internal/docs/research/`.
 
 Do not invent successful behavior for unimplemented APIs. Return an appropriate error or implement a clearly documented stub that cannot be mistaken for complete support. Use legally obtained macOS and application installations for compatibility testing where available. Do not distribute proprietary Apple frameworks or application binaries.
 

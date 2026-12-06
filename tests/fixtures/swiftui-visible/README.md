@@ -48,12 +48,14 @@ No `xcrun` or macOS SDK was found here. No guest executable, native comparison
 or SwiftUI rendering result was produced.
 
 Separately, the GUI-enabled baseline `macho-run` on the unmodified main from
-the [user-supplied Logic image](../../../docs/research/loader-baseline.md#logic-pro-108-static-observations)
+the user-supplied Logic image
 exited 1 under Xvfb. The bundle plist identified 10.8 (5895); main executable
 SHA-256 `6eeea23b153e51cd104a5ebfb63d92733fa3a8b83568abcca118e4c6bec0c1c4`.
 Discovery stopped at `MASwiftUtilities: missing dependency
 /System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI` before
-binding or guest entry. See the [88-import contract](../../../docs/research/logic-swiftui-contract.md).
+binding or guest entry. The Intel `MASwiftUtilities` image has 88 strong
+SwiftUI imports: 55 data targets and 33 callable targets. All must bind;
+their presence does not show which calls execute at startup.
 A later discovery or binding error on the same executable is evidence of
 launcher progress; only visible guest view content establishes rendering.
 

@@ -12,5 +12,5 @@ for candidate in "$tool-21" "$local_bin/$tool-21" "$tool"; do
         exec "$candidate" "$@"
     fi
 done
-echo "Missing $tool. See docs/setup/remaining-system-setup.md." >&2
+echo "Missing $tool. Install $tool-21 on PATH or in .local-tools/usr/bin/; unversioned $tool on PATH also works." >&2
 exit 1
