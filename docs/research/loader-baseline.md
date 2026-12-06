@@ -1469,6 +1469,42 @@ then ran all initializers and returned 73 from `LC_MAIN`. The updated
 parser also completed 100,000 ASan+UBSan metadata fuzz runs and 200,000
 dyld-opcode runs (seed 5895).
 
+To reproduce the compiled large graph from the repository root, set `BUILD`
+to the absolute path of a build with `LOGIC_TEST_GUEST_INITIALIZERS=ON`,
+and use the fixture Clang and Mach-O linker on `PATH`:
+
+```sh
+scratch=$(mktemp -d)
+startup="$scratch/startup"
+mkdir -p "$startup/lib" "$startup/sub"
+for image in tail middle root; do
+    clang-21 -target x86_64-apple-macos13 -DMACCOMPAT_GRAPH_INITIALIZERS \
+        -DMACCOMPAT_GRAPH_EXECUTABLE -c "tests/fixtures/macho_graph_$image.c" \
+        -o "$scratch/$image.o"
+done
+clang-21 -target x86_64-apple-macos13 -x c -c -o "$scratch/pad.o" - <<'C'
+const unsigned char source_padding[50 * 1024 * 1024] = {[50 * 1024 * 1024 - 1] = 1};
+C
+link_image() {
+    ld64.lld-21 -arch x86_64 -platform_version macos 13 13 -fixup_chains "$@"
+}
+tail="$startup/lib/graph_tail.dylib"
+middle="$startup/sub/graph_middle.dylib"
+link_image -dylib -install_name @rpath/graph_tail.dylib \
+    -o "$tail" "$scratch/tail.o" "$scratch/pad.o"
+link_image -dylib -install_name @loader_path/sub/graph_middle.dylib \
+    -o "$middle" "$scratch/middle.o" "$scratch/pad.o" "$tail"
+link_image -e _maccompat_fixture_main -rpath @loader_path/lib \
+    -o "$startup/graph_main" "$scratch/root.o" "$scratch/pad.o" "$tail" "$middle"
+wc -c "$startup/graph_main" "$middle" "$tail"
+MACCOMPAT_TEST_FIXTURE_DIR="$scratch" "$BUILD/bin/macho-initializer-fixture-test" \
+    --gtest_filter='*.ReachesExecutableMainAfterInitializers'
+```
+
+This recipe produced 157,332,880 bytes with Clang/LLD 21.1.8 and returned
+73 under GCC Debug, ASan+UBSan and TSan. Symbol-name lengths and the linker version can change
+the total slightly; confirm it exceeds 134,217,728 bytes.
+
 ### Compatibility checklist
 
 #### Static Logic evidence
