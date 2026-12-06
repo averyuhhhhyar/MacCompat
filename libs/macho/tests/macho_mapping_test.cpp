@@ -1559,6 +1559,7 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     // The string table's leading NUL overlaps the final (zero) byte of n_value.
     constexpr auto strings = symbol + 15;
     constexpr char names[] = "\0_first\0_first_suffix";
+    constexpr auto table_bytes = strings + sizeof(names) - symbol;
     put_le(legacy, command, 0x02);
     put_le(legacy, command + 8, symbol);
     put_le(legacy, command + 12, 1);
@@ -1587,8 +1588,8 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
         put_le(legacy, symbol + 4, type, 1);
         put_le(legacy, symbol + 8, type == 0x0b ? 8 : 0, 8);
         write("legacy", legacy);
-        const auto bound =
-            GraphBinder::bind(root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget);
+        const auto bound = GraphBinder::bind(
+            root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget, table_bytes);
         if (shadows)
         {
             ASSERT_FALSE(bound);
@@ -1606,6 +1607,11 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
                       reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
         }
     }
+    const auto short_budget = GraphBinder::bind(
+        root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget, table_bytes - 1);
+    ASSERT_FALSE(short_budget);
+    EXPECT_EQ(short_budget.error().code, ErrorCode::dependency_limit);
+    EXPECT_NE(short_budget.error().message.find("legacy export reread limit"), std::string::npos);
 }
 
 TEST_F(MachOGraph, ReusesVerifiedLegacyTablesAcrossImportsAndConsumers)

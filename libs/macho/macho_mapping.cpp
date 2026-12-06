@@ -40,7 +40,6 @@ constexpr std::uint64_t max_image_span = 512 * 1024 * 1024;
 constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
 constexpr u64 max_graph_metadata_bytes = 128 * 1024 * 1024;
 constexpr usize max_graph_reexport_probes = 1'048'576;
-constexpr u64 max_legacy_reread_bytes = 512 * 1024 * 1024;
 
 struct Region
 {
@@ -894,7 +893,7 @@ class LegacyLookup
     std::vector<std::list<Entry>::iterator> by_image_;
     u64 cached_bytes_ = 0;
     u64 budget_ = 0;
-    u64 remaining_reads_ = max_legacy_reread_bytes;
+    u64 remaining_reads_;
 
     void trim(u64 limit)
     {
@@ -905,8 +904,10 @@ class LegacyLookup
     }
 
   public:
-    LegacyLookup(const DependencyGraph& graph, const detail::SourceAuthorities& authorities)
-        : graph_(graph), authorities_(authorities), by_image_(graph.images.size(), entries_.end())
+    LegacyLookup(const DependencyGraph& graph, const detail::SourceAuthorities& authorities,
+                 u64 reread_budget)
+        : graph_(graph), authorities_(authorities), by_image_(graph.images.size(), entries_.end()),
+          remaining_reads_(reread_budget)
     {
     }
 
@@ -1588,8 +1589,8 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
 auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                                const std::filesystem::path& allowed_root,
                                AbsoluteInstallNames absolute_names,
-                               std::span<const HostImage> host_images, u64 source_budget)
-    -> std::expected<BoundGraph, ParseError>
+                               std::span<const HostImage> host_images, u64 source_budget,
+                               u64 reread_budget) -> std::expected<BoundGraph, ParseError>
 {
     std::vector<std::string_view> host_names;
     std::unordered_map<std::string_view, HostSymbols> host_symbols;
@@ -1635,7 +1636,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     u64 remaining_source = std::min(source_budget, detail::max_source_bytes);
     u64 remaining_metadata = max_graph_metadata_bytes;
     usize remaining_reexport_probes = max_graph_reexport_probes;
-    LegacyLookup legacy(*graph, sources.authorities);
+    LegacyLookup legacy(*graph, sources.authorities,
+                        std::min(reread_budget, max_legacy_reread_bytes));
     for (usize stage = 0; stage < sources.staging_order.size(); ++stage)
     {
         const auto index = sources.staging_order[stage];
