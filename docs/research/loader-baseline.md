@@ -1474,7 +1474,10 @@ to the absolute path of a build with `LOGIC_TEST_GUEST_INITIALIZERS=ON`,
 and use the fixture Clang and Mach-O linker on `PATH`:
 
 ```sh
+(
+set -eu
 scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
 startup="$scratch/startup"
 mkdir -p "$startup/lib" "$startup/sub"
 for image in tail middle root; do
@@ -1499,6 +1502,7 @@ link_image -e _maccompat_fixture_main -rpath @loader_path/lib \
 wc -c "$startup/graph_main" "$middle" "$tail"
 MACCOMPAT_TEST_FIXTURE_DIR="$scratch" "$BUILD/bin/macho-initializer-fixture-test" \
     --gtest_filter='*.ReachesExecutableMainAfterInitializers'
+)
 ```
 
 This recipe produced 157,332,880 bytes with Clang/LLD 21.1.8 and returned
