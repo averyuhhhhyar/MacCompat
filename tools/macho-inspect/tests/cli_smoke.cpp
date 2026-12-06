@@ -55,5 +55,5 @@ TEST(MachOInspectorCli, ReportsInputErrorsOnStderr)
             execl("./macho-inspect", "macho-inspect", path.c_str(), static_cast<char*>(nullptr));
             std::_Exit(127);
         },
-        ::testing::ExitedWithCode(EXIT_FAILURE), "cannot determine file size");
+        ::testing::ExitedWithCode(EXIT_FAILURE), "at offset 0: cannot open file");
 }

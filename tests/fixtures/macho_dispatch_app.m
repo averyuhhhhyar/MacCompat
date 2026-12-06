@@ -87,6 +87,25 @@ static void service_run_loop(void)
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
 }
 
+@interface QueueCleanupSentinel : NSObject
+@property(nonatomic, copy) void (^onRelease)(void);
++ (instancetype)sentinelWithReleaseCallback:(void (^)(void))callback;
+@end
+
+@implementation QueueCleanupSentinel
++ (instancetype)sentinelWithReleaseCallback:(void (^)(void))callback
+{
+    QueueCleanupSentinel* sentinel = [self new];
+    sentinel.onRelease = callback;
+    return sentinel;
+}
+
+- (void)dealloc
+{
+    _onRelease();
+}
+@end
+
 @interface QueueCapture : NSObject
 @property(nonatomic, copy) void (^onRelease)(void);
 - (void)keepAlive;
@@ -99,8 +118,7 @@ static void service_run_loop(void)
 
 - (void)dealloc
 {
-    [NSDate dateWithTimeIntervalSinceNow:1];
-    _onRelease();
+    [QueueCleanupSentinel sentinelWithReleaseCallback:_onRelease];
 }
 @end
 
@@ -129,6 +147,7 @@ static int check_private_queue(id main_queue)
 
     __block int worker_order = 0;
     __block int main_result = 0;
+    __block int cleanup_on_worker = 0;
     __block int cleanup_result = 0;
     NSLock* ready = [NSLock new];
     [ready lock];
@@ -140,10 +159,7 @@ static int check_private_queue(id main_queue)
     {
         QueueCapture* capture = [QueueCapture new];
         capture.onRelease = ^{
-          const int worker_cleanup = ![NSThread isMainThread];
-          dispatch_async(main_queue, ^{
-            cleanup_result = worker_cleanup ? 1 : -1;
-          });
+          cleanup_on_worker = [NSThread isMainThread] ? -1 : 1;
         };
         dispatch_async(queue, ^{
           [ready lock];
@@ -155,6 +171,12 @@ static int check_private_queue(id main_queue)
           });
         });
     }
+    dispatch_async(queue, ^{
+      const int cleanup_status = cleanup_on_worker == 1 ? 1 : -1;
+      dispatch_async(main_queue, ^{
+        cleanup_result = cleanup_status;
+      });
+    });
     queue = 0;
     [ready unlock];
     for (unsigned i = 0; i < 100 && (!main_result || !cleanup_result); ++i)
