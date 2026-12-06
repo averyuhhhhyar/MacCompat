@@ -527,6 +527,24 @@ other special descriptors, or provide guest `open(O_SYMLINK)`.
 and checks their metadata, independent unchanged-ID sentinels,
 preserved guest errno and invalid descriptors in both fixup formats.
 
+## libSystem double-precision power
+
+The Intel GNUstep Calculator build imports `_pow` from libSystem for a
+two-`double` argument and one-`double` result. The adapter uses the host
+math library, leaves guest and host errno unchanged, and lets its
+floating-point exceptions propagate. The pinned Darling
+[`pow(3)`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libm/man3/pow.3)
+and [Intel implementation](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libm/Source/Intel/xmm_power.c)
+were references; no code was copied.
+
+The SDK-free `launch.fixture` runs `macho_pow_app.c` through the actual
+libSystem export in both fixup encodings. It checks a decimal digit weight,
+the invalid exception on a negative base with nonintegral exponent, and
+signed infinity with divide-by-zero for a negative zero base. It also checks
+the pre-existing invalid flag and guest errno survive the later call.
+Other math exports, bit-for-bit results, NaN payloads and nondefault
+rounding modes have not been verified.
+
 ## libSystem dynamic symbol lookup
 
 `dlsym`, imported as `_dlsym`, takes the Darwin handle and a C symbol name

@@ -1030,18 +1030,23 @@ Xvfb. Independent pointer events for `2`, `+`, `3`, `=` produced `5` both
 in `-[CalcFace setDisplayedNumber:withSeparator:fractionalDigits:]` and in
 the rendered display.
 
-A separate SDK-free probe cross-compiled the same three `.m` files using
+A separate SDK-free build cross-compiled the same three `.m` files using
 scratch headers for their Darwin declarations and GNUstep's pool macros.
-The generated macOS x86_64 executable needed a declaration for `_pow` in
-its libSystem link stub. `macho-run` then exited 1 before `LC_MAIN`, reporting
-`missing strong import _pow from host image /usr/lib/libSystem.B.dylib`.
-Only the Linux reference run demonstrated calculator behavior.
+Before the libSystem power export, the Intel Mach-O exited 1 before
+`LC_MAIN` at the missing `_pow` import. Afterward, the ordinary `macho-run`
+reached `LC_MAIN` and displayed a viewable 225×111 window for both chained
+and classic fixups. Independent X11 clicks on `2`, `+`, `3`, `=` produced
+display pixels matching the native `5`. With chained fixups, `2.5 + 3 =`
+displayed `5.5000000`; a breakpoint verified the guest called the new
+bridge with base `0.1` and exponent `1`. Each Xvfb probe stopped the guest
+after measurement; this does not verify Calculator's normal quit path.
+This is a source-built Mach-O example, not an unmodified macOS release.
 Darling's pinned
 [`src/libm/Source/Intel/xmm_power.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libm/Source/Intel/xmm_power.c)
 has an Apple copyright notice, no file-local grant, and implements special
 values and floating-point exceptions as well as finite powers. It was read
-as a reference only. `CalcBrain` calls `pow` for decimal digit entry; the
-guest's bind must resolve before the window can appear, even for integer input.
+as a reference only. The [libSystem fixture](host-frameworks.md#libsystem-double-precision-power)
+checks the bridge separately from the GUI.
 
 ### KeepingYouAwake
 

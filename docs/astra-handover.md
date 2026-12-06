@@ -45,11 +45,12 @@ while its owning view is destroyed and checks the layout manager's detach
 notification. The backend has logged `RenderBadPicture` on alert dismissal
 even where input, the modal response and exit succeeded.
 
-The [GNUstep Calculator reference](research/independent-gui-app.md#gnustep-calculator-reference)
-rendered `5` after four independent clicks on its native Linux build. The
-Intel Mach-O probe of those same sources stops at libSystem `_pow` before
-`LC_MAIN`. The Hello App is a project-built guest. The KeepingYouAwake login
-helper is the only unmodified release binary here that ran to completion.
+The [GNUstep Calculator comparison](research/independent-gui-app.md#gnustep-calculator-reference)
+rendered `5` after four independent clicks on the native Linux build and
+the Intel Mach-O build. The latter needed libSystem `_pow`; decimal input
+executed that export and rendered `5.5000000`. The Hello App and Calculator
+are source-built guests. The KeepingYouAwake login helper is the unmodified
+macOS release binary that ran to completion.
 
 The [MASwiftUtilities audit](research/logic-swiftui-contract.md) maps all 88
 strong SwiftUI imports to their ABI roles and records the Darling submodule
