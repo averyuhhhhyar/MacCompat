@@ -550,13 +550,25 @@ floating-point exceptions propagate. The pinned Darling
 and [Intel implementation](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libm/Source/Intel/xmm_power.c)
 were references; no code was copied.
 
-The SDK-free `launch.fixture` runs `macho_pow_app.c` through the actual
+The SDK-free `launch.fixture` runs `macho_math_app.c` through the actual
 libSystem export in both fixup encodings. It checks a decimal digit weight,
 the invalid exception on a negative base with nonintegral exponent, and
 signed infinity with divide-by-zero for a negative zero base. It also checks
 the pre-existing invalid flag and guest errno survive the later call.
 Other math exports, bit-for-bit results, NaN payloads and nondefault
 rounding modes have not been verified.
+
+## libSystem double classification
+
+Sparkle imports `___fpclassifyd` and compares its Intel return register
+with `3` after passing the preference interval in `%xmm0`.
+Darling's pinned [Intel `math.h`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libm/Source/Intel/math.h#L83-L129)
+(Apple-origin APSL 1.1) records the ABI values: NaN `1`, infinity `2`,
+zero `3`, normal `4`, subnormal `5`. MacCompat classifies the binary64
+bits directly; it needs no foreign math header or floating-point comparison.
+The same compiled fixture checks both signs of zero and infinity, normal
+and subnormal boundary values, and quiet and signaling NaNs. It also checks
+classification itself raises no SSE exception flags. No source was copied.
 
 ## libSystem dynamic symbol lookup
 

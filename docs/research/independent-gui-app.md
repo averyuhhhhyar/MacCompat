@@ -1021,6 +1021,21 @@ Sparkle: missing strong import ___fpclassifyd from host image /usr/lib/libSystem
 
 It exited 1 before `LC_MAIN`.
 
+### KeyCastr after double classification
+
+Sparkle's `SUAppcastDriver.m` compares its failure expiration interval's
+classification with `FP_ZERO`. The Intel call at `0x1561e` compares `%eax`
+with `3`, matching the [Darwin libSystem ABI](host-frameworks.md#libsystem-double-classification).
+The compiled guest verifies the category values and exception behavior.
+With the export present, unmodified KeyCastr advanced to:
+
+```text
+Sparkle: missing strong import _dispatch_queue_attr_make_with_qos_class from host image /usr/lib/libSystem.B.dylib
+```
+
+This run exited 1 before `LC_MAIN`. No Sparkle queue was created and no
+KeyCastr window or overlay appeared.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

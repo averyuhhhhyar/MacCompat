@@ -39,7 +39,7 @@ mkdir "$scratch/stubs"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_mach_time_app.c" -o "$scratch/mach_time.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
-    -c "$fixtures/macho_pow_app.c" -o "$scratch/pow.o"
+    -c "$fixtures/macho_math_app.c" -o "$scratch/math.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_open_app.c" -o "$scratch/open.o"
 "$clang" -target x86_64-apple-macos13 -O1 -fno-builtin-fopen -fno-builtin-fwrite -fno-builtin-fread \
@@ -292,9 +292,9 @@ for fixups in -fixup_chains -no_fixup_chains; do
     expect 0 "$launcher" "$scratch/$name/MachTime"
     echo "libSystem ($fixups): Mach monotonic ticks and 1:1 timebase verified"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
-        -o "$scratch/$name/Power" "$scratch/pow.o" "$scratch/stubs/libSystem.B.dylib.tbd"
-    expect 0 "$launcher" "$scratch/$name/Power"
-    echo "libSystem ($fixups): pow preserves guest errno and signals invalid and divide-by-zero"
+        -o "$scratch/$name/Math" "$scratch/math.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 "$launcher" "$scratch/$name/Math"
+    echo "libSystem ($fixups): pow and Darwin double classification verified"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/$name/TempPaths" "$scratch/temp_paths.o" "$scratch/stubs/libSystem.B.dylib.tbd"
     (

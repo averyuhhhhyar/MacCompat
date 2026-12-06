@@ -672,10 +672,10 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
    stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
    in item 3 before treating that symbol as supported.
-   [KeyCastr](research/independent-gui-app.md#keycastr-after-the-read-only-corefoundation-array-calls)
-   binds Sparkle's CoreFoundation stream class and array reads and now stops
-   at libSystem's `___fpclassifyd`. The Foundation-backed array reads do not
-   implement key import or signature verification.
+   [KeyCastr](research/independent-gui-app.md#keycastr-after-double-classification)
+   binds Sparkle's CoreFoundation stream class, array reads, and double
+   classification and now stops at the libSystem queue QoS attribute call.
+   Check queue, block and QoS behavior beyond the main-queue subset.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one
