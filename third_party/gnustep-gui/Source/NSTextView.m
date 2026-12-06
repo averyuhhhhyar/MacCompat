@@ -102,6 +102,10 @@
 #import "GSFastEnumeration.h"
 #import "GSAutocompleteWindow.h"
 
+@interface NSTextContainer (TextViewTeardown)
+- (void) _forgetDeallocatingTextView: (NSTextView *)view;
+@end
+
 
 /*
 NSTextView_actions.m has comments about what methods dealing with user
@@ -1173,27 +1177,12 @@ that makes decoding and encoding compatible with the old code.
 
 - (void) dealloc
 {
-  if (_tf.owns_text_network == YES)
+  if (_tf.owns_text_network && _textStorage != nil)
     {
-      if (_textStorage != nil)
-	{
-	  /*
-	   * Destroying our _textStorage releases all the text objects
-	   * (us included) which means this method will be called again ...
-	   * so this time round we should just return, and the rest of
-	   * the deallocation can be done on the next call to dealloc.
-	   *
-	   * However, the dealloc methods of any subclasses should
-	   * already have been called before this method is called,
-	   * and those subclasses don't know how to cope with being
-	   * deallocated more than once ... to deal with that we
-	   * set the isa pointer so that the subclass dealloc methods
-	   * won't get called again.
-	   */
-          GSClassSwizzle(self, [NSTextView class]);
-	  DESTROY(_textStorage);
-	  return;
-	}
+      [_textContainer _forgetDeallocatingTextView: self];
+      _textContainer = nil;
+      _layoutManager = nil;
+      DESTROY(_textStorage);
     }
 
   [notificationCenter removeObserver: self

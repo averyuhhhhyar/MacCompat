@@ -26,9 +26,22 @@ loaded `MainMenu.nib` and exited 0; KeyCastr stopped at Sparkle's CoreFoundation
 `NSInputStream` bind (exit 1); Logic stopped at SwiftUI (exit 1). Neither
 windowed app reached `LC_MAIN`.
 
-The exact-SHA reviews of all three input branches are **review blocked**:
-the reviewer rejected its API key and no reports were produced. The inputs
-and the combined validation tree are retained separately from `main`.
+When this matrix ran, reviews of all three input branches were **review
+blocked**: the reviewer rejected its API key. The later exact-SHA review of
+the retained integration commit `4ce3fdcb9a21ec1661768e1ec820477cba8c98a8`
+returned findings on ICNS decoding and resource opening, loader metadata
+accounting and the pinned-source probe. The matrix above predates their fixes.
+
+The [Hello App example](../README.md#try-hello-app-on-your-desktop) reached
+`LC_MAIN` with the original launcher, but GNUstep then displayed an exception
+for the missing `-[NSApplication setActivationPolicy:]`. The Regular request
+now accepts the ordinary windowed backend; other policies return `NO`.
+The sample displayed a 300×150 window on XWayland, and the Xvfb regression
+clicks its `NSButton`, observes the modal, dismisses it with **OK** and closes
+the last window. The guest logs the actual alert message and modal return
+(1000). This is a project-built AppKit guest, not an unmodified release.
+The backend has logged `RenderBadPicture` after modal dismissal even on runs
+where input, the modal response and exit all succeeded.
 
 The [MASwiftUtilities audit](research/logic-swiftui-contract.md) maps all 88
 strong SwiftUI imports to their ABI roles and records the Darling submodule

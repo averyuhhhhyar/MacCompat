@@ -112,6 +112,26 @@ compiled caller under `macho-run` (chained and classic fixups, exit 73).
 That scalar function needs no guest Swift runtime. The pinned source tree's
 `libswiftCore.dylib` is a Git LFS pointer, not an installed runtime.
 
+The [Swift Cocoa example](../../tests/fixtures/hello-app/HelloApp.swift)
+parses with this compiler. Building an Intel macOS object with only Darling's
+standard-library interfaces stops at `import Cocoa` (`no such module 'Cocoa'`).
+Darling's pinned
+[overlay notes](https://github.com/darlinghq/darling-swift/blob/bdbb128bf285736857aa7405caa584f5ec021b3a/overlays/SDK-FRAMEWORK-OVERLAYS.md)
+identify the required AppKit headers, Clang module map and API notes from
+Cocotron. A separate SDK-free single-class Swift probe *did* compile:
+it emits both `__objc_classlist` and `__swift5_types`, and imports the
+`_SwiftObject` class/metaclass, Swift object allocation and retain/release.
+Supplying Cocoa declarations would address compilation; the guest runtime
+still needs those Swift facilities and class metadata support. The Swift
+Cocoa example has not run on MacCompat.
+
+The [SwiftUI version](../../tests/fixtures/hello-app/HelloWorldApp.swift)
+also parses, but the Darwin-target object compile reports `no such module
+'SwiftUI'`. The staged OpenSwiftUI source has `WindowGroup` and `Button`.
+The [SwiftUI audit](../research/logic-swiftui-contract.md) verifies one
+numeric getter; it does not test this example's scene lifecycle,
+state-driven alert, or rendering.
+
 ## Display stack
 
 Wayland desktop with XWayland (`WAYLAND_DISPLAY=wayland-0`, `DISPLAY=:1`). SDL's

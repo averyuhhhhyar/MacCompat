@@ -51,9 +51,13 @@ using `swift-demangle` and compare it with the checked-in file. Both 6.1.3
 and 6.3.3 produced the same 88 rows. A separate comparison against LLVM
 matched all 594 slot/ordinal/symbol/weak/addend tuples and 417 slot/target pairs:
 
-```sh
-macho-inspect --fixups "$image" | python3 scripts/swiftui-imports.py "$DEMANGLE" > /tmp/roles.tsv
-diff -u docs/research/probes/maswiftutilities-swiftui.tsv /tmp/roles.tsv
+```bash
+(
+    set -o pipefail
+    macho-inspect --fixups "$image" |
+        python3 scripts/swiftui-imports.py "$DEMANGLE" |
+        diff -u docs/research/probes/maswiftutilities-swiftui.tsv -
+)
 ```
 
 | Role | Count | Import indices | What is requested |

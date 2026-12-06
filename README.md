@@ -28,7 +28,7 @@ build/dev/bin/macho-inspect
 Pass `--symbols` to list up to 1000 symbols.
 
 For a fresh Ubuntu 26.04 installation, the core build and formatting tools are available with
-`sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21 libgtest-dev`.
+`sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21 libgtest-dev libssl-dev`.
 GoogleTest is needed only for tests; configure with `-DBUILD_TESTING=OFF` to build without it.
 ccache and mold are optional. spdlog is vendored. The GNUstep libraries are
 built by clang and need the development packages listed in the
@@ -62,6 +62,32 @@ warnings as errors. Once the [host dependencies](third_party/README.md) are inst
 configure, build and test work offline. Tests that run guest programs need
 `-DLOGIC_TEST_GUEST_INITIALIZERS=ON`, `clang-21` and `ld64.lld-21`; those that open windows
 should be run under `xvfb-run`.
+
+### Try Hello App on your desktop
+
+The [Objective-C sample](tests/fixtures/hello-app/main.m) builds as an Intel
+Mach-O executable on Linux without an Apple SDK. From a GUI-enabled checkout
+with the fixture tools on `PATH`:
+
+```sh
+cmake --preset dev -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+cmake --build --preset dev
+mkdir -p build/hello-app/stubs
+build/dev/bin/objc-fixture-test --stubs build/hello-app/stubs
+sh tests/fixtures/hello-app/build.sh build/hello-app/HelloApp build/hello-app/stubs \
+    clang-21 ld64.lld-21 -fixup_chains
+LOGIC_COMPAT_HOME="$PWD/build/hello-app/home" build/dev/bin/macho-run build/hello-app/HelloApp
+```
+
+Click **Say Hello**, then **OK** in the “Hello, World!” alert. Closing the main
+window exits the guest. For an automated run on a separate display, use
+`xvfb-run -a ctest --test-dir build/dev -R '^appkit\.hello-app$' -V`.
+
+[`HelloApp.swift`](tests/fixtures/hello-app/HelloApp.swift) (Cocoa) and
+[`HelloWorldApp.swift`](tests/fixtures/hello-app/HelloWorldApp.swift) (SwiftUI)
+are two Swift versions of the same demo. The [current toolchain and runtime
+limits](docs/setup/environment.md#swift-compiler-and-package-manager) prevent
+running these two through MacCompat today.
 
 **Setup records:** [host inventory](docs/setup/environment.md) ·
 [verification results](docs/setup/verification.md) ·

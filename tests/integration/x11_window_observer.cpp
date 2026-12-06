@@ -193,7 +193,8 @@ bool has_class(Display* display, Window window, std::string_view instance)
     return matches;
 }
 
-Window find_window(Display* display, Window root, unsigned long pid, std::string_view window_class)
+Window find_window(Display* display, Window root, unsigned long pid, std::string_view window_class,
+                   auto matches)
 {
     const auto pid_atom = XInternAtom(display, "_NET_WM_PID", False);
     Window reported_root = None;
@@ -208,8 +209,7 @@ Window find_window(Display* display, Window root, unsigned long pid, std::string
         if ((window_class.empty() ? owned_by(display, children[i], pid_atom, pid)
                                   : has_class(display, children[i], window_class)) &&
             XGetWindowAttributes(display, children[i], &attributes) &&
-            attributes.map_state == IsViewable && attributes.width == frame_width &&
-            attributes.height == frame_height)
+            attributes.map_state == IsViewable && matches(children[i], attributes))
         {
             return children[i];
         }
@@ -232,7 +232,109 @@ bool within_three_seconds(auto action)
     return false;
 }
 
-bool observe(unsigned long pid, std::string_view window_class, bool overlay)
+bool wait_for_event(Display* display, Window window, int type)
+{
+    return within_three_seconds(
+        [&]
+        {
+            XEvent event{};
+            XSync(display, False);
+            return XCheckTypedWindowEvent(display, window, type, &event) != 0;
+        });
+}
+
+bool click(Display* display, Window window, int x, int y)
+{
+    const auto root = DefaultRootWindow(display);
+    XEvent event{};
+    auto& button = event.xbutton;
+    button.display = display;
+    button.window = window;
+    button.root = root;
+    button.same_screen = True;
+    button.x = x;
+    button.y = y;
+    Window child = None;
+    if (!XTranslateCoordinates(display, window, root, x, y, &button.x_root, &button.y_root, &child))
+    {
+        return false;
+    }
+    XWarpPointer(display, None, window, 0, 0, 0, 0, x, y);
+    button.button = Button1;
+    button.type = ButtonPress;
+    if (!XSendEvent(display, window, False, ButtonPressMask, &event))
+    {
+        return false;
+    }
+    button.type = ButtonRelease;
+    button.state = Button1Mask;
+    const bool sent = XSendEvent(display, window, False, ButtonReleaseMask, &event);
+    XFlush(display);
+    return sent;
+}
+
+Window wait_for_title(Display* display, unsigned long pid, std::string_view window_class,
+                      std::string_view title)
+{
+    const auto matches = [&](Window candidate, const XWindowAttributes&)
+    {
+        XTextProperty name{};
+        XGetWMName(display, candidate, &name);
+        const std::unique_ptr<unsigned char, decltype(&XFree)> text(name.value, XFree);
+        return text && name.format == 8 &&
+               title == std::string_view(reinterpret_cast<const char*>(text.get()), name.nitems);
+    };
+    Window window = None;
+    within_three_seconds(
+        [&]
+        {
+            window = find_window(display, DefaultRootWindow(display), pid, window_class, matches);
+            return window != None;
+        });
+    return window;
+}
+
+bool observe_hello(Display* display, unsigned long pid, std::string_view window_class)
+{
+    const Window main = wait_for_title(display, pid, window_class, "Hello App");
+    if (!main)
+    {
+        std::cerr << "No mapped Hello App window\n";
+        return false;
+    }
+    XSelectInput(display, main, StructureNotifyMask);
+    for (int attempt = 0; attempt < 2; ++attempt)
+    {
+        if (!click(display, main, 150, 79))
+        {
+            return false;
+        }
+        const Window alert = wait_for_title(display, pid, window_class, "Alert");
+        if (!alert)
+        {
+            std::cerr << "No mapped alert after the click\n";
+            return false;
+        }
+        XSelectInput(display, alert, StructureNotifyMask);
+        XWindowAttributes panel{};
+        if (!XGetWindowAttributes(display, alert, &panel) ||
+            !click(display, alert, panel.width - 40, panel.height - 20) ||
+            !wait_for_event(display, alert, DestroyNotify))
+        {
+            std::cerr << "OK did not dismiss the alert\n";
+            return false;
+        }
+    }
+    if (!send_close(display, main) || !wait_for_event(display, main, DestroyNotify))
+    {
+        std::cerr << "Could not close Hello App's last window\n";
+        return false;
+    }
+    std::cout << "Opened and dismissed Hello App's modal twice; last window closed\n";
+    return true;
+}
+
+bool observe(unsigned long pid, std::string_view window_class, bool overlay, bool hello)
 {
     const std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),
                                                                      XCloseDisplay);
@@ -241,12 +343,21 @@ bool observe(unsigned long pid, std::string_view window_class, bool overlay)
         std::cerr << "External observer cannot open the X display\n";
         return false;
     }
+    if (hello)
+    {
+        return observe_hello(display.get(), pid, window_class);
+    }
     const auto root = DefaultRootWindow(display.get());
     Window window = None;
     if (!within_three_seconds(
             [&]
             {
-                window = find_window(display.get(), root, pid, window_class);
+                window = find_window(display.get(), root, pid, window_class,
+                                     [](Window, const XWindowAttributes& attributes)
+                                     {
+                                         return attributes.width == frame_width &&
+                                                attributes.height == frame_height;
+                                     });
                 return window != None;
             }))
     {
@@ -277,13 +388,7 @@ bool observe(unsigned long pid, std::string_view window_class, bool overlay)
     {
         return false;
     }
-    const bool closed = within_three_seconds(
-        [&]
-        {
-            XEvent event{};
-            XSync(display.get(), False);
-            return XCheckTypedWindowEvent(display.get(), window, DestroyNotify, &event) != 0;
-        });
+    const bool closed = wait_for_event(display.get(), window, DestroyNotify);
     std::cout << "External observer: repaint " << (painted ? "verified" : "missing")
               << ", DestroyNotify " << (closed ? "received" : "missing") << '\n'
               << std::flush;
@@ -295,12 +400,13 @@ bool observe(unsigned long pid, std::string_view window_class, bool overlay)
 int main(int argc, char** argv)
 {
     const bool overlay = argc == 5 && std::string_view(argv[4]) == "--opacity-overlay";
-    const bool by_class =
-        (argc == 4 || overlay) && std::string_view(argv[2]) == "--window-class" && *argv[3];
+    const bool hello = argc == 5 && std::string_view(argv[4]) == "--hello-app";
+    const bool by_class = (argc == 4 || overlay || hello) &&
+                          std::string_view(argv[2]) == "--window-class" && *argv[3];
     if (argc != 2 && !by_class)
     {
         std::cerr << "Usage: x11-window-observer APPLICATION_PID [--window-class NAME "
-                     "[--opacity-overlay]]\n"
+                     "[--opacity-overlay|--hello-app]]\n"
                      "Without a class the window is matched by _NET_WM_PID.\n";
         return EXIT_FAILURE;
     }
@@ -313,5 +419,5 @@ int main(int argc, char** argv)
         std::cerr << "Invalid application PID\n";
         return EXIT_FAILURE;
     }
-    return observe(pid, by_class ? argv[3] : "", overlay) ? EXIT_SUCCESS : EXIT_FAILURE;
+    return observe(pid, by_class ? argv[3] : "", overlay, hello) ? EXIT_SUCCESS : EXIT_FAILURE;
 }

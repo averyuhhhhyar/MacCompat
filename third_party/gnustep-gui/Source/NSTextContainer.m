@@ -237,6 +237,19 @@ framework intact.
   return _textView;
 }
 
+- (void) _forgetDeallocatingTextView: (NSTextView *)view
+{
+  if (_textView == view)
+    {
+      [[NSNotificationCenter defaultCenter] removeObserver: self
+          name: NSViewFrameDidChangeNotification
+          object: view];
+      // The view already balanced this retain in its owning initializer.
+      // Releasing it now would require entering -dealloc a second time.
+      _textView = nil;
+    }
+}
+
 - (void) setContainerSize: (NSSize)aSize
 {
   if (NSEqualSizes(_containerRect.size, aSize))

@@ -3,6 +3,15 @@
 
 #import <AppKit/AppKit.h>
 
+@implementation NSApplication (LogicCompatActivationPolicy)
+- (BOOL)setActivationPolicy:(NSApplicationActivationPolicy)policy
+{
+    // Guests already run as ordinary windowed GNUstep applications. There is
+    // no backend transition to an accessory or activation-prohibited process.
+    return policy == NSApplicationActivationPolicyRegular;
+}
+@end
+
 // Distributed notifications normally go through GNUstep's gdnc daemon, which
 // the library starts on demand. A guest has no other processes to talk to, so
 // they are delivered inside this process and no daemon is started.

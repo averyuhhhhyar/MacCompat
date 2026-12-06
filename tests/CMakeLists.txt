@@ -73,12 +73,13 @@ if(LOGIC_GNUSTEP_GUI)
     find_package(X11 REQUIRED)
     add_executable(x11-window-observer integration/x11_window_observer.cpp)
     target_link_libraries(x11-window-observer PRIVATE logic_warnings logic_options X11::X11)
+    add_runtime_fixture(appkit.hello-app hello-app/test.sh "$<TARGET_FILE:x11-window-observer>")
     add_test(NAME appkit.window
         COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/run_appkit_window_fixture.sh"
             "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
             "$<TARGET_FILE:x11-window-observer>" "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
     set_tests_properties(appkit.window PROPERTIES LABELS "integration" TIMEOUT 60
         ENVIRONMENT "${gnustep_test_environment}")
-    set_tests_properties(appkit.application-icon appkit.webkit appkit.keyboard-observer
+    set_tests_properties(appkit.hello-app appkit.application-icon appkit.webkit appkit.keyboard-observer
         appkit.nib-application appkit.window PROPERTIES SKIP_RETURN_CODE 77)
 endif()

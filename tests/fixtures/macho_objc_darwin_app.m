@@ -280,6 +280,7 @@ static int lifetime(void)
         first.partner = second;
         CHECK(first.partner == second);
         CHECK([first itself] == first);
+        [second itself];
         second = nil;
         CHECK(deallocated == before);
         first.partner = nil;

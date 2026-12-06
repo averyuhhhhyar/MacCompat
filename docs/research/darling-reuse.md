@@ -14,6 +14,20 @@ is pinned in the parent tree to `d3b7b84eeaa87c5ff666e454996ab7601a369649`.
 
 ## Relevant implementations
 
+For the [Hello App fixture](../../tests/fixtures/hello-app/main.m), Cocotron's
+[`NSApplication.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/AppKit/NSApplication.m#L1389-L1410)
+validates the three Darwin activation policies and tells its window server
+when the policy changes (Christopher J. W. Lloyd, MIT). MacCompat can accept
+Regular because its GNUstep process already runs in that mode. It declines
+other requests rather than storing a policy that the backend cannot enforce.
+No Cocotron code imported; Linux Dock and policy transitions were not tested.
+Apple-origin
+[`runtime/NSObject.mm`](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/NSObject.mm)
+at Darling's objc4 pin (APSL 2.0) shows that
+`objc_unsafeClaimAutoreleasedReturnValue` leaves a +0 result. The GNUstep
+bridge uses libobjc2's existing +1 claim and immediately balances it; it
+does not copy objc4's return-address or thread-local protocol.
+
 | Source at inspected revision | What it does | License / test evidence | Reuse decision |
 |---|---|---|---|
 | [`src/startup/mldr/loader.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/startup/mldr/loader.c) (parent blob `a63782cccc2444a1317958798e74288c1b188c68`) | Maps Mach-O segments, uses `LC_SEGMENT_64`, sections, thread state and dylib commands. This is a process loader, not a validating inspector. | Darling parent root [`LICENSE`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/LICENSE), GPL-3.0-or-later. | Do not transplant into the parser: its responsibilities include address-space mapping, page protections and process startup; parser use would couple to loader behavior. Revisit its segment semantics when implementing a loader. |

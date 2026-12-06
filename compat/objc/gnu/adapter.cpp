@@ -442,6 +442,13 @@ namespace
 namespace guest
 {
 
+GnuId unsafe_claim_autoreleased_return_value(GnuId object)
+{
+    // Consume libobjc2's return hand-off without leaving a caller-owned retain.
+    ::objc_release(::objc_retainAutoreleasedReturnValue(object));
+    return object;
+}
+
 GnuId opt_new(GnuClass cls)
 {
     return cls ? message<GnuId>(reinterpret_cast<GnuId>(cls), adapter().new_instance) : nullptr;
@@ -532,10 +539,8 @@ auto libobjc_symbols() -> std::span<const macho::HostSymbol>
             function("_objc_retainAutoreleasedReturnValue", &::objc_retainAutoreleasedReturnValue),
             function("_objc_retainAutoreleaseReturnValue", &::objc_retainAutoreleaseReturnValue),
             function("_objc_retainAutorelease", &::objc_retainAutorelease),
-            // Without the caller-side marker this is a plain claim: the value
-            // was returned autoreleased or through objc_autoreleaseReturnValue.
             function("_objc_unsafeClaimAutoreleasedReturnValue",
-                     &::objc_retainAutoreleasedReturnValue),
+                     &guest::unsafe_claim_autoreleased_return_value),
             function("_objc_storeStrong", &::objc_storeStrong),
             function("_objc_autoreleasePoolPush", &::objc_autoreleasePoolPush),
             function("_objc_autoreleasePoolPop", &::objc_autoreleasePoolPop),
