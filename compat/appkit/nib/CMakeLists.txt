@@ -1,7 +1,7 @@
 add_library(logic_nib nib_archive.cpp)
 add_library(MacCompat::nib ALIAS logic_nib)
 target_include_directories(logic_nib PUBLIC include)
-target_link_libraries(logic_nib PRIVATE logic_warnings logic_options)
+target_link_libraries(logic_nib PRIVATE logic_warnings logic_options MacCompat::utils)
 
 if(BUILD_TESTING)
     add_executable(nib-archive-unit-tests tests/nib_archive_test.cpp)

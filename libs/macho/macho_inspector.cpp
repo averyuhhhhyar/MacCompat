@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/byte_range.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/types.hpp>
 
@@ -74,11 +75,6 @@ ParseError malformed(std::string message, u64 offset)
 std::unexpected<ParseError> failure(ErrorCode code, u64 offset, std::string message)
 {
     return std::unexpected(ParseError{code, offset, std::move(message)});
-}
-
-bool contains(u64 total, u64 offset, u64 length)
-{
-    return offset <= total && length <= total - offset;
 }
 
 u32 read_u32(Bytes bytes, usize offset, ByteOrder order)
@@ -283,7 +279,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
     const u32 slice_count = read_u32(file, 4, ByteOrder::big);
     const u64 entry_size = fat64 ? 32 : 20;
     const u64 table_size = static_cast<u64>(slice_count) * entry_size;
-    if (!contains(file.size(), 8, table_size))
+    if (!byte_range_fits(file.size(), 8, table_size))
     {
         return std::unexpected(malformed("universal architecture table exceeds file bounds", 4));
     }
@@ -315,7 +311,7 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
             return std::unexpected(
                 malformed("universal slice alignment exponent is out of range", entry_offset));
         }
-        if (size == 0 || offset < table_end || !contains(file.size(), offset, size))
+        if (size == 0 || offset < table_end || !byte_range_fits(file.size(), offset, size))
         {
             return std::unexpected(
                 malformed("universal slice has an invalid file extent", entry_offset + 8));
@@ -422,8 +418,8 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
                                               Inspection& inspection)
 {
     const auto symbol_bytes = static_cast<u64>(table.symbol_count) * 16;
-    if (!contains(slice.size(), table.symbol_offset, symbol_bytes) ||
-        !contains(slice.size(), table.string_offset, table.string_size))
+    if (!byte_range_fits(slice.size(), table.symbol_offset, symbol_bytes) ||
+        !byte_range_fits(slice.size(), table.string_offset, table.string_size))
     {
         return std::unexpected(malformed("symbol or string table exceeds slice bounds",
                                          slice_file_offset + table.symbol_offset));
@@ -528,7 +524,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     const auto command_count = read_u32(slice, 16, ByteOrder::little);
     const auto command_bytes = read_u32(slice, 20, ByteOrder::little);
     const auto flags = read_u32(slice, 24, ByteOrder::little);
-    if (!contains(slice.size(), 32, command_bytes))
+    if (!byte_range_fits(slice.size(), 32, command_bytes))
     {
         return std::unexpected(
             malformed("load command region exceeds slice bounds", slice_file_offset + 20));
@@ -600,7 +596,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
             segment.maximum_protection = read_u32(command_view, 56, ByteOrder::little);
             segment.initial_protection = read_u32(command_view, 60, ByteOrder::little);
             segment.flags = read_u32(command_view, 68, ByteOrder::little);
-            if (!contains(slice.size(), segment.file_offset, segment.file_size))
+            if (!byte_range_fits(slice.size(), segment.file_offset, segment.file_size))
             {
                 return std::unexpected(malformed("segment file extent exceeds slice bounds",
                                                  slice_file_offset + command_offset + 40));
@@ -621,7 +617,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 const auto section_file_offset = read_u32(section_view, 48, ByteOrder::little);
                 const auto section_file_size = read_u64(section_view, 40, ByteOrder::little);
                 if (has_file_contents && section_file_size != 0 &&
-                    !contains(slice.size(), section_file_offset, section_file_size))
+                    !byte_range_fits(slice.size(), section_file_offset, section_file_size))
                 {
                     return std::unexpected(
                         malformed("section file extent exceeds slice bounds",
@@ -643,8 +639,9 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
 
                 const auto relocation_count = read_u32(section_view, 60, ByteOrder::little);
                 const auto relocation_offset = read_u32(section_view, 56, ByteOrder::little);
-                if (relocation_count != 0 && !contains(slice.size(), relocation_offset,
-                                                       static_cast<u64>(relocation_count) * 8))
+                if (relocation_count != 0 &&
+                    !byte_range_fits(slice.size(), relocation_offset,
+                                     static_cast<u64>(relocation_count) * 8))
                 {
                     return std::unexpected(
                         malformed("section relocation table exceeds slice bounds",
@@ -831,8 +828,8 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 read_u32(command_view, 8, ByteOrder::little),
                 read_u32(command_view, 12, ByteOrder::little),
             };
-            if (!contains(slice.size(), inspection.code_signature.file_offset,
-                          inspection.code_signature.size))
+            if (!byte_range_fits(slice.size(), inspection.code_signature.file_offset,
+                                 inspection.code_signature.size))
             {
                 return std::unexpected(malformed("code-signature blob exceeds slice bounds",
                                                  slice_file_offset + command_offset + 8));
@@ -852,7 +849,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 read_u32(command_view, 8, ByteOrder::little),
                 read_u32(command_view, 12, ByteOrder::little),
             };
-            if (!contains(slice.size(), data.file_offset, data.size))
+            if (!byte_range_fits(slice.size(), data.file_offset, data.size))
             {
                 return std::unexpected(
                     malformed("dyld link-edit data exceeds slice bounds", absolute_offset + 8));
@@ -888,7 +885,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 *tables[index] = {read_u32(command_view, field, ByteOrder::little),
                                   read_u32(command_view, field + 4, ByteOrder::little)};
                 if (tables[index]->size != 0 &&
-                    !contains(slice.size(), tables[index]->file_offset, tables[index]->size))
+                    !byte_range_fits(slice.size(), tables[index]->file_offset, tables[index]->size))
                 {
                     return std::unexpected(
                         malformed("dyld-info table exceeds slice bounds", absolute_offset + field));

@@ -19,7 +19,7 @@ the user authorized completing the local commit.
 | --- | --- |
 | `gcc --version`, `g++ --version` on `PATH` | 17.0.0 20261204 experimental, from `~/.local/gcc-trunk-bin` |
 | `/usr/bin/gcc --version`, `/usr/bin/g++ --version` | Ubuntu 15.2.0-16ubuntu1; **used for every preset** |
-| `cmake --version`, `ninja --version` | 4.2.3 / 1.13.2; preset schema 6 (CMake ≥3.25) |
+| `cmake --version`, `ninja --version` at bootstrap | 4.2.3 / 1.13.2 |
 | `git --version`, `python3 --version` | 2.53.0 / 3.14.4 |
 | `ccache --version`, `mold --version` | 4.12.3 / 2.40.4; compile and link verified |
 | `gdb --version`, `strace --version` | 17.1 / 6.19 |
@@ -58,7 +58,10 @@ with X11 development files and optionally the XScreenSaver development files.
 `DISPLAY` is `:1` in this session, the user's desktop. Tests that start AppKit were run under
 `xvfb-run`; without it they would connect to that desktop.
 
-The installed CMake 4.2.3 supports all five checked-in presets. Kitware's official
+The first-party build requires CMake 4.0 and sets policies through 4.4.2,
+the project standard. The root policy range also applies to module
+subdirectories. The installed CMake 4.2.3 supports all five checked-in
+presets. Kitware's official
 CMake 4.4.2 Linux x86_64 release was separately unpacked under `/tmp` and passed a
 clean dev configure/build/test; its archive matched SHA-256
 `3ada9a3f5d8a85413579bdd0ea6aa8e8da86efdd6d15c91a1afa517f2021956c`. It was not

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/mapping.hpp>
 
+#include <logic_compat/byte_range.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
 
@@ -57,11 +58,6 @@ template <typename Integer> Integer read_little(Bytes bytes, std::size_t offset)
         value |= std::to_integer<std::uint64_t>(bytes[offset + index]) << (8 * index);
     }
     return static_cast<Integer>(value);
-}
-
-bool fits(std::uint64_t extent, std::uint64_t offset, std::uint64_t size)
-{
-    return offset <= extent && size <= extent - offset;
 }
 
 std::expected<std::vector<ChainedImport>, ParseError>
@@ -202,7 +198,8 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
     }
     const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
     if (linkedit == image.segments.end() || payload_offset < linkedit->file_offset ||
-        !fits(linkedit->file_size, payload_offset - linkedit->file_offset, payload_size) ||
+        !byte_range_fits(linkedit->file_size, payload_offset - linkedit->file_offset,
+                         payload_size) ||
         payload_size < header_size)
     {
         return malformed(0, "chained fixups header or payload lies outside __LINKEDIT");
@@ -222,7 +219,7 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
                      "unsupported chained fixups header or image requires import binding");
     }
     if (starts_offset < header_size || imports_offset > symbols_offset ||
-        symbols_offset > payload.size() || !fits(imports_offset, starts_offset, 4))
+        symbols_offset > payload.size() || !byte_range_fits(imports_offset, starts_offset, 4))
     {
         return malformed(4, "invalid chained starts, imports or symbols offsets");
     }
@@ -259,7 +256,7 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
         }
         const auto record_file_offset = std::uint64_t{starts_offset} + record_offset;
         if (record_offset < offset_table_end ||
-            !fits(starts.size(), record_offset, segment_header_size))
+            !byte_range_fits(starts.size(), record_offset, segment_header_size))
         {
             return malformed(starts_offset + 4 + index * 4,
                              "invalid chained segment record offset");
@@ -305,9 +302,9 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
             for (;;)
             {
                 const auto segment_location = page_offset + location;
-                if (!fits(chain_page_size, location, 8) ||
-                    !fits(segment.file_size, segment_location, 8) ||
-                    !fits(segment.virtual_size, segment_location, 8))
+                if (!byte_range_fits(chain_page_size, location, 8) ||
+                    !byte_range_fits(segment.file_size, segment_location, 8) ||
+                    !byte_range_fits(segment.virtual_size, segment_location, 8))
                 {
                     return malformed(record_file_offset + entry_offset,
                                      "chain leaves file-backed page");
@@ -972,7 +969,7 @@ MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mappin
                 continue;
             }
             const auto begin = segment.virtual_address - guest_base;
-            if (offset < begin || !fits(segment.file_size, offset - begin, 1))
+            if (offset < begin || !byte_range_fits(segment.file_size, offset - begin, 1))
             {
                 continue;
             }
@@ -985,10 +982,10 @@ MainEntryPlan plan_main_entry(const Inspection& image, const MappedImage& mappin
                     continue;
                 }
                 const auto section_offset = section.address - segment.virtual_address;
-                if (fits(segment.file_size, section_offset, section.size) &&
+                if (byte_range_fits(segment.file_size, section_offset, section.size) &&
                     section.file_offset == segment.file_offset + section_offset &&
                     offset - begin >= section_offset &&
-                    fits(section.size, offset - begin - section_offset, 1))
+                    byte_range_fits(section.size, offset - begin - section_offset, 1))
                 {
                     return MainEntry{offset, image.main_stack_size};
                 }
@@ -1018,13 +1015,13 @@ std::expected<std::optional<Export>, ParseError> mapped_export(const MappedImage
     }
     const auto [offset, size] = *image.exports_trie;
     if (size > max_provider_trie_size || offset < linkedit->file_offset ||
-        !fits(linkedit->file_size, offset - linkedit->file_offset, size))
+        !byte_range_fits(linkedit->file_size, offset - linkedit->file_offset, size))
     {
         return failure("export trie is outside mapped __LINKEDIT");
     }
     const auto trie_offset =
         linkedit->virtual_address - mapping.guest_base() + (offset - linkedit->file_offset);
-    if (!fits(mapping.size(), trie_offset, size))
+    if (!byte_range_fits(mapping.size(), trie_offset, size))
     {
         return failure("export trie exceeds mapping");
     }
@@ -1084,7 +1081,7 @@ BoundGraph::writable_export(usize image_index, std::string_view name, usize widt
             continue;
         }
         const auto start = segment.virtual_address - mapping.guest_base();
-        if (target >= start && fits(segment.virtual_size, target - start, width))
+        if (target >= start && byte_range_fits(segment.virtual_size, target - start, width))
         {
             return mapping.host_base() + target;
         }
@@ -1271,7 +1268,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                 for (auto bind =
                          std::ranges::lower_bound(fixups->binds, begin, {}, &ChainedBind::location);
                      bind != fixups->binds.end() &&
-                     fits(section.size, bind->location - begin, sizeof(std::uint64_t));
+                     byte_range_fits(section.size, bind->location - begin, sizeof(std::uint64_t));
                      ++bind)
                 {
                     const auto& import = fixups->imports[bind->import_index];

@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.25)
+cmake_minimum_required(VERSION 4.0...4.4.2)
 project(LogicCompat LANGUAGES C CXX ASM)
 
 option(LOGIC_BUILD_SDL "Build the unused, vendored SDL windowing library" OFF)
@@ -17,7 +17,11 @@ include(cmake/ProjectOptions.cmake)
 include(cmake/GuestFixtures.cmake)
 
 add_subdirectory(third_party)
-add_subdirectory(libs/types)
+
+# First-party targets use headers, so skip the C++ module import scan.
+set(CMAKE_CXX_SCAN_FOR_MODULES OFF)
+
+add_subdirectory(libs/utils)
 add_subdirectory(platform/host)
 add_subdirectory(platform/elf)
 add_subdirectory(libs/macho)

@@ -61,8 +61,8 @@ The GCC 15.2 dev build and smoke test passed with Ubuntu CMake 4.2.3. An indepen
 clean dev build with Kitware's [4.4.2 release](https://github.com/Kitware/CMake/releases/tag/v4.4.2)
 also passed (1/1); the Linux x86_64 archive matched the published SHA-256
 `3ada9a3f5d8a85413579bdd0ea6aa8e8da86efdd6d15c91a1afa517f2021956c`.
-4.4.2 is a tested option; the current targets and presets do not need a higher
-project minimum.
+The current project standard is CMake 4.4.2, with a CMake 4.0 minimum
+and a 4.4.2 first-party policy ceiling.
 
 No local MCP packages are necessary. clangd already handles semantic navigation;
 the built-in file/web tools cover general search. GUI automation can be evaluated

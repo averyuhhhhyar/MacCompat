@@ -7,6 +7,52 @@ Host: x86_64 Ubuntu 26.04.1, GCC/G++ 15.2.0, CMake 4.2.3, Ninja 1.13.2. Other ve
 and constraints are in [environment.md](environment.md). Commands below are run from the
 repository root unless otherwise noted; `T` denotes a fresh scratch directory.
 
+## AppKit incremental build checkpoint
+
+Measurements used GCC 15.2 for project C/C++, Clang 21 for Objective-C,
+CMake 4.2.3, and Ninja with four jobs. Both clean builds started from fresh
+source exports and empty build directories with networking and ccache
+disabled. The clean measurements are single runs, including the vendored
+libraries. The edit column is the median of five rebuilds after touching
+`compat/appkit/gnustep/imageio.m` with an otherwise up-to-date build.
+
+| Build step | Before (`4d86f5c`) | After |
+| --- | ---: | ---: |
+| Configure | 0.53 s | 0.57 s |
+| Clean full build | 37.87 s | 36.31 s |
+| No-op build | <0.01 s | <0.01 s |
+| ImageIO edit | 0.70 s | 0.15 s |
+| AppKit Objective-C files recompiled after that edit | 8 | 1 |
+| AppKit support target after touching its WebKit notes archive (one run) | 0.70 s, 8 files compiled | 0.03 s, link only |
+
+AppKit now compiles one object per Objective-C source and reads Clang
+depfiles. Touching `imageio_format.h` rebuilt only `imageio.m` among the
+Objective-C files; the format unit test also rebuilt. Touching the
+utility range header rebuilt only its test, four Mach-O translation
+units, and the NIBArchive reader, followed by affected links.
+
+Updating the CMake policy range initially added 55 C++ import scans
+and 41 dependency collation steps to a clean build. No first-party
+sources import C++ modules, so the root build disables that scan after
+configuring vendored targets. The final measured build had none of
+those steps. Ordinary header dependencies and `compile_commands.json`
+remain active. The clean-build timings show no large change; the
+repeatable improvement is in AppKit edit/rebuild cycles.
+
+To reproduce the timing outside the sandbox, run this in a disposable
+checkout with the [GUI and fixture tools](../astra-handover.md#where-to-resume)
+on `PATH` and a fresh build path:
+
+```sh
+export CCACHE_DISABLE=1
+build=/path/to/empty/build
+cmake --preset dev -B "$build" -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+/usr/bin/time -f '%e s' cmake --build "$build" -j4
+/usr/bin/time -f '%e s' cmake --build "$build" -j4
+touch compat/appkit/gnustep/imageio.m
+/usr/bin/time -f '%e s' cmake --build "$build" -j4 --verbose
+```
+
 ## Compiler and editor tools
 
 ```sh

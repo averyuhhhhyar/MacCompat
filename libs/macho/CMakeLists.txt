@@ -3,7 +3,7 @@ add_library(logic_macho
     macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 target_include_directories(logic_macho PUBLIC include)
-target_link_libraries(logic_macho PUBLIC MacCompat::types PRIVATE logic_warnings logic_options)
+target_link_libraries(logic_macho PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options)
 
 if(BUILD_TESTING)
     add_executable(macho-inspector-unit-tests

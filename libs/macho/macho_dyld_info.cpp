@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "macho_dyld_info_internal.hpp"
 
+#include <logic_compat/byte_range.hpp>
+
 #include <algorithm>
 #include <iterator>
 #include <limits>
@@ -24,11 +26,6 @@ constexpr std::size_t max_symbol_length = 4096;
 constexpr std::size_t max_name_bytes = 16 * 1024 * 1024;
 constexpr unsigned pointer_type = 1;
 constexpr unsigned weak_import_flag = 1;
-
-bool fits(std::uint64_t extent, std::uint64_t offset, std::uint64_t size)
-{
-    return offset <= extent && size <= extent - offset;
-}
 
 class Cursor
 {
@@ -210,8 +207,9 @@ std::expected<Bytes, ParseError> Decoder::table(const LinkEditData& data, const 
         return Bytes{};
     }
     if (data.file_offset < linkedit_->file_offset ||
-        !fits(linkedit_->file_size, data.file_offset - linkedit_->file_offset, data.size) ||
-        !fits(slice_.size(), data.file_offset, data.size))
+        !byte_range_fits(linkedit_->file_size, data.file_offset - linkedit_->file_offset,
+                         data.size) ||
+        !byte_range_fits(slice_.size(), data.file_offset, data.size))
     {
         return fail(ErrorCode::malformed, data.file_offset,
                     std::string("dyld-info ") + name + " table lies outside __LINKEDIT");
@@ -240,9 +238,9 @@ std::expected<std::uint64_t, ParseError> Decoder::location(bool has_segment, std
         return fail(ErrorCode::malformed, opcode_offset,
                     "dyld-info pointer fixup is outside writable data");
     }
-    if (!fits(target.file_size, offset, pointer_size) ||
-        !fits(target.virtual_size, offset, pointer_size) ||
-        !fits(slice_.size(), target.file_offset, target.file_size))
+    if (!byte_range_fits(target.file_size, offset, pointer_size) ||
+        !byte_range_fits(target.virtual_size, offset, pointer_size) ||
+        !byte_range_fits(slice_.size(), target.file_offset, target.file_size))
     {
         return fail(ErrorCode::malformed, opcode_offset,
                     "dyld-info fixup leaves the file-backed segment");

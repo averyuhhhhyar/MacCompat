@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "macho_initializers_internal.hpp"
 
+#include <logic_compat/byte_range.hpp>
+
 #include <algorithm>
 #include <cstring>
 #include <iterator>
@@ -18,11 +20,6 @@ constexpr std::size_t max_initializers = 65536;
 constexpr std::uint32_t vm_read = 1;
 constexpr std::uint32_t vm_write = 2;
 constexpr std::uint32_t vm_execute = 4;
-
-bool fits(std::uint64_t size, std::uint64_t offset, std::uint64_t length)
-{
-    return offset <= size && length <= size - offset;
-}
 
 template <typename Fixup>
 bool overlaps_fixup(const std::vector<Fixup>& fixups, std::uint64_t offset, std::uint64_t size)
@@ -86,9 +83,9 @@ std::expected<void, ParseError> append_initializers(std::vector<Initializer>& pl
                 }
                 const auto segment_offset = section.address - segment.virtual_address;
                 const auto offset = section.address - guest_base;
-                if (!fits(segment.file_size, segment_offset, section.size) ||
+                if (!byte_range_fits(segment.file_size, segment_offset, section.size) ||
                     section.file_offset != segment.file_offset + segment_offset ||
-                    !fits(mapping.size(), offset, section.size))
+                    !byte_range_fits(mapping.size(), offset, section.size))
                 {
                     return malformed("initializer section is outside its file-backed segment");
                 }

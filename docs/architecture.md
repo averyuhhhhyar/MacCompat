@@ -5,7 +5,7 @@ Each library is a separately buildable target; changing or building one
 does not require building its reverse dependencies.
 
 ```text
-libs/         Shared types, Mach-O, and logging
+libs/         Shared utilities, Mach-O, and logging
 compat/       macOS ABI adapters, framework bridges, and guest runtime
 platform/     Linux host identification, ELF, and X11
 tools/        Inspector and launcher entry points
@@ -17,7 +17,7 @@ docs/         Architecture, setup, and compatibility research
 
 | Module | Build target | Responsibility |
 |---|---|---|
-| `libs/types` | `logic_types` (headers) | Shared fixed-width, pointer-sized, and floating-point aliases |
+| `libs/utils` | `logic_utils` (headers) | Shared scalar aliases and overflow-safe byte-range checking |
 | `libs/macho` | `logic_macho` | Mach-O inspection, dependency graph, mapping, exports, fixups, and initializer metadata |
 | `libs/logging` | `logic_logging` | Project logging interface and compile-time format checks; depends on spdlog |
 | `platform/host` | `logic_host` (headers) | Compile-time host identification for the inspector |
@@ -47,7 +47,7 @@ in the table on the command line.
 
 ## Dependency direction
 
-- The Mach-O library depends only on the shared types header. It does not
+- The Mach-O library depends only on shared utilities. It does not
   link foundations, platform libraries, or the guest runtime.
 - The CLI inspector links Mach-O, logging, and host identification.
   It has no GNUstep or X11 dependency.
@@ -99,11 +99,27 @@ coordinates modules; `cmake/` holds shared GCC options, fixture-tool
 discovery, and GNUstep glue flags. `third_party/` retains the pinned
 dependencies and their [provenance](../third_party/README.md).
 
+## Shared utilities
+
+`MacCompat::utils` is a header-only target with no target dependencies.
+`<logic_compat/types.hpp>` still provides the existing unqualified
+fixed-width, size, pointer-width, and floating-point aliases.
+`MacCompat::types` remains an alias for existing consumers.
+
+`<logic_compat/byte_range.hpp>` provides
+`logic_compat::byte_range_fits(extent, offset, length)` for unsigned 64-bit
+byte counts. It accepts an empty range at the end and rejects every range
+that extends beyond the extent, without overflowing `offset + length`.
+Mach-O and Darwin link utilities publicly for aliases in their headers.
+The NIBArchive reader links them privately for range checks; its public
+headers do not require utilities. `utils-unit-tests` verifies the scalar
+and range contracts without any compatibility or platform modules.
+
 ## Build individual targets
 
 ```sh
 cmake --preset dev -B build/core -DLOGIC_GNUSTEP=OFF
-cmake --build build/core --target logic_macho logic_nib logic_darwin
+cmake --build build/core --target logic_macho logic_nib logic_darwin utils-unit-tests
 cmake --build build/core
 ctest --test-dir build/core --output-on-failure
 ```
@@ -124,6 +140,8 @@ The runtime still owns the host-image registry and small inline adapters,
 including IOKit and SystemConfiguration fallback behavior. The vendored
 GNUstep builds and project Objective-C glue use the existing Clang
 build rules; the root compilation database covers the C/C++ targets.
+See the [build measurements](setup/verification.md#appkit-incremental-build-checkpoint)
+for AppKit object dependencies and rebuild commands.
 
 To configure, build, and test the X11 backends without GNUstep:
 

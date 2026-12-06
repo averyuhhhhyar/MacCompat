@@ -1,7 +1,7 @@
 add_library(logic_darwin assert.cpp io.cpp process.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
 target_include_directories(logic_darwin PUBLIC include)
-target_link_libraries(logic_darwin PUBLIC MacCompat::types PRIVATE logic_warnings logic_options)
+target_link_libraries(logic_darwin PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options)
 
 if(BUILD_TESTING)
     add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp)

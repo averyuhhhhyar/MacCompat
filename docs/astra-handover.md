@@ -475,7 +475,7 @@ Under Xvfb, the unmodified KeepingYouAwake Launcher still reached
 `LC_MAIN` and exited 0.
 The initial Release incremental build took 1.82 s. After the fixture
 and test additions, Ninja recorded 122 ms for `io.cpp` and 10 ms to
-link `macho-run`. Project integer aliases in `libs/types/include/logic_compat/types.hpp`
+link `macho-run`. Project integer aliases in `libs/utils/include/logic_compat/types.hpp`
 are used in the updated descriptor and stream interfaces.
 A native open/write/close probe using `/dev/null` measured median
 times of 904 ns with libc close and 925 ns with the adapter. The
@@ -669,3 +669,18 @@ remains in `.githooks/`.
 Per-file Darling pins, notices and decisions are in
 [darling-reuse.md](research/darling-reuse.md). No proprietary application
 bytes are stored in the repository.
+
+## Shared utilities and build iteration
+
+The [utilities API](architecture.md#shared-utilities) has no target
+dependencies. Mach-O and NIBArchive now share the same overflow-safe
+range check. AppKit builds its Objective-C sources separately and
+tracks their actual headers. The [build measurements](setup/verification.md#appkit-incremental-build-checkpoint)
+record the improvement from eight files and 0.70 s to one file and
+0.15 s after an ImageIO edit.
+
+The first-party CMake policy range is 4.0–4.4.2, with 4.4.2 as the
+standard. Clean network-isolated Debug passed 43/43 on 4.4.2. Release,
+ASan+UBSan with leak detection, and TSan passed 43/43 on 4.2.3. The
+CMake 4.0 core build passed 11/11, and utilities built and tested
+without building any guest or platform module.

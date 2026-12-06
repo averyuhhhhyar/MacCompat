@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/appkit/nib_archive.hpp>
+#include <logic_compat/byte_range.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -24,7 +25,7 @@ class Reader
 
     [[nodiscard]] std::optional<std::span<const std::byte>> take(std::size_t size)
     {
-        if (offset_ > bytes_.size() || size > bytes_.size() - offset_)
+        if (!byte_range_fits(bytes_.size(), offset_, size))
         {
             return std::nullopt;
         }
