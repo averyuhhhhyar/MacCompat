@@ -7,7 +7,6 @@ compressed upstream archives, before extraction and the documented local patches
 
 | Directory / purpose | Release tag and resolved Git revision | Official source archive / SHA-256 | License |
 | --- | --- | --- | --- |
-| `googletest/` — GoogleTest, smoke and unit tests | `v1.18.0` · `063de7e9578f82b369302001269680b4b1553359` | [googletest-1.18.0.tar.gz](https://github.com/google/googletest/releases/download/v1.18.0/googletest-1.18.0.tar.gz) · `6e3191c1455468b3fc35a417fb565c1c5071aee1b7e7f85e30cf48a98d37d8b5` | [BSD-3-Clause](googletest/LICENSE) |
 | `spdlog/` — CLI and future subsystem diagnostics | `v1.17.0` · `79524ddd08a4ec981b7fea76afd08ee05f83755d` | [v1.17.0.tar.gz](https://github.com/gabime/spdlog/archive/refs/tags/v1.17.0.tar.gz) · `d8862955c6d74e5846b3f580b1605d2428b11d97a410d86e2fb13e857cd3a744` | [MIT](spdlog/LICENSE); bundled fmt 12.1.0 [MIT with optional binary exception](spdlog/include/spdlog/fmt/bundled/fmt.license.rst) |
 | `libobjc2/` — GNUstep Objective-C runtime: classes, dispatch, ARC, weak references, blocks | `v2.3` · `e877e782fb965c4e870d2ecf6aff58dddc6290ae` | [v2.3.tar.gz](https://github.com/gnustep/libobjc2/archive/refs/tags/v2.3.tar.gz) · `5ead2276b42a534ac40437ce53b2231320b985539dc325453d93874be8d92869` | [MIT](libobjc2/COPYING) |
 | `libdispatch/` — native Linux queues, once and timers for Intel guests | `swift-6.3-RELEASE` · `6cdb083f7f380368e402eee504fb84d9ea0bcd59` | [Pinned source archive](https://codeload.github.com/swiftlang/swift-corelibs-libdispatch/tar.gz/6cdb083f7f380368e402eee504fb84d9ea0bcd59) · `19aa7c91ad742db215a4865010a45f9534944ad30be973e16916d603a03a60fc` | [Apache-2.0; Swift-origin files include the runtime library exception](libdispatch/LICENSE) |
@@ -21,8 +20,14 @@ compressed upstream archives, before extraction and the documented local patches
 **Import:** unpack each archive into its directory with `tar --strip-components=1`.
 Two Git metadata files are deliberately omitted: `spdlog/.gitattributes` interfered
 with byte-preserving imports (including its PNG), and `SDL/src/render/gpu/shaders/.gitignore`
-hid seven files present in the release archive. GoogleTest and SDL archive hashes matched the
-upstream release-asset digests. For spdlog the hash was measured on the official GitHub tag archive.
+hid seven files present in the release archive. The SDL archive hash matched the
+upstream release-asset digest. For spdlog the hash was measured on the official GitHub tag archive.
+
+**System GoogleTest (tests only):** Ubuntu's `libgtest-dev` provides `GTest::gtest` and
+`GTest::gtest_main`. Verified with `1.17.0-1build1` on amd64 (package SHA-256
+`4a64ce2e5ee30a1f46aa57fbb10fa20358fed891f6b76210e9061b4f0352e9a4`), based on
+[GoogleTest v1.17.0](https://github.com/google/googletest/tree/52eb8108c5bdec04579160ae17225d66034bd723)
+(BSD-3-Clause). MacCompat carries no GoogleTest sources or patches.
 
 **libdispatch import:** unpacked from the pinned Swift corelibs archive.
 The `.gitignore` change allows the archive's `config/config.h` to be
@@ -161,11 +166,11 @@ extracted amd64 dev package had SHA-256
 The MIT-style curl license is in `/usr/share/doc/libcurl4t64/copyright`.
 No libcurl source or binaries were copied into the repo or patched.
 
-GoogleTest is used only with `BUILD_TESTING=ON`; GoogleMock, its samples, self-tests
-and install rules are off. spdlog is a compiled static library with bundled fmt by default;
+spdlog is a compiled static library with bundled fmt by default;
 examples, tests, upstream benchmarks and installation are off. `LOGIC_USE_STD_FORMAT=ON`
 selects spdlog's standard-format backend as an explicit comparison mode. Project warning flags
-are target-local. Sanitizer instrumentation covers dependencies as well as project code.
+are target-local. Sanitizer builds instrument the project tests; the installed GoogleTest
+library retains the flags it was built with.
 
 Nothing in the project uses SDL since AppKit moved to GNUstep's X11 backend; the source is
 kept until the project owner confirms that direction. `LOGIC_BUILD_SDL=ON` builds the shared

@@ -13,6 +13,9 @@ if(NOT LOGIC_GNUSTEP)
 endif()
 
 include(CTest)
+if(BUILD_TESTING)
+    find_package(GTest CONFIG REQUIRED)
+endif()
 include(cmake/ProjectOptions.cmake)
 include(cmake/GuestFixtures.cmake)
 

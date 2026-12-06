@@ -264,6 +264,13 @@ showed a write to fd 2 followed by exit 1.
 
 ## Clean offline rebuild
 
+With GoogleTest supplied by Ubuntu's `libgtest-dev` 1.17.0, a fresh core build
+(`LOGIC_GNUSTEP=OFF`) passed 11/11 CTest entries with networking disabled.
+The full GCC Debug, ASan+UBSan and TSan builds each passed 43/43 with no skips.
+A separate `BUILD_TESTING=OFF` build succeeded with GoogleTest discovery disabled.
+
+### Original bootstrap verification
+
 A separate Git index exported only distributable files (no commit, previous build, local
 tool binaries or disk image). The three exported vendor trees compared byte-for-byte equal
 to the working copies. The build ran inside Bubblewrap with a fresh writable `/tmp`, ccache

@@ -95,7 +95,7 @@ env -u GNUSTEP_HOME -u TEMP -u TMP TMPDIR="$scratch" \
 | `compat/objc/` | Validation and staging of compiled Objective-C metadata; conversion into libobjc2 classes; Darwin-contract messengers | No exceptions through guest frames, no Swift |
 | `compat/darwin/` | Host credentials, descriptors, stdio, user attributes, temporary paths, Mach ticks and a Darwin `errno` | Other libSystem services and subset limits are in the [explicit export table](research/host-frameworks.md#libsystem) |
 | `compat/appkit/` | `NSApplicationMain`, NIBArchive decoding, and GNUstep glue for containment, key codes, CoreGraphics, and QuartzCore path overlays | Limited path and opacity animation support; no secure nib coding or localized strings-table lookup; complex layout and binding are unverified |
-| `third_party/` | libobjc2, libdispatch, GNUstep make, base, gui and back, built offline by Clang as external projects; GoogleTest, spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
+| `third_party/` | libobjc2, libdispatch, GNUstep make, base, gui and back, built offline by Clang as external projects; spdlog; SDL (unused) | Provenance and licences in `third_party/README.md` |
 
 Foundation and AppKit are GNUstep's. Do not hand-write Foundation or AppKit
 classes; put behavior differences in categories under `compat/appkit/gnustep/`

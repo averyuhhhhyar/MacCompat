@@ -5,6 +5,9 @@ The commands below work from a fresh clone without local hooks, editor settings,
 
 ## Build and check
 
+Install `libgtest-dev` on Ubuntu for the default test-enabled build. If GoogleTest is
+installed in a custom prefix, pass `-DCMAKE_PREFIX_PATH=/path/to/prefix` when configuring.
+
 ```sh
 cmake --preset dev
 cmake --build --preset dev

@@ -28,8 +28,9 @@ build/dev/bin/macho-inspect
 Pass `--symbols` to list up to 1000 symbols.
 
 For a fresh Ubuntu 26.04 installation, the core build and formatting tools are available with
-`sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21`. ccache and mold
-are optional. No system GoogleTest or spdlog package is required. The GNUstep libraries are
+`sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21 libgtest-dev`.
+GoogleTest is needed only for tests; configure with `-DBUILD_TESTING=OFF` to build without it.
+ccache and mold are optional. spdlog is vendored. The GNUstep libraries are
 built by clang and need the development packages listed in the
 [dependency record](third_party/README.md); `-DLOGIC_GNUSTEP=OFF` builds the inspector
 and core libraries without configuring the guest runtime.
@@ -57,8 +58,8 @@ fmt. `-DLOGIC_BUILD_BENCHMARKS=ON` enables the separate formatting benchmark; se
 | `release` | Optimized release, `-O3` on this host |
 
 All five have matching configure/build/test presets, `build/<preset>/bin` output and project
-warnings as errors. The dependencies are [vendored and pinned](third_party/README.md); configure,
-build and test work offline. Tests that run guest programs need
+warnings as errors. Once the [host dependencies](third_party/README.md) are installed,
+configure, build and test work offline. Tests that run guest programs need
 `-DLOGIC_TEST_GUEST_INITIALIZERS=ON`, `clang-21` and `ld64.lld-21`; those that open windows
 should be run under `xvfb-run`.
 

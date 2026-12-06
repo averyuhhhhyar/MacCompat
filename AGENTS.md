@@ -101,7 +101,7 @@ Optimize iteration speed without reducing correctness, diagnostics, or test cove
 
 ## 8. Dependencies and vendoring
 
-Third-party dependencies are vendored directly in the repository under `third_party/`. The normal configure, build, and test workflow must not download dependencies from the network.
+Bundled third-party dependencies live under `third_party/`. GoogleTest is a host development package, required only when `BUILD_TESTING` is enabled. The normal configure, build, and test workflow must not download dependencies from the network.
 
 Do not make the build depend on FetchContent downloads, network-dependent Git submodules, package-manager downloads during CMake configuration, or runtime dependency downloads. Do not use Git submodules for required vendored source.
 
@@ -111,7 +111,6 @@ Keep the initial dependency set small. Expected dependencies include:
 
 - SDL 3 for GUI window/input/presentation only; never audio.
 - spdlog for project logging.
-- GoogleTest for unit tests.
 - fmt only if needed; prefer spdlog's bundled fmt initially to avoid an unnecessary separate dependency.
 
 Do not introduce Boost wholesale. Add an individual Boost component only when a concrete requirement and measurable benefit justify it. Do not add Vulkan, a database, or a general-purpose framework speculatively.

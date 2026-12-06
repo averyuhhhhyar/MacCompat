@@ -15,12 +15,6 @@ set(SPDLOG_BUILD_TESTS OFF CACHE BOOL "")
 set(SPDLOG_USE_STD_FORMAT "${LOGIC_USE_STD_FORMAT}" CACHE BOOL "" FORCE)
 add_subdirectory(spdlog EXCLUDE_FROM_ALL SYSTEM)
 
-if(BUILD_TESTING)
-    set(BUILD_GMOCK OFF CACHE BOOL "")
-    set(INSTALL_GTEST OFF CACHE BOOL "")
-    add_subdirectory(googletest EXCLUDE_FROM_ALL SYSTEM)
-endif()
-
 if(LOGIC_BUILD_SDL)
     # Audio is never an SDL backend in this project, including on reconfiguration.
     set(SDL_AUDIO OFF CACHE BOOL "" FORCE)

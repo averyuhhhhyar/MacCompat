@@ -7,7 +7,6 @@
 third_party/SDL/** -text -whitespace
 # Four upstream Markdown titles have seven '=' characters as a Setext underline.
 third_party/SDL/docs/README-*.md conflict-marker-size=32
-third_party/googletest/** -text -whitespace
 third_party/spdlog/** -text -whitespace
 third_party/libobjc2/** -text -whitespace
 third_party/libdispatch/** -text -whitespace
