@@ -287,4 +287,10 @@ That is a name match, not a functioning runtime: the dylib itself links
 generated GUI stubs, `scripts/missing-imports.py` reports 20, 110 and 23
 missing strong names respectively. The comparison counts explicit stub
 exports; some Objective-C functions may be available through a dynamic
-resolver. No runtime binary was installed, committed or executed.
+resolver. In a separate discovery probe, an Intel Swift function computing
+`String(value).utf8.count` imported five symbols, including `Int32` metadata
+and its `CustomStringConvertible` witness. Its private link stub pointed to
+`@loader_path/libswiftCore.dylib`, a byte-identical copy of the pinned LFS
+object. With that file present the loader stopped **inside that dylib** at
+`missing dependency /usr/lib/libc++.1.dylib`. This is a different executable
+from Logic. No runtime binary was installed, committed or executed.
