@@ -1532,7 +1532,12 @@ TEST_F(MachOGraph, DirectProviderWithoutTrieOrReexportsRemainsUnsupported)
 
 TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling)
 {
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::detail::GraphBinder;
+    constexpr std::uint64_t budget = 4096;
+    constexpr std::size_t slice_size = 3072;
     write_umbrella_consumer();
+    std::filesystem::resize_file(root_ / "entry", slice_size);
     auto umbrella = binding_provider(false);
     graph_dependency_commands(umbrella, {"@loader_path/legacy", "@loader_path/leaf"}, false,
                               lc_reexport_dylib);
@@ -1551,6 +1556,8 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
     put_le(legacy, command + 16, strings);
     put_le(legacy, command + 20, sizeof(names));
     std::memcpy(legacy.data() + strings, names, sizeof(names));
+    // With the entry and 29-byte leaf trie live, only the legacy tables need to fit.
+    legacy.resize(slice_size);
 
     struct Case
     {
@@ -1560,10 +1567,10 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
         bool shadows;
     };
     for (const auto& [description, type, string_index, shadows] :
-         {Case{"undefined _first", 0x01, 1, false}, Case{"local absolute _first", 0x02, 1, false},
-          Case{"private external _first", 0x13, 1, false}, Case{"debug _first", 0x83, 1, false},
+         {Case{"public absolute _first", 0x03, 1, true},
           Case{"public _first_suffix", 0x03, 8, false},
-          Case{"public absolute _first", 0x03, 1, true},
+          Case{"undefined _first", 0x01, 1, false}, Case{"local absolute _first", 0x02, 1, false},
+          Case{"private external _first", 0x13, 1, false}, Case{"debug _first", 0x83, 1, false},
           Case{"public indirect _first", 0x0b, 1, true}})
     {
         SCOPED_TRACE(description);
@@ -1571,7 +1578,8 @@ TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling
         put_le(legacy, symbol + 4, type, 1);
         put_le(legacy, symbol + 8, type == 0x0b ? 8 : 0, 8);
         write("legacy", legacy);
-        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        const auto bound =
+            GraphBinder::bind(root_ / "entry", root_, AbsoluteInstallNames::host_paths, {}, budget);
         if (shadows)
         {
             ASSERT_FALSE(bound);
