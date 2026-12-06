@@ -188,6 +188,52 @@ auto statfs_for_descriptor(i32 descriptor, const struct statfs& host, void* outp
     }
     return copied == sizeof(result) ? 0 : EFAULT;
 }
+
+auto query_and_close(int descriptor, void* output, bool* needs_automount = nullptr) noexcept -> i32
+{
+    if (descriptor < 0)
+    {
+        return errno;
+    }
+    struct statfs host;
+    i32 error = 0;
+    if (::fstatfs(descriptor, &host) < 0)
+    {
+        error = errno;
+    }
+    else if (needs_automount && host.f_type == AUTOFS_SUPER_MAGIC)
+    {
+        *needs_automount = true;
+    }
+    else
+    {
+        error = statfs_for_descriptor(descriptor, host, output);
+    }
+    ::close(descriptor);
+    return error;
+}
+
+auto restricted_status(const char* path, void* output) noexcept -> i32
+{
+    for (unsigned attempt = 0; attempt < 3; ++attempt)
+    {
+        bool needs_automount = false;
+        const auto error =
+            query_and_close(::open(path, O_PATH | O_CLOEXEC), output, &needs_automount);
+        if (!needs_automount)
+        {
+            return error;
+        }
+        // LOOKUP_DIRECTORY triggers terminal directory automounts even with O_PATH.
+        const int mounted = ::open(path, O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (mounted >= 0 || errno != ENOTDIR)
+        {
+            return query_and_close(mounted, output);
+        }
+        // The name may now refer to a regular file. Retry the unrestricted type.
+    }
+    return EAGAIN;
+}
 } // namespace
 
 auto logic_compat::darwin::read_statfs64(const char* path, void* output) noexcept -> i32
@@ -206,44 +252,11 @@ auto logic_compat::darwin::read_statfs64(const char* path, void* output) noexcep
     }
     // A non-cloning open_tree follows and triggers terminal automounts and
     // returns an O_PATH descriptor for either a file or a directory.
-    auto descriptor = static_cast<int>(::syscall(SYS_open_tree, AT_FDCWD, name, OPEN_TREE_CLOEXEC));
-    const bool restricted =
-        descriptor < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES);
-    if (restricted)
+    const auto descriptor =
+        static_cast<int>(::syscall(SYS_open_tree, AT_FDCWD, name, OPEN_TREE_CLOEXEC));
+    if (descriptor < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES))
     {
-        descriptor = ::open(name, O_PATH | O_CLOEXEC);
+        return restricted_status(name, output);
     }
-    if (descriptor < 0)
-    {
-        return errno;
-    }
-    struct statfs host;
-    i32 error;
-    if (::fstatfs(descriptor, &host) < 0)
-    {
-        error = errno;
-    }
-    else
-    {
-        if (restricted && host.f_type == AUTOFS_SUPER_MAGIC)
-        {
-            ::close(descriptor);
-            // LOOKUP_DIRECTORY triggers the terminal directory automount even
-            // with O_PATH. Collect both answers from this second descriptor.
-            descriptor = ::open(name, O_PATH | O_DIRECTORY | O_CLOEXEC);
-            if (descriptor < 0)
-            {
-                return errno;
-            }
-            if (::fstatfs(descriptor, &host) < 0)
-            {
-                error = errno;
-                ::close(descriptor);
-                return error;
-            }
-        }
-        error = statfs_for_descriptor(descriptor, host, output);
-    }
-    ::close(descriptor);
-    return error;
+    return query_and_close(descriptor, output);
 }
