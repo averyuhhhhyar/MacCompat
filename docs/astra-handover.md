@@ -706,13 +706,10 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 
 ## Engineering priorities
 
-1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
-   stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
-   in item 3 before treating that symbol as supported.
-   [KeyCastr](research/independent-gui-app.md#keycastr-after-private-serial-queues)
-   now stops at the same libobjc export after binding the queue QoS attribute
-   and creation calls. The queue fixture checks serial work and ARC
-   ownership; the original app has not executed those calls.
+1. Sloth and KeyCastr bind past Sparkle's `_objc_exception_throw` and stop
+   at `_statfs$INODE64` from libSystem. Check the Darwin filesystem-stat
+   layout and failure contract before exposing that symbol. Neither original
+   application has reached its main entry or thrown an exception.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one
@@ -723,8 +720,8 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
    for exception cleanup; its two `__eh_frame` FDEs carry no LSDA.
    [PC-to-image lookup and compact unwind decoding](research/guest-unwinding.md)
    now locate bounded version-1 records, exception-data offsets and personality
-   slots. Next prove a catch-all through a separate compact-only cleanup
-   frame, with one cleanup and continued execution in both fixup formats.
+   slots. The compiled compact-only cleanup and catch now execute through
+   `macho-run` with both fixup formats: one cleanup and status 73.
    Darling dyld's [unwind-section lookup](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/ImageLoaderMachO.cpp#L1826),
    Darling libunwind's [compact decoder](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/src/UnwindCursor.hpp#L1961)
    and [objc4's personality](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/objc-exception.mm#L512)

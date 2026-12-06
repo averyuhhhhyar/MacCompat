@@ -32,6 +32,7 @@
 
 #include <sys/random.h>
 #include <unistd.h>
+#include <unwind.h>
 
 #ifdef LOGIC_GNUSTEP_GUI
 #include <logic_compat/appkit/gnustep_appkit.hpp>
@@ -108,14 +109,6 @@ std::array<std::uint64_t, 8> make_stack_chk_guard() noexcept
 ::id guest_main_bundle(::id, ::SEL)
 {
     return main_bundle;
-}
-
-// Called only from a landing pad, which only an unwinder can enter.
-[[noreturn]] void unwind_resume(void*)
-{
-    std::fputs("_Unwind_Resume reached: unwinding through Mach-O code is not implemented\n",
-               stderr);
-    std::abort();
 }
 
 void* darwin_realloc(void* pointer, std::size_t size) noexcept
@@ -365,7 +358,7 @@ struct Tables
     Tables()
     {
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
-        system.push_back(function("__Unwind_Resume", &unwind_resume));
+        system.push_back(function("__Unwind_Resume", &_Unwind_Resume));
         // The process and descriptors are the host's; errno is Darwin's.
         system.push_back(function("_getpid", &logic_compat_darwin_getpid));
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));

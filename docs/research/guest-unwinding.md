@@ -1,7 +1,8 @@
 # Intel guest unwind metadata
 
-KeyCastr 0.11.1 and Sloth 3.6 currently stop at Sparkle's strong import of
-`_objc_exception_throw` before `LC_MAIN`. The Intel KeyCastr Sparkle slice has
+KeyCastr 0.11.1 and Sloth 3.6 previously stopped at Sparkle's strong import of
+`_objc_exception_throw`. Both now bind past it and stop before `LC_MAIN` at
+`_statfs$INODE64` in libSystem. The Intel KeyCastr Sparkle slice has
 27 LSDA descriptors in `__TEXT,__unwind_info`, and binds
 `___objc_personality_v0` and `__Unwind_Resume`. This is static evidence, not
 an observed throw or catch.
@@ -52,10 +53,9 @@ a section-relative offset. Unknown versions and page kinds are unsupported.
 The lookup checks the directory and the selected page; it is not an image-wide
 validator. It returns the image-relative LSDA (language-specific data area)
 and personality **slot** offsets when the selected encoding requires them.
-It does not dereference either. A future exception runtime must validate
-their mapped extents, read the bound slot and interpret the LSDA before use.
-DWARF encodings are returned unchanged. There is no guest frame restoration,
-personality dispatch, or `_objc_exception_throw` export.
+It does not dereference either. The runtime separately validates their mapped
+extents, checks the bound slot and interprets the LSDA before use. DWARF
+encodings are returned unchanged and are not registered for host unwinding.
 
 Format and lookup references: Darling's pinned LLVM
 [encoding header](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/include/mach-o/compact_unwind_encoding.h#L409-L475)
@@ -77,9 +77,8 @@ and `tests/fixtures/macho_unwind_catch.m` as separate translation units,
 with chained and dyld-info fixups. Each frame has an RBP compact record,
 a distinct LSDA in `__gcc_except_tab`, and a personality slot bound to
 `___objc_personality_v0`. Neither has a DWARF frame description entry.
-The test inspects these dylibs without executing them. The intended runtime
-check is that `guest_catch` returns 73 after the `@finally` block increments
-an initially zero counter exactly once and execution continues past `@catch`.
+This test inspects the dylibs. `objc.compact-exception` executes the same two
+translation units in an executable, as described below.
 
 To fuzz the decoder with Clang, use a scratch corpus of little-endian `u32`
 PC offsets followed by raw `__unwind_info` bytes. The initial run, seeded
@@ -93,3 +92,53 @@ clang++-21 -std=c++23 -O1 -g -Ilibs/macho/include -Ilibs/utils/include \
   -o "$scratch/fuzz"
 "$scratch/fuzz" -seed=42 -runs=100000 -max_len=8192 "$scratch/corpus"
 ```
+
+## Executing a catch-all through `@finally`
+
+`objc.compact-exception` links the two guest frames against the launcher's
+export tables. `main` allocates a real `NSObject`, initializes a counter to
+zero, and calls `guest_catch`. Clang emits landing pads that enter a catch,
+increment the counter, rethrow, end the inner catch and resume unwinding.
+The outer catch continues to ordinary guest code. Both `guest_catch` and
+`main` check the counter; `main` releases the object. The observed statuses:
+
+```text
+fixup_chains: one cleanup, continued after catch, returned 73
+no_fixup_chains: one cleanup, continued after catch, returned 73
+```
+
+`run_main` prepares host `.eh_frame` records before guest initializers or
+`+load`. Each registered range lies inside file-backed `__TEXT,__text`;
+the Intel compact encoding gives the RBP-based CFA and the stack locations
+of the saved registers. The personality slot must contain the bound host
+personality address. Only validated, location-independent copies of the
+language-specific tables are published. libgcc performs the two-phase unwind;
+the C++ ABI catch stack supports rethrow with no guest argument. The guest
+throw adapter retains the object until destruction of its exception payload.
+`ExceptionFrames` deregisters the records before releasing their backing
+storage, including on early return from launch. Registration is scoped to
+the active guest run; detached callbacks outliving it are unsupported.
+
+The supported subset is synchronous throws through LSDA-bearing x86_64 RBP
+frames with cleanup actions or terminal catch-all actions. Typed catches,
+chained action filters, frameless or intervening non-EH guest frames, DWARF
+fallback, foreign exceptions and asynchronous unwinding are unverified or
+unsupported. Unsupported records receive no host FDE; a throw requiring
+one cannot reliably reach a handler. Limits are 64 KiB per LSDA, 4 MiB for
+copied LSDA/FDE payloads and 64 MiB of compact-section rescans per launch.
+Exhausting either graph budget publishes no partial frame table.
+
+Darling's pinned [LLVM compact frame restoration](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/src/CompactUnwinder.hpp)
+(Apache-2.0 WITH LLVM-exception) provides the RBP slot rules. Its
+[Apple objc4 LP64 exception implementation](https://github.com/darlinghq/darling-objc4/blob/e1e7b161e3b5a56ed88d4f87d34f19c49bfbf01e/runtime/objc-exception.mm)
+(APSL 2.0) retains the object, uses the C++ catch stack and adapts typed
+matches through Darwin class metadata. MacCompat uses the host GCC unwinder
+and libobjc2's existing retain/release operations; it does not import Apple's
+class type-info implementation or forward a Darwin rethrow to libobjc2's
+different signature. No third-party source was copied.
+
+With GNUstep and guest fixture builds enabled, reproduce the executable and
+negative table tests with `ctest --test-dir BUILD -R '^objc\.(compact-exception|exception-table)$' -V`.
+`compat/objc/tests/exception_table_fuzz.cpp` also checks that each accepted
+LSDA remains valid at exactly the claimed copy length. A Clang 21 ASan+UBSan
+run seeded with the generated cleanup and catch LSDAs completed 200,000 cases.

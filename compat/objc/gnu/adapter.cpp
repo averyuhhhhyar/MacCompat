@@ -4,6 +4,7 @@
 // are converted into runtime classes; the records themselves are not class
 // objects, so every guest reference to one is rewritten.
 #include "../darwin/runtime_internal.hpp"
+#include "exception_internal.hpp"
 
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 
@@ -11,6 +12,7 @@
 #include <bit>
 #include <cstdio>
 #include <cstdlib>
+#include <cxxabi.h>
 #include <mutex>
 #include <unordered_map>
 #include <unordered_set>
@@ -478,11 +480,22 @@ GnuClass get_meta_class(const char* name)
     return cls ? object_getClass(reinterpret_cast<GnuId>(cls)) : nullptr;
 }
 
-// Named by the unwind tables of any guest function with cleanups. Nothing can
-// unwind through guest frames yet, so reaching it is a hard error.
-[[noreturn]] void personality()
+struct ThrownObject
 {
-    fatal("an exception reached a guest frame: unwinding through Mach-O code is not implemented");
+    explicit ThrownObject(GnuId value) : object(objc_retain(value))
+    {
+    }
+    ThrownObject(const ThrownObject&) = delete;
+    ~ThrownObject()
+    {
+        objc_release(object);
+    }
+    GnuId object;
+};
+
+[[noreturn]] void exception_throw(GnuId object)
+{
+    throw ThrownObject(object);
 }
 
 } // namespace guest
@@ -577,7 +590,12 @@ auto libobjc_symbols() -> std::span<const macho::HostSymbol>
             function("_objc_sync_enter", &::objc_sync_enter),
             function("_objc_sync_exit", &::objc_sync_exit),
             function("_objc_enumerationMutation", &::objc_enumerationMutation),
-            function("___objc_personality_v0", &guest::personality),
+            function("___objc_personality_v0", &catchall_personality),
+            function("_objc_exception_throw", &guest::exception_throw),
+            function("_objc_begin_catch", &__cxxabiv1::__cxa_begin_catch),
+            function("_objc_end_catch", &__cxxabiv1::__cxa_end_catch),
+            function("_objc_exception_rethrow", &__cxxabiv1::__cxa_rethrow),
+            function("_objc_terminate", &std::terminate),
         };
     }();
     return symbols;

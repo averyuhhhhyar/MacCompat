@@ -5,6 +5,7 @@
 
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
+#include <logic_compat/objc/exception_frames.hpp>
 
 #include <array>
 #include <cstring>
@@ -160,6 +161,15 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
     {
         return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
                                                  "another guest is already running"});
+    }
+    objc::darwin::ExceptionFrames frames;
+    if (const auto installed = frames.install(bound); !installed)
+    {
+        if (installed.error().code != macho::ErrorCode::unsupported_unwind)
+        {
+            return std::unexpected(installed.error());
+        }
+        log_warn("guest exception frames unavailable: {}", installed.error().message);
     }
     prepare_guest_process(argc, argv);
     // Guest deallocators can still consult envp and apple while the pool drains.
