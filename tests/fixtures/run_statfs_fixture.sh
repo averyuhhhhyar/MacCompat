@@ -38,6 +38,15 @@ for host, guest in [(os.ST_RDONLY,1), (os.ST_SYNCHRONOUS,2), (os.ST_NOEXEC,4),
     assert bool(flags & guest) == bool(v.f_flag & host)
 if path.endswith('/proc-link'):
     assert data[72:77] == b'proc\0' and data[88:94] == b'/proc\0'
+import re
+fd = os.open(path, os.O_PATH)
+mount_id = re.search(rb'^mnt_id:\s*(\d+)$', Path(f'/proc/self/fdinfo/{fd}').read_bytes(), re.M)[1]
+line = next(line for line in Path('/proc/self/mountinfo').read_bytes().splitlines()
+            if line.startswith(mount_id + b' '))
+os.close(fd)
+source = line.split(b' - ', 1)[1].split(b' ')[1]
+source = re.sub(rb'\\([0-3][0-7]{2})', lambda m: bytes([int(m[1], 8)]), source)
+assert data[1112:2136].split(b'\0', 1)[0] == source[:1023]
 assert b'\0' in data[1112:2136] and data[2136:] == bytes(32)
 PY
     done

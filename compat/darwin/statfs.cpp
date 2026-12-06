@@ -12,9 +12,11 @@
 
 #include <fcntl.h>
 #include <linux/magic.h>
+#include <linux/mount.h>
 #include <sys/stat.h>
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
 #include <sys/uio.h>
 #include <unistd.h>
@@ -37,14 +39,14 @@ static_assert(offsetof(Statfs64, type_name) == 72 && offsetof(Statfs64, mounted_
               offsetof(Statfs64, mounted_from) == 1112 &&
               offsetof(Statfs64, extended_flags) == 2136);
 
-auto next_field(std::string_view& line) -> std::string_view
+constexpr auto next_field(std::string_view& line) -> std::string_view
 {
     const auto field = line.substr(0, line.find(' '));
     line.remove_prefix(std::min(line.size(), field.size() + 1));
     return field;
 }
 
-template <usize N> void copy_mount_name(char (&out)[N], std::string_view field)
+template <usize N> constexpr void copy_mount_name(char (&out)[N], std::string_view field)
 {
     usize used = 0;
     while (!field.empty() && used < N - 1)
@@ -61,6 +63,26 @@ template <usize N> void copy_mount_name(char (&out)[N], std::string_view field)
     }
     out[used] = '\0';
 }
+
+constexpr bool copy_mount_source(std::string_view fields, Statfs64& result)
+{
+    const auto source = next_field(fields);
+    if (fields.empty())
+    {
+        return false; // missing superblock options
+    }
+    copy_mount_name(result.mounted_from, source);
+    return true;
+}
+
+static_assert(
+    []
+    {
+        Statfs64 mount{};
+        return copy_mount_source("tmpfs rw", mount) &&
+               std::string_view(mount.mounted_from) == "tmpfs" && copy_mount_source(" rw", mount) &&
+               mount.mounted_from[0] == '\0';
+    }());
 
 auto describe_mount(u64 id, Statfs64& result) -> i32
 {
@@ -89,14 +111,12 @@ auto describe_mount(u64 id, Statfs64& result) -> i32
         }
         fields.remove_prefix(separator + 3);
         const auto type = next_field(fields);
-        const auto source = next_field(fields);
-        if (type.empty() || fields.empty())
+        if (type.empty() || !copy_mount_source(fields, result))
         {
             return EIO;
         }
         copy_mount_name(result.type_name, type);
         copy_mount_name(result.mounted_on, point);
-        copy_mount_name(result.mounted_from, source);
         // Only assert MNT_LOCAL for filesystems known to store their data locally.
         constexpr std::array<std::string_view, 10> local{
             "ext2", "ext3", "ext4", "xfs", "btrfs", "tmpfs", "ramfs", "proc", "sysfs", "devtmpfs"};
@@ -184,38 +204,33 @@ auto logic_compat::darwin::read_statfs64(const char* path, void* output) noexcep
     {
         return length == sizeof(name) ? ENAMETOOLONG : EFAULT;
     }
-    struct statfs host;
-    bool resolved_autofs = false;
-    for (unsigned attempt = 0; attempt < 2; ++attempt)
+    // A non-cloning open_tree follows and triggers terminal automounts and
+    // returns an O_PATH descriptor for either a file or a directory.
+    auto descriptor = static_cast<int>(::syscall(SYS_open_tree, AT_FDCWD, name, OPEN_TREE_CLOEXEC));
+    const bool restricted =
+        descriptor < 0 && (errno == ENOSYS || errno == EPERM || errno == EACCES);
+    if (restricted)
     {
-        const auto descriptor = ::open(name, O_PATH | O_CLOEXEC);
-        if (descriptor < 0)
-        {
-            return errno;
-        }
-        if (::fstatfs(descriptor, &host) < 0)
-        {
-            const auto error = errno;
-            ::close(descriptor);
-            return error;
-        }
-        if (host.f_type != AUTOFS_SUPER_MAGIC || resolved_autofs)
-        {
-            const auto error = statfs_for_descriptor(descriptor, host, output);
-            ::close(descriptor);
-            return error;
-        }
-        ::close(descriptor);
-        // Unlike O_PATH, pathname statfs triggers a terminal automount. Reopen
-        // to get both statistics and mount identity from the resolved mount.
-        if (attempt == 0)
-        {
-            if (::statfs(name, &host) < 0)
-            {
-                return errno;
-            }
-            resolved_autofs = host.f_type == AUTOFS_SUPER_MAGIC;
-        }
+        descriptor = ::open(name, O_PATH | O_CLOEXEC);
     }
-    return EAGAIN;
+    if (descriptor < 0)
+    {
+        return errno;
+    }
+    struct statfs host;
+    i32 error;
+    if (::fstatfs(descriptor, &host) < 0)
+    {
+        error = errno;
+    }
+    else if (restricted && host.f_type == AUTOFS_SUPER_MAGIC)
+    {
+        error = EOPNOTSUPP;
+    }
+    else
+    {
+        error = statfs_for_descriptor(descriptor, host, output);
+    }
+    ::close(descriptor);
+    return error;
 }
