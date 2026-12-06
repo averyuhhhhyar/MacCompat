@@ -56,9 +56,10 @@ The pinned libc++abi defines [replaceable `new` and `delete` operators](https://
 shows 20 zero-addend pointer writes in `__DATA,__la_symbol_ptr`. The
 [SDK-free fixture](../run_weak_definition_fixture.sh) generates one such
 slot: a dylib calls its own weak function (returns 41), and the executable
-exports a strong replacement (returns 73). LLVM verifies both the dylib's
-slot and the executable's strong-definition marker. Neither is a missing
-weak import.
+exports a strong replacement (returns 73). As in the real dylib, the weak
+slot is also rebased. The test checks the slot address in both LLVM tables
+and the strong-definition marker in the executable. Neither the marker nor
+the weak slot represents a missing weak import.
 
 The current launcher rejects the weak dylib before entry. Replacing only
 the dylib with a strong build moves the rejection to the original executable;
