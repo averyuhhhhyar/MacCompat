@@ -3,7 +3,8 @@ add_library(MacCompat::objc_host ALIAS logic_objc_host)
 target_include_directories(logic_objc_host INTERFACE host/include)
 target_link_libraries(logic_objc_host INTERFACE logic_gnustep_base)
 
-add_library(logic_objc darwin/image.cpp darwin/messenger.S gnu/adapter.cpp gnu/exception_frames.cpp)
+add_library(logic_objc darwin/image.cpp darwin/messenger.S darwin/exception_table.cpp
+    gnu/adapter.cpp gnu/exception_frames.cpp)
 add_library(MacCompat::objc ALIAS logic_objc)
 target_include_directories(logic_objc PUBLIC include)
 target_link_libraries(logic_objc
@@ -11,9 +12,9 @@ target_link_libraries(logic_objc
     PRIVATE MacCompat::objc_host logic_warnings logic_options)
 
 if(BUILD_TESTING)
-    add_executable(objc-exception-table-tests tests/exception_table_test.cpp)
+    add_executable(objc-exception-table-tests tests/exception_table_test.cpp darwin/exception_table.cpp)
     target_link_libraries(objc-exception-table-tests PRIVATE logic_warnings logic_options
-        MacCompat::objc GTest::gtest_main)
+        MacCompat::utils GTest::gtest_main)
     add_test(NAME objc.exception-table COMMAND objc-exception-table-tests)
     set_tests_properties(objc.exception-table PROPERTIES LABELS "fast;unit")
     add_executable(gnustep-foundation-probe tests/gnustep_foundation_probe.cpp)

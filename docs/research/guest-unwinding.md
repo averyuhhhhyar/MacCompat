@@ -149,3 +149,13 @@ negative table tests with `ctest --test-dir BUILD -R '^objc\.(compact-exception|
 `compat/objc/tests/exception_table_fuzz.cpp` also checks that each accepted
 LSDA remains valid at exactly the claimed copy length. A Clang 21 ASan+UBSan
 run seeded with the generated cleanup and catch LSDAs completed 200,000 cases.
+The parser can be fuzzed without building GNUstep or the guest launcher:
+
+```sh
+scratch=$(mktemp -d)
+mkdir "$scratch/corpus"
+clang++-21 -std=c++23 -O1 -g -Ilibs/utils/include -fsanitize=fuzzer,address,undefined \
+    -fno-sanitize-recover=undefined compat/objc/darwin/exception_table.cpp \
+    compat/objc/tests/exception_table_fuzz.cpp -o "$scratch/fuzz"
+"$scratch/fuzz" -seed=73 -runs=200000 -max_len=8192 "$scratch/corpus"
+```
