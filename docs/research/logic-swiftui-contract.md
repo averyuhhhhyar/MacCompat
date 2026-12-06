@@ -3,10 +3,11 @@
 **Result:** the Intel utility dylib imports 88 distinct strong SwiftUI symbols:
 55 data targets and 33 callable targets. One of the latter is a no-argument
 getter, `UnitPoint.center`. The consumer reads two scalar doubles after a call
-to its stub. A separate x86_64 probe calling the getter compiled from Darling's
-pinned OpenSwiftUI source returned `(0.5, 0.5)`. This covers one value contract;
-there is no SwiftUI provider in MacCompat. `macho-run` on the unmodified main
-still exits 1 during discovery at this framework, before binding or startup.
+to its stub. An Intel Swift guest now calls this getter through the normal
+SwiftUI host image in `macho-run`, checks `(0.5, 0.5)` and returns to the
+launcher. Both chained and classic fixups passed. A separate pinned-source
+host probe supplied the value reference. Unmodified Logic gets past discovery
+of SwiftUI and stops at Darwin `libswiftCore.dylib`, before binding or startup.
 
 ## Audit the private image
 
@@ -153,6 +154,17 @@ For the Intel slice, the import chain is:
 | `__TEXT,__stubs` `0x1a6f8` | Indirect jump through `0x1a6fe + 0x5c9a = 0x20398` |
 | `__TEXT,__text` `0xd2e6` (function starts at `0xcf60`) | Direct call to `0x1a6f8`. At `0xd2eb` and `0xd2f0` the caller spills the low 64 bits of `xmm0` and `xmm1` separately. It later writes the two doubles to adjacent scalar fields. |
 
+The `SizeDebugModifier: ViewModifier` conformance at `0x1c130` identifies
+`body(content:)` through the requirement at `0x1c16c`. Its witness at `0xd520`
+jumps to the body at `0xc6e0`, which calls the helper at `0xcf60`. Before
+asking for `center`, the helper constructs interpolated `Text`, calls
+`Material.ultraThick` at `0xd238`, and uses Material's copy and destroy value
+witnesses. After the center call it stores the returned doubles at offsets 8
+and 16 of a `_RotationEffect`, after the angle (`−π/2`). This is a real use
+of both coordinates, but no execution of this Logic body has been observed.
+All 88 SwiftUI imports must bind before startup, including the two preview
+descriptors that were not seen on this path.
+
 Verify the chain with the bind command above and, locally:
 
 ```sh
@@ -208,11 +220,71 @@ xvfb-run -a sh tests/fixtures/swiftui-unitpoint/run-guest.sh \
     "$BUILD/bin/macho-run" "$CLANG" "$LD64" "$stubs/libSystem.B.dylib.tbd"
 ```
 
-**Boundary:** the pinned implementation executed as host ELF. The Mach-O
-guest tested the return ABI against a fixture implementation. Still missing: an observed native
-getter result, a loadable Darwin SwiftUI and matching Swift runtime/overlays,
+**Boundary of the original controls:** the pinned implementation executed as
+host ELF. The assembly Mach-O guest tested the return ABI against a fixture
+implementation. Still missing: an observed native macOS getter result, a full
+Darwin SwiftUI and matching Swift runtime/overlays,
 the other 87 symbols (including the two preview descriptors and material
 getter above), and ABI/behavior checks for their metadata identity, value
 witnesses, generics, ownership, graph updates and rendering. No application
 code executed in the probe. The [existing graph inventory](loader-baseline.md#logic-dependency-discovery-on-linux)
 also identifies independent blockers beyond this image.
+
+## Swift guest through the framework provider
+
+[`CenterGuest.swift`](../../tests/fixtures/swiftui_toolchain/CenterGuest.swift)
+imports a declaration-only module and compiles with a Linux-hosted Swift 6.3.3
+frontend targeting `x86_64-apple-macosx13.0`. `UnitPoint` is modeled here only
+as a frozen pair of binary64 coordinates; the module contains no getter body.
+The sole undefined symbol in the optimized object is the real getter. There
+is a direct `callq` relocation followed by comparisons of both returned lanes;
+no Darwin Swift runtime is linked for this scalar-only guest.
+
+The generated SwiftUI text stub has the framework install name and one export;
+the implementation that actually executes is the C++ getter in the launcher's
+host image. In both `-fixup_chains` and `-no_fixup_chains` runs, GDB stopped
+inside `logic_compat::swiftui::unit_point_center`; after `finish`,
+`$xmm0.v2_double[0]` and `$xmm1.v2_double[0]` were each `0.5`. Continuing
+resumed the Swift guest checks and the launcher reported `guest main returned 73`.
+With the same consumer object relinked to a private negative-control dylib,
+changing only `x` produced status 21; changing only `y` produced status 22.
+The **same executables** against launcher `4ff3436` exited 1 with `missing
+dependency /System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI`.
+Neither run needed a proprietary SDK or an installed Apple framework.
+
+Reproduce with the [GNUstep guest fixture build](../setup/environment.md),
+LLVM's Mach-O linker, and the `stdlib-modules` directory of the pinned
+Darling Swift tree above. Only its `Swift.swiftmodule/x86_64-apple-macos.swiftinterface`
+file is needed (SHA-256 `42b87b60eb505ac92d78e4e538d774686dad204a8f33d4e4a70df32ac71fc772`).
+The build and tests do not fetch it. With `$BUILD` set to the configured build directory:
+
+```sh
+frontend="$(dirname "$(realpath "$(command -v swiftc)")")/swift-frontend"
+cmake -S . -B "$BUILD" -DLOGIC_TEST_GUEST_INITIALIZERS=ON -DLOGIC_GNUSTEP=ON \
+    -DLOGIC_FIXTURE_SWIFT_FRONTEND="$frontend" \
+    -DLOGIC_FIXTURE_SWIFT_STDLIB="$darling_swift/stdlib-modules"
+cmake --build "$BUILD" --target macho-run macho-inspect objc-fixture-test
+ctest --test-dir "$BUILD" -R '^swiftui\.unitpoint-center$' -V
+```
+
+The [visible `Text` probe](../../tests/fixtures/swiftui-visible/README.md)
+records the separate compile-time and runtime requirements for an actual view.
+There is no SwiftUI window or rendering result yet.
+
+## Darwin Swift core runtime
+
+On the unmodified Logic 10.8 executable (build 5895), discovery finds the
+one-getter SwiftUI host image and next fails in `MASwiftUtilities` at
+`/usr/lib/swift/libswiftCore.dylib`, before binding or any guest code.
+A private inspection of the actual `libswiftCore.dylib` LFS object from the
+[pinned Darling Swift tree](https://github.com/darlinghq/darling-swift/tree/bdbb128bf285736857aa7405caa584f5ec021b3a)
+verified the pointer's SHA-256
+`30b5c17c4605133b01d265bdd5801b9eec43a3a751f0951a49c3dda23c34348a`.
+Its 8,848,144-byte Intel slice has the requested install name. LLVM's exports
+trie contains all 370 distinct names the utility imports from Swift core.
+That is a name match, not a functioning runtime: the dylib itself links
+`libc++.1.dylib`, `libSystem.B.dylib` and `libobjc.A.dylib`. Against the
+generated GUI stubs, `scripts/missing-imports.py` reports 20, 110 and 23
+missing strong names respectively. The comparison counts explicit stub
+exports; some Objective-C functions may be available through a dynamic
+resolver. No runtime binary was installed, committed or executed.

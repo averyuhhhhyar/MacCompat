@@ -93,8 +93,9 @@ The [MASwiftUtilities audit](research/logic-swiftui-contract.md) maps all 88
 strong SwiftUI imports to their ABI roles and records the Darling submodule
 and OpenSwiftUI source pins. The private Intel caller at `0xd2e6` uses
 `UnitPoint.center` as a two-register return. A standalone pinned-source ELF
-probe returned `(0.5, 0.5)`. A compiled Mach-O fixture checked those values
-and rejected a wrong second register in both fixup encodings. A missing
+probe returned `(0.5, 0.5)`. An Intel Swift guest now imports `SwiftUI`,
+calls the registered getter, checks both coordinates and returns 73. A wrong
+first or second coordinate returns 21 or 22 in both fixup encodings. A missing
 `PreviewProvider` declaration and missing `Material.ultraThick` getter in
 the staged source are concrete gaps even before integrating a Darwin Swift
 runtime. Real Logic still stops in dependency discovery before any guest code.
@@ -730,11 +731,12 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 4. Guest pthread ABI and dispatch behavior beyond the main queue.
 5. Extend the guest dyld surface beyond `dlsym(RTLD_DEFAULT)`: `dlopen`,
    error state, image callbacks and loading bundled frameworks at run time.
-6. `macho-run` first stops at SwiftUI in `MASwiftUtilities`. The linked app
+6. `macho-run` finds the one-getter SwiftUI provider, then stops at Darwin
+   `libswiftCore.dylib` in `MASwiftUtilities` before binding. The linked app
    slices exceed the former aggregate limit; the loader now budgets only
    simultaneously retained source bytes. The [dependency inventory](research/loader-baseline.md#logic-dependency-discovery-on-linux)
-   distinguishes missing providers from missing symbols. SwiftUI, Metal,
-   Core Audio and Audio Units remain unimplemented.
+   distinguishes missing providers from missing symbols. SwiftUI view hosting,
+   Metal, Core Audio and Audio Units remain unimplemented.
 
 ## Monorepo checkpoint
 

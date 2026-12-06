@@ -113,7 +113,9 @@ The resulting x86_64 Mach-O object has no undefined symbols. Linked into a
 private dylib, its Swift function returned `0.375` and `-9.5` unchanged to a
 compiled caller under `macho-run` (chained and classic fixups, exit 73).
 That scalar function needs no guest Swift runtime. The pinned source tree's
-`libswiftCore.dylib` is a Git LFS pointer, not an installed runtime.
+`libswiftCore.dylib` is a Git LFS pointer. The [separately inspected LFS
+object](../research/logic-swiftui-contract.md#darwin-swift-core-runtime) is
+a Mach-O dylib, not an installed runtime.
 
 The [Swift Cocoa example](../../tests/fixtures/hello-app/HelloApp.swift)
 parses with this compiler. Building an Intel macOS object with only Darling's

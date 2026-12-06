@@ -21,6 +21,7 @@
 #include <logic_compat/runtime/launch.hpp>
 #include <logic_compat/security/image.hpp>
 #include <logic_compat/service_management/image.hpp>
+#include <logic_compat/swiftui/unit_point.hpp>
 
 #include <algorithm>
 #include <array>
@@ -482,6 +483,8 @@ struct Tables
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security::image(),
             service_management::image(),
+            macho::HostImage{"/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI",
+                             swiftui_symbols},
             application_services::image(),
             macho::HostImage{"/System/Library/Frameworks/SystemConfiguration.framework/Versions/A/"
                              "SystemConfiguration",
@@ -584,6 +587,8 @@ struct Tables
         function("_IOPMCopyAssertionsByProcess", &iopm_copy_assertions_by_process)};
     const std::array<macho::HostSymbol, 1> system_configuration{
         function("_SCDynamicStoreCopyConsoleUser", &sc_dynamic_store_copy_console_user)};
+    const std::array<macho::HostSymbol, 1> swiftui_symbols{
+        function("_$s7SwiftUI9UnitPointV6centerACvgZ", &swiftui::unit_point_center)};
     ::id const uti_application = retained_string("com.apple.application");
     ::id const uti_bundle = retained_string("com.apple.bundle");
     ::id const uti_png = retained_string("public.png");

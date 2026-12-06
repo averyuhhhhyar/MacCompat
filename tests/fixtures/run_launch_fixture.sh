@@ -14,6 +14,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
 mkdir "$scratch/stubs"
 "$stub_writer" --stubs "$scratch/stubs"
+"$clang" -target x86_64-apple-macos13 -c "$fixtures/swiftui-unitpoint/guest-caller.s" \
+    -o "$scratch/center.o"
 "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_iokit_app.c" -o "$scratch/iokit.o"
 "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
@@ -260,6 +262,12 @@ effective_uid=$(id -u)
 for fixups in -fixup_chains -no_fixup_chains; do
     name=valid$fixups
     build "$name" "$fixups" standalone
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/$name/Center" "$scratch/center.o" "$scratch/stubs/SwiftUI.tbd" \
+        "$scratch/stubs/libSystem.B.dylib.tbd"
+    expect 0 "$launcher" "$scratch/$name/Center"
+    grep -F 'guest main returned 0' "$scratch/log"
+    echo "SwiftUI ($fixups): framework getter returned center in both registers"
     app=$scratch/$name/LaunchApp
     expect 0 "$launcher" "$app"
     grep -F 'guest main returned 0' "$scratch/log"

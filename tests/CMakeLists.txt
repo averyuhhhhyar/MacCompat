@@ -58,6 +58,14 @@ add_runtime_fixture(corefoundation.preferences run_cf_preferences_fixture.sh)
 add_runtime_fixture(corefoundation.bundle-info run_cf_bundle_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(coredata.descriptors run_core_data_descriptors_fixture.sh)
 add_runtime_fixture(coreservices.uti run_core_services_uti_fixture.sh)
+set(LOGIC_FIXTURE_SWIFT_STDLIB "" CACHE PATH
+    "Directory containing Darwin Swift standard-library module interfaces for the SwiftUI guest fixture")
+if(LOGIC_FIXTURE_SWIFT_STDLIB)
+    find_program(LOGIC_FIXTURE_SWIFT_FRONTEND NAMES swift-frontend REQUIRED)
+    add_runtime_fixture(swiftui.unitpoint-center swiftui-unitpoint/test.sh
+        "$<TARGET_FILE:macho-inspect>" "${LOGIC_FIXTURE_SWIFT_FRONTEND}"
+        "${LOGIC_FIXTURE_SWIFT_STDLIB}")
+endif()
 if(LOGIC_GNUSTEP_URLSESSION)
     add_runtime_fixture(foundation.urlsession run_urlsession_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 endif()

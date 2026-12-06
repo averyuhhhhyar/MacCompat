@@ -26,6 +26,7 @@ docs/         Architecture, setup, and compatibility research
 | `platform/elf` | `logic_elf` | Native shared-library symbol lookup and ELF export enumeration |
 | `platform/x11` | `logic_x11_input_idle`, `logic_x11_keyboard` | X11 keyboard snapshots and change events; input-idle query with optional XScreenSaver support |
 | `compat/darwin` | `logic_darwin` | Host-backed Darwin process, descriptor, and stream adapters with guest errno |
+| `compat/swiftui` | `logic_swiftui` | Intel `UnitPoint.center` value getter; the runtime registers its Swift ABI name in the SwiftUI host image |
 | `compat/bundle` | `logic_bundle` | Bounded executable-bundle metadata shared by the launcher and AppKit |
 | `compat/corefoundation` | `logic_cf_encoding`, `logic_corefoundation_build` | Standalone string-encoding conversions; GNUstep-backed guest bundle dictionaries and preferences |
 | `compat/coredata` | `logic_coredata_build` | Core Data descriptor classes and their class handles |

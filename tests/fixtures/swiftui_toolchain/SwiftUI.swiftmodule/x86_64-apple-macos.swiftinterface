@@ -1,0 +1,11 @@
+// swift-interface-format-version: 1.0
+// swift-compiler-version: Swift version 6.3.3 (swift-6.3.3-RELEASE)
+// swift-module-flags: -target x86_64-apple-macosx13.0 -O -enable-library-evolution -module-name SwiftUI
+// SPDX-License-Identifier: GPL-3.0-or-later
+import Swift
+
+@frozen public struct UnitPoint {
+    public let x: Swift.Double
+    public let y: Swift.Double
+    public static var center: SwiftUI.UnitPoint { get }
+}

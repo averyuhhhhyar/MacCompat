@@ -1420,6 +1420,14 @@ llvm-objdump-21 --macho --arch=x86_64 --chained-fixups \
     "$app/Contents/Frameworks/MASwiftUtilities.framework/Versions/A/MASwiftUtilities"
 ```
 
+With the [one-getter SwiftUI host image](logic-swiftui-contract.md), the same
+unmodified Intel main and frameworks get one dependency further. The GCC
+Debug launcher reports `MASwiftUtilities: missing dependency
+/usr/lib/swift/libswiftCore.dylib` and exits 1. Discovery still precedes
+binding: this run did not execute any initializer or SwiftUI call. Comparing
+the generated framework stub with the utility's imports leaves 87 of 88
+strong SwiftUI names unresolved.
+
 **Static inventory:** all 49 binaries at the top level of `Contents/Frameworks`
 were inspected. Following load commands from the Intel main by bundled install
 name reaches all 46 frameworks; the three standalone dylibs are not on those
@@ -1569,12 +1577,12 @@ APIs run at startup or which providers are loaded later.
 - [x] Read the unmodified universal executable in graph discovery and
   [inventory the linked app frameworks and host import gaps](#logic-dependency-discovery-on-linux).
 - [ ] Resolve the system dependencies and bind the graph within a bounded
-  memory budget. Discovery currently stops at SwiftUI; linking and runtime
+  memory budget. Discovery currently stops at `libswiftCore.dylib`; linking and runtime
   compatibility have not been established.
 - [ ] Verify Objective-C registration, initializers, `LC_MAIN` and
   `NSApplicationMain` for Logic. The main contains `__init_offsets` and Swift
   metadata; the current Objective-C adapter rejects Swift class metadata,
-  and there is no Swift runtime or SwiftUI provider. Darwin process and
+  and there is no guest Swift core runtime. SwiftUI exports one value getter. Darwin process and
   thread behavior, guest unwinding and dynamic image loading also remain
   incomplete; see the [defect ledger](../../DEFECTS.md).
 - [ ] Identify the APIs used to open and render Logic's first window and
