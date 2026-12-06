@@ -52,6 +52,14 @@ for kind in weak strong; do
     if [ "$kind" = weak ]; then
         "$objdump" --macho --weak-bind "$provider" >"$scratch/weak-table"
         grep -E '^__DATA +__la_symbol_ptr +0x[[:xdigit:]]+ +pointer +0 +_replaceable$' "$scratch/weak-table"
+        slot=$(awk '$NF == "_replaceable" {print $3}' "$scratch/weak-table")
+        "$objdump" --macho --rebase "$provider" >"$scratch/rebase-table"
+        awk -v slot="$slot" '
+            $1 == "__DATA" && $2 == "__la_symbol_ptr" && $3 == slot && $4 == "pointer" {
+                print; found = 1
+            }
+            END { exit !found }
+        ' "$scratch/rebase-table"
         run_client 1 'libProvider.dylib: weak-definition coalescing (dyld-info weak binds) is unsupported'
     else
         run_client 41 'guest main returned 41'
