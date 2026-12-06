@@ -104,6 +104,26 @@ fixups. The optional logging benchmark ran on both compilers; the alternate
 `std::format` Release build passed both logging tests on each. The compile
 commands retained `-Wall -Wextra -Wpedantic -Werror` and `-std=c++23` for C++.
 
+The Clang TSan suite also passed 43/43 with its resource directory named
+`LLVM, 21`. Before the rpath fix, configuration succeeded but both `macho-inspect`
+and libobjc2 failed to link: the linker treated the part after the comma as an
+input file. To reproduce with the [guest and GUI fixture tools](../../CONTRIBUTING.md#build-and-check) on `PATH`:
+
+```sh
+scratch=$(mktemp -d)
+resource="$scratch/LLVM, 21"
+ln -s "$(clang-21 -print-resource-dir)" "$resource"
+cmake --preset tsan -B "$scratch/build" -DCMAKE_C_COMPILER=clang-21 -DCMAKE_CXX_COMPILER=clang++-21 \
+    "-DCMAKE_C_FLAGS=-resource-dir=\"$resource\"" "-DCMAKE_CXX_FLAGS=-resource-dir=\"$resource\"" \
+    -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+cmake --build "$scratch/build" -j4
+readelf -d "$scratch/build/bin/macho-inspect" "$scratch/build/gnustep/lib/libobjc.so.4.6" | grep RUNPATH
+xvfb-run -a ctest --test-dir "$scratch/build" --output-on-failure
+```
+
+Both `RUNPATH` entries contained the full `LLVM, 21/lib/linux` directory; with
+`LD_LIBRARY_PATH` unset, `ldd` resolved the same `libclang_rt.tsan-x86_64.so` there for both.
+
 ### C++23 modernization checkpoint
 
 The presets select GCC, not a numerical GCC version. For this pass,

@@ -61,7 +61,7 @@ if(LOGIC_GNUSTEP)
         # retain/release handoff when Foundation objects cross threads.
         set(tsan_runtime_link "-ltsan")
         if(logic_clang_tsan)
-            set(tsan_runtime_link "\"${logic_clang_tsan}\" -Wl,-rpath,\"${logic_tsan_dir}\"")
+            set(tsan_runtime_link "\"${logic_clang_tsan}\" \"${logic_tsan_rpath}\"")
         endif()
         list(APPEND libobjc_sanitizer_flags
             "-DCMAKE_OBJCXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
