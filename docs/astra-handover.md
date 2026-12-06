@@ -32,6 +32,14 @@ the retained integration commit `4ce3fdcb9a21ec1661768e1ec820477cba8c98a8`
 returned findings on ICNS decoding and resource opening, loader metadata
 accounting and the pinned-source probe. The matrix above predates their fixes.
 
+The later checkpoint `ccee164b55c1d0140f473abe1f59cf6badec7717` passed
+**45/45 CTests, no skips** in GCC Debug (45.91 s), ASan+UBSan (67.32 s)
+and TSan (105.85 s). The compiled large graph still returned 73 and both
+SwiftUI controls still passed in each profile. This includes the Hello App,
+mixed ARC/MRC regression, `pow`, and the CoreFoundation and classification
+changes for KeyCastr. It still uses the original loader and icon inputs
+listed above; their follow-up reviews are a separate checkpoint.
+
 The [Hello App example](../README.md#try-hello-app-on-your-desktop) reached
 `LC_MAIN` with the original launcher, but GNUstep then displayed an exception
 for the missing `-[NSApplication setActivationPolicy:]`. The Regular request
@@ -672,10 +680,10 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 1. [Sloth](research/independent-gui-app.md#sloth-after-the-mach-time-exports)
    stops at Sparkle's `_objc_exception_throw`. Use the unwind milestone
    in item 3 before treating that symbol as supported.
-   [KeyCastr](research/independent-gui-app.md#keycastr-after-double-classification)
-   binds Sparkle's CoreFoundation stream class, array reads, and double
-   classification and now stops at the libSystem queue QoS attribute call.
-   Check queue, block and QoS behavior beyond the main-queue subset.
+   [KeyCastr](research/independent-gui-app.md#keycastr-after-private-serial-queues)
+   now stops at the same libobjc export after binding the queue QoS attribute
+   and creation calls. The queue fixture checks serial work and ARC
+   ownership; the original app has not executed those calls.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one

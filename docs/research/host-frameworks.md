@@ -610,6 +610,28 @@ guest constructor and a bind to the last word at byte offset 56. A
 separate invocation calls the failure handler and verifies `SIGABRT`
 with core dumps disabled for the fixture process only.
 
+## libSystem private serial queues
+
+Intel Sparkle passes `NULL`, QoS `0x19` (user initiated) and relative
+priority `0` to `dispatch_queue_attr_make_with_qos_class`. It then retains
+the attribute as a +0 ARC return and releases the queue returned by
+`dispatch_queue_create` as a +1 object. Darling's pinned
+[`dispatch/queue.h`](https://github.com/darlinghq/darling-libdispatch/blob/820e37e0e7937d8649e384bf5804f34365ae3646/dispatch/queue.h#L897-L958)
+and [`os/object.h`](https://github.com/darlinghq/darling-libdispatch/blob/820e37e0e7937d8649e384bf5804f34365ae3646/os/object.h#L142-L148)
+describe the contract (Apache-2.0). The vendored Linux libdispatch implements
+the queue behavior. A native probe obtained QoS `0x19`, relative priority
+`0`, and two ordered callbacks on worker threads.
+
+The guest bridge holds native queue attributes and owned queues in
+Objective-C objects. Private `dispatch_async` callbacks run with
+an autorelease pool, and can submit work back to the main queue. The
+compiled `libsystem.dispatch` fixture verifies FIFO worker callbacks,
+main-queue completion, and ARC release of attribute and queue objects.
+This subset does not expose global queues, guest concurrent queue
+attributes, synchronous submission, or delayed work on private queues.
+It does not establish macOS kernel scheduling equivalence. No additional
+Darling code was imported.
+
 ## libSystem main-queue dispatch
 
 The explicit libSystem image supplies the Intel main-queue and timer

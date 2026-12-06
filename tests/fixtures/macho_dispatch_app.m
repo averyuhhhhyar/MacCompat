@@ -21,6 +21,8 @@ __attribute__((objc_root_class))
 
 extern struct DispatchQueue _dispatch_main_q;
 extern const struct DispatchType _dispatch_source_type_timer;
+extern id dispatch_queue_attr_make_with_qos_class(id attr, unsigned qos, int relative_priority);
+extern id dispatch_queue_create(const char* label, id attr) __attribute__((ns_returns_retained));
 extern void dispatch_async(id queue, void (^block)(void));
 extern void dispatch_after(unsigned long long when, id queue, void (^block)(void));
 extern void dispatch_once(long* predicate, void (^block)(void));
@@ -79,6 +81,46 @@ static void increment(void* value)
 static void service_run_loop(void)
 {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+}
+
+static int check_private_queue(id main_queue)
+{
+    __weak id weak_attr;
+    id queue;
+    @autoreleasepool
+    {
+        // Sparkle requests this QoS on a serial queue.
+        id attr = dispatch_queue_attr_make_with_qos_class(0, 0x19, 0);
+        if (!attr)
+        {
+            return 0;
+        }
+        weak_attr = attr;
+        queue = dispatch_queue_create("org.maccompat.fixture.serial", attr);
+    }
+    if (weak_attr || !queue)
+    {
+        return 0;
+    }
+
+    __block int worker_order = 0;
+    __block int main_result = 0;
+    __weak id weak_queue = queue;
+    dispatch_async(queue, ^{
+      worker_order = [NSThread isMainThread] ? -1 : 1;
+    });
+    dispatch_async(queue, ^{
+      const int worker_ok = worker_order == 1 && ![NSThread isMainThread];
+      dispatch_async(main_queue, ^{
+        main_result = worker_ok && [NSThread isMainThread] ? 1 : -1;
+      });
+    });
+    queue = 0;
+    for (unsigned i = 0; i < 100 && !main_result; ++i)
+    {
+        service_run_loop();
+    }
+    return !weak_queue && main_result == 1;
 }
 
 int main(void)
@@ -196,6 +238,10 @@ int main(void)
     }
     dispatch_source_cancel(timer);
     service_run_loop();
+    if (!check_private_queue(queue))
+    {
+        return 8;
+    }
     return !checks->failed && checks->order == 3 && checks->worker == 1 && checks->after == 1 &&
                    checks->fires == 1
                ? 0

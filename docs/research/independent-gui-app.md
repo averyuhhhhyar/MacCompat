@@ -1036,6 +1036,23 @@ Sparkle: missing strong import _dispatch_queue_attr_make_with_qos_class from hos
 This run exited 1 before `LC_MAIN`. No Sparkle queue was created and no
 KeyCastr window or overlay appeared.
 
+### KeyCastr after private serial queues
+
+At Intel address `0x3d2d4`, Sparkle asks for serial queue attributes with
+QoS `0x19` and relative priority `0`, retains the result with ARC, then
+passes it to `dispatch_queue_create` for its Markdown release-note loader.
+The [private-queue fixture](host-frameworks.md#libsystem-private-serial-queues)
+verifies attribute and queue ownership and callback ordering.
+
+Unmodified KeyCastr under Xvfb now binds past both queue imports and exits
+1 before `LC_MAIN` at:
+
+```text
+Sparkle: missing strong import _objc_exception_throw from host image /usr/lib/libobjc.A.dylib
+```
+
+The queue callbacks ran only in the fixture. KeyCastr did not open a window.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,

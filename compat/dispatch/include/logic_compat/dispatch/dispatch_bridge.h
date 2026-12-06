@@ -4,6 +4,12 @@
 #include <stdint.h>
 #include <time.h>
 
+#ifdef __OBJC__
+typedef id LogicCompatDispatchAttribute;
+#else
+typedef const void* LogicCompatDispatchAttribute;
+#endif
+
 #ifdef __cplusplus
 extern "C"
 {
@@ -12,6 +18,10 @@ extern "C"
     void logic_compat_dispatch_prepare(void);
     const void* logic_compat_dispatch_main_queue(void);
     const void* logic_compat_dispatch_timer_type(void);
+    LogicCompatDispatchAttribute
+    logic_compat_dispatch_queue_attr_make_with_qos_class(const void* attr, unsigned qos,
+                                                         int relative_priority);
+    void* logic_compat_dispatch_queue_create(const char* label, const void* attr);
     void logic_compat_dispatch_async(const void* queue, const void* block);
     void logic_compat_dispatch_after(uint64_t when, const void* queue, const void* block);
     void logic_compat_dispatch_once(intptr_t* predicate, const void* block);

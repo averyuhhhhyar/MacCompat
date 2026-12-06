@@ -19,5 +19,5 @@ for fixups in -fixup_chains -no_fixup_chains; do
         -o "$scratch/Dispatch" "$scratch/dispatch.o" "$scratch/stubs/Foundation.tbd" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     env -u DISPLAY "$launcher" "$scratch/Dispatch"
-    echo "Dispatch ($fixups): main queue FIFO, worker submission, once and timer lifetimes verified"
+    echo "Dispatch ($fixups): main and private serial queue ordering, ARC lifetimes, once and timers verified"
 done

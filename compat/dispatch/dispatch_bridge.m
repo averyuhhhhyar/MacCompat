@@ -92,6 +92,83 @@ const void* logic_compat_dispatch_timer_type(void)
     return DISPATCH_SOURCE_TYPE_TIMER;
 }
 
+@interface LogicCompatDispatchQueueAttributes : NSObject
+@property(nonatomic, readonly) dispatch_queue_attr_t attributes;
+- (instancetype)initWithAttributes:(dispatch_queue_attr_t)attributes;
+@end
+
+@implementation LogicCompatDispatchQueueAttributes
+- (instancetype)initWithAttributes:(dispatch_queue_attr_t)attributes
+{
+    if ((self = [super init]))
+    {
+        // The native attributes are immutable entries in libdispatch's static table.
+        _attributes = attributes;
+    }
+    return self;
+}
+@end
+
+@interface LogicCompatDispatchQueue : NSObject
+@property(nonatomic, readonly) dispatch_queue_t queue;
+- (instancetype)initWithLabel:(const char*)label attributes:(dispatch_queue_attr_t)attributes;
+@end
+
+@implementation LogicCompatDispatchQueue
+- (instancetype)initWithLabel:(const char*)label attributes:(dispatch_queue_attr_t)attributes
+{
+    if ((self = [super init]))
+    {
+        _queue = dispatch_queue_create(label, attributes);
+        if (!_queue)
+        {
+            return nil;
+        }
+    }
+    return self;
+}
+
+- (void)dealloc
+{
+    if (_queue)
+    {
+        dispatch_release(_queue);
+    }
+}
+@end
+
+id logic_compat_dispatch_queue_attr_make_with_qos_class(const void* attr, unsigned qos,
+                                                        int relative_priority)
+{
+    LogicCompatDispatchQueueAttributes* old = (__bridge LogicCompatDispatchQueueAttributes*)attr;
+    if (old && ![old isKindOfClass:[LogicCompatDispatchQueueAttributes class]])
+    {
+        return nil;
+    }
+    const dispatch_queue_attr_t existing = old.attributes;
+    const dispatch_queue_attr_t attributes =
+        dispatch_queue_attr_make_with_qos_class(existing, qos, relative_priority);
+    if (attributes == existing)
+    {
+        return old;
+    }
+    // The guest expects a +0 Objective-C result, not a native dispatch pointer.
+    return [[LogicCompatDispatchQueueAttributes alloc] initWithAttributes:attributes];
+}
+
+void* logic_compat_dispatch_queue_create(const char* label, const void* attr)
+{
+    LogicCompatDispatchQueueAttributes* attributes =
+        (__bridge LogicCompatDispatchQueueAttributes*)attr;
+    if (attributes && ![attributes isKindOfClass:[LogicCompatDispatchQueueAttributes class]])
+    {
+        return NULL;
+    }
+    return (__bridge_retained void*)[[LogicCompatDispatchQueue alloc]
+        initWithLabel:label
+           attributes:attributes.attributes];
+}
+
 @interface LogicCompatDispatchTimer : NSObject
 @property(nonatomic, readonly) dispatch_source_t source;
 @end
@@ -147,7 +224,24 @@ void* logic_compat_dispatch_source_create(const void* type, uintptr_t handle, un
 
 void logic_compat_dispatch_async(const void* queue, const void* block)
 {
-    dispatch_async(main_queue(queue), (__bridge dispatch_block_t)block);
+    if (queue == logic_compat_dispatch_main_queue())
+    {
+        dispatch_async(dispatch_get_main_queue(), (__bridge dispatch_block_t)block);
+        return;
+    }
+    LogicCompatDispatchQueue* worker = (__bridge LogicCompatDispatchQueue*)queue;
+    if (![worker isKindOfClass:[LogicCompatDispatchQueue class]])
+    {
+        fputs("logic-compat: dispatch expected a guest queue\n", stderr);
+        abort();
+    }
+    dispatch_block_t callback = (__bridge dispatch_block_t)block;
+    dispatch_async(worker.queue, ^{
+      @autoreleasepool
+      {
+          callback();
+      }
+    });
 }
 
 void logic_compat_dispatch_after(uint64_t when, const void* queue, const void* block)
