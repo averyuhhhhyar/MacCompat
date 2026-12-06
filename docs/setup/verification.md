@@ -55,6 +55,55 @@ touch compat/appkit/gnustep/imageio.m
 
 ## Compiler and editor tools
 
+### Host compiler portability
+
+Supported and tested here: GCC/G++ **15.2.0** and Clang/Clang++ **21.1.8**
+on x86_64 Linux, both with libstdc++ 15 and `-std=c++23`. These are tested
+versions, not hard-coded version cutoffs. Use the [separate build directories](../../CONTRIBUTING.md#build-and-check)
+to select a matching C and C++ driver. The `dev` and sanitizer presets still
+default to GCC. Project warnings apply to both compilers, including C sources.
+
+| Facility | Contract and scope |
+| --- | --- |
+| `__builtin_add_overflow` | `<logic_compat/byte_range.hpp>` requires `__has_builtin(__builtin_add_overflow)`. For two `u64` inputs, both compilers store the low 64 bits and return whether the mathematical sum did not fit. Mach-O rejects carry when checking segment ends and page rounding. The dyld opcode cursor retains its separate, intentional wrapping semantics. [GCC](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Integer-Overflow-Builtins.html) · [Clang](https://clang.llvm.org/docs/LanguageExtensions.html#checked-arithmetic-builtins) |
+| Extended scalar types | `types.hpp` exposes `i128`/`u128` and `f128` only when the target advertises `__SIZEOF_INT128__` or `__SIZEOF_FLOAT128__` respectively. `__extension__` is scoped to the integer aliases. Both compilers passed the size, integer range and binary128 precision checks. |
+| GNU inline assembly | Only the logging benchmark uses the empty `asm volatile` with a `g` input and `memory` clobber to keep a measured operand observable. This is a compiler barrier, not a CPU fence. The x86_64 messenger's register/stack contracts stay in its `.S` file. [GCC](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Extended-Asm.html) · [Clang](https://clang.llvm.org/compatibility.html#inline-assembly) |
+| GNUstep Objective-C | Descriptor and mutex `cleanup` attributes call the cleanup function with the local variable's address on scope exit ([GCC](https://gcc.gnu.org/onlinedocs/gcc-15.2.0/gcc/Common-Variable-Attributes.html), [Clang](https://clang.llvm.org/docs/AttributeReference.html#cleanup)). The NIB reader's `noreturn` error raises an exception or aborts. Clang diagnostic push/pop covers two intentional category overrides. |
+| Guest and test tools | Clang still compiles GNUstep ARC/blocks and the Darwin fixtures regardless of host driver. Weak imports, constructor/section attributes, and `__builtin_os_log_format*` test the compiler's actual Mach-O metadata and argument encoding. The optional libFuzzer entry points live in test sources. |
+
+There are no shared branch prediction, forced inlining, alignment, visibility,
+assume, or unreachable macros. No measured path or ABI contract required them.
+In particular, the byte decoder accepts unaligned input and malformed guest data
+must continue down ordinary checked error paths.
+
+The two x86_64 super-send lookup helpers take libobjc2's own `SEL`. Its
+headers qualify the pointee differently under GCC and Clang; the messenger
+passes the already-registered selector in the same register in either case.
+Release trace/debug functions use standard `[[maybe_unused]]` on parameters
+whose bodies compile out. The logging macros still check format strings and
+do not evaluate disabled arguments.
+
+With GNUstep enabled, TSan must be usable both by the host executable and by
+build tools that load the instrumented `libobjc2`. A Clang link probe records
+the shared compiler-rt library the host linker selects and uses that single
+runtime, rather than loading both LLVM and GNU TSan into the same process.
+GCC continues to use `libtsan`. ASan+UBSan runs used leak detection and
+`UBSAN_OPTIONS=halt_on_error=1`. On this Ubuntu host, unsetting
+`DEBUGINFOD_URLS` kept `llvm-symbolizer-21` from crashing on a remote debug
+file lookup; local symbolization and the existing font-cache suppressions
+remained active.
+
+| Full CTest suite (Xvfb, guest fixtures enabled) | Debug | Release | ASan+UBSan | TSan |
+| --- | ---: | ---: | ---: | ---: |
+| GCC 15.2.0 | 43/43 | 43/43 | 43/43 | 43/43 |
+| Clang 21.1.8 | 43/43 | 43/43 | 43/43 | 43/43 |
+
+No tests skipped. Both builds generated all 20 guest `.tbd` files byte-for-byte
+identically to `05a15f5`. The executables exercised both chained and legacy
+fixups. The optional logging benchmark ran on both compilers; the alternate
+`std::format` Release build passed both logging tests on each. The compile
+commands retained `-Wall -Wextra -Wpedantic -Werror` and `-std=c++23` for C++.
+
 ### C++23 modernization checkpoint
 
 The presets select GCC, not a numerical GCC version. For this pass,

@@ -20,13 +20,28 @@ cmake --preset tsan && cmake --build --preset tsan && ctest --preset tsan
 Use `cmake --build --preset dev --verbose` for exact compile/link lines. Presets use the
 distribution's `/usr/bin/gcc` and `/usr/bin/g++`; an experimental compiler earlier on `PATH`
 won't change the build. Use an ignored `CMakeUserPresets.json` with its own binary directory
-for a different GCC installation. Keep project targets linked to `logic_options` and
-`logic_warnings`. Dependencies have their own warnings. No default LTO, PCH or unity build.
+for a different compiler installation. GCC remains the compiler of record. To check the
+same targets with Clang, use a separate build directory:
+
+```sh
+cmake --preset dev -B build/clang-dev -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+cmake --build build/clang-dev -j4
+ctest --test-dir build/clang-dev --output-on-failure
+```
+
+For ASan+UBSan, configure with `--preset asan` in `build/clang-asan`, build that directory,
+and run `ctest --preset asan --test-dir build/clang-asan` to use the preset's sanitizer
+error settings. For either compiler, add
+`-DLOGIC_TEST_GUEST_INITIALIZERS=ON` at configure time and run CTest under `xvfb-run`
+to exercise the guest and GUI fixtures. See the
+[compiler audit](docs/setup/verification.md#host-compiler-portability) for tested versions
+and the host/guest compiler boundary. Keep project targets linked to `logic_options`
+and `logic_warnings`. Dependencies have their own warnings. No default LTO, PCH or unity build.
 
 Ninja and CMake are required. ccache is detected; use `ccache --show-stats` to see hits/misses.
 `ccache --clear` affects the user's entire configured cache; reserve it for a diagnosed cache
 problem. For an uncached check set `CCACHE_DISABLE=1` and build in a fresh directory.
-GCC uses mold if the link probe passes, otherwise its default linker.
+The host compiler uses mold if its link probe passes, otherwise its default linker.
 
 For the optional Wayland library on a machine with the [GUI headers](docs/setup/environment.md):
 
@@ -78,6 +93,10 @@ replace GCC's warning policy. Editors can use the shared `.clang-format`,
   `noexcept` only when the entire path supports it. Standard C++23 facilities
   are welcome when supported by the preset compiler **and** its library.
   Allman braces and the checked-in formatter apply throughout.
+- Shared compiler extensions require a documented GCC **and** Clang contract and a
+  feature check for the target. Keep the builtin next to its operation; a portable
+  wrapper need not emulate an unavailable builtin. Use optimization hints only with
+  a measured need or an invariant that holds for every supported input.
 
 ## Numeric types
 

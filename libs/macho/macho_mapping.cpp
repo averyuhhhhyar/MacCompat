@@ -15,7 +15,6 @@
 #include <cerrno>
 #include <cstring>
 #include <iterator>
-#include <limits>
 #include <span>
 #include <system_error>
 #include <unordered_map>
@@ -187,12 +186,10 @@ std::expected<ChainedFixups, ParseError> decode_chained_fixups(Bytes slice, cons
     for (const auto* segment : segments)
     {
         if (segment->virtual_address < previous_end ||
-            segment->virtual_size >
-                std::numeric_limits<std::uint64_t>::max() - segment->virtual_address)
+            add_overflows(segment->virtual_address, segment->virtual_size, previous_end))
         {
             return malformed(0, "chained fixups have overlapping or overflowing segment ranges");
         }
-        previous_end = segment->virtual_address + segment->virtual_size;
     }
     const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
     if (linkedit == image.segments.end() || payload_offset < linkedit->file_offset ||
@@ -586,12 +583,13 @@ detail::ImageStager::stage(const std::vector<std::byte>& bytes, const Inspection
             return reject("unsupported alignment, protection or flags in segment " + segment.name);
         }
         const auto padding = (page_size - segment.virtual_size % page_size) % page_size;
-        const auto available = std::numeric_limits<std::uint64_t>::max() - segment.virtual_address;
-        if (segment.virtual_size > available || padding > available - segment.virtual_size)
+        u64 end;
+        if (add_overflows(segment.virtual_address, segment.virtual_size, end) ||
+            add_overflows(end, padding, end))
         {
             return reject("virtual extent overflows in segment " + segment.name);
         }
-        regions.push_back({&segment, segment.virtual_address + segment.virtual_size + padding});
+        regions.push_back({&segment, end});
     }
     if (regions.empty())
     {

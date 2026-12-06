@@ -15,6 +15,7 @@ See the [monorepo architecture](docs/architecture.md) for module targets,
 include boundaries, and independent builds.
 
 Use GCC/G++ with C++23 support, CMake 4.x (4.4.2 is the project standard), and Ninja.
+Clang is also supported for host C/C++; see the [Clang build instructions](CONTRIBUTING.md#build-and-check).
 On the verified Ubuntu host:
 
 ```sh

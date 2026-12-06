@@ -184,13 +184,11 @@ Decoder::Status Decoder::prepare_layout()
     for (const auto* segment : segments_)
     {
         if (segment->virtual_address < previous_end ||
-            segment->virtual_size >
-                std::numeric_limits<std::uint64_t>::max() - segment->virtual_address)
+            add_overflows(segment->virtual_address, segment->virtual_size, previous_end))
         {
             return fail(ErrorCode::malformed, 0,
                         "dyld-info fixups have overlapping or overflowing segment ranges");
         }
-        previous_end = segment->virtual_address + segment->virtual_size;
     }
     dependency_count_ =
         static_cast<std::size_t>(std::ranges::count_if(image_.dynamic_libraries,

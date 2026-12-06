@@ -421,20 +421,18 @@ void pool_pop(void* token)
 
 extern "C"
 {
-    Imp logic_compat_objc_lookup_super(const detail::Super* super, Sel selector)
+    Imp logic_compat_objc_lookup_super(const detail::Super* super, GnuSel selector)
     {
         objc_super target{gnu(super->receiver), gnu(super->cls)};
-        return reinterpret_cast<Imp>(
-            objc_msg_lookup_super(&target, reinterpret_cast<GnuSel>(selector)));
+        return reinterpret_cast<Imp>(objc_msg_lookup_super(&target, selector));
     }
 
     // The compiler names the class whose method is running, through a
     // rewritten __objc_superrefs slot.
-    Imp logic_compat_objc_lookup_super2(const detail::Super* super, Sel selector)
+    Imp logic_compat_objc_lookup_super2(const detail::Super* super, GnuSel selector)
     {
         objc_super target{gnu(super->receiver), class_getSuperclass(gnu(super->cls))};
-        return reinterpret_cast<Imp>(
-            objc_msg_lookup_super(&target, reinterpret_cast<GnuSel>(selector)));
+        return reinterpret_cast<Imp>(objc_msg_lookup_super(&target, selector));
     }
 }
 

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// GCC-compiled C++ drives the vendored GNUstep Foundation purely through the
+// Host C++ drives the vendored GNUstep Foundation purely through the
 // runtime's C API, which is how the Apple-ABI guest adapter reaches it.
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 

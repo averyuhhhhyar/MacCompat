@@ -417,6 +417,17 @@ TEST(MachOMapping, RejectsUnsupportedLayouts)
     rejects(12, 1, 4);
 }
 
+TEST(MachOMapping, RejectsOverflowFromPageRoundingAlone)
+{
+    auto bytes = image_bytes();
+    put_le(bytes, data + 24, UINT64_MAX - (page - 1), 8);
+    put_le(bytes, data + 32, page - 1, 8);
+    const auto result = map_image(bytes);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code, ErrorCode::unsupported_mapping);
+    EXPECT_EQ(result.error().message, "virtual extent overflows in segment __DATA");
+}
+
 TEST(MachOMapping, AppliesChainedRebasesBeforeSealingReadOnlyPages)
 {
     using logic_compat::macho::MappingMode;

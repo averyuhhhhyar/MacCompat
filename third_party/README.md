@@ -136,8 +136,8 @@ download the package.
 
 **Build:** with `LOGIC_GNUSTEP=ON` (the default) `third_party/CMakeLists.txt` builds libobjc2,
 libdispatch, gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as
-imported shared libraries. GCC builds the project-owned C/C++ targets. Clang builds the
-Objective-C bridges and vendored GNUstep stack (the host GCC has no `cc1obj`).
+imported shared libraries. GCC (the preset default) or Clang builds project-owned C/C++ targets.
+Clang builds the Objective-C bridges and vendored GNUstep stack (the host GCC has no `cc1obj`).
 Prerequisites: clang and clang++ (18 or later is
 searched for; 21.1.8 used), GNU make, and development files for libffi, ICU, libxml2, GMP and
 zlib. GNUstep Base is configured with zeroconf, XSLT, its built-in dispatch integration,

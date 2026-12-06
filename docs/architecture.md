@@ -91,8 +91,8 @@ in the table on the command line.
   registration and `macho-run`. Native X11 targets can still be built
   by enabling `LOGIC_BUILD_X11`.
 - The Objective-C glue targets use Clang and the locally built vendored
-  GNUstep libraries. GCC builds the C/C++ targets. SDL remains unused by
-  the compatibility runtime.
+  GNUstep libraries. Host C/C++ targets use GCC by default and also build
+  with Clang. SDL remains unused by the compatibility runtime.
 
 Module unit tests and fuzz harnesses live with their libraries.
 `bundle-metadata.unit` verifies the bundle parser without the launcher,

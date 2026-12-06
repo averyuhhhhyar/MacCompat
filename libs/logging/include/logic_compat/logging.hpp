@@ -45,21 +45,21 @@ enum class LogLevel : unsigned char
 void initialize_logging();
 void set_log_level(LogLevel level);
 
-template <typename... Args> void log_trace(checked_format_string<Args...> format, Args&&... args)
+template <typename... Args>
+void log_trace([[maybe_unused]] checked_format_string<Args...> format,
+               [[maybe_unused]] Args&&... args)
 {
 #if SPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_TRACE
     spdlog::trace(format, std::forward<Args>(args)...);
-#else
-    (void)format;
 #endif
 }
 
-template <typename... Args> void log_debug(checked_format_string<Args...> format, Args&&... args)
+template <typename... Args>
+void log_debug([[maybe_unused]] checked_format_string<Args...> format,
+               [[maybe_unused]] Args&&... args)
 {
 #if SPDLOG_ACTIVE_LEVEL <= SPDLOG_LEVEL_DEBUG
     spdlog::debug(format, std::forward<Args>(args)...);
-#else
-    (void)format;
 #endif
 }
 

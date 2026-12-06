@@ -1,11 +1,11 @@
 # Keep sanitizer coverage of native third-party targets without project warning flags.
 if(LOGIC_SANITIZER)
     add_compile_options(-O1 -g "-fsanitize=${LOGIC_SANITIZER}" -fno-omit-frame-pointer)
-    add_link_options("-fsanitize=${LOGIC_SANITIZER}")
+    add_link_options("-fsanitize=${LOGIC_SANITIZER}" ${logic_tsan_link_options})
 else()
     add_compile_definitions("$<$<CONFIG:Debug>:_GLIBCXX_ASSERTIONS>")
 endif()
-if(GCC_CAN_LINK_WITH_MOLD)
+if(LOGIC_CAN_LINK_WITH_MOLD)
     add_link_options(-fuse-ld=mold)
 endif()
 
@@ -59,9 +59,13 @@ if(LOGIC_GNUSTEP)
     if(LOGIC_SANITIZER STREQUAL "thread")
         # arc.mm is libobjc2's Objective-C++ unit. TSan must see its atomic
         # retain/release handoff when Foundation objects cross threads.
+        set(tsan_runtime_link "-ltsan")
+        if(logic_clang_tsan)
+            set(tsan_runtime_link "\"${logic_clang_tsan}\" -Wl,-rpath,\"${logic_tsan_dir}\"")
+        endif()
         list(APPEND libobjc_sanitizer_flags
             "-DCMAKE_OBJCXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
-            "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--push-state,--no-as-needed -ltsan -Wl,--pop-state")
+            "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--push-state,--no-as-needed ${tsan_runtime_link} -Wl,--pop-state")
     endif()
     ExternalProject_Add(vendored_libobjc2
         SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2"
