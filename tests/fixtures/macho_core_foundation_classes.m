@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 __attribute__((objc_root_class))
 @interface NSObject
++ (instancetype)alloc;
 + (Class)class;
+- (instancetype)init;
 - (signed char)isKindOfClass:(Class)classObject;
 @end
 
@@ -13,6 +15,7 @@ __attribute__((objc_root_class))
 
 @interface NSMutableArray : NSArray
 - (void)addObject:(id)object;
+- (void)removeLastObject;
 @end
 
 @interface NSDictionary : NSObject
@@ -62,6 +65,8 @@ extern NSString* const kCFBundleIdentifierKey;
 extern NSString* const kCFBundleNameKey;
 extern NSString* const kCFBundleVersionKey;
 extern unsigned char CFBooleanGetValue(const void* value);
+extern long CFArrayGetCount(const void* array);
+extern const void* CFArrayGetValueAtIndex(const void* array, long index);
 extern unsigned int CFStringConvertIANACharSetNameToEncoding(const void* name);
 extern unsigned long CFStringConvertEncodingToNSStringEncoding(unsigned int encoding);
 
@@ -113,6 +118,57 @@ static int check_string_encodings(void)
 }
 
 static int initialized;
+static int deallocated_elements;
+
+@interface BorrowedArrayElement : NSObject
+@end
+
+@implementation BorrowedArrayElement
+- (void)dealloc
+{
+    ++deallocated_elements;
+}
+@end
+
+static int check_array_reads(void)
+{
+    @autoreleasepool
+    {
+        __attribute__((objc_precise_lifetime)) NSMutableArray* values =
+            [NSMutableArray arrayWithObjects:0 count:0];
+        const void* array = (__bridge const void*)values;
+        if (CFArrayGetCount(array) != 0 || CFArrayGetCount((__bridge const void*)__NSArray0__) != 0)
+        {
+            return 0;
+        }
+
+        BorrowedArrayElement* element = [[BorrowedArrayElement alloc] init];
+        [values addObject:element];
+        [values addObject:__NSDictionary0__];
+        if (CFArrayGetCount(array) != 2 ||
+            CFArrayGetValueAtIndex(array, 0) != (__bridge const void*)element ||
+            CFArrayGetValueAtIndex(array, 1) != (__bridge const void*)__NSDictionary0__)
+        {
+            return 0;
+        }
+        element = 0;
+        if (deallocated_elements != 0)
+        {
+            return 0;
+        }
+        [values removeLastObject];
+        if (CFArrayGetCount(array) != 1)
+        {
+            return 0;
+        }
+        [values removeLastObject];
+        if (CFArrayGetCount(array) != 0)
+        {
+            return 0;
+        }
+    }
+    return deallocated_elements == 1;
+}
 
 static int check_file_stream(const char* path, const char* missing_path)
 {
@@ -214,6 +270,10 @@ int main(int argc, const char** argv)
         if (argc != 3 || !check_file_stream(argv[1], argv[2]))
         {
             return 6;
+        }
+        if (!check_array_reads())
+        {
+            return 7;
         }
     }
     return 0;

@@ -527,6 +527,19 @@ other special descriptors, or provide guest `open(O_SYMLINK)`.
 and checks their metadata, independent unchanged-ID sentinels,
 preserved guest errno and invalid descriptors in both fixup formats.
 
+## CoreFoundation array reads
+
+Darling's pinned [Apple-origin `CFArray.c`](https://github.com/darlinghq/darling-corefoundation/blob/5e72ecad5758ed2cd78338312e0e88760fb31e27/CFArray.c#L552-L596)
+(APSL 2.0) dispatches Objective-C arrays to `count` and `objectAtIndex:`.
+The bridge reuses those methods on GNUstep `NSArray` and its subclasses;
+the index and returned count use Darwin's signed LP64 `CFIndex`. The returned
+element is borrowed. The compiled `corefoundation.classes` fixture checks
+the empty singleton, mutable counts after insertion and removal, object
+identity and deallocation after removing the last owner, in both fixup
+formats. The subset has no native `CFArray` storage or callback implementation.
+Invalid or out-of-range arguments are outside the tested contract. No
+Darling source was copied.
+
 ## libSystem double-precision power
 
 The Intel GNUstep Calculator build imports `_pow` from libSystem for a

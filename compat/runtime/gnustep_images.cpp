@@ -272,6 +272,16 @@ const std::uint8_t* cf_data_bytes(::id data)
     return data ? message<const std::uint8_t*>(data, "bytes") : nullptr;
 }
 
+long cf_array_count(::id array)
+{
+    return static_cast<long>(message<unsigned long>(array, "count"));
+}
+
+const void* cf_array_value_at_index(::id array, long index)
+{
+    return message<::id>(array, "objectAtIndex:", static_cast<unsigned long>(index));
+}
+
 long cf_error_code(::id error)
 {
     return message<long>(error, "code");
@@ -443,6 +453,8 @@ struct Tables
         core_foundation.push_back(
             function("_CFBundleCopyInfoDictionaryInDirectory",
                      &logic_compat_cf_bundle_copy_info_dictionary_in_directory));
+        core_foundation.push_back(function("_CFArrayGetCount", &cf_array_count));
+        core_foundation.push_back(function("_CFArrayGetValueAtIndex", &cf_array_value_at_index));
         append_core_foundation_classes(core_foundation);
         append_class(core_data, "_OBJC_CLASS_$_NSPropertyDescription",
                      "_OBJC_METACLASS_$_NSPropertyDescription",

@@ -36,5 +36,5 @@ for fixups in -fixup_chains -no_fixup_chains; do
         exit 1
     fi
     env -u DISPLAY "$launcher" "$scratch/Collections" "$scratch/input" "$scratch/missing-input"
-    echo "CoreFoundation ($fixups): class identity, file stream, collection slots, bundle keys and booleans verified"
+    echo "CoreFoundation ($fixups): file stream, array identity and ownership, bundle keys and booleans verified"
 done

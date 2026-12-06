@@ -1004,6 +1004,23 @@ No KeyCastr stream read or update verification ran. The test uses the
 Objective-C stream methods directly and does not establish CFReadStream
 toll-free bridging.
 
+### KeyCastr after the read-only CoreFoundation array calls
+
+`CFArrayGetCount` and `CFArrayGetValueAtIndex` now expose count and borrowed
+element lookup for Foundation-backed arrays. Sparkle uses the pair to check
+for one item and retain it from the array returned by its legacy DSA key
+import. The compiled fixture verifies immutable and mutable array counts,
+the exact returned object, and that the array's element is destroyed once
+its owner releases it. No Security import or signature behavior is implied.
+
+The unmodified KeyCastr release under Xvfb advanced to libSystem:
+
+```text
+Sparkle: missing strong import ___fpclassifyd from host image /usr/lib/libSystem.B.dylib
+```
+
+It exited 1 before `LC_MAIN`.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
