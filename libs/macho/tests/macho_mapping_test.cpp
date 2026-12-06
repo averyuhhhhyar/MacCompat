@@ -1486,7 +1486,7 @@ TEST_F(MachOGraph, DirectProviderWithoutTrieOrReexportsRemainsUnsupported)
     EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding);
 }
 
-TEST_F(MachOGraph, TrieLessLegacyExportBlocksLookupInLaterReexportSibling)
+TEST_F(MachOGraph, OnlyMatchingPublicLegacyDefinitionsBlockALaterReexportSibling)
 {
     write_umbrella_consumer();
     auto umbrella = binding_provider(false);
@@ -1496,26 +1496,55 @@ TEST_F(MachOGraph, TrieLessLegacyExportBlocksLookupInLaterReexportSibling)
     write("leaf", binding_provider(true));
 
     auto legacy = binding_provider(false);
-    // Replace the padded export trie command with LC_SYMTAB and one external absolute _first.
+    // Replace the padded export trie command with LC_SYMTAB and one nlist_64 record.
     constexpr auto command = first_library + dylib_command_size;
     constexpr auto symbol = fixup_payload + 208;
     constexpr auto strings = symbol + 16;
-    constexpr char names[] = "\0_first";
+    constexpr char names[] = "\0_first\0_first_suffix";
     put_le(legacy, command, 0x02);
     put_le(legacy, command + 8, symbol);
     put_le(legacy, command + 12, 1);
     put_le(legacy, command + 16, strings);
     put_le(legacy, command + 20, sizeof(names));
-    put_le(legacy, symbol, 1);
-    put_le(legacy, symbol + 4, 0x03, 1); // N_ABS | N_EXT
-    put_le(legacy, symbol + 8, 42, 8);
     std::memcpy(legacy.data() + strings, names, sizeof(names));
-    write("legacy", legacy);
 
-    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
-    ASSERT_FALSE(bound);
-    EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding);
-    EXPECT_NE(bound.error().message.find("legacy symbol table for _first"), std::string::npos);
+    struct Case
+    {
+        const char* description;
+        unsigned type;
+        unsigned string_index;
+        bool shadows;
+    };
+    for (const auto& [description, type, string_index, shadows] :
+         {Case{"undefined _first", 0x01, 1, false}, Case{"local absolute _first", 0x02, 1, false},
+          Case{"private external _first", 0x13, 1, false}, Case{"debug _first", 0x83, 1, false},
+          Case{"public _first_suffix", 0x03, 8, false},
+          Case{"public absolute _first", 0x03, 1, true},
+          Case{"public indirect _first", 0x0b, 1, true}})
+    {
+        SCOPED_TRACE(description);
+        put_le(legacy, symbol, string_index);
+        put_le(legacy, symbol + 4, type, 1);
+        put_le(legacy, symbol + 8, type == 0x0b ? 8 : 0, 8);
+        write("legacy", legacy);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        if (shadows)
+        {
+            ASSERT_FALSE(bound);
+            EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding);
+            EXPECT_NE(bound.error().message.find("legacy symbol table for _first"),
+                      std::string::npos);
+        }
+        else
+        {
+            ASSERT_TRUE(bound) << bound.error().message;
+            ASSERT_EQ(bound->mappings().size(), 4U);
+            const auto* entry = bound->mappings()[0].host_base();
+            const auto* leaf = bound->mappings()[3].host_base();
+            EXPECT_EQ(pointer_at(entry + 3 * page + 4),
+                      reinterpret_cast<std::uintptr_t>(leaf + 3 * page + 32 + 257 + 255));
+        }
+    }
 }
 
 TEST_F(MachOGraph, OrdinaryDependencyKeepsLeafExportsPrivate)

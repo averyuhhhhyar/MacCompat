@@ -27,11 +27,20 @@ class FileDescriptor
     int fd_;
 };
 
+struct SymbolTable
+{
+    u32 symbol_offset;
+    u32 symbol_count;
+    u32 string_offset;
+    u32 string_size;
+};
+
 struct ImageSource
 {
     // Only the selected slice is retained. Inspection offsets still refer to the container.
     std::vector<std::byte> slice;
     Inspection inspection;
+    SymbolTable symbols;
 };
 
 // Covers the file length, every container/header read, and the selected slice.
