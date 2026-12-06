@@ -807,8 +807,8 @@ struct BindTarget
     usize provider_index;
 };
 
-auto direct_target(const BindProvider& candidate, const std::string& name, u64 consumer_offset)
-    -> std::expected<std::optional<BindTarget>, ParseError>
+auto direct_target(const BindProvider& candidate, const std::string& name, u64 consumer_offset,
+                   bool searching_reexports) -> std::expected<std::optional<BindTarget>, ParseError>
 {
     const auto unsupported = [&](std::string message)
     {
@@ -839,9 +839,9 @@ auto direct_target(const BindProvider& candidate, const std::string& name, u64 c
         return std::nullopt;
     }
     const auto& trie = provider.inspection.exports_trie;
-    if (!trie && candidate.search_order.size() > 1)
+    if (!trie && searching_reexports)
     {
-        return std::nullopt; // A whole-library facade can have no local exports.
+        return std::nullopt;
     }
     if (!trie || trie->size > max_provider_trie_size)
     {
@@ -920,7 +920,8 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
                 }
                 --remaining_reexport_probes;
             }
-            auto found = direct_target(providers[candidate], import.symbol, consumer_offset);
+            auto found = direct_target(providers[candidate], import.symbol, consumer_offset,
+                                       provider.search_order.size() > 1);
             if (!found)
             {
                 return std::unexpected(std::move(found.error()));
