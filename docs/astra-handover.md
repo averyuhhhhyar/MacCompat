@@ -62,6 +62,13 @@ Ten repeat TSan runs of `libsystem.dispatch` passed. A clean network-
 isolated core build passed 12/12. The unmodified KeyCastr and Logic
 attempts still stopped before `LC_MAIN`.
 
+At `000b8cea10b216c802899c4c380e7a4c726715be`, with the final bundle
+authority fix and explicit autorelease fixture, GCC Debug, ASan+UBSan
+and TSan again passed **45/45** (46.80 s, 71.02 s and 109.21 s).
+The large guest and both SwiftUI ABI controls passed in each profile.
+An additional build guard requires ARC for the CoreFoundation metadata
+reader, which returns an owned dictionary across its own autorelease pool.
+
 The [Hello App example](../README.md#try-hello-app-on-your-desktop) reached
 `LC_MAIN` with the original launcher, but GNUstep then displayed an exception
 for the missing `-[NSApplication setActivationPolicy:]`. The Regular request

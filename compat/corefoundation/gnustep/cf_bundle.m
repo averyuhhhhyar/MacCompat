@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #define _GNU_SOURCE
 
+#if !__has_feature(objc_arc)
+#error "cf_bundle.m requires ARC to return owned dictionaries from an autorelease pool"
+#endif
+
 #import <Foundation/Foundation.h>
 
 #include <logic_compat/corefoundation/cf_bundle.h>
