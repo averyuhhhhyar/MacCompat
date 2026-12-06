@@ -33,7 +33,8 @@ enum class ErrorCode
     dependency_limit,
     unsupported_initializer,
     unsupported_entry_point,
-    unsupported_objc_metadata
+    unsupported_objc_metadata,
+    unsupported_unwind
 };
 
 struct ParseError

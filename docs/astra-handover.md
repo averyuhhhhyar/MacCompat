@@ -721,9 +721,9 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 3. Unwinding and exceptions through guest frames. Sparkle imports
    `_objc_exception_throw` strongly. Its Intel image uses compact unwind
    for exception cleanup; its two `__eh_frame` FDEs carry no LSDA.
-    [PC-to-image and unwind-section lookup](research/guest-unwinding.md)
-    now bounds the sections to live file-backed mappings. Next validate
-    the compact records, then prove a catch-all through a separate compact-only cleanup
+   [PC-to-image lookup and compact unwind decoding](research/guest-unwinding.md)
+   now locate bounded version-1 records, exception-data offsets and personality
+   slots. Next prove a catch-all through a separate compact-only cleanup
    frame, with one cleanup and continued execution in both fixup formats.
    Darling dyld's [unwind-section lookup](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/ImageLoaderMachO.cpp#L1826),
    Darling libunwind's [compact decoder](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/src/UnwindCursor.hpp#L1961)

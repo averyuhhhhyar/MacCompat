@@ -3,6 +3,7 @@
 // graph is bound, its initializer plan and entry point are validated, and the
 // planned code is called in order.
 #include <logic_compat/macho/binding.hpp>
+#include <logic_compat/macho/compact_unwind.hpp>
 
 #include <algorithm>
 #include <array>
@@ -337,6 +338,14 @@ TEST(MachOInitializerFixture, FindsCompilerUnwindSectionsForEachMappedDependency
         };
         check_bytes("__unwind_info", (*sections)->compact_unwind);
         check_bytes("__eh_frame", (*sections)->eh_frame);
+
+        const auto record = logic_compat::macho::find_compact_unwind_record(
+            (*sections)->compact_unwind, offsets[i] + 1);
+        ASSERT_TRUE(record) << record.error().message;
+        ASSERT_TRUE(*record);
+        EXPECT_LE((*record)->start_offset, offsets[i]);
+        EXPECT_GT((*record)->end_offset, offsets[i] + 1);
+        EXPECT_EQ((*record)->encoding, 0x01000000U);
 
         const auto data =
             bound->find_unwind_sections(reinterpret_cast<std::uintptr_t>(sentinels[i]));

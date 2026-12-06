@@ -4,7 +4,7 @@ target_include_directories(logic_macho_host INTERFACE host/include)
 target_link_libraries(logic_macho_host INTERFACE MacCompat::utils)
 
 add_library(logic_macho
-    macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
+    macho_compact_unwind.cpp macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
     macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
@@ -14,7 +14,7 @@ target_link_libraries(logic_macho PUBLIC MacCompat::utils MacCompat::macho_host
 
 if(BUILD_TESTING)
     add_executable(macho-inspector-unit-tests
-        tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp
+        tests/macho_compact_unwind_test.cpp tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp
         tests/macho_inspector_test.cpp tests/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests PRIVATE
         logic_warnings logic_options MacCompat::macho MacCompat::host GTest::gtest_main)

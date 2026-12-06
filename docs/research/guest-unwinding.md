@@ -38,7 +38,49 @@ missing section, the last file-backed byte, unmapped holes, page padding,
 and inconsistent section offsets. Run both tests with fixture builds
 enabled using `ctest --test-dir BUILD -R '^macho-(inspector\.unit|initializer\.fixture)$'`.
 
-This API supplies metadata ranges only. No compact unwind record decoder,
-guest frame restoration, personality dispatch, or exception runtime is
-installed. It does not change what apps can bind or which guest code can
-execute.
+## Compact record lookup
+
+Pass the section view and the adjusted PC minus the mapped Mach header to
+`find_compact_unwind_record`. It searches the version-1 index and the
+selected regular or compressed page (common and page-local encodings).
+It returns the half-open **encoding range**, which can cover multiple
+functions sharing an encoding, plus the raw encoding. Zero is a valid
+record indicating no unwind information. An absent section or a PC outside
+the directory returns no record. Malformed table reads return an error with
+a section-relative offset. Unknown versions and page kinds are unsupported.
+
+The lookup checks the directory and the selected page; it is not an image-wide
+validator. It returns the image-relative LSDA (language-specific data area)
+and personality **slot** offsets when the selected encoding requires them.
+It does not dereference either. A future exception runtime must validate
+their mapped extents, read the bound slot and interpret the LSDA before use.
+DWARF encodings are returned unchanged. There is no guest frame restoration,
+personality dispatch, or `_objc_exception_throw` export.
+
+Format and lookup references: Darling's pinned LLVM
+[encoding header](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/include/mach-o/compact_unwind_encoding.h#L409-L475)
+and [cursor](https://github.com/darlinghq/darling-libunwind/blob/f44643b390f3c8c2ddb52a8f7a1102017d374ff7/libunwind/src/UnwindCursor.hpp#L1615),
+both Apache-2.0 WITH LLVM-exception. The upstream cursor reads through its
+native address space and resolves pointers. The independent MacCompat reader
+operates on a bounded byte span; no upstream code or new dependency is included.
+
+The two CTests above cover both page kinds, sentinel and page boundaries,
+invalid indices and truncated tables, and lookups inside three mapped Intel
+initializers. An independent static comparison against `llvm-objdump-21
+--macho --arch=x86_64 --unwind-info` on KeyCastr's Sparkle matched all 700
+start and end offsets and encodings (1,400 boundary PC lookups), all 27 LSDAs,
+and personality slot `0x55090`. Neither this comparison nor the fixture
+exercises exception propagation.
+
+To fuzz the decoder with Clang, use a scratch corpus of little-endian `u32`
+PC offsets followed by raw `__unwind_info` bytes. The initial run, seeded
+with a synthetic regular page and the compiled tail and Sparkle sections,
+completed 100,000 cases with ASan+UBSan:
+
+```sh
+clang++-21 -std=c++23 -O1 -g -Ilibs/macho/include -Ilibs/utils/include \
+  -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
+  libs/macho/macho_compact_unwind.cpp libs/macho/tests/macho_compact_unwind_fuzz.cpp \
+  -o "$scratch/fuzz"
+"$scratch/fuzz" -seed=42 -runs=100000 -max_len=8192 "$scratch/corpus"
+```
