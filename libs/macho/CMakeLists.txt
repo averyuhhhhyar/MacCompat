@@ -1,9 +1,15 @@
+add_library(logic_macho_host INTERFACE)
+add_library(MacCompat::macho_host ALIAS logic_macho_host)
+target_include_directories(logic_macho_host INTERFACE host/include)
+target_link_libraries(logic_macho_host INTERFACE MacCompat::utils)
+
 add_library(logic_macho
     macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
     macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 target_include_directories(logic_macho PUBLIC include)
-target_link_libraries(logic_macho PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options)
+target_link_libraries(logic_macho PUBLIC MacCompat::utils MacCompat::macho_host
+    PRIVATE logic_warnings logic_options)
 
 if(BUILD_TESTING)
     add_executable(macho-inspector-unit-tests

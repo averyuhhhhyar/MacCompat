@@ -1305,7 +1305,7 @@ the fuzzer modifies that directory. The ordinary GCC build remains unchanged.
 
 ```sh
 clang++ -std=c++23 -O1 -g -Wall -Wextra -Wpedantic -Werror \
-    -Ilibs/macho/include -Ilibs/utils/include \
+    -Ilibs/macho/include -Ilibs/macho/host/include -Ilibs/utils/include \
     -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
     libs/macho/macho_dependencies.cpp libs/macho/macho_inspector.cpp libs/macho/macho_mapping.cpp \
     libs/macho/macho_exports.cpp libs/macho/macho_initializers.cpp \

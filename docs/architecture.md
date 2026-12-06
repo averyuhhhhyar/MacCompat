@@ -18,7 +18,7 @@ docs/         Architecture, setup, and compatibility research
 | Module | Build target | Responsibility |
 |---|---|---|
 | `libs/utils` | `logic_utils` (headers) | Shared scalar aliases and overflow-safe byte-range checking |
-| `libs/macho` | `logic_macho` | Mach-O inspection, dependency graph, mapping, exports, fixups, and initializer metadata |
+| `libs/macho` | `logic_macho`, `logic_macho_host` (headers) | Mach-O inspection, dependency graph, mapping, exports, fixups, initializer metadata, and host-image declarations |
 | `libs/logging` | `logic_logging` | Project logging interface and compile-time format checks; depends on spdlog |
 | `platform/host` | `logic_host` (headers) | Compile-time host identification for the inspector |
 | `platform/elf` | `logic_elf` | Native shared-library symbol lookup and ELF export enumeration |
@@ -47,8 +47,11 @@ in the table on the command line.
 
 ## Dependency direction
 
-- The Mach-O library depends only on shared utilities. It does not
-  link foundations, platform libraries, or the guest runtime.
+- `MacCompat::macho_host` exposes the host-image and symbol records and
+  depends only on shared utilities. AppKit, ApplicationServices, `os_log`,
+  Security, and ServiceManagement can publish exports without compiling
+  or linking the Mach-O loader. `MacCompat::macho` re-exports those same
+  declarations through its existing binding header.
 - The CLI inspector links Mach-O, logging, and host identification.
   It has no GNUstep or X11 dependency.
 - Objective-C registration uses the Mach-O graph and libobjc2. Its

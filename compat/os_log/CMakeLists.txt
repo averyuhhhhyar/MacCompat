@@ -1,7 +1,7 @@
 add_library(logic_os_log os_log_image.cpp)
 add_library(MacCompat::os_log ALIAS logic_os_log)
 target_include_directories(logic_os_log PUBLIC include)
-target_link_libraries(logic_os_log PUBLIC MacCompat::macho
+target_link_libraries(logic_os_log PUBLIC MacCompat::macho_host
     PRIVATE logic_warnings logic_options MacCompat::logging MacCompat::objc_host)
 
 if(BUILD_TESTING)

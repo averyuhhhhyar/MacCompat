@@ -73,7 +73,7 @@ add_library(logic_appkit gnustep_appkit.cpp guest_exports.cpp)
 add_library(MacCompat::appkit ALIAS logic_appkit)
 target_include_directories(logic_appkit PUBLIC include)
 target_link_libraries(logic_appkit
-    PUBLIC MacCompat::macho
+    PUBLIC MacCompat::macho_host
     PRIVATE logic_appkit_support logic_warnings logic_options
         MacCompat::bundle MacCompat::logging MacCompat::nib
         MacCompat::objc_host MacCompat::x11_input_idle logic_gnustep_gui)

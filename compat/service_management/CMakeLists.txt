@@ -1,7 +1,7 @@
 add_library(logic_service_management service_management_image.cpp)
 add_library(MacCompat::service_management ALIAS logic_service_management)
 target_include_directories(logic_service_management PUBLIC include)
-target_link_libraries(logic_service_management PUBLIC MacCompat::macho
+target_link_libraries(logic_service_management PUBLIC MacCompat::macho_host
     PRIVATE logic_warnings logic_options MacCompat::objc_host)
 
 if(BUILD_TESTING)

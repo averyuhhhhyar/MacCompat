@@ -1,7 +1,7 @@
 add_library(logic_security security_image.cpp)
 add_library(MacCompat::security ALIAS logic_security)
 target_include_directories(logic_security PUBLIC include)
-target_link_libraries(logic_security PUBLIC MacCompat::macho
+target_link_libraries(logic_security PUBLIC MacCompat::macho_host
     PRIVATE logic_warnings logic_options MacCompat::objc_host)
 
 if(BUILD_TESTING)

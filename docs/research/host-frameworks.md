@@ -1,7 +1,7 @@
 # Host-implemented system images · 2026-12-05
 
 A guest's system libraries are not Mach-O files. Each is a
-`macho::HostImage` (`libs/macho/include/logic_compat/macho/binding.hpp`): an install
+`macho::HostImage` (`logic_compat/macho/host_image.hpp`): an install
 name plus either a table of symbol name, host address and size, or a
 `resolve` callback, or both, with table entries taking precedence.
 `bind_graph` binds a load command whose path equals a host image's install
