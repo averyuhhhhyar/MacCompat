@@ -46,6 +46,7 @@ function(add_runtime_fixture name script)
 endfunction()
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh)
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(security.fixture run_security_fixture.sh)
