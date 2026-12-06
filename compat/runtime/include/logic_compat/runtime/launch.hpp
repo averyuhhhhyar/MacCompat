@@ -10,9 +10,9 @@
 namespace logic_compat::runtime
 {
 
-// System images implemented by this process rather than by Mach-O files:
-// libobjc, and the parts of libSystem, Foundation and AppKit listed in
-// docs/research/host-frameworks.md. Valid for the life of the process.
+// System images provided by this process rather than by Mach-O files.
+// The host-image tables in gnustep_images.cpp define the supported exports.
+// The returned span is valid for the life of the process.
 [[nodiscard]] auto host_images() -> std::span<const macho::HostImage>;
 
 // A TAPI text stub (file name and contents) per host image, listing what a
