@@ -17,7 +17,7 @@ launcher's own process on the Linux stack. Guest code is trusted.
 ```sh
 cmake --preset asan -B build/asan-guest-fixture -DLOGIC_TEST_GUEST_INITIALIZERS=ON
 cmake --build build/asan-guest-fixture
-scratch=$(mktemp -d /tmp/opencode/mc.XXXXXX)
+scratch=$(mktemp -d /tmp/mc.XXXXXX)
 ASAN_OPTIONS=exitcode=86:detect_leaks=1 UBSAN_OPTIONS=halt_on_error=1:exitcode=86 \
     env -u TEMP -u TMP TMPDIR="$scratch" LOGIC_TEST_LAYOUT_Y=y \
     xvfb-run -a -s '-screen 0 1024x768x24 -noreset' \
@@ -39,7 +39,7 @@ failed X connections:
 
 ```sh
 disk_scratch=$(mktemp -d "$PWD/build/gui-scratch.XXXXXX")
-short_scratch=$(mktemp -d /tmp/opencode/mc.XXXXXX)
+short_scratch=$(mktemp -d /tmp/mc.XXXXXX)
 ln -s "$disk_scratch" "$short_scratch/rt"
 ```
 
@@ -49,16 +49,18 @@ compiler temporaries directly on disk; they don't need a short path.
 For focused verification, use the same CTest invocation with
 `-R '^(darwin-io\.unit|macho-inspector\.unit|launch\.fixture|coredata\.descriptors)$'`.
 Both `launch.fixture` and `coredata.descriptors` link and run chained
-and legacy-fixup guests. For the clean offline check on this host:
+and legacy-fixup guests. For a clean offline check, have the fixture tools
+on `PATH` outside `/tmp` (the sandbox replaces `/tmp` with a fresh tmpfs).
+If using an extracted development prefix, export its absolute path as
+`LOGIC_GNUSTEP_DEV_PREFIX`; installed system headers need no override:
 
 ```sh
+mkdir -p build
 work=$(mktemp -d "$PWD/build/offline.XXXXXX")
 mkdir "$work/source" "$work/out"
 git archive HEAD | tar -x -C "$work/source"
-fixture_tools=/tmp/opencode/maccompat-fixture/tools
-PATH="$fixture_tools/usr/bin:$PATH" \
-    bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp \
-    --ro-bind "$fixture_tools" "$fixture_tools" --bind "$work/out" "$work/out" \
+bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp \
+    --bind "$work/out" "$work/out" \
     --setenv TMPDIR /tmp --setenv CCACHE_DISABLE 1 --setenv LOGIC_TEST_LAYOUT_Y y \
     --unsetenv TEMP --unsetenv TMP --chdir "$work/source" \
     sh -eu -c '
@@ -67,7 +69,7 @@ PATH="$fixture_tools/usr/bin:$PATH" \
         cmake --build "$1" -j4
         xvfb-run -a -s "-screen 0 1024x768x24 -noreset" \
             ctest --test-dir "$1" --output-on-failure
-    ' sh "$work/out" "$PWD/.local-tools/sysroot/usr"
+    ' sh "$work/out" "${LOGIC_GNUSTEP_DEV_PREFIX:-}"
 ```
 
 For an unmodified-app check, use a fresh short scratch directory and
@@ -75,7 +77,7 @@ the Release launcher. Keep the `.app` and its original bundled
 frameworks together outside Git:
 
 ```sh
-scratch=$(mktemp -d /tmp/opencode/mc.XXXXXX)
+scratch=$(mktemp -d /tmp/mc.XXXXXX)
 env -u GNUSTEP_HOME -u TEMP -u TMP TMPDIR="$scratch" \
     LOGIC_COMPAT_HOME="$scratch/home" \
     timeout -k 2 25 xvfb-run -a -s '-screen 0 1024x768x24 -noreset' \
@@ -663,8 +665,7 @@ The application-icon experiment is parked on the local
 `wip/app-icon-before-monorepo` branch (`36dc369`). Its fixture exposed the
 GNUstep versus macOS bundle-resource layout difference; it was not
 verified or merged with the migration. The uncommitted Darwin draft
-files were relocated byte-for-byte to `compat/darwin/`; the local hook
-remains in `.githooks/`.
+files were relocated byte-for-byte to `compat/darwin/`.
 
 Per-file Darling pins, notices and decisions are in
 [darling-reuse.md](research/darling-reuse.md). No proprietary application

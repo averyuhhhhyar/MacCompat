@@ -1,9 +1,9 @@
 # Vendored source
 
-These directories are the inputs to `add_subdirectory` in this build. No system package,
-submodule, dependency download or separate fmt checkout is needed. Pins were selected from the
-respective upstreams' latest stable releases on 2026-12-05. SHA-256 hashes below are for the
-compressed archives, before extraction.
+These sources are built locally by `third_party/CMakeLists.txt`. No Git submodule,
+dependency download, or separate fmt checkout is needed. The GNUstep and GUI targets
+also use the system development packages listed below. SHA-256 hashes refer to the
+compressed upstream archives, before extraction and the documented local patches.
 
 | Directory / purpose | Release tag and resolved Git revision | Official source archive / SHA-256 | License |
 | --- | --- | --- | --- |
@@ -12,14 +12,14 @@ compressed archives, before extraction.
 | `libobjc2/` — GNUstep Objective-C runtime: classes, dispatch, ARC, weak references, blocks | `v2.3` · `e877e782fb965c4e870d2ecf6aff58dddc6290ae` | [v2.3.tar.gz](https://github.com/gnustep/libobjc2/archive/refs/tags/v2.3.tar.gz) · `5ead2276b42a534ac40437ce53b2231320b985539dc325453d93874be8d92869` | [MIT](libobjc2/COPYING) |
 | `libdispatch/` — native Linux queues, once and timers for Intel guests | `swift-6.3-RELEASE` · `6cdb083f7f380368e402eee504fb84d9ea0bcd59` | [Pinned source archive](https://codeload.github.com/swiftlang/swift-corelibs-libdispatch/tar.gz/6cdb083f7f380368e402eee504fb84d9ea0bcd59) · `19aa7c91ad742db215a4865010a45f9534944ad30be973e16916d603a03a60fc` | [Apache-2.0; Swift-origin files include the runtime library exception](libdispatch/LICENSE) |
 | `robin-map/` — hash map required by libobjc2 | `v1.4.1` · `bd14e6830a1474fed9d2d03f5c3b0683d818d540` | [v1.4.1.tar.gz](https://github.com/Tessil/robin-map/archive/refs/tags/v1.4.1.tar.gz) · `0e3f53a377fdcdc5f9fed7a4c0d4f99e82bbb64175233bd13427fef9a771f4a1` | [MIT](robin-map/LICENSE) |
-| `gnustep-make/` — build system required to build gnustep-base; nothing from it is linked | `make-2_9_4` | [gnustep-make-2.9.4.tar.gz](https://github.com/gnustep/tools-make/releases/download/make-2_9_4/gnustep-make-2.9.4.tar.gz) · `b956b89d1c1f7aac57da8a20058058b112ed8cf929807ea9f71a47163010e5dd` | [GPL-3.0-or-later](gnustep-make/COPYING) |
-| `gnustep-base/` — Foundation for guest applications | `base-1_32_0` | [gnustep-base-1.32.0.tar.gz](https://github.com/gnustep/libs-base/releases/download/base-1_32_0/gnustep-base-1.32.0.tar.gz) · `65222e80a9f2afec40da2f1080f0c66a65a065706398ad6d87a0f7c127ca629e` | Library: [LGPL-2.1-or-later](gnustep-base/COPYING.LIB); tools and tests: [GPL-3.0-or-later](gnustep-base/COPYINGv3) |
-| `gnustep-gui/` — AppKit for guest applications | `gui-0_33_0` | [gnustep-gui-0.33.0.tar.gz](https://github.com/gnustep/libs-gui/releases/download/gui-0_33_0/gnustep-gui-0.33.0.tar.gz) · `3d5e5c2662fa4794a6e244682f434a89895e14cf600fff1db4039e77bf2c1c9a` | Library: [LGPL-2.1-or-later](gnustep-gui/COPYING.LIB) with three GPL files (below); tools: [GPL-3.0-or-later](gnustep-gui/COPYING) |
-| `gnustep-back/` — X11 window server and cairo drawing backend for gnustep-gui | `back-0_33_0` | [gnustep-back-0.33.0.tar.gz](https://github.com/gnustep/libs-back/releases/download/back-0_33_0/gnustep-back-0.33.0.tar.gz) · `e8f7cd9cd3cbc9d76547806c02bcdb6f1d5470fd65695fe3eab2fc33110f7643` | [LGPL-2.1-or-later](gnustep-back/COPYING.LIB); tools: [GPL-3.0-or-later](gnustep-back/COPYING) |
+| `gnustep-make/` — build system required to build gnustep-base; nothing from it is linked | `make-2_9_4` · `14b3387a721c0bd74c83facb03a0b21bda2ea00f` | [gnustep-make-2.9.4.tar.gz](https://github.com/gnustep/tools-make/releases/download/make-2_9_4/gnustep-make-2.9.4.tar.gz) · `b956b89d1c1f7aac57da8a20058058b112ed8cf929807ea9f71a47163010e5dd` | [GPL-3.0-or-later](gnustep-make/COPYING) |
+| `gnustep-base/` — Foundation for guest applications | `base-1_32_0` · `15dd3752e86c84bbc10665d64a8b3a8fb0367cf1` | [gnustep-base-1.32.0.tar.gz](https://github.com/gnustep/libs-base/releases/download/base-1_32_0/gnustep-base-1.32.0.tar.gz) · `65222e80a9f2afec40da2f1080f0c66a65a065706398ad6d87a0f7c127ca629e` | Library: [LGPL-2.1-or-later](gnustep-base/COPYING.LIB); tools and tests: [GPL-3.0-or-later](gnustep-base/COPYINGv3) |
+| `gnustep-gui/` — AppKit for guest applications | `gui-0_33_0` · `0f05c42f426b3f9ef5f49964429c53ebd0eea6eb` | [gnustep-gui-0.33.0.tar.gz](https://github.com/gnustep/libs-gui/releases/download/gui-0_33_0/gnustep-gui-0.33.0.tar.gz) · `3d5e5c2662fa4794a6e244682f434a89895e14cf600fff1db4039e77bf2c1c9a` | Library: [LGPL-2.1-or-later](gnustep-gui/COPYING.LIB) with three GPL files (below); tools: [GPL-3.0-or-later](gnustep-gui/COPYING) |
+| `gnustep-back/` — X11 window server and cairo drawing backend for gnustep-gui | `back-0_33_0` · `6e815e92b4892322e259d1fdc8a2f5307d29f3b7` | [gnustep-back-0.33.0.tar.gz](https://github.com/gnustep/libs-back/releases/download/back-0_33_0/gnustep-back-0.33.0.tar.gz) · `e8f7cd9cd3cbc9d76547806c02bcdb6f1d5470fd65695fe3eab2fc33110f7643` | [LGPL-2.1-or-later](gnustep-back/COPYING.LIB); tools: [GPL-3.0-or-later](gnustep-back/COPYING) |
 | `SDL/` — optional SDL 3 window, input and presentation library | `release-3.4.22` · `4efb4a0d95e8187a77f2574d197e6843e483c5bf` | [SDL3-3.4.22.tar.gz](https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz) · `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427` | [zlib](SDL/LICENSE.txt); upstream component notices retained |
 
-**Import:** unpack each archive into its directory with `tar --strip-components=1`. No source
-patches. Two Git metadata files are deliberately omitted: `spdlog/.gitattributes` interfered
+**Import:** unpack each archive into its directory with `tar --strip-components=1`.
+Two Git metadata files are deliberately omitted: `spdlog/.gitattributes` interfered
 with byte-preserving imports (including its PNG), and `SDL/src/render/gpu/shaders/.gitignore`
 hid seven files present in the release archive. GoogleTest and SDL archive hashes matched the
 upstream release-asset digests. For spdlog the hash was measured on the official GitHub tag archive.
@@ -45,12 +45,12 @@ instrumented in sanitizer builds. See the
 
 **GNUstep imports (2026-12-05):** the four archives above were unpacked the same way. Their
 upstream `.gitignore` files (three top-level and `gnustep-base/Tests/base/NSURLSession/.gitignore`)
-are omitted because they hid files the archives contain, such as `config.h.in`. The committed
-trees otherwise match the archives byte for byte, with one local patch:
+are omitted because they hid files the archives contain, such as `config.h.in`. Local
+patches to the imported sources are recorded here:
 `gnustep-base/Source/Additions/GSXML.m` wraps the `xsltFreeStylesheet` call in `-[GSXSLTransform dealloc]`
-in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-xslt`. The two
-release tarballs were not checked against their `.sig` files, and their tags were not resolved
-to commits.
+in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-xslt`.
+The make and base release tarballs were not checked against their `.sig` files. The
+four GNUstep revisions in the table are the commits referenced by the upstream release tags.
 
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
@@ -123,7 +123,7 @@ tag `v2.15.2`. The system package records MIT and ISC terms in
 `/usr/share/doc/libxml2-dev/copyright`. MacCompat does not copy or patch its
 sources or download it at build time.
 
-**System libXss (optional with GNUstep GUI):** the X.Org Screen Saver
+**System libXss (optional with the X11 input-idle target):** the X.Org Screen Saver
 client library supplies the X11 input-idle query. Its X Consortium
 permissive license is in `/usr/share/doc/libxss1/copyright`. Verified
 Ubuntu package: `libxss-dev` `1:1.2.3-1build4` (upstream
@@ -136,9 +136,9 @@ download the package.
 
 **Build:** with `LOGIC_GNUSTEP=ON` (the default) `third_party/CMakeLists.txt` builds libobjc2,
 libdispatch, gnustep-make and gnustep-base as external projects into `<build>/gnustep` and exposes them as
-imported shared libraries. They are Objective-C, which `/usr/bin/gcc` cannot compile on this
-host (no `cc1obj`), so these three are compiled by clang with the `gnustep-2.0` runtime ABI;
-all project code is still compiled by GCC. Prerequisites: clang and clang++ (18 or later is
+imported shared libraries. GCC builds the project-owned C/C++ targets. Clang builds the
+Objective-C bridges and vendored GNUstep stack (the host GCC has no `cc1obj`).
+Prerequisites: clang and clang++ (18 or later is
 searched for; 21.1.8 used), GNU make, and development files for libffi, ICU, libxml2, GMP and
 zlib. GNUstep Base is configured with zeroconf, XSLT, its built-in dispatch integration,
 and its own GnuTLS transport off. The guest dispatch bridge registers its own
@@ -184,26 +184,26 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
 * [`QuartzCore/CAShapeLayer.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/QuartzCore/CAShapeLayer.m),
   Darling Cocotron commit `fea5f3222081461c7af4520ec1304a4f7a5ccf88`: GPL-3.0-or-later,
   copyright Lubos Dolezel (2019). The copy-on-assignment path and retained color
-  setters were adapted in [`src/appkit/gnustep/quartz_core.m`](../src/appkit/gnustep/quartz_core.m)
+  setters were adapted in [`compat/appkit/gnustep/quartz_core.m`](../compat/appkit/gnustep/quartz_core.m)
   with the original notice. The port uses GNUstep `NSBezierPath` and `NSColor`
   handles and does not bring in Darling's renderer or its dependencies.
 * [`src/frameworks/CoreServices/src/CarbonCore/UnicodeUtilities.cpp`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/CoreServices/src/CarbonCore/UnicodeUtilities.cpp),
   Darling commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`: GPL-3.0-or-later,
   copyright Lubos Dolezel (2013). The direct-character translation behavior
   is adapted with its notice in
-  [`src/appkit/gnustep/keyboard_layout.m`](../src/appkit/gnustep/keyboard_layout.m).
+  [`compat/appkit/gnustep/keyboard_layout.m`](../compat/appkit/gnustep/keyboard_layout.m).
    The port uses registered snapshots with fixed bounds and imports neither
    the offset-based decoder nor the collation code.
 * [`WKUserScript.m`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/WebKit/src/WKUserScript.m)
   and [`WKWebViewConfiguration.m`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/WebKit/src/WKWebViewConfiguration.m),
   Darling commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`: GPL-3.0-or-later,
   copyright Lubos Dolezel (2017). Their lifetime and copy behavior for the
-  needed properties were adapted in [`src/appkit/gnustep/webkit.m`](../src/appkit/gnustep/webkit.m)
+  needed properties were adapted in [`compat/appkit/gnustep/webkit.m`](../compat/appkit/gnustep/webkit.m)
   with the original notice. The port drops the other configuration properties
   and the dependency on Darling's WebKit facade and forwarding helpers.
 * [`HIServices/src/Processes.cpp`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/frameworks/ApplicationServices/HIServices/src/Processes.cpp),
   Darling commit `57ba2a9be62e15e241233c1b78aac842edc3ea5c`: GPL-3.0-or-later,
   copyright Lubos Dolezel (2012–2013). PID and PSN checks and output handling
-  were adapted in [`src/runtime/application_services_image.cpp`](../src/runtime/application_services_image.cpp)
+  were adapted in [`compat/application_services/application_services_image.cpp`](../compat/application_services/application_services_image.cpp)
   with the original notice. The port drops Darling's LaunchServices,
   CoreFoundation and CoreGraphics dependencies.

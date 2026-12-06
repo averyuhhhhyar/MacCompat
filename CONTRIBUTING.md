@@ -1,7 +1,7 @@
 # Development workflow
 
-Read [AGENTS.md](AGENTS.md) before changing the build or compatibility behavior. From a new
-clone, enable the repository hooks once: `git config --local core.hooksPath .githooks`.
+Read [AGENTS.md](AGENTS.md) before changing the build or compatibility behavior.
+The commands below work from a fresh clone without local hooks, editor settings, or AI tooling.
 
 ## Build and check
 
@@ -49,13 +49,10 @@ scripts/llvm-tool clang-tidy -p build/dev \
 ```
 
 Use clang-format 21 and the checked-in Allman style. Neither tidy findings nor editor diagnostics
-replace GCC's warning policy. In VS Code, install the recommended extensions, select the `dev`
-CMake preset and run **Build dev**, **Test dev (fast)** or **Full checks**. F5 builds the CLI and
-launches GDB at entry. clangd supplies completion and libclangFormat formatting on save; the
-C/C++ extension supplies the debugger. Other editors can use the same `.clang-format`,
-`.editorconfig` and `.clangd`. The compilation database is `build/dev/compile_commands.json`.
+replace GCC's warning policy. Editors can use the shared `.clang-format`,
+`.editorconfig` and `.clangd` files. The compilation database is `build/dev/compile_commands.json`.
 `--query-driver` is a **clangd process argument**, not a `.clangd` key: use
-`clangd --query-driver='/usr/bin/gcc,/usr/bin/g++'` in other editors for the preset toolchain.
+`clangd --query-driver='/usr/bin/gcc,/usr/bin/g++'` for the preset toolchain.
 
 ## Numeric types
 
@@ -116,16 +113,12 @@ hardware events are restricted for this user; `rr` is not enabled on this host.
 
 ## Git checks
 
-Run `git hook run pre-commit` or `git hook run pre-push` to exercise the same checks as Git.
-The commit hook autoformats staged project C/C++/Objective-C sources and headers and stages the
-result. If a source is partially staged, it stops before formatting: stage or stash those
-unstaged edits first. It then checks staged whitespace and builds/runs fast tests if `dev` is
-configured. The push hook builds and runs every test in each configured `dev` and `asan` tree.
-Both report unconfigured profiles; `scripts/check` configures them from scratch. CI runs both
-profiles on GitHub-hosted Ubuntu runners.
+Run `git diff --cached --check` for whitespace and `scripts/check` for formatting, builds,
+and tests. `scripts/format --staged` formats and re-stages fully staged project sources;
+it refuses partially staged sources. CI builds and tests the dev and ASan presets.
 
-For an exceptional emergency, Git accepts `git commit --no-verify` or `git push --no-verify`.
-Record the reason and run the skipped checks before relying on the change.
+Optional Git hooks, OpenCode configuration, installed agent skills, and VS Code workspace
+settings are local to each developer. They are ignored at the repository root.
 
 Keep application binaries, frameworks, SDKs, disk images, cores and build products out of Git.
 The vendored trees retain upstream formatting and notices.

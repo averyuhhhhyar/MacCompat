@@ -26,7 +26,7 @@ build/dev/bin/macho-inspect
 
 Pass `--symbols` to list up to 1000 symbols.
 
-For a fresh Ubuntu 26.04 installation, the core build and hook prerequisites are available with
+For a fresh Ubuntu 26.04 installation, the core build and formatting tools are available with
 `sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21`. ccache and mold
 are optional. No system GoogleTest or spdlog package is required. The GNUstep libraries are
 built by clang and need the development packages listed in the
@@ -35,7 +35,7 @@ and core libraries without configuring the guest runtime.
 
 Use `scripts/format` for changed project sources and `scripts/check` for a formatting check
 and the full dev and ASan+UBSan builds/tests. `gdb --args build/dev/bin/macho-inspect` starts
-a debugger. See [Contributing](CONTRIBUTING.md) for all profiles, core dumps, hooks, static
+a debugger. See [Contributing](CONTRIBUTING.md) for all profiles, core dumps, static
 analysis, cache controls and editor setup.
 
 CLI logging defaults to `info` on stderr. Set `LOGIC_COMPAT_LOG_LEVEL` to `trace`, `debug`,

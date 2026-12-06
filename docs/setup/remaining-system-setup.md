@@ -1,9 +1,7 @@
 # Remaining system setup
 
-**No privileged step is required to develop or run the hooks on this checkout.** The `clang-format`
-and `clang-tidy` system commands and Valgrind were missing, and `sudo -n -l` required interactive
-authentication. The two LLVM 21 tools were extracted from Ubuntu's configured archive into
-ignored `.local-tools/`; `scripts/llvm-tool` and the hooks find them without a `PATH` change.
+`scripts/llvm-tool` checks for the LLVM 21 tools on `PATH` and under the ignored
+`.local-tools/usr/bin/` directory. Valgrind is optional for non-sanitized builds.
 
 To install all three system-wide on this host, from an interactive terminal:
 

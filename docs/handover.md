@@ -3,10 +3,8 @@
 For the current integrated runtime, launcher, verification and remaining
 ABI work, see the [Astra engineering handover](astra-handover.md).
 
-This handover is for GPT-6.2 Sol and the next implementation phase. Read
-[`AGENTS.md`](../AGENTS.md) first; its priorities and code/build contracts remain
-authoritative. This change starts useful file inspection, **not** executable
-loading or macOS compatibility behavior.
+This is the historical inspector checkpoint. Read [`AGENTS.md`](../AGENTS.md)
+for the project priorities and code/build contracts.
 
 ## Working functionality
 
@@ -36,9 +34,8 @@ loading or macOS compatibility behavior.
   Sol should not need to include or call spdlog directly.
 - GPL-3.0-or-later is in the root [`LICENSE`](../LICENSE). Existing vendor
   licenses and exact pins remain in [`third_party/README.md`](../third_party/README.md).
-- Setup also provides GCC/CMake/Ninja presets, ccache/mold detection, warnings as
-  errors, CTest, compile commands, formatter, hooks, CI and nine OpenCode
-  engineering skills.
+- Setup provides GCC/CMake/Ninja presets, ccache/mold detection, warnings as
+  errors, CTest, compile commands, formatting tools and CI.
 
 ## Layout and architecture
 
@@ -80,16 +77,7 @@ Paths in this list refer to the historical inspector checkpoint.
   `docs/research/darling-reuse.md`, `docs/handover.md`.
 - Removed: the obsolete `tests/unit/inspector_smoke.cpp` placeholder test, replaced
   by parser tests and an end-to-end CLI smoke test.
-- The local DMG is untouched and ignored. `AGENTS.md` has been restored to its original
-  recorded hash.
-- The setup and MCP/skill files were already untracked from the previous setup
-  task; no secret literals are embedded. Git identity is configured globally as
-  `ave <68245869+averyuhhhhyar@users.noreply.github.com>`.
-- Local root commit: `8d02e15` (`Build Mach-O inspection foundation`).
-  `origin` is `https://github.com/averyuhhhhyar/MacCompat.git`; GitHub repo creation
-  succeeded and it is public. The push was rejected because the fine-grained token
-  lacks `Contents: write`; the public repo is currently empty. GitHub MCP remains
-  read-only. See the publish blocker below.
+- Inspector foundation commit: `8d02e15` (`Build Mach-O inspection foundation`).
 
 ## Build and test
 
@@ -211,31 +199,5 @@ and passed CTest in a separate `/tmp` tree; installed `/usr/bin/cmake` remains 4
 - The synthetic test builder is purposely local to tests; don't promote it into
   a production serializer without a requirement.
 
-## Next implementation steps
-
-1. Obtain a legally sourced, redistributable small Intel x86_64 Mach-O fixture;
-   compare command/segment/symbol output with `otool -l` on macOS or a pinned
-   upstream reader. Record OS/tool provenance and expected offsets.
-2. Compare a real fixture against an independent Mach-O reader; consider fuzzing
-   the byte parser after that differential check and the deterministic boundary
-   suite are stable.
-3. Decide whether the next small milestone is Mach-O reporting features
-   (UUID, dylib versions, old platform commands, more sections) or the minimal
-   loading/runtime skeleton. Keep real window lifecycle/event processing ahead
-   of audio per `AGENTS.md`.
-4. When a need overlaps Darling, pin and inspect its implementation/tests first.
-   Don't port `macho_best_slice` policy based on macOS 26 observations to the
-   Logic 10.8 compatibility target without target-specific evidence.
-5. Check the GitHub Actions workflow result after the latest push. Then obtain a
-   legally redistributable real Mach-O fixture before differential parser work.
-
-## Public repository
-
-The user authorized a public GitHub repository. `https://github.com/averyuhhhhyar/MacCompat`
-was created without an auto-initialized README. The first push was rejected with
-HTTP 403 because the fine-grained token lacked **Contents: write**. After the user
-updated token permissions, `git push -u origin main` succeeded; the repository
-contains all three local commits. The GitHub MCP integration remains read-only,
-and no token was committed or included in the remote tree. GitHub MCP confirmed the
-public README and the remote commit history. The Actions workflow status still needs
-checking.
+Current implementation priorities and independently linked fixture results are
+maintained in the [runtime handover](astra-handover.md).

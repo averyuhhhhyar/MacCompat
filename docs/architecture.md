@@ -12,6 +12,8 @@ tools/        Inspector and launcher entry points
 tests/        Cross-module integration tests and SDK-free guest fixtures
 third_party/  Vendored source, notices, and provenance
 cmake/        Shared build policy
+scripts/      Portable formatting, build checks, and binary diagnostics
+.github/      CI workflow
 docs/         Architecture, setup, and compatibility research
 ```
 
@@ -200,3 +202,56 @@ cmake --preset dev -B build/elf -DLOGIC_GNUSTEP=OFF
 cmake --build build/elf --target elf-unit-tests
 ctest --test-dir build/elf --output-on-failure -R '^elf\.unit$'
 ```
+
+## Final architecture and hygiene audit
+
+The audit covered the 22 module build files under `libs/`, `compat/`,
+`platform/` and `tools/`, the root and vendor build rules, and the test
+fixtures and scripts. Five providers had a public dependency on the
+compiled Mach-O loader even though they only use `HostImage` or
+`HostSymbol`. They now use the header-only `MacCompat::macho_host`
+interface. Existing loader clients can still include
+`<logic_compat/macho/binding.hpp>`. A shared build of all five provider
+tests passed without producing `logic_macho` or `macho-run`.
+
+The GUI-enabled shared graph was acyclic. All 34 tracked public headers
+compiled individually with GCC. No public macOS-facing header included
+X11, SDL, PipeWire, JACK, or ALSA. `utils` has no dependency targets:
+its scalar types are shared by loader and ABI code, and its range check
+has real callers in both Mach-O and NIBArchive parsers. Framework string
+ownership, ELF lookup, and Mach-O symbol definitions belong to their
+respective modules rather than in `utils`.
+
+Clean, network-isolated GCC 15.2/Ninja builds using CMake 4.4.2 passed
+**43/43** CTest entries in both Debug and ASan+UBSan with leak detection.
+Neither suite skipped tests. The read-only source export excluded local
+tool configuration and hooks. A separate core build with GNUstep and
+X11 discovery disabled passed **11/11**.
+
+**Repository cleanup:** Removed from version control the root OpenCode
+config, the `.opencode/` research file and nine skill definitions, four
+`.vscode/` settings/task files, and the `.githooks/pre-commit` and
+`pre-push` scripts. These are checkout-specific; a clean clone uses the
+shared presets, formatting policies, `scripts/check`, and CI. The obsolete
+OpenCode setup guide and references to mandatory local hooks were removed.
+No compatibility fixtures or developer check scripts were removed.
+
+**Third party:** All ten vendored source trees, their license texts,
+notices, build metadata, and local patches were kept intact. Optional
+upstream tests and resources remain part of their pinned distributions.
+The [dependency record](../third_party/README.md) now resolves the four
+GNUstep release tags to commits and links the four adapted Darling sources
+to their current locations. A GNUstep `*.so.conf.in` configure template
+was caught by the shared-library ignore rule; only versioned `*.so.[0-9]*`
+and plain `*.so` binaries are now ignored by those rules.
+
+**Remaining risks:** The runtime registry still combines startup state and
+small framework fallbacks. Keep the guest export boundary covered by the
+cross-module tests as more providers are added. Linux process queries and
+GNUstep run-loop details remain private implementation dependencies.
+The existing GUI fixtures demonstrate the rendering/input path, but the
+unmodified windowed-app milestone and Logic workflows still need independent
+evidence; see the [compatibility ledger](../DEFECTS.md). No audio, plugin,
+or rendering subsystem was added. The default CI matrix does not enable
+the optional guest fixtures; the full results above used the fixture
+toolchain and a private Xvfb display.

@@ -101,7 +101,6 @@ int main()
 
 clang-tidy 21.1.8 reported no project diagnostics. clangd 21.1.8 loaded
 `build/dev/compile_commands.json`, queried `/usr/bin/g++` and reported zero errors.
-The VS Code JSON files parsed with `python3 -m json.tool`; the GUI editor was not launched.
 
 ## Builds and execution
 
@@ -177,47 +176,13 @@ bwrap --unshare-net --ro-bind / / --proc /proc --dev /dev --tmpfs /tmp \
 smoke test passed. An earlier sandbox with read-only `/tmp` compiled successfully but GoogleTest
 could not capture stderr there; the writable tmpfs above resolved that without enabling network.
 
-## Hooks, provenance and final state
-
-`git config --local --get core.hooksPath` returned `.githooks`. `git hook run pre-commit` and
-`git hook run pre-push` both passed with dev and asan configured. Additional pre-commit
-checks used a disposable index and an Objective-C++ path containing spaces and brackets:
-
-```sh
-(
-    set -eu
-    export GIT_INDEX_FILE="$T/hook-index"
-    d=$(mktemp -d .hook-test.XXXXXX)
-    f="$d/spaced [fixture].mm"
-    trap 'rm -f -- "$f" "$d/test.txt"; rmdir "$d"' EXIT
-    printf 'int fixture(){return 1;}\n' > "$f"
-    git add -- "$f"
-    staged=$(git rev-parse ":$f")
-    echo '// unstaged' >> "$f"
-    if git hook run pre-commit; then exit 1; fi
-    test "$staged" = "$(git rev-parse ":$f")"
-    grep -Fx '// unstaged' "$f"
-    git add -- "$f"
-    git hook run pre-commit
-    test "$(git rev-parse ":$f")" = "$(git hash-object "$f")"
-    grep -Fx '{' "$f"
-    printf 'trailing space \n' > "$d/test.txt"
-    git add -- "$d/test.txt"
-    if git hook run pre-commit; then exit 1; fi
-)
-```
-
-**Pass:** partial staging was rejected before edits; the fully staged source was formatted
-and re-staged; staged non-source trailing whitespace failed. Dev fast tests and both pre-push
-suites passed. At that setup verification point, no commit or push had been made.
+## Bootstrap provenance
 
 `sha256sum` on the archives, license inspection and `diff -qr` against the extracted releases
 confirmed the [dependency records](../../third_party/README.md) and the two documented Git
 metadata omissions. `git ls-files --others --ignored --exclude-standard -- third_party`
 returned no missing vendored files. A temporary index was used to check/export the project.
-The first commit's full staged tree passed `git diff --cached --check`. `AGENTS.md` was
-restored to its original recorded hash before that commit. The current local commit and GitHub
-publish state are recorded in [handover.md](../handover.md).
+The first commit's full staged tree passed `git diff --cached --check`.
 
 **Host limits at initial setup:** interactive sudo unavailable, Valgrind absent, hardware perf counters denied,
 rr untested. GitHub Actions was configured but not run remotely.
@@ -258,8 +223,6 @@ done
 
 **Pass:** `scripts/check` passed formatting plus dev and ASan+UBSan (2/2 CTest entries in
 each); TSan passed 2/2; release-debug passed 2/2; release passed 2/2.
-The commit and push hooks were then run: pre-commit formatting/whitespace/dev-fast
-passed and pre-push dev plus ASan+UBSan passed.
 
 **CMake 4.4.2:** Kitware's official x86_64 Linux tarball in `/tmp` matched the
 official SHA-256 in the host inventory. A clean separate `dev` configure/build and
