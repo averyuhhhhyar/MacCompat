@@ -217,12 +217,12 @@ auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept 
     }
     i32 translated = flags & access_mask;
     i32 remaining = flags & ~(access_mask | darwin_o_symlink);
-    for (const auto flag : open_flags)
+    for (const auto [guest, host] : open_flags)
     {
-        if ((remaining & flag.guest) != 0)
+        if ((remaining & guest) != 0)
         {
-            translated |= flag.host;
-            remaining &= ~flag.guest;
+            translated |= host;
+            remaining &= ~guest;
         }
     }
     if (remaining != 0)
@@ -425,7 +425,6 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
 auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32
 {
     static_assert(SEEK_SET == 0 && SEEK_CUR == 1 && SEEK_END == 2);
-    static_assert(std::is_same_v<decltype(std::ftell(nullptr)), i64>);
     if (!stream)
     {
         darwin_errno = darwin_efault;
@@ -451,6 +450,7 @@ auto logic_compat::darwin::tell_stream(void* stream) noexcept -> i64
     }
     const i32 saved_errno = errno;
     const auto offset = std::ftell(static_cast<std::FILE*>(stream));
+    static_assert(std::is_same_v<decltype(offset), const i64>);
     finish_io_call(saved_errno, offset == -1);
     return offset;
 }

@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/appkit/nib_archive.hpp>
 #include <logic_compat/byte_range.hpp>
+#include <logic_compat/decode_integer.hpp>
 
 #include <algorithm>
+#include <array>
 #include <bit>
-#include <cstring>
 #include <optional>
+#include <utility>
 
 namespace logic_compat::appkit
 {
@@ -23,33 +25,29 @@ class Reader
     {
     }
 
-    [[nodiscard]] std::optional<std::span<const std::byte>> take(std::size_t size)
+    [[nodiscard]] auto take(std::size_t size) -> std::optional<std::span<const std::byte>>
     {
         if (!byte_range_fits(bytes_.size(), offset_, size))
         {
             return std::nullopt;
         }
+        const auto field = bytes_.subspan(offset_, size);
         offset_ += size;
-        return bytes_.subspan(offset_ - size, size);
+        return field;
     }
 
-    template <typename Integer> [[nodiscard]] std::optional<Integer> little()
+    template <std::integral Integer> [[nodiscard]] auto little() -> std::optional<Integer>
     {
         const auto raw = take(sizeof(Integer));
         if (!raw)
         {
             return std::nullopt;
         }
-        std::uint64_t value = 0;
-        for (std::size_t index = 0; index < sizeof(Integer); ++index)
-        {
-            value |= std::to_integer<std::uint64_t>((*raw)[index]) << (8 * index);
-        }
-        return static_cast<Integer>(value);
+        return decode_integer<Integer>(raw->first<sizeof(Integer)>(), std::endian::little);
     }
 
     // Seven bits per byte, least significant first; the last byte has bit 7 set.
-    [[nodiscard]] std::optional<std::uint32_t> varint()
+    [[nodiscard]] auto varint() -> std::optional<u32>
     {
         std::uint64_t value = 0;
         for (unsigned shift = 0; shift < 35; shift += 7)
@@ -87,7 +85,7 @@ const NibValue* NibObject::find(std::string_view key) const
     return value == values.end() ? nullptr : &*value;
 }
 
-std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> bytes)
+auto parse_nib_archive(std::vector<std::byte> bytes) -> std::expected<NibArchive, std::string>
 {
     NibArchive archive;
     archive.bytes_ = std::move(bytes);
@@ -104,7 +102,7 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
         std::uint32_t count;
         std::uint32_t offset;
     };
-    Table tables[4];
+    std::array<Table, 4> tables;
     for (auto& table : tables)
     {
         table = {*header.little<std::uint32_t>(), *header.little<std::uint32_t>()};
@@ -117,7 +115,7 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
     {
         return std::unexpected("unsupported NIBArchive format version");
     }
-    const auto [object_table, key_table, value_table, class_table] = tables;
+    const auto& [object_table, key_table, value_table, class_table] = tables;
 
     std::vector<std::string_view> classes;
     // Per class, the range of its fallback class indexes in fallback_indexes.
@@ -183,31 +181,30 @@ std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte> 
     {
         const auto key = value_reader.varint();
         const auto type = key ? value_reader.little<std::uint8_t>() : std::nullopt;
-        if (!type || *key >= keys.size() || *type > static_cast<std::uint8_t>(Type::object))
+        if (!type || *key >= keys.size() || *type > std::to_underlying(Type::object))
         {
             return std::unexpected("invalid NIBArchive value key or type");
         }
         NibValue value{keys[*key], static_cast<Type>(*type)};
         bool complete = true;
-        const auto integer = [&]<typename Integer>(std::type_identity<Integer>)
+        const auto set_integer = [&](auto raw)
         {
-            const auto raw = value_reader.little<Integer>();
             complete = raw.has_value();
             value.integer = raw.value_or(0);
         };
         switch (value.type)
         {
         case Type::int8:
-            integer(std::type_identity<std::int8_t>{});
+            set_integer(value_reader.little<i8>());
             break;
         case Type::int16:
-            integer(std::type_identity<std::int16_t>{});
+            set_integer(value_reader.little<i16>());
             break;
         case Type::int32:
-            integer(std::type_identity<std::int32_t>{});
+            set_integer(value_reader.little<i32>());
             break;
         case Type::int64:
-            integer(std::type_identity<std::int64_t>{});
+            set_integer(value_reader.little<i64>());
             break;
         case Type::boolean_false:
         case Type::boolean_true:

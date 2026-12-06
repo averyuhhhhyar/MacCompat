@@ -11,7 +11,8 @@ namespace logic_compat::platform
 
 // Names of the functions and data objects a native shared library exports
 // with default visibility. Empty if the file cannot be read as 64-bit ELF.
-[[nodiscard]] std::vector<std::string> elf_exported_symbols(const std::filesystem::path& library);
+[[nodiscard]] auto elf_exported_symbols(const std::filesystem::path& library)
+    -> std::vector<std::string>;
 
 class NativeLibrary
 {
@@ -25,7 +26,7 @@ class NativeLibrary
 
     // Returns zero for a symbol not defined by this library.
     [[nodiscard]] std::uintptr_t own_export(const char* name) const noexcept;
-    [[nodiscard]] std::vector<std::string> exported_symbols() const;
+    [[nodiscard]] auto exported_symbols() const -> std::vector<std::string>;
 
   private:
     void* handle_;

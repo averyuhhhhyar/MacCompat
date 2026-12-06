@@ -6,7 +6,7 @@
 namespace logic_compat::macho::detail
 {
 
-std::expected<std::vector<std::byte>, ParseError> read_macho_file(const std::filesystem::path& path,
-                                                                  const Options& options);
+[[nodiscard]] auto read_macho_file(const std::filesystem::path& path, const Options& options)
+    -> std::expected<std::vector<std::byte>, ParseError>;
 
 } // namespace logic_compat::macho::detail

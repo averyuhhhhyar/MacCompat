@@ -9,6 +9,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,9 +34,8 @@ bool print_fixups(const std::string& path)
         logic_compat::log_error("{}: cannot read file", path);
         return false;
     }
-    const auto* const first = reinterpret_cast<const std::byte*>(contents.data());
-    const auto fixups =
-        logic_compat::macho::inspect_fixups(std::vector<std::byte>(first, first + contents.size()));
+    const auto bytes = std::as_bytes(std::span{contents});
+    const auto fixups = logic_compat::macho::inspect_fixups({bytes.begin(), bytes.end()});
     if (!fixups)
     {
         logic_compat::log_error("{} at offset {}: {}", path, fixups.error().offset,
@@ -246,7 +246,7 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
 
-    auto inspection =
+    const auto inspection =
         logic_compat::macho::inspect_file(file_path, {.collect_symbols = include_symbols});
     if (!inspection)
     {

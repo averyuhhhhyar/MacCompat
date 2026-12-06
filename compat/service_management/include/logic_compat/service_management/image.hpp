@@ -6,6 +6,6 @@
 namespace logic_compat::service_management
 {
 
-[[nodiscard]] macho::HostImage image();
+[[nodiscard]] auto image() -> macho::HostImage;
 
 } // namespace logic_compat::service_management

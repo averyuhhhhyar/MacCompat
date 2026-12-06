@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/byte_range.hpp>
+#include <logic_compat/decode_integer.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/types.hpp>
 
@@ -13,7 +14,6 @@
 #include <string>
 #include <string_view>
 #include <system_error>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -61,11 +61,7 @@ constexpr u32 section_zero_fill = 0x01;
 constexpr u32 section_gb_zero_fill = 0x0c;
 constexpr u32 section_thread_local_zero_fill = 0x12;
 
-enum class ByteOrder
-{
-    little,
-    big
-};
+using ByteOrder = std::endian;
 
 ParseError malformed(std::string message, u64 offset)
 {
@@ -77,30 +73,14 @@ std::unexpected<ParseError> failure(ErrorCode code, u64 offset, std::string mess
     return std::unexpected(ParseError{code, offset, std::move(message)});
 }
 
-u32 read_u32(Bytes bytes, usize offset, ByteOrder order)
+auto read_u32(Bytes bytes, usize offset, ByteOrder order) noexcept -> u32
 {
-    const auto byte = [&bytes](usize index)
-    {
-        return std::to_integer<u32>(bytes[index]);
-    };
-    if (order == ByteOrder::little)
-    {
-        return byte(offset) | (byte(offset + 1) << 8) | (byte(offset + 2) << 16) |
-               (byte(offset + 3) << 24);
-    }
-    return (byte(offset) << 24) | (byte(offset + 1) << 16) | (byte(offset + 2) << 8) |
-           byte(offset + 3);
+    return decode_integer<u32>(bytes.subspan(offset).first<sizeof(u32)>(), order);
 }
 
-u64 read_u64(Bytes bytes, usize offset, ByteOrder order)
+auto read_u64(Bytes bytes, usize offset, ByteOrder order) noexcept -> u64
 {
-    const u64 first = read_u32(bytes, offset, order);
-    const u64 second = read_u32(bytes, offset + 4, order);
-    if (order == ByteOrder::little)
-    {
-        return first | (second << 32);
-    }
-    return (first << 32) | second;
+    return decode_integer<u64>(bytes.subspan(offset).first<sizeof(u64)>(), order);
 }
 
 std::string fixed_string(Bytes bytes)
@@ -350,30 +330,21 @@ std::expected<SelectedSlice, ParseError> select_slice(Bytes file)
         ranges.emplace_back(offset, offset + size);
     }
 
-    auto architecture_keys = slices;
-    std::sort(architecture_keys.begin(), architecture_keys.end(),
-              [](const SliceInfo& left, const SliceInfo& right)
-              {
-                  const auto left_subtype =
-                      left.architecture.cpu_subtype & ~cpu_subtype_capability_mask;
-                  const auto right_subtype =
-                      right.architecture.cpu_subtype & ~cpu_subtype_capability_mask;
-                  return std::tie(left.architecture.cpu_type, left_subtype) <
-                         std::tie(right.architecture.cpu_type, right_subtype);
-              });
-    for (usize index = 1; index < architecture_keys.size(); ++index)
+    std::vector<std::pair<u32, u32>> architecture_keys;
+    architecture_keys.reserve(slices.size());
+    for (const auto& slice : slices)
     {
-        const auto& previous = architecture_keys[index - 1].architecture;
-        const auto& current = architecture_keys[index].architecture;
-        if (previous.cpu_type == current.cpu_type &&
-            (previous.cpu_subtype & ~cpu_subtype_capability_mask) ==
-                (current.cpu_subtype & ~cpu_subtype_capability_mask))
-        {
-            return std::unexpected(malformed("universal file contains duplicate architectures", 4));
-        }
+        const auto& arch = slice.architecture;
+        architecture_keys.emplace_back(arch.cpu_type,
+                                       arch.cpu_subtype & ~cpu_subtype_capability_mask);
+    }
+    std::ranges::sort(architecture_keys);
+    if (std::ranges::adjacent_find(architecture_keys) != architecture_keys.end())
+    {
+        return std::unexpected(malformed("universal file contains duplicate architectures", 4));
     }
 
-    std::sort(ranges.begin(), ranges.end());
+    std::ranges::sort(ranges);
     for (usize index = 1; index < ranges.size(); ++index)
     {
         if (ranges[index].first < ranges[index - 1].second)
@@ -440,8 +411,7 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
         const auto string_index = read_u32(entry, 0, ByteOrder::little);
         const auto type = std::to_integer<u8>(entry[4]);
         const auto section = std::to_integer<u8>(entry[5]);
-        const auto description = static_cast<u16>(std::to_integer<u16>(entry[6]) |
-                                                  (std::to_integer<u16>(entry[7]) << 8));
+        const auto description = decode_integer<u16>(entry.subspan<6, 2>(), ByteOrder::little);
         const auto value = read_u64(entry, 8, ByteOrder::little);
         const bool store_symbol =
             options.collect_symbols && inspection.symbols.size() < options.maximum_symbols;
@@ -931,8 +901,8 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
 
 } // namespace
 
-std::expected<std::vector<std::byte>, ParseError>
-detail::read_macho_file(const std::filesystem::path& path, const Options& options)
+auto detail::read_macho_file(const std::filesystem::path& path, const Options& options)
+    -> std::expected<std::vector<std::byte>, ParseError>
 {
     std::error_code error;
     const auto file_size = std::filesystem::file_size(path, error);
@@ -968,14 +938,14 @@ detail::read_macho_file(const std::filesystem::path& path, const Options& option
     return bytes;
 }
 
-std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>& bytes,
-                                                    Options options)
+auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)
+    -> std::expected<Inspection, ParseError>
 {
     const Bytes file(bytes);
     auto selected = select_slice(file);
     if (!selected)
     {
-        return std::unexpected(selected.error());
+        return std::unexpected(std::move(selected.error()));
     }
 
     const auto slice =
@@ -983,13 +953,13 @@ std::expected<Inspection, ParseError> inspect_bytes(const std::vector<std::byte>
     return parse_thin(slice, std::move(*selected), options);
 }
 
-std::expected<Inspection, ParseError> inspect_file(const std::filesystem::path& path,
-                                                   Options options)
+auto inspect_file(const std::filesystem::path& path, Options options)
+    -> std::expected<Inspection, ParseError>
 {
     auto bytes = detail::read_macho_file(path, options);
     if (!bytes)
     {
-        return std::unexpected(bytes.error());
+        return std::unexpected(std::move(bytes.error()));
     }
     return inspect_bytes(*bytes, options);
 }

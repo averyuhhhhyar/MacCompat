@@ -55,6 +55,51 @@ touch compat/appkit/gnustep/imageio.m
 
 ## Compiler and editor tools
 
+### C++23 modernization checkpoint
+
+The presets select GCC, not a numerical GCC version. For this pass,
+`g++ -std=c++23 -dM -E -x c++` on `#include <version>` and real builds
+checked GCC/libstdc++ 12.5, 13.4, and 15.2 on x86_64 Linux. All three
+advertised `__cpp_lib_byteswap=202110L`, `__cpp_lib_to_underlying=202102L`
+and `__cpp_lib_jthread=201911L`. GCC 15.2 ran the full suite;
+12.5 and 13.4 ran the 11-test core suite and compiled the changed C++
+translation units with the full GUI configuration's includes and flags.
+These are observed toolchains, not a new compiler-version requirement.
+
+| Area audited | Decision |
+| --- | --- |
+| Mach-O, NIBArchive, shared utilities | Decode already-checked integer fields from fixed-extent byte spans with `memcpy` and `std::byteswap`. Signed NIB fields retain their bit representation. Sort only the Mach-O CPU keys for duplicate detection; preserve slice order for reporting and selection. |
+| ELF, X11, launch | Copy ELF records on access rather than treating a file buffer as a typed array. Give the X11 connection and guest autorelease pool scope-bound cleanup. The launcher deliberately keeps mapped guest code alive at process exit. |
+| Foundation, providers, tools | Use projections for table lookups, `std::to_underlying` for the NIB bridge, and `std::as_bytes` for a read-only CLI buffer. Keep callback signatures, variadic argument passing, data-slot sizes, and Objective-C selectors explicit. |
+| Concurrency and diagnostics | A scoped `jthread` joins the errno-isolation test before the parent reads its result. Keep the production mutexes and atomic benchmark counters: no cancellation protocol or asynchronous pipeline is needed here. Keep the checked spdlog API and its format backend selection. |
+
+The audit found no public mutable/const overload pair that justified an
+explicit object parameter. GCC 15.2 supports it; 12.5 and 13.4 did not
+advertise it. No new use needed `decltype(auto)`, a callable wrapper,
+coroutines, or a multidimensional view. Explicit `expected` error
+propagation also works with GCC 12.5's pre-monadic implementation.
+`std::print` and `std::format` were not substituted for guest ABI or log
+output; the optional standard-format backend already checks its feature
+level. Pure C, Objective-C, and assembly entry points retain their own
+language and ABI conventions.
+
+The full Debug, Release, ASan+UBSan (leak detection on), and TSan
+suites each passed 43/43 with no skips. On GCC 15.2 the optional
+standard-format Release logging checks passed 2/2. The Mach-O metadata
+fuzzer ran 20,000 iterations from SDK-free chained and legacy fixup
+seeds under Clang ASan+UBSan with no sanitizer finding.
+
+The ABI comparison used `objc-fixture-test --stubs DIRECTORY` before and
+after the changes: all 20 `.tbd` files were byte-identical. `nm` also
+found the same 115 distinct strong external code/data names across 16
+project archives before and after the pass. The guest tests cover
+both chained and legacy fixups. Equality of stub names alone would not
+verify calling conventions or ownership; the executable fixtures exercise
+those contracts. The [style policy](../../CONTRIBUTING.md#c23-style)
+applies to new and edited code without requiring a repository-wide reformat.
+
+### Bootstrap compiler probe
+
 ```sh
 T=$(mktemp -d)
 cat > "$T/probe.cpp" <<'EOF'

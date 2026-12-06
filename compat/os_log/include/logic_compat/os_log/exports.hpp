@@ -8,6 +8,6 @@
 namespace logic_compat::os_log
 {
 
-[[nodiscard]] std::span<const macho::HostSymbol> exports() noexcept;
+[[nodiscard]] auto exports() noexcept -> std::span<const macho::HostSymbol>;
 
 } // namespace logic_compat::os_log

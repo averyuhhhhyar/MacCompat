@@ -133,7 +133,7 @@ void set_guest_process_display_name(std::string name)
     guest_process_display_name = std::move(name);
 }
 
-macho::HostImage image()
+auto image() -> macho::HostImage
 {
     static const std::array exports{macho::host_function("_GetProcessForPID", &get_process_for_pid),
                                     macho::host_function("_CopyProcessName", &copy_process_name)};

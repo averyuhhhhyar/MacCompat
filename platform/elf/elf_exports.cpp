@@ -6,7 +6,9 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <ranges>
 #include <span>
+#include <type_traits>
 
 #include <dlfcn.h>
 #include <elf.h>
@@ -17,35 +19,48 @@ namespace logic_compat::platform
 namespace
 {
 
-// A bounds-checked view of `count` records at `offset`, or empty.
+// The backing bytes are not an array of live ELF objects. Copy each record on access.
 template <typename Record>
-std::span<const Record> records(std::span<const char> file, std::uint64_t offset,
-                                std::uint64_t count)
+auto records(std::span<const char> file, std::uint64_t offset, std::uint64_t count)
 {
+    static_assert(std::is_trivially_copyable_v<Record>);
     if (offset > file.size() || count > (file.size() - offset) / sizeof(Record) ||
         (reinterpret_cast<std::uintptr_t>(file.data()) + offset) % alignof(Record) != 0)
     {
-        return {};
+        count = 0;
     }
-    return {reinterpret_cast<const Record*>(file.data() + offset), count};
+    return std::views::iota(std::uint64_t{0}, count) |
+           std::views::transform(
+               [file, offset](std::uint64_t index)
+               {
+                   Record value;
+                   std::memcpy(&value, file.data() + offset + index * sizeof(Record),
+                               sizeof(value));
+                   return value;
+               });
 }
 
 } // namespace
 
-std::vector<std::string> elf_exported_symbols(const std::filesystem::path& library)
+auto elf_exported_symbols(const std::filesystem::path& library) -> std::vector<std::string>
 {
     std::ifstream input(library, std::ios::binary);
     const std::vector<char> contents{std::istreambuf_iterator<char>(input), {}};
     const std::span<const char> file(contents);
     const auto headers = records<Elf64_Ehdr>(file, 0, 1);
-    if (headers.empty() || std::memcmp(headers[0].e_ident, ELFMAG, SELFMAG) != 0 ||
-        headers[0].e_ident[EI_CLASS] != ELFCLASS64 || headers[0].e_shentsize != sizeof(Elf64_Shdr))
+    if (headers.empty())
     {
         return {};
     }
-    const auto sections = records<Elf64_Shdr>(file, headers[0].e_shoff, headers[0].e_shnum);
+    const auto header = headers.front();
+    if (std::memcmp(header.e_ident, ELFMAG, SELFMAG) != 0 ||
+        header.e_ident[EI_CLASS] != ELFCLASS64 || header.e_shentsize != sizeof(Elf64_Shdr))
+    {
+        return {};
+    }
+    const auto sections = records<Elf64_Shdr>(file, header.e_shoff, header.e_shnum);
     std::vector<std::string> names;
-    for (const auto& section : sections)
+    for (const auto section : sections)
     {
         if (section.sh_type != SHT_DYNSYM || section.sh_link >= sections.size())
         {
@@ -53,9 +68,13 @@ std::vector<std::string> elf_exported_symbols(const std::filesystem::path& libra
         }
         const auto symbols =
             records<Elf64_Sym>(file, section.sh_offset, section.sh_size / sizeof(Elf64_Sym));
-        const auto& table = sections[section.sh_link];
-        const auto strings = records<char>(file, table.sh_offset, table.sh_size);
-        for (const auto& symbol : symbols)
+        const auto table = sections[section.sh_link];
+        if (table.sh_offset > file.size() || table.sh_size > file.size() - table.sh_offset)
+        {
+            continue;
+        }
+        const auto strings = file.subspan(table.sh_offset, table.sh_size);
+        for (const auto symbol : symbols)
         {
             const auto type = ELF64_ST_TYPE(symbol.st_info);
             const auto binding = ELF64_ST_BIND(symbol.st_info);
@@ -106,7 +125,7 @@ std::uintptr_t NativeLibrary::own_export(const char* name) const noexcept
                : 0;
 }
 
-std::vector<std::string> NativeLibrary::exported_symbols() const
+auto NativeLibrary::exported_symbols() const -> std::vector<std::string>
 {
     return elf_exported_symbols(path_);
 }

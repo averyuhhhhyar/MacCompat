@@ -171,10 +171,10 @@ struct Options
     std::optional<u64> maximum_file_bytes = std::nullopt;
 };
 
-[[nodiscard]] std::expected<Inspection, ParseError>
-inspect_bytes(const std::vector<std::byte>& bytes, Options options = {});
+[[nodiscard]] auto inspect_bytes(const std::vector<std::byte>& bytes, Options options = {})
+    -> std::expected<Inspection, ParseError>;
 
-[[nodiscard]] std::expected<Inspection, ParseError> inspect_file(const std::filesystem::path& path,
-                                                                 Options options = {});
+[[nodiscard]] auto inspect_file(const std::filesystem::path& path, Options options = {})
+    -> std::expected<Inspection, ParseError>;
 
 } // namespace logic_compat::macho

@@ -159,7 +159,7 @@ void emit_log(const void*, ::id handle, std::uint8_t type, const char* format,
 }
 } // namespace
 
-std::span<const macho::HostSymbol> exports() noexcept
+auto exports() noexcept -> std::span<const macho::HostSymbol>
 {
     static const std::array symbols{macho::host_function("_os_log_create", &create_log),
                                     macho::host_function("_os_log_type_enabled", &log_type_enabled),

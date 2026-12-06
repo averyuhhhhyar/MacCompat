@@ -53,6 +53,9 @@ Prefer readable modern C++23: RAII, explicit ownership, strong types, clear erro
 
 Follow the repository's `.clang-format` and `.editorconfig`. The required brace style is Allman. Do not hand-format code in conflict with clang-format.
 
+See [the C++23 style policy](CONTRIBUTING.md#c23-style) for return types,
+`auto`, borrowing, templates, and error handling.
+
 ### Comments
 
 **Do not overcomment code.** Code should be understandable primarily through names, types, structure, and interfaces.

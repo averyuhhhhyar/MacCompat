@@ -86,17 +86,18 @@ TEST(DarwinWrite, KeepsOneErrorSlotPerThread)
 {
     *logic_compat_darwin_error() = 77;
     int other = -1;
-    int* other_slot = nullptr;
-    std::thread(
-        [&]
-        {
-            other_slot = logic_compat_darwin_error();
-            other = *other_slot;
-            EXPECT_EQ(logic_compat_darwin_write(-1, nullptr, 0), -1);
-        })
-        .join();
+    int* const main_slot = logic_compat_darwin_error();
+    {
+        std::jthread worker(
+            [&]
+            {
+                int* const other_slot = logic_compat_darwin_error();
+                EXPECT_NE(other_slot, main_slot);
+                other = *other_slot;
+                EXPECT_EQ(logic_compat_darwin_write(-1, nullptr, 0), -1);
+            });
+    }
     EXPECT_EQ(other, 0);
-    EXPECT_NE(other_slot, logic_compat_darwin_error());
     EXPECT_EQ(*logic_compat_darwin_error(), 77);
     *logic_compat_darwin_error() = 0;
 }

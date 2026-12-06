@@ -8,7 +8,7 @@
 namespace logic_compat::application_services
 {
 
-[[nodiscard]] macho::HostImage image();
+[[nodiscard]] auto image() -> macho::HostImage;
 
 // Set during guest setup, before guest code can query its process name.
 void set_guest_process_display_name(std::string name);

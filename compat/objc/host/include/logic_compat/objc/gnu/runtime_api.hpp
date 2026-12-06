@@ -56,15 +56,15 @@ namespace logic_compat::objc::gnu
 
 // Sends a message with the given C signature through the runtime's lookup.
 template <typename Result, typename... Arguments>
-Result message(id receiver, SEL selector, Arguments... arguments)
+auto message(id receiver, SEL selector, Arguments... arguments) -> Result
 {
+    using Method = Result (*)(id, SEL, Arguments...);
     const auto implementation = reinterpret_cast<void (*)()>(objc_msg_lookup(receiver, selector));
-    return reinterpret_cast<Result (*)(id, SEL, Arguments...)>(implementation)(receiver, selector,
-                                                                               arguments...);
+    return reinterpret_cast<Method>(implementation)(receiver, selector, arguments...);
 }
 
 template <typename Result, typename... Arguments>
-Result message(id receiver, const char* selector, Arguments... arguments)
+auto message(id receiver, const char* selector, Arguments... arguments) -> Result
 {
     return message<Result, Arguments...>(receiver, sel_registerName(selector), arguments...);
 }

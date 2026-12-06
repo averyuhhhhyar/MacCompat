@@ -66,7 +66,7 @@ extern "C"
 }
 
 // Symbols of /usr/lib/libobjc.A.dylib implemented here, for macho::HostImage.
-[[nodiscard]] std::span<const macho::HostSymbol> libobjc_symbols();
+[[nodiscard]] auto libobjc_symbols() -> std::span<const macho::HostSymbol>;
 
 // Registers the selectors, protocols, classes and categories of one mapped
 // file image, then sends +load. Every metadata pointer is checked against the

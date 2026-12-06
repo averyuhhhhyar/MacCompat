@@ -664,7 +664,7 @@ void set_main_executable(const std::filesystem::path& path)
                         "@16@0:8");
 }
 
-std::span<const macho::HostImage> host_images()
+auto host_images() -> std::span<const macho::HostImage>
 {
     return tables().images;
 }
@@ -682,7 +682,7 @@ void prepare_guest_process(int argc, char** argv)
 #endif
 }
 
-std::vector<std::pair<std::string, std::string>> host_image_stubs()
+auto host_image_stubs() -> std::vector<std::pair<std::string, std::string>>
 {
     std::vector<std::pair<std::string, std::string>> stubs;
     for (const auto& image : tables().images)

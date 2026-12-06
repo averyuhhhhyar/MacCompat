@@ -676,6 +676,19 @@ TEST(MachOInspector, RejectsInvalidUniversalTablesSlicesAndArchitectures)
     expect_error(arm_only, ErrorCode::unsupported_architecture);
 }
 
+TEST(MachOInspector, RejectsDuplicateArchitecturesThatDifferOnlyInCapabilities)
+{
+    constexpr u32 subtype_with_capability = 0x80000003;
+    auto fat = make_fat32(make_thin(), make_thin(cpu_x86_64, subtype_with_capability));
+    put_be32(fat, 28, cpu_x86_64);
+    put_be32(fat, 32, subtype_with_capability);
+    const auto result = inspect_bytes(fat);
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code, ErrorCode::malformed);
+    EXPECT_EQ(result.error().message, "universal file contains duplicate architectures");
+    EXPECT_EQ(result.error().offset, 4U);
+}
+
 TEST(MachOInspector, OpensFilesAndReportsIoErrors)
 {
     const auto fixture = make_thin();

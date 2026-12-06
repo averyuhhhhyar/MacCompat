@@ -2,6 +2,7 @@
 #include <logic_compat/macho/mapping.hpp>
 
 #include <logic_compat/byte_range.hpp>
+#include <logic_compat/decode_integer.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
 
@@ -50,14 +51,11 @@ struct ResolvedBind
 
 using Bytes = std::span<const std::byte>;
 
-template <typename Integer> Integer read_little(Bytes bytes, std::size_t offset)
+template <std::unsigned_integral Integer>
+auto read_little(Bytes bytes, usize offset) noexcept -> Integer
 {
-    std::uint64_t value = 0;
-    for (std::size_t index = 0; index < sizeof(Integer); ++index)
-    {
-        value |= std::to_integer<std::uint64_t>(bytes[offset + index]) << (8 * index);
-    }
-    return static_cast<Integer>(value);
+    return decode_integer<Integer>(bytes.subspan(offset).first<sizeof(Integer)>(),
+                                   std::endian::little);
 }
 
 std::expected<std::vector<ChainedImport>, ParseError>

@@ -116,7 +116,10 @@ fixed-width, size, pointer-width, and floating-point aliases.
 byte counts. It accepts an empty range at the end and rejects every range
 that extends beyond the extent, without overflowing `offset + length`.
 Mach-O and Darwin link utilities publicly for aliases in their headers.
-The NIBArchive reader links them privately for range checks; its public
+After bounds validation, Mach-O and NIBArchive decode fixed-width fields
+with `<logic_compat/decode_integer.hpp>`: `decode_integer<T>(field, order)`
+takes an exactly `sizeof(T)`-byte span and does not assume alignment.
+The NIBArchive reader links utilities privately; its public
 headers do not require utilities. `utils-unit-tests` verifies the scalar
 and range contracts without any compatibility or platform modules.
 

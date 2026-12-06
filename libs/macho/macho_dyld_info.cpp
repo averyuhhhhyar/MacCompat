@@ -2,6 +2,7 @@
 #include "macho_dyld_info_internal.hpp"
 
 #include <logic_compat/byte_range.hpp>
+#include <logic_compat/decode_integer.hpp>
 
 #include <algorithm>
 #include <iterator>
@@ -262,11 +263,8 @@ Decoder::Status Decoder::add_rebase(bool has_segment, std::size_t segment, std::
         return std::unexpected(where.error());
     }
     const auto file_location = image_.segments[segment].file_offset + offset;
-    std::uint64_t raw = 0;
-    for (std::size_t index = 0; index < pointer_size; ++index)
-    {
-        raw |= std::to_integer<std::uint64_t>(slice_[file_location + index]) << (8 * index);
-    }
+    const auto raw = decode_integer<u64>(slice_.subspan(file_location).first<pointer_size>(),
+                                         std::endian::little);
     const auto upper = std::ranges::upper_bound(segments_, raw, {}, &Segment::virtual_address);
     if (upper == segments_.begin() ||
         raw - (*std::prev(upper))->virtual_address >= (*std::prev(upper))->virtual_size)

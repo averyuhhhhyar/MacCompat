@@ -2,6 +2,8 @@
 #include <logic_compat/platform/x11_input_idle.hpp>
 
 #ifdef LOGIC_HAVE_XSS
+#include <memory>
+
 #include <X11/Xlib.h>
 #include <X11/extensions/scrnsaver.h>
 #endif
@@ -33,7 +35,8 @@ double x11_input_idle_seconds() noexcept
     {
         return 0;
     }
-    Display* const display = XOpenDisplay(nullptr);
+    const std::unique_ptr<Display, decltype(&XCloseDisplay)> display(XOpenDisplay(nullptr),
+                                                                     &XCloseDisplay);
     if (!display)
     {
         return 0;
@@ -41,9 +44,9 @@ double x11_input_idle_seconds() noexcept
     XScreenSaverInfo info{};
     int event_base;
     int error_base;
-    const bool found = XScreenSaverQueryExtension(display, &event_base, &error_base) &&
-                       XScreenSaverQueryInfo(display, DefaultRootWindow(display), &info);
-    XCloseDisplay(display);
+    const bool found =
+        XScreenSaverQueryExtension(display.get(), &event_base, &error_base) &&
+        XScreenSaverQueryInfo(display.get(), DefaultRootWindow(display.get()), &info);
     return found ? static_cast<double>(info.idle) / 1000.0 : 0;
 #else
     return 0;

@@ -74,7 +74,7 @@ class NibArchive
     }
 
   private:
-    friend std::expected<NibArchive, std::string> parse_nib_archive(std::vector<std::byte>);
+    friend auto parse_nib_archive(std::vector<std::byte>) -> std::expected<NibArchive, std::string>;
     NibArchive() = default;
     std::vector<std::byte> bytes_;
     std::vector<std::string_view> fallback_class_names_;
@@ -84,7 +84,7 @@ class NibArchive
 
 // Validates every count, offset, index and reference; an object reference
 // always names an existing object. Does not interpret classes or keys.
-[[nodiscard]] std::expected<NibArchive, std::string>
-parse_nib_archive(std::vector<std::byte> bytes);
+[[nodiscard]] auto parse_nib_archive(std::vector<std::byte> bytes)
+    -> std::expected<NibArchive, std::string>;
 
 } // namespace logic_compat::appkit

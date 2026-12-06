@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/logging.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <string_view>
@@ -14,10 +15,11 @@ namespace logic_compat
 namespace
 {
 
-spdlog::level::level_enum configured_level(const char* value)
+auto configured_level(std::string_view value) noexcept -> spdlog::level::level_enum
 {
     using Level = spdlog::level::level_enum;
-    static constexpr std::array<std::pair<std::string_view, Level>, 7> levels{{
+    using Entry = std::pair<std::string_view, Level>;
+    static constexpr std::array<Entry, 7> levels{{
         {"trace", Level::trace},
         {"debug", Level::debug},
         {"info", Level::info},
@@ -27,17 +29,8 @@ spdlog::level::level_enum configured_level(const char* value)
         {"off", Level::off},
     }};
 
-    if (value != nullptr)
-    {
-        for (const auto& [name, level] : levels)
-        {
-            if (name == value)
-            {
-                return level;
-            }
-        }
-    }
-    return spdlog::level::info;
+    const auto found = std::ranges::find(levels, value, &Entry::first);
+    return found == levels.end() ? Level::info : found->second;
 }
 
 } // namespace
@@ -50,7 +43,8 @@ void initialize_logging()
         logger = spdlog::stderr_color_mt("logic-compat");
     }
     logger->set_pattern("[%Y-%m-%d %H:%M:%S.%e] [%n] [%l] %v");
-    logger->set_level(configured_level(std::getenv("LOGIC_COMPAT_LOG_LEVEL")));
+    const auto* level = std::getenv("LOGIC_COMPAT_LOG_LEVEL");
+    logger->set_level(configured_level(level ? level : ""));
     spdlog::set_default_logger(std::move(logger));
 }
 

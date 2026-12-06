@@ -35,7 +35,7 @@ unsigned char remove_job(const void*, const void*, const void*, unsigned char, c
 
 } // namespace
 
-macho::HostImage image()
+auto image() -> macho::HostImage
 {
     static const ::id system = retained_string("kSMDomainSystemLaunchd");
     static const ::id user = retained_string("kSMDomainUserLaunchd");

@@ -18,7 +18,7 @@ constexpr std::int32_t authorization_invalid_ref = -60002;
 constexpr std::int32_t authorization_internal = -60008;
 constexpr std::int32_t security_unimplemented = -4;
 
-template <typename Pointer> void clear_output(Pointer* output) noexcept
+void clear_output(auto** output) noexcept
 {
     if (output)
     {
@@ -115,7 +115,7 @@ const void* execute_transform(const void*, const void** error)
 
 } // namespace
 
-macho::HostImage image()
+auto image() -> macho::HostImage
 {
     static const ::id sha1 = retained_string("SHA1 Digest");
     static const ::id input = retained_string("INPUT");

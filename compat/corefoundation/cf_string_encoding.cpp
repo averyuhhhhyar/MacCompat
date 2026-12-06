@@ -88,12 +88,16 @@ char ascii_lower(char c) noexcept
     return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
 }
 
-std::optional<unsigned> decimal(std::string_view digits) noexcept
+auto decimal(std::string_view digits) noexcept -> std::optional<unsigned>
 {
+    if (digits.empty())
+    {
+        return std::nullopt;
+    }
     unsigned value = 0;
     const auto* const end = digits.data() + digits.size();
-    const auto result = std::from_chars(digits.data(), end, value);
-    if (digits.empty() || result.ec != std::errc{} || result.ptr != end)
+    const auto [next, error] = std::from_chars(digits.data(), end, value);
+    if (error != std::errc{} || next != end)
     {
         return std::nullopt;
     }
@@ -111,7 +115,7 @@ std::uint32_t from_code_page(std::string_view digits) noexcept
     {
         return iso_8859_base + (*number - iso_8859_code_page_base);
     }
-    const auto* const found = std::ranges::find(code_pages, *number, &CodePage::number);
+    const auto found = std::ranges::find(code_pages, *number, &CodePage::number);
     return found != code_pages.end() ? found->encoding : cf_string_encoding_invalid;
 }
 
@@ -142,7 +146,7 @@ std::uint32_t cf_string_encoding_from_iana_name(std::string_view name) noexcept
             return from_code_page(lower.substr(prefix.size()));
         }
     }
-    const auto* const found = std::ranges::find(named_encodings, lower, &NamedEncoding::name);
+    const auto found = std::ranges::find(named_encodings, lower, &NamedEncoding::name);
     return found != named_encodings.end() ? found->encoding : cf_string_encoding_invalid;
 }
 

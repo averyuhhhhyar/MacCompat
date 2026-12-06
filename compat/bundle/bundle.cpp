@@ -215,8 +215,8 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
 }
 } // namespace
 
-std::optional<std::filesystem::path>
-bundle_contents(const std::filesystem::path& canonical_executable)
+auto bundle_contents(const std::filesystem::path& canonical_executable)
+    -> std::optional<std::filesystem::path>
 {
     const auto macos = canonical_executable.parent_path();
     const auto contents = macos.parent_path();
@@ -228,8 +228,8 @@ bundle_contents(const std::filesystem::path& canonical_executable)
     return contents;
 }
 
-std::expected<std::optional<BundleInfo>, std::string>
-bundle_info(const std::filesystem::path& canonical_executable)
+auto bundle_info(const std::filesystem::path& canonical_executable)
+    -> std::expected<std::optional<BundleInfo>, std::string>
 {
     const auto contents = bundle_contents(canonical_executable);
     if (!contents)

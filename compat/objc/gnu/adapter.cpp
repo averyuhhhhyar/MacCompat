@@ -489,9 +489,10 @@ GnuClass get_meta_class(const char* name)
 
 } // namespace guest
 
-template <typename Target> macho::HostSymbol function(std::string_view name, Target* target)
+template <typename Target>
+auto function(std::string_view name, Target* target) noexcept -> macho::HostSymbol
 {
-    return {name, reinterpret_cast<std::uintptr_t>(target), 0};
+    return macho::host_function(name, target);
 }
 
 macho::HostSymbol class_symbol(std::string_view name, const void* cls)
@@ -501,7 +502,7 @@ macho::HostSymbol class_symbol(std::string_view name, const void* cls)
 
 } // namespace
 
-std::span<const macho::HostSymbol> libobjc_symbols()
+auto libobjc_symbols() -> std::span<const macho::HostSymbol>
 {
     static const std::vector<macho::HostSymbol> symbols = []
     {

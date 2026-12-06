@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <memory>
 #include <new>
+#include <utility>
 
 namespace logic_compat::appkit
 {
@@ -62,8 +63,8 @@ try
     parsed->values.reserve(values.size());
     for (const auto& value : values)
     {
-        parsed->values.push_back({text(value.key), static_cast<unsigned char>(value.type),
-                                  value.integer, value.real, value.data.data(), value.data.size()});
+        parsed->values.push_back({text(value.key), std::to_underlying(value.type), value.integer,
+                                  value.real, value.data.data(), value.data.size()});
     }
     parsed->fallbacks.reserve(fallbacks.size());
     for (const auto name : fallbacks)
@@ -144,9 +145,9 @@ int application_main(int, const char**)
         log_error("NSApplicationMain: bundle metadata: {}", info.error());
         return EXIT_FAILURE;
     }
-    const std::string principal = *info ? (*info)->principal_class : "NSApplication";
+    const char* const principal = *info ? (*info)->principal_class.c_str() : "NSApplication";
     const auto base = objc::gnu::lookup_class("NSApplication");
-    const auto cls = objc::gnu::lookup_class(principal.c_str());
+    const auto cls = objc::gnu::lookup_class(principal);
     auto ancestor = cls;
     while (ancestor && ancestor != base)
     {
@@ -157,7 +158,7 @@ int application_main(int, const char**)
         log_error("NSApplicationMain: {} is not an NSApplication class", principal);
         return EXIT_FAILURE;
     }
-    const Object app = message<Object>(reinterpret_cast<Object>(cls), "sharedApplication");
+    const Object app = message<Object>(objc::gnu::as_object(cls), "sharedApplication");
     if (*info && (*info)->main_nib && !load_main_nib(**info, app))
     {
         return EXIT_FAILURE;

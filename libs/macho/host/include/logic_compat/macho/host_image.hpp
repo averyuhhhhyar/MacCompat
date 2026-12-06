@@ -5,6 +5,7 @@
 
 #include <span>
 #include <string_view>
+#include <type_traits>
 
 namespace logic_compat::macho
 {
@@ -19,8 +20,9 @@ struct HostSymbol
 };
 
 template <typename Function>
-[[nodiscard]] HostSymbol host_function(std::string_view name, Function* target)
+[[nodiscard]] auto host_function(std::string_view name, Function* target) -> HostSymbol
 {
+    static_assert(std::is_function_v<Function>, "data exports must specify their slot size");
     return {name, reinterpret_cast<uptr>(target), 0};
 }
 

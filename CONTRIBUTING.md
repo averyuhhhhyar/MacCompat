@@ -54,6 +54,31 @@ replace GCC's warning policy. Editors can use the shared `.clang-format`,
 `--query-driver` is a **clangd process argument**, not a `.clangd` key: use
 `clangd --query-driver='/usr/bin/gcc,/usr/bin/g++'` for the preset toolchain.
 
+## C++23 style
+
+- Prefer `auto name(parameters) -> Result` for new or revised C++ functions
+  with a dependent or compound result (`expected`, `optional`, a span, or
+  a nested type). Spell out the result in public APIs. Keep a short leading
+  type where it reads naturally (`bool`, `void`, `int main`), and mirror
+  foreign declarations at ABI boundaries. Match declarations to definitions;
+  don't rewrite untouched functions just for syntax.
+- Use `auto` when the initializer names the type, or the result is an
+  iterator, lambda, or generic expression. Use `auto*` for an observed
+  pointer and `const auto&` for a borrowed, nontrivial loop element.
+  Name structured bindings for their roles. Spell out integer widths,
+  deliberate conversions, owners, and callback signatures when deduction
+  would conceal their meaning.
+- Use RAII for resources; keep views (`span`, `string_view`) shorter-lived
+  than their owners. Use `expected` when an error has information, `optional`
+  for absence. Prefer a range algorithm with a projection over a handwritten
+  search; keep explicit loops where state, byte offsets, or diagnostics matter.
+- Constrain templates to the operations or representations they require.
+  Reserve forwarding references and `decltype(auto)` for transparent
+  forwarding. Use `constexpr` for actual constant-evaluation use cases and
+  `noexcept` only when the entire path supports it. Standard C++23 facilities
+  are welcome when supported by the preset compiler **and** its library.
+  Allman braces and the checked-in formatter apply throughout.
+
 ## Numeric types
 
 Include [`logic_compat/types.hpp`](libs/utils/include/logic_compat/types.hpp) for the

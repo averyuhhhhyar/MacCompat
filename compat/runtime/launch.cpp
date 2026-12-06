@@ -24,6 +24,22 @@ using Initializer = void (*)(int, const char* const*, const char**, const char**
 std::mutex export_scope_mutex;
 const macho::BoundGraph* active_graph = nullptr;
 
+class AutoreleasePool
+{
+  public:
+    AutoreleasePool() = default;
+    AutoreleasePool(const AutoreleasePool&) = delete;
+    AutoreleasePool& operator=(const AutoreleasePool&) = delete;
+
+    ~AutoreleasePool()
+    {
+        objc::darwin::pool_pop(token_);
+    }
+
+  private:
+    void* token_ = objc::darwin::pool_push();
+};
+
 class ExportScope
 {
   public:
@@ -115,8 +131,8 @@ void* guest_dlsym(void* handle, const char* symbol) noexcept
     return nullptr;
 }
 
-std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, int argc,
-                                               char** argv)
+auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
+    -> std::expected<int, macho::ParseError>
 {
     const auto& entry = bound.main_entry();
     const auto& initializers = bound.initializers();
@@ -146,7 +162,7 @@ std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, i
                                                  "another guest is already running"});
     }
     prepare_guest_process(argc, argv);
-    const auto pool = objc::darwin::pool_push();
+    const AutoreleasePool pool;
     set_main_executable(graph.images.front().path);
     const char* empty[] = {nullptr};
     for (const auto index : order)
@@ -154,7 +170,6 @@ std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, i
         auto registered = objc::darwin::register_image(bound, index);
         if (!registered)
         {
-            objc::darwin::pool_pop(pool);
             registered.error().message =
                 graph.images[index].path.string() + ": " + registered.error().message;
             return std::unexpected(std::move(registered.error()));
@@ -177,9 +192,7 @@ std::expected<int, macho::ParseError> run_main(const macho::BoundGraph& bound, i
     }
     auto* const target = bound.mappings().front().host_base() + (*entry)->target_offset;
     log_info("starting {} at LC_MAIN", graph.images.front().path.string());
-    const int status = reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
-    objc::darwin::pool_pop(pool);
-    return status;
+    return reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
 }
 
 } // namespace logic_compat::runtime
