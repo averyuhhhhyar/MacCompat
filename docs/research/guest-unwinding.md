@@ -20,12 +20,13 @@ was copied.
 
 `BoundGraph::find_unwind_sections` maps a host instruction address to its
 image, then returns borrowed spans for `__TEXT,__unwind_info` and
-`__TEXT,__eh_frame`. File-backed executable segment bounds exclude data,
-host provider placeholders, holes, and executable page padding. The
-lookup checks that `__TEXT` backs the mapped header and that each returned
-section's file and VM offsets agree. Invalid output ranges report a
-container-relative error. The caller owns return-address adjustment and
-must keep the graph and its mappings live.
+`__TEXT,__eh_frame`. File-backed executable segment bounds exclude
+non-executable segments, host provider placeholders, holes, and page
+padding. A match does not distinguish instructions from data inside an
+executable segment. The lookup checks that `__TEXT` backs the mapped
+header and that each returned section's file and VM offsets agree.
+Invalid output ranges report a container-relative error. The caller owns
+return-address adjustment and must keep the graph and its mappings live.
 
 The SDK-free `macho-initializer.fixture` uses Clang 21 and `ld64.lld-21`
 to generate an Intel dylib graph. Its lookup test checks both section
