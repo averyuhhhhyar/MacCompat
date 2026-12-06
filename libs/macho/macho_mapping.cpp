@@ -39,6 +39,7 @@ constexpr std::uint64_t max_image_span = 512 * 1024 * 1024;
 constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
 constexpr u64 max_graph_metadata_bytes = 128 * 1024 * 1024;
 constexpr usize max_graph_reexport_probes = 1'048'576;
+constexpr u64 max_legacy_reread_bytes = 512 * 1024 * 1024;
 
 struct Region
 {
@@ -709,50 +710,30 @@ namespace
 
 using HostSymbols = std::unordered_map<std::string_view, const HostSymbol*>;
 
-struct RetainedExports
+struct RetainedExportTrie
 {
     std::vector<std::byte> storage;
     LinkEditData trie{};
-    LinkEditData symbols{};
-    LinkEditData strings{};
 
-    [[nodiscard]] auto view(LinkEditData range) const -> Bytes
+    [[nodiscard]] auto view() const -> Bytes
     {
-        return Bytes(storage).subspan(range.file_offset, range.size);
+        return Bytes(storage).subspan(trie.file_offset, trie.size);
     }
 
-    void retain(detail::ImageSource& source, bool search_legacy, u64& remaining_source)
+    void retain(detail::ImageSource& source, u64& remaining_source)
     {
         const auto source_trie = source.inspection.exports_trie.value_or(LinkEditData{});
-        auto& definitions = source_trie.size != 0 ? trie : symbols;
-        if (source_trie.size != 0 && source_trie.size <= max_provider_trie_size)
-        {
-            trie = source_trie;
-        }
-        else if (search_legacy && source_trie.size == 0 && source.symbols.symbol_count != 0)
-        {
-            const auto& table = source.symbols;
-            // The validated nlist_64 array fits in the selected (at most 64 MiB) slice.
-            symbols = {table.symbol_offset, table.symbol_count * 16};
-            strings = {table.string_offset, table.string_size};
-        }
-        else
+        if (source_trie.size == 0 || source_trie.size > max_provider_trie_size)
         {
             return;
         }
 
-        const usize size = usize{definitions.size} + strings.size;
-        if (size <= remaining_source - source.slice.capacity() && size <= source.slice.size())
+        trie = source_trie;
+        if (trie.size <= remaining_source - source.slice.capacity())
         {
-            storage.resize(size);
-            const auto copy = [&](LinkEditData& range, u32 destination)
-            {
-                std::ranges::copy(Bytes(source.slice).subspan(range.file_offset, range.size),
-                                  storage.begin() + destination);
-                range.file_offset = destination;
-            };
-            copy(definitions, 0);
-            copy(strings, definitions.size);
+            const auto bytes = Bytes(source.slice).subspan(trie.file_offset, trie.size);
+            storage.assign(bytes.begin(), bytes.end());
+            trie.file_offset = 0;
         }
         else
         {
@@ -771,8 +752,7 @@ struct ProviderView
     std::size_t dependency_count;
     const HostSymbols* host = nullptr;
     const HostImage* host_image = nullptr;
-    Bytes legacy_symbols{};
-    Bytes legacy_strings{};
+    detail::SymbolTable symbols{};
 };
 
 struct BindProvider
@@ -780,7 +760,6 @@ struct BindProvider
     std::vector<usize> search_order;
     usize last_use = 0;
     std::optional<ProviderView> view;
-    bool in_reexport_search = false;
 };
 
 auto plan_providers(const DependencyGraph& graph, std::span<const usize> staging_order)
@@ -814,14 +793,6 @@ auto plan_providers(const DependencyGraph& graph, std::span<const usize> staging
     for (usize stage = staging_order.size(); stage-- > 0;)
     {
         const auto index = staging_order[stage];
-        const auto& provider = providers[index];
-        if (provider.last_use > stage && provider.search_order.size() > 1)
-        {
-            for (const auto candidate : provider.search_order)
-            {
-                providers[candidate].in_reexport_search = true;
-            }
-        }
         for (const auto& edge : graph.images[index].dependencies)
         {
             if (edge.image_index)
@@ -861,7 +832,54 @@ struct BindTarget
     usize provider_index;
 };
 
-auto probe_legacy_exports(const ProviderView& provider, const std::string& name,
+// A consumer can reuse one verified legacy slice across imports. Evict it before
+// reading another, and discard it before the consumer changes the source budget.
+struct LegacyLookup
+{
+    const DependencyGraph& graph;
+    const detail::DependencySources& sources;
+    u64 live_budget;
+    u64& remaining_read_bytes;
+    std::optional<usize> cached_image{};
+    std::vector<std::byte> storage{};
+
+    auto slice(usize index, const Inspection& image) -> std::expected<Bytes, ParseError>
+    {
+        if (cached_image != index)
+        {
+            // Covers the file header plus up to 256 architecture records (32 bytes
+            // each) and their slice headers (12 bytes each), even if the file changed.
+            constexpr u64 container_read_allowance = 16 * 1024;
+            const auto cost = image.slice_size + container_read_allowance;
+            if (cost > remaining_read_bytes)
+            {
+                return std::unexpected(ParseError{ErrorCode::dependency_limit, image.slice_offset,
+                                                  "legacy export reread limit exceeded"});
+            }
+            remaining_read_bytes -= cost;
+            std::vector<std::byte>().swap(storage);
+            cached_image.reset();
+            auto file = sources.authorities.open(graph.images[index].path);
+            if (!file)
+            {
+                return std::unexpected(std::move(file.error()));
+            }
+            // A changed file must not enlarge the allocation beyond the verified
+            // staging size (which was already within the per-slice limit).
+            auto verified = detail::read_verified_slice(
+                *file, std::min(live_budget, image.slice_size), sources.digests[index]);
+            if (!verified)
+            {
+                return std::unexpected(std::move(verified.error()));
+            }
+            storage = std::move(*verified);
+            cached_image = index;
+        }
+        return Bytes(storage);
+    }
+};
+
+auto probe_legacy_exports(Bytes symbols, Bytes strings, const std::string& name,
                           u64 consumer_offset, usize& remaining_probes)
     -> std::expected<std::optional<BindTarget>, ParseError>
 {
@@ -873,8 +891,7 @@ auto probe_legacy_exports(const ProviderView& provider, const std::string& name,
                                           "graph re-export lookup limit exceeded"});
     };
     const auto name_bytes = name.size() + 1;
-    for (auto entries = provider.legacy_symbols; !entries.empty();
-         entries = entries.subspan(record_size))
+    for (auto entries = symbols; !entries.empty(); entries = entries.subspan(record_size))
     {
         if (remaining_probes == 0)
         {
@@ -887,7 +904,7 @@ auto probe_legacy_exports(const ProviderView& provider, const std::string& name,
             continue;
         }
         const auto index = read_little<u32>(entries, 0);
-        if (index == 0 || !byte_range_fits(provider.legacy_strings.size(), index, name_bytes))
+        if (index == 0 || !byte_range_fits(strings.size(), index, name_bytes))
         {
             continue;
         }
@@ -898,7 +915,7 @@ auto probe_legacy_exports(const ProviderView& provider, const std::string& name,
             return limit();
         }
         remaining_probes -= cost;
-        if (std::memcmp(provider.legacy_strings.data() + index, name.c_str(), name_bytes) == 0)
+        if (std::memcmp(strings.data() + index, name.c_str(), name_bytes) == 0)
         {
             return std::unexpected(ParseError{ErrorCode::unsupported_binding, consumer_offset,
                                               "cannot bind from legacy symbol table for " + name});
@@ -908,7 +925,7 @@ auto probe_legacy_exports(const ProviderView& provider, const std::string& name,
 }
 
 auto direct_target(const BindProvider& candidate, const std::string& name, u64 consumer_offset,
-                   bool searching_reexports, usize& remaining_reexport_probes)
+                   LegacyLookup* legacy, usize& remaining_reexport_probes)
     -> std::expected<std::optional<BindTarget>, ParseError>
 {
     const auto unsupported = [&](std::string message)
@@ -940,9 +957,22 @@ auto direct_target(const BindProvider& candidate, const std::string& name, u64 c
         return std::nullopt;
     }
     const auto& trie = provider.inspection.exports_trie;
-    if (searching_reexports && (!trie || trie->size == 0))
+    if (legacy && (!trie || trie->size == 0))
     {
-        return probe_legacy_exports(provider, name, consumer_offset, remaining_reexport_probes);
+        const auto& table = provider.symbols;
+        if (table.symbol_count == 0)
+        {
+            return std::nullopt;
+        }
+        auto slice = legacy->slice(index, provider.inspection);
+        if (!slice)
+        {
+            return std::unexpected(std::move(slice.error()));
+        }
+        return probe_legacy_exports(
+            slice->subspan(table.symbol_offset, usize{table.symbol_count} * 16),
+            slice->subspan(table.string_offset, table.string_size), name, consumer_offset,
+            remaining_reexport_probes);
     }
     if (!trie || trie->size > max_provider_trie_size)
     {
@@ -977,7 +1007,7 @@ auto direct_target(const BindProvider& candidate, const std::string& name, u64 c
 std::expected<std::vector<ResolvedBind>, ParseError>
 resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>> ordinals,
               std::span<const BindProvider> providers, u64 consumer_offset,
-              usize& remaining_reexport_probes)
+              usize& remaining_reexport_probes, LegacyLookup* legacy = nullptr)
 {
     const auto failure = [&](ErrorCode code, std::string message)
     {
@@ -1022,7 +1052,8 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
                 --remaining_reexport_probes;
             }
             auto found = direct_target(providers[candidate], import.symbol, consumer_offset,
-                                       provider.search_order.size() > 1, remaining_reexport_probes);
+                                       provider.search_order.size() > 1 ? legacy : nullptr,
+                                       remaining_reexport_probes);
             if (!found)
             {
                 return std::unexpected(std::move(found.error()));
@@ -1491,7 +1522,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     std::vector<Inspection> inspections(graph->images.size());
-    std::vector<RetainedExports> export_data(graph->images.size());
+    std::vector<RetainedExportTrie> export_data(graph->images.size());
     auto providers = plan_providers(*graph, sources.staging_order);
     std::vector<BoundGraph::HostExports> host_exports(graph->images.size());
     InitializerPlan initializers;
@@ -1502,6 +1533,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     u64 remaining_source = std::min(source_budget, detail::max_source_bytes);
     u64 remaining_metadata = max_graph_metadata_bytes;
     usize remaining_reexport_probes = max_graph_reexport_probes;
+    u64 remaining_read_bytes = max_legacy_reread_bytes;
     for (usize stage = 0; stage < sources.staging_order.size(); ++stage)
     {
         const auto index = sources.staging_order[stage];
@@ -1561,8 +1593,13 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         {
             ordinals.push_back(edge.image_index);
         }
-        auto binds = resolve_binds(*fixups, ordinals, providers, image.slice_offset,
-                                   remaining_reexport_probes);
+        auto binds = [&]
+        {
+            LegacyLookup legacy{*graph, sources, remaining_source - source->slice.capacity(),
+                                remaining_read_bytes};
+            return resolve_binds(*fixups, ordinals, providers, image.slice_offset,
+                                 remaining_reexport_probes, &legacy);
+        }();
         if (!binds)
         {
             return with_path(std::move(binds.error()));
@@ -1662,13 +1699,11 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         auto& retained = export_data[index];
         if (providers[index].last_use > stage)
         {
-            retained.retain(*source, providers[index].in_reexport_search, remaining_source);
+            retained.retain(*source, remaining_source);
         }
         inspections[index] = std::move(source->inspection);
-        providers[index].view.emplace(*staged[index], inspections[index],
-                                      retained.view(retained.trie), node.dependencies.size(),
-                                      nullptr, nullptr, retained.view(retained.symbols),
-                                      retained.view(retained.strings));
+        providers[index].view.emplace(*staged[index], inspections[index], retained.view(),
+                                      node.dependencies.size(), nullptr, nullptr, source->symbols);
     }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());

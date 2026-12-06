@@ -1062,9 +1062,17 @@ auto detail::open_image_file(const FileDescriptor& directory,
     return open_regular_file(*file, discovered);
 }
 
-auto detail::read_image_source(const FileDescriptor& file, Options options,
-                               std::optional<u64> graph_slice_budget, SourceDigest* digest)
-    -> std::expected<ImageSource, ParseError>
+namespace
+{
+struct FileSlice
+{
+    std::vector<std::byte> bytes;
+    SelectedSlice selected;
+};
+
+auto read_file_slice(const detail::FileDescriptor& file, Options options,
+                     std::optional<u64> graph_slice_budget, detail::SourceDigest* digest)
+    -> std::expected<FileSlice, ParseError>
 {
     struct stat properties{};
     if (::fstat(file.get(), &properties) < 0)
@@ -1140,17 +1148,48 @@ auto detail::read_image_source(const FileDescriptor& file, Options options,
     {
         return failure(ErrorCode::io, 0, "file size changed while reading Mach-O slices");
     }
+    if (hash && EVP_DigestFinal_ex(hash.get(), digest->data(), nullptr) != 1)
+    {
+        return failure(ErrorCode::io, info.offset, "cannot fingerprint Mach-O source");
+    }
+    return FileSlice{std::move(slice), std::move(*selected)};
+}
+} // namespace
+
+auto detail::read_image_source(const FileDescriptor& file, Options options,
+                               std::optional<u64> graph_slice_budget, SourceDigest* digest)
+    -> std::expected<ImageSource, ParseError>
+{
+    auto slice = read_file_slice(file, options, graph_slice_budget, digest);
+    if (!slice)
+    {
+        return std::unexpected(std::move(slice.error()));
+    }
     SymbolTable symbols{};
-    auto inspection = parse_thin(slice, std::move(*selected), options, &symbols);
+    auto inspection = parse_thin(slice->bytes, std::move(slice->selected), options, &symbols);
     if (!inspection)
     {
         return std::unexpected(std::move(inspection.error()));
     }
-    if (hash && EVP_DigestFinal_ex(hash.get(), digest->data(), nullptr) != 1)
+    return ImageSource{std::move(slice->bytes), std::move(*inspection), symbols};
+}
+
+auto detail::read_verified_slice(const FileDescriptor& file, u64 slice_budget,
+                                 const SourceDigest& expected_digest)
+    -> std::expected<std::vector<std::byte>, ParseError>
+{
+    SourceDigest digest;
+    auto slice = read_file_slice(file, {}, slice_budget, &digest);
+    if (!slice)
     {
-        return failure(ErrorCode::io, inspection->slice_offset, "cannot fingerprint Mach-O source");
+        return std::unexpected(std::move(slice.error()));
     }
-    return ImageSource{std::move(slice), std::move(*inspection), symbols};
+    if (digest != expected_digest)
+    {
+        return failure(ErrorCode::io, slice->selected.info().offset,
+                       "Mach-O source changed since dependency discovery");
+    }
+    return std::move(slice->bytes);
 }
 
 auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)

@@ -60,4 +60,8 @@ using SourceDigest = std::array<unsigned char, 32>;
                                      SourceDigest* digest = nullptr)
     -> std::expected<ImageSource, ParseError>;
 
+[[nodiscard]] auto read_verified_slice(const FileDescriptor& file, u64 slice_budget,
+                                       const SourceDigest& expected_digest)
+    -> std::expected<std::vector<std::byte>, ParseError>;
+
 } // namespace logic_compat::macho::detail
