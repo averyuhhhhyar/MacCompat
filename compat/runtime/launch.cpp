@@ -162,9 +162,10 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
                                                  "another guest is already running"});
     }
     prepare_guest_process(argc, argv);
+    // Guest deallocators can still consult envp and apple while the pool drains.
+    const char* empty[] = {nullptr};
     const AutoreleasePool pool;
     set_main_executable(graph.images.front().path);
-    const char* empty[] = {nullptr};
     for (const auto index : order)
     {
         auto registered = objc::darwin::register_image(bound, index);
