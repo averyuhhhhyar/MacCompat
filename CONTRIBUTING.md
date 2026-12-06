@@ -36,9 +36,10 @@ For ASan+UBSan, configure with `--preset asan` in `build/clang-asan`, build that
 and run `ctest --preset asan --test-dir build/clang-asan` to use the preset's sanitizer
 error settings. For either compiler, add
 `-DLOGIC_TEST_GUEST_INITIALIZERS=ON` at configure time and run CTest under `xvfb-run`
-to exercise the guest and GUI fixtures. See the
-[compiler audit](docs/setup/verification.md#host-compiler-portability) for tested versions
-and the host/guest compiler boundary. Keep project targets linked to `logic_options`
+to exercise the guest and GUI fixtures. The host C/C++ compiler choice does not
+change the guest fixture toolchain: Clang targets Intel macOS and `ld64.lld`
+links the Mach-O fixtures. Install `clang-21`, `lld-21`, `xvfb` and `xauth` on Ubuntu
+in addition to the [GNUstep dependencies](third_party/README.md). Keep project targets linked to `logic_options`
 and `logic_warnings`. Dependencies have their own warnings. No default LTO, PCH or unity build.
 
 Ninja and CMake are required. ccache is detected; use `ccache --show-stats` to see hits/misses.
@@ -46,7 +47,8 @@ Ninja and CMake are required. ccache is detected; use `ccache --show-stats` to s
 problem. For an uncached check set `CCACHE_DISABLE=1` and build in a fresh directory.
 The host compiler uses mold if its link probe passes, otherwise its default linker.
 
-For the optional Wayland library on a machine with the [GUI headers](docs/setup/environment.md):
+For the optional SDL Wayland library, install `pkg-config`, `libwayland-dev`,
+`libwayland-bin`, `libegl-dev` and `libxkbcommon-dev` on Ubuntu, then run:
 
 ```sh
 cmake --preset dev -B build/wayland -DLOGIC_BUILD_SDL=ON
@@ -132,7 +134,8 @@ build/bench-release/bin/logging-bench 100000
 ```
 
 Compare the std::format-backed spdlog build in its own tree by adding
-`-DLOGIC_USE_STD_FORMAT=ON`. See [formatting and measured results](docs/research/logging-formatting.md).
+`-DLOGIC_USE_STD_FORMAT=ON` at configure time. Use the same profile and iteration
+count for both runs.
 The allocation counter is benchmark-only and does not instrument shared-library or kernel
 allocations. Never use these timings to infer real-time audio callback safety.
 

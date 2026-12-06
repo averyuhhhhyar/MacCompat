@@ -3,31 +3,29 @@
 An experimental x86_64 Linux project targeting Logic Pro 10.8. `macho-inspect` inspects
 little-endian 64-bit Intel Mach-O files and universal binaries without executing them.
 `macho-run EXECUTABLE [ARG ...]` loads an Intel macOS executable and runs it on
-[host-implemented system libraries](docs/research/host-frameworks.md): Objective-C, Foundation
-and AppKit come from the vendored GNUstep libraries and need an X11 display. It runs
-compiled AppKit fixtures, an [Intel build of GNUstep Calculator](docs/research/independent-gui-app.md#gnustep-calculator-reference),
+host-implemented system libraries: Objective-C, Foundation and AppKit come from the
+vendored GNUstep libraries; GUI applications need an X11 display. It runs
+compiled AppKit fixtures, an Intel build of GNUstep Calculator,
 and the unmodified KeepingYouAwake login helper; see the
 [defect ledger](DEFECTS.md). Logic Pro has not been started. The project is licensed under GPL-3.0-or-later;
 vendored components retain their upstream licenses.
 
-## Start developing
+## How the pieces fit
 
-See the [monorepo architecture](docs/architecture.md) for module targets,
-include boundaries, and independent builds.
+The inspector uses `libs/macho` to read binaries without loading a guest runtime.
+The launcher uses the same library to map guest images and bind imports to symbols
+provided by `compat/`. Framework adapters translate guest calls to GNUstep or to
+Linux services; `platform/` owns host-specific code such as ELF lookup and X11 input.
+The [root CMake file](CMakeLists.txt) composes the modules. Unit tests live beside
+their libraries; `tests/` contains cross-module tests and guest fixtures.
+
+For upstream revisions, archive hashes, licenses and local patches, see the
+[dependency record](third_party/README.md).
+
+## Start developing
 
 Use GCC/G++ with C++23 support, CMake 4.x (4.4.2 is the project standard), and Ninja.
 Clang is also supported for host C/C++; see the [Clang build instructions](CONTRIBUTING.md#build-and-check).
-On the verified Ubuntu host:
-
-```sh
-cmake --preset dev
-cmake --build --preset dev
-ctest --preset dev -L fast
-build/dev/bin/macho-inspect
-```
-
-Pass `--symbols` to list up to 1000 symbols.
-
 For a fresh Ubuntu 26.04 installation, the core build and formatting tools are available with
 `sudo apt-get install git gcc g++ cmake ninja-build python3 clang-format-21 libgtest-dev libssl-dev`.
 GoogleTest is needed only for tests; configure with `-DBUILD_TESTING=OFF` to build without it.
@@ -35,6 +33,17 @@ ccache and mold are optional. spdlog is vendored. The GNUstep libraries are
 built by clang and need the development packages listed in the
 [dependency record](third_party/README.md); `-DLOGIC_GNUSTEP=OFF` builds the inspector
 and core libraries without configuring the guest runtime.
+
+From the repository root, after installing dependencies for the desired build:
+
+```sh
+cmake --preset dev                  # add -DLOGIC_GNUSTEP=OFF for inspector only
+cmake --build --preset dev
+ctest --preset dev -L fast
+build/dev/bin/macho-inspect --help
+```
+
+Pass a Mach-O file to inspect it; add `--symbols` to list up to 1000 symbols.
 
 Use `scripts/format` for changed project sources and `scripts/check` for a formatting check
 and the full dev and ASan+UBSan builds/tests. `gdb --args build/dev/bin/macho-inspect` starts
@@ -47,8 +56,7 @@ RelWithDebInfo builds compile out trace/debug macro calls, so runtime settings c
 them; Debug builds retain those calls.
 
 The typed project logging API validates literal format strings at compile time using bundled
-fmt. `-DLOGIC_BUILD_BENCHMARKS=ON` enables the separate formatting benchmark; see
-[`docs/research/logging-formatting.md`](docs/research/logging-formatting.md).
+fmt. For the optional formatting benchmark, see [Contributing](CONTRIBUTING.md#logging-format-benchmarks).
 
 | Preset | Purpose |
 | --- | --- |
@@ -71,7 +79,7 @@ Mach-O executable on Linux without an Apple SDK. From a GUI-enabled checkout
 with the fixture tools on `PATH`:
 
 ```sh
-cmake --preset dev -DLOGIC_TEST_GUEST_INITIALIZERS=ON
+cmake --preset dev -DLOGIC_GNUSTEP=ON -DLOGIC_GNUSTEP_GUI=ON -DLOGIC_TEST_GUEST_INITIALIZERS=ON
 cmake --build --preset dev
 mkdir -p build/hello-app/stubs
 build/dev/bin/objc-fixture-test --stubs build/hello-app/stubs
@@ -86,12 +94,8 @@ uses `xvfb-run` to isolate automated pointer input from your desktop.
 
 [`HelloApp.swift`](tests/fixtures/hello-app/HelloApp.swift) (Cocoa) and
 [`HelloWorldApp.swift`](tests/fixtures/hello-app/HelloWorldApp.swift) (SwiftUI)
-are two Swift versions of the same demo. The [current toolchain and runtime
-limits](docs/setup/environment.md#swift-compiler-and-package-manager) prevent
-running these two through MacCompat today.
+are Swift versions of the demo, not guests exercised by the Objective-C test.
 
-**Setup records:** [host inventory](docs/setup/environment.md) ·
-[verification results](docs/setup/verification.md) ·
-[engineering handover](docs/handover.md) ·
-[optional remaining system packages](docs/setup/remaining-system-setup.md).
-Development priorities and constraints are in [AGENTS.md](AGENTS.md).
+The [interactive SwiftUI Hello App](tests/fixtures/hello-app/SwiftUI.md) is
+the next GUI acceptance target: the Intel Swift guest opens the window, shows
+the alert from `@State`, dismisses it, and opens it again on a second click.
