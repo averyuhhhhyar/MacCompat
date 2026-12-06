@@ -2,7 +2,9 @@
 #import "gnustep_support.h"
 #import "image_file.h"
 #import "imageio_format.h"
+#import "imageio_icns_rgb.h"
 #import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSGraphics.h>
 #import <Foundation/Foundation.h>
 
 #include <errno.h>
@@ -28,7 +30,7 @@ static BOOL is_local_file_url(id url)
     return [host length] == 0 || [host caseInsensitiveCompare:@"localhost"] == NSOrderedSame;
 }
 
-NSData* logic_compat_read_image_file(NSURL* url)
+static NSData* read_image_file(NSURL* url)
 {
     const char* path = [[url path] fileSystemRepresentation];
     if (!path)
@@ -41,11 +43,17 @@ NSData* logic_compat_read_image_file(NSURL* url)
     {
         return nil;
     }
+    NSData* data = logic_compat_read_image_descriptor(descriptor);
+    close(descriptor);
+    return data;
+}
+
+NSData* logic_compat_read_image_descriptor(int descriptor)
+{
     struct stat information;
     if (fstat(descriptor, &information) < 0 || !S_ISREG(information.st_mode) ||
         information.st_size <= 0 || information.st_size > imageio_max_input)
     {
-        close(descriptor);
         return nil;
     }
 
@@ -66,28 +74,65 @@ NSData* logic_compat_read_image_file(NSURL* url)
         }
         offset += (size_t)count;
     }
-    close(descriptor);
     return offset == length ? data : nil;
 }
 
-NSArray* logic_compat_image_representations(NSData* data, bool include_native_icns)
+static NSBitmapImageRep* legacy_rgb_representation(const uint8_t* bytes, ImageIOFrame frame)
 {
+    NSBitmapImageRep* rep =
+        [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+                                                 pixelsWide:frame.width
+                                                 pixelsHigh:frame.height
+                                              bitsPerSample:8
+                                            samplesPerPixel:4
+                                                   hasAlpha:YES
+                                                   isPlanar:NO
+                                             colorSpaceName:NSDeviceRGBColorSpace
+                                               bitmapFormat:NSAlphaNonpremultipliedBitmapFormat
+                                                bytesPerRow:frame.width * 4
+                                               bitsPerPixel:32] autorelease];
+    uint8_t* rgba = [rep bitmapData];
+    const uint8_t* mask = frame.mask_offset ? bytes + frame.mask_offset : NULL;
+    if (!rgba || !imageio_decode_icns_rgb(bytes + frame.offset, frame.size, mask,
+                                          (size_t)frame.width * frame.height, rgba))
+    {
+        return nil;
+    }
+    return rep;
+}
+
+NSArray* logic_compat_image_representations(NSData* data, bool bundle_icon)
+{
+    const uint8_t* bytes = [data bytes];
     ImageIOFrame frames[imageio_max_frames];
-    const int count = imageio_png_frames([data bytes], [data length], frames);
+    const int count = imageio_frames(bytes, [data length], bundle_icon, frames);
     if (count <= 0)
     {
-        return count == 0 && include_native_icns ? [NSBitmapImageRep imageRepsWithData:data] : nil;
+        return nil;
     }
     NSMutableArray* representations = [NSMutableArray arrayWithCapacity:count];
     for (int index = 0; index < count; ++index)
     {
         const ImageIOFrame frame = frames[index];
-        NSData* png = [data subdataWithRange:NSMakeRange(frame.offset, frame.size)];
-        NSBitmapImageRep* rep = [[[NSBitmapImageRep alloc] initWithData:png] autorelease];
+        NSBitmapImageRep* rep;
+        if (frame.legacy_type)
+        {
+            rep = legacy_rgb_representation(bytes, frame);
+        }
+        else
+        {
+            NSData* png = [data subdataWithRange:NSMakeRange(frame.offset, frame.size)];
+            rep = [[[NSBitmapImageRep alloc] initWithData:png] autorelease];
+        }
         if (!rep || [rep pixelsWide] != (NSInteger)frame.width ||
             [rep pixelsHigh] != (NSInteger)frame.height)
         {
             return nil;
+        }
+        if (bundle_icon && frame.icns_scale)
+        {
+            [rep setSize:NSMakeSize((CGFloat)frame.width / frame.icns_scale,
+                                    (CGFloat)frame.height / frame.icns_scale)];
         }
         [representations addObject:rep];
     }
@@ -103,7 +148,7 @@ const void* logic_compat_CGImageSourceCreateWithURL(const void* url, const void*
     }
     @autoreleasepool
     {
-        NSData* data = logic_compat_read_image_file((NSURL*)url);
+        NSData* data = read_image_file((NSURL*)url);
         return [logic_compat_image_representations(data, false) copy];
     }
 }

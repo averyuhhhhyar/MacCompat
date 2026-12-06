@@ -13,6 +13,10 @@ namespace logic_compat::macho
 {
 
 class BoundImage;
+namespace detail
+{
+class GraphBinder;
+}
 
 enum class InitializerKind
 {
@@ -120,10 +124,7 @@ class BoundGraph
   private:
     using HostExports = std::vector<std::pair<std::string, uptr>>;
 
-    friend std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path&,
-                                                            const std::filesystem::path&,
-                                                            AbsoluteInstallNames,
-                                                            std::span<const HostImage>);
+    friend class detail::GraphBinder;
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                std::vector<Inspection> inspections, InitializerPlan initializers,
                MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
@@ -143,7 +144,8 @@ class BoundGraph
 // Discovers and stages the supported acyclic graph. Mapping indices match graph
 // image indices. Absolute dependency names can opt in to resolving under
 // allowed_root with no host fallback. A changed discovery input is rejected
-// when revalidated for staging. No guest code runs.
+// when revalidated for staging. Uses the same host requirements as dependency
+// discovery. No guest code runs.
 [[nodiscard]] std::expected<BoundGraph, ParseError>
 bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root);
 [[nodiscard]] std::expected<BoundGraph, ParseError>

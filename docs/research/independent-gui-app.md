@@ -955,10 +955,13 @@ The `appkit.application-icon` compiled Intel guest checks actual bitmap pixels
 in both fixup formats. Changing `CFBundleIconFile` selects red or green
 from `Contents/Resources`; setting a blue runtime icon changes
 `applicationIconImage` while the named lookup retains the original object
-and pixels. Missing and malformed resources give a nil named lookup.
-A separate private guest used KeyCastr's actual plist and 1024×1024 JPEG
-2000 ICNS. Only the build with GNUstep's optional `libicns` decoder matched
-the four sampled RGBA values; the default build did not decode this file.
+and pixels. Missing and malformed resources give a nil named lookup and
+keep GNUstep's default application icon. The fixture separately checks
+in-bundle resource-directory links and distinguishes 1× and 2× artwork.
+The bounded icon decoder supports PNG and legacy RGB/mask records in the
+same ICNS file. An earlier private run used optional GNUstep `libicns`
+to decode KeyCastr's 1024×1024 JPEG 2000 resource. The current guest icon
+path does not decode JPEG 2000, even when that optional dependency is present.
 
 The unmodified app itself advanced past the icon bind and exited 1:
 

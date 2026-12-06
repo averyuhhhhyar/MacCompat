@@ -40,6 +40,15 @@ mixed ARC/MRC regression, `pow`, and the CoreFoundation and classification
 changes for KeyCastr. It still uses the original loader and icon inputs
 listed above; their follow-up reviews are a separate checkpoint.
 
+The retained integration branch also applies the final reviewed loader
+`a47779a43b5d95051bb6abb68794921eb0e374c7`, AppKit icon
+`c3a3b3d9f5f04afd13d26b6386954acdabb880f4`, and SwiftUI probe
+`75414f955cdcc4c1d9f0248d024118d986ecff58` revisions. Their source
+changes were compared against the exact branch trees. Loader reads are
+descriptor-anchored; tries can borrow a retained slice within the existing
+budget. AppKit bounds PNG and legacy RGB representations under one budget
+and keeps their scale. JPEG 2000 is unsupported in guest application icons.
+
 The [Hello App example](../README.md#try-hello-app-on-your-desktop) reached
 `LC_MAIN` with the original launcher, but GNUstep then displayed an exception
 for the missing `-[NSApplication setActivationPolicy:]`. The Regular request

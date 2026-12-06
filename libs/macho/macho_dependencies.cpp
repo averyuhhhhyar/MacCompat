@@ -40,6 +40,12 @@ struct ImagePaths
     bool executable;
 };
 
+struct Candidate
+{
+    fs::path path;
+    detail::FileDescriptor file;
+};
+
 std::unexpected<ParseError> error(ErrorCode code, const fs::path& path, std::string message)
 {
     return std::unexpected(ParseError{code, 0, path.string() + ": " + std::move(message)});
@@ -49,6 +55,11 @@ bool valid_path(std::string_view path)
 {
     return !path.empty() && path.size() <= max_path_bytes &&
            path.find('\0') == std::string_view::npos;
+}
+
+bool is_beneath(const fs::path& relative)
+{
+    return !relative.empty() && *relative.begin() != "..";
 }
 
 std::expected<fs::path, ParseError> expand_path(std::string_view path, const fs::path& image,
@@ -77,12 +88,12 @@ std::expected<fs::path, ParseError> expand_path(std::string_view path, const fs:
                  "unsupported dependency path: " + std::string(path.substr(0, max_path_bytes)));
 }
 
-auto read_image_paths(const fs::path& path, bool dependency, detail::DependencySources* sources)
-    -> std::expected<ImagePaths, ParseError>
+auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool dependency,
+                      detail::DependencySources* sources) -> std::expected<ImagePaths, ParseError>
 {
     detail::SourceDigest digest;
     auto source =
-        detail::read_image_source(path, {}, detail::max_slice_bytes, sources ? &digest : nullptr);
+        detail::read_image_source(file, {}, detail::max_slice_bytes, sources ? &digest : nullptr);
     if (!source)
     {
         auto reason = std::move(source.error());
@@ -115,9 +126,9 @@ auto read_image_paths(const fs::path& path, bool dependency, detail::DependencyS
 class Discovery
 {
   public:
-    Discovery(fs::path root, detail::DependencySources* sources,
+    Discovery(detail::SourceAuthorities& authorities, detail::DependencySources* sources,
               AbsoluteInstallNames absolute_names, std::span<const std::string_view> host_names)
-        : root_(std::move(root)), sources_(sources), absolute_names_(absolute_names),
+        : authorities_(authorities), sources_(sources), absolute_names_(absolute_names),
           host_names_(host_names)
     {
     }
@@ -134,7 +145,20 @@ class Discovery
         {
             return error(ErrorCode::missing_dependency, entry, "entry image is missing");
         }
-        auto index = visit(**canonical, nullptr, 0);
+        const auto& path = (*canonical)->path;
+        if (!is_beneath(path.lexically_relative(authorities_.root_path)))
+        {
+            // Provider-root policy can authorize an explicit entry outside the provider tree.
+            const auto parent = path.parent_path();
+            auto directory = detail::open_source_directory(parent);
+            if (!directory)
+            {
+                return error(directory.error().code, parent, std::move(directory.error().message));
+            }
+            authorities_.external_entry_path = path;
+            authorities_.external_entry_directory = std::move(*directory);
+        }
+        auto index = visit(std::move(**canonical), nullptr, 0);
         if (!index)
         {
             return std::unexpected(std::move(index.error()));
@@ -165,44 +189,49 @@ class Discovery
         if (expanded && path.starts_with('/') &&
             absolute_names_ != AbsoluteInstallNames::host_paths)
         {
-            *expanded = root_ / expanded->relative_path();
+            *expanded = authorities_.root_path / expanded->relative_path();
         }
         return expanded;
     }
 
-    std::expected<std::optional<fs::path>, ParseError> candidate(const fs::path& path,
-                                                                 bool require_root = true)
+    std::expected<std::optional<Candidate>, ParseError> candidate(const fs::path& path,
+                                                                  bool require_root = true)
     {
         if (++candidates_ > max_candidates || path.native().size() > max_path_bytes)
         {
             return error(ErrorCode::dependency_limit, path, "dependency search limit exceeded");
         }
-        std::error_code status;
-        auto resolved = fs::canonical(path, status);
-        if (status == std::errc::no_such_file_or_directory || status == std::errc::not_a_directory)
+        auto file = detail::open_file_metadata(path);
+        if (!file)
         {
-            return std::nullopt;
-        }
-        if (status)
-        {
+            const auto status = file.error();
+            if (status == std::errc::no_such_file_or_directory ||
+                status == std::errc::not_a_directory)
+            {
+                return std::nullopt;
+            }
             return error(ErrorCode::io, path, status.message());
         }
-        const auto relative = resolved.lexically_relative(root_);
-        if (require_root && (relative.empty() || *relative.begin() == ".."))
+        // Bind the alias resolution to the object it selected, even if the live root
+        // pathname now names a different tree than the retained directory descriptor.
+        std::error_code status;
+        auto resolved = fs::read_symlink(detail::descriptor_path(*file), status);
+        if (status || !resolved.is_absolute())
+        {
+            return error(ErrorCode::io, path,
+                         "cannot resolve Mach-O source through /proc/thread-self/fd" +
+                             (status ? ": " + status.message() : std::string{}));
+        }
+        if (require_root && !is_beneath(resolved.lexically_relative(authorities_.root_path)))
         {
             return error(ErrorCode::unsupported_dependency, resolved,
                          "path is outside the dependency root");
         }
-        if (!fs::is_regular_file(resolved, status))
-        {
-            return error(ErrorCode::io, resolved,
-                         status ? status.message() : "dependency is not a regular file");
-        }
-        return resolved;
+        return Candidate{std::move(resolved), std::move(*file)};
     }
 
-    std::expected<fs::path, ParseError> resolve(std::string_view load_path,
-                                                const RunPathFrame& frame)
+    std::expected<Candidate, ParseError> resolve(std::string_view load_path,
+                                                 const RunPathFrame& frame)
     {
         if (!valid_path(load_path))
         {
@@ -258,9 +287,16 @@ class Discovery
                      "missing dependency " + std::string(load_path));
     }
 
-    std::expected<std::size_t, ParseError> visit(const fs::path& path, const RunPathFrame* parent,
+    std::expected<std::size_t, ParseError> visit(Candidate candidate, const RunPathFrame* parent,
                                                  std::size_t depth)
     {
+        const auto& path = candidate.path;
+        auto file = authorities_.open(path, &candidate.file);
+        candidate.file = detail::FileDescriptor{};
+        if (!file)
+        {
+            return error(file.error().code, path, std::move(file.error().message));
+        }
         const auto existing =
             std::ranges::find_if(graph_.images,
                                  [&](const DependencyImage& image)
@@ -282,7 +318,7 @@ class Discovery
             return error(ErrorCode::dependency_limit, path,
                          "dependency graph size or depth exceeds limit");
         }
-        auto image = read_image_paths(path, parent != nullptr, sources_);
+        auto image = read_image_paths(path, std::move(*file), parent != nullptr, sources_);
         if (!image)
         {
             return std::unexpected(std::move(image.error()));
@@ -324,8 +360,8 @@ class Discovery
                 graph_.images[index].dependencies.push_back({library.path, std::nullopt, weak});
                 continue;
             }
-            auto target =
-                dependency ? visit(*dependency, &frame, depth + 1) : visit_host(library.path);
+            auto target = dependency ? visit(std::move(*dependency), &frame, depth + 1)
+                                     : visit_host(library.path);
             if (!target)
             {
                 return std::unexpected(std::move(target.error()));
@@ -367,7 +403,7 @@ class Discovery
         return index;
     }
 
-    fs::path root_;
+    detail::SourceAuthorities& authorities_;
     fs::path executable_directory_;
     detail::DependencySources* sources_;
     AbsoluteInstallNames absolute_names_;
@@ -388,15 +424,41 @@ discover(const fs::path& entry, const fs::path& allowed_root, detail::Dependency
     }
     std::error_code status;
     auto root = fs::canonical(allowed_root, status);
-    if (status || !fs::is_directory(root, status))
+    if (status)
     {
-        return error(ErrorCode::io, allowed_root,
-                     status ? status.message() : "dependency root is not a directory");
+        return error(ErrorCode::io, allowed_root, status.message());
     }
-    return Discovery(std::move(root), sources, absolute_names, host_names).discover(entry);
+    auto directory = detail::open_source_directory(root);
+    if (!directory)
+    {
+        return error(directory.error().code, allowed_root, std::move(directory.error().message));
+    }
+    detail::SourceAuthorities local;
+    auto& authorities = sources ? sources->authorities : local;
+    authorities.root_path = std::move(root);
+    authorities.root = std::move(*directory);
+    return Discovery(authorities, sources, absolute_names, host_names).discover(entry);
 }
 
 } // namespace
+
+auto detail::SourceAuthorities::open(const fs::path& canonical_path,
+                                     const FileDescriptor* discovered) const
+    -> std::expected<FileDescriptor, ParseError>
+{
+    // Canonical aliases were resolved by discovery. Never follow new aliases when opening.
+    const auto relative = canonical_path.lexically_relative(root_path);
+    if (is_beneath(relative))
+    {
+        return open_image_file(root, relative, discovered);
+    }
+    if (canonical_path == external_entry_path)
+    {
+        return open_image_file(external_entry_directory, canonical_path.filename(), discovered);
+    }
+    return std::unexpected(
+        ParseError{ErrorCode::unsupported_dependency, 0, "path is outside the dependency root"});
+}
 
 std::expected<DependencyGraph, ParseError> discover_dependencies(const fs::path& entry,
                                                                  const fs::path& allowed_root)

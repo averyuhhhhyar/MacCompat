@@ -14,8 +14,21 @@ namespace logic_compat::macho::detail
 inline constexpr u64 max_slice_bytes = 64 * 1024 * 1024;
 inline constexpr u64 max_source_bytes = 128 * 1024 * 1024;
 
+struct SourceAuthorities
+{
+    std::filesystem::path root_path;
+    FileDescriptor root;
+    std::filesystem::path external_entry_path;
+    FileDescriptor external_entry_directory;
+
+    [[nodiscard]] auto open(const std::filesystem::path& canonical_path,
+                            const FileDescriptor* discovered = nullptr) const
+        -> std::expected<FileDescriptor, ParseError>;
+};
+
 struct DependencySources
 {
+    SourceAuthorities authorities;
     std::vector<SourceDigest> digests;
     std::vector<std::size_t> staging_order;
 };

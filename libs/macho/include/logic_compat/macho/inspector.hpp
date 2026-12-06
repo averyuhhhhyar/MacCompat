@@ -174,6 +174,7 @@ struct Options
 [[nodiscard]] auto inspect_bytes(const std::vector<std::byte>& bytes, Options options = {})
     -> std::expected<Inspection, ParseError>;
 
+// Opens only regular files for reading; requires /proc/thread-self/fd.
 [[nodiscard]] auto inspect_file(const std::filesystem::path& path, Options options = {})
     -> std::expected<Inspection, ParseError>;
 

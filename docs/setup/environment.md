@@ -31,6 +31,9 @@ The Mach-O target also needs the system OpenSSL 3 development package
 (`libssl-dev` on Ubuntu), including in a core-only build. It uses libcrypto
 to verify that the selected input has not changed since discovery. See the
 [verified system package](../../third_party/README.md#system-openssl).
+Confined graph loading needs permission to use `openat2` and access to
+`/proc/thread-self/fd`. The application icon bridge also uses `openat2`;
+if resource lookup cannot be confined, it falls back to the default icon.
 
 `NSURLSession` additionally needs libcurl development files (7.61 or
 newer). Install `libcurl4-openssl-dev`, or unpack it into the

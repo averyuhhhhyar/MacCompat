@@ -8,7 +8,7 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include <cerrno>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -19,7 +19,12 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
+#include <linux/openat2.h>
 #include <openssl/evp.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 namespace logic_compat::macho
 {
@@ -930,31 +935,153 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     return inspection;
 }
 
+std::unexpected<ParseError> file_error(std::string_view operation)
+{
+    const std::error_code error(errno, std::generic_category());
+    return failure(ErrorCode::io, 0, std::string(operation) + ": " + error.message());
+}
+
+auto open_file(const std::filesystem::path& path, int flags)
+    -> std::expected<detail::FileDescriptor, std::error_code>
+{
+    int fd;
+    do
+    {
+        fd = ::open(path.c_str(), flags | O_CLOEXEC);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0)
+    {
+        return std::unexpected(std::error_code(errno, std::generic_category()));
+    }
+    return detail::FileDescriptor(fd);
+}
+
+auto open_regular_file(const detail::FileDescriptor& file, const detail::FileDescriptor* discovered)
+    -> std::expected<detail::FileDescriptor, ParseError>
+{
+    struct stat properties{};
+    if (::fstat(file.get(), &properties) < 0)
+    {
+        return file_error("cannot check Mach-O source type");
+    }
+    if (!S_ISREG(properties.st_mode))
+    {
+        return failure(ErrorCode::io, 0, "Mach-O source is not a regular file");
+    }
+    if (discovered)
+    {
+        struct stat original{};
+        if (::fstat(discovered->get(), &original) < 0)
+        {
+            return file_error("cannot check discovered Mach-O source identity");
+        }
+        if (properties.st_dev != original.st_dev || properties.st_ino != original.st_ino)
+        {
+            return failure(ErrorCode::io, 0,
+                           "resolved Mach-O source does not match its directory authority");
+        }
+    }
+    // Reopen the validated inode, without another lookup of the input pathname.
+    auto readable = open_file(detail::descriptor_path(file), O_RDONLY | O_NONBLOCK);
+    if (!readable)
+    {
+        return failure(ErrorCode::io, 0,
+                       "cannot reopen regular file through /proc/thread-self/fd: " +
+                           readable.error().message());
+    }
+    return std::move(*readable);
+}
+
+auto open_canonical(int directory, const std::filesystem::path& path, u64 flags, u64 resolve)
+    -> std::expected<detail::FileDescriptor, ParseError>
+{
+    const open_how how{.flags = flags, .mode = 0, .resolve = resolve | RESOLVE_NO_SYMLINKS};
+    long fd;
+    do
+    {
+        fd = ::syscall(SYS_openat2, directory, path.c_str(), &how, sizeof(how));
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0)
+    {
+        if (errno == ENOSYS || errno == EPERM)
+        {
+            return file_error(
+                "confined Mach-O reads require openat2 (Linux 5.6+ and host permission)");
+        }
+        return file_error("cannot open canonical path within its authority");
+    }
+    return detail::FileDescriptor(static_cast<int>(fd));
+}
+
 } // namespace
 
-auto detail::read_image_source(const std::filesystem::path& path, Options options,
+detail::FileDescriptor::~FileDescriptor()
+{
+    if (fd_ >= 0)
+    {
+        ::close(fd_);
+    }
+}
+
+detail::FileDescriptor::FileDescriptor(FileDescriptor&& other) noexcept
+    : fd_(std::exchange(other.fd_, -1))
+{
+}
+
+auto detail::FileDescriptor::operator=(FileDescriptor&& other) noexcept -> FileDescriptor&
+{
+    std::swap(fd_, other.fd_);
+    return *this;
+}
+
+auto detail::open_source_directory(const std::filesystem::path& canonical_path)
+    -> std::expected<FileDescriptor, ParseError>
+{
+    return open_canonical(AT_FDCWD, canonical_path, O_PATH | O_DIRECTORY | O_CLOEXEC, 0);
+}
+
+auto detail::open_file_metadata(const std::filesystem::path& path)
+    -> std::expected<FileDescriptor, std::error_code>
+{
+    return open_file(path, O_PATH);
+}
+
+auto detail::descriptor_path(const FileDescriptor& file) -> std::filesystem::path
+{
+    return std::filesystem::path("/proc/thread-self/fd") / std::to_string(file.get());
+}
+
+auto detail::open_image_file(const FileDescriptor& directory,
+                             const std::filesystem::path& canonical_relative_path,
+                             const FileDescriptor* discovered)
+    -> std::expected<FileDescriptor, ParseError>
+{
+    auto file = open_canonical(directory.get(), canonical_relative_path, O_PATH | O_CLOEXEC,
+                               RESOLVE_BENEATH);
+    if (!file)
+    {
+        return std::unexpected(std::move(file.error()));
+    }
+    return open_regular_file(*file, discovered);
+}
+
+auto detail::read_image_source(const FileDescriptor& file, Options options,
                                std::optional<u64> graph_slice_budget, SourceDigest* digest)
     -> std::expected<ImageSource, ParseError>
 {
-    std::error_code error;
-    const auto file_size = std::filesystem::file_size(path, error);
-    if (error)
+    struct stat properties{};
+    if (::fstat(file.get(), &properties) < 0)
     {
-        return failure(ErrorCode::io, 0, "cannot determine file size: " + error.message());
+        return file_error("cannot determine file size");
     }
+    if (!S_ISREG(properties.st_mode) || properties.st_size < 0)
+    {
+        return failure(ErrorCode::io, 0, "Mach-O source is not a regular file");
+    }
+    const auto file_size = static_cast<u64>(properties.st_size);
     if (options.maximum_file_bytes && file_size > *options.maximum_file_bytes)
     {
         return failure(ErrorCode::io, 0, "file exceeds the inspection size limit");
-    }
-    if (file_size > static_cast<u64>(std::numeric_limits<std::streamoff>::max()))
-    {
-        return failure(ErrorCode::io, 0, "file is too large to inspect in this process");
-    }
-
-    std::ifstream input(path, std::ios::binary);
-    if (!input)
-    {
-        return failure(ErrorCode::io, 0, "cannot open file for reading");
     }
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> hash(
         digest ? EVP_MD_CTX_new() : nullptr, EVP_MD_CTX_free);
@@ -965,10 +1092,23 @@ auto detail::read_image_source(const std::filesystem::path& path, Options option
     }
     const auto read_at = [&](u64 offset, std::span<std::byte> destination)
     {
-        input.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
-        return input.read(reinterpret_cast<char*>(destination.data()),
-                          static_cast<std::streamsize>(destination.size())) &&
-               (!hash || EVP_DigestUpdate(hash.get(), destination.data(), destination.size()) == 1);
+        auto pending = destination;
+        while (!pending.empty())
+        {
+            const auto count =
+                ::pread(file.get(), pending.data(), pending.size(), static_cast<off_t>(offset));
+            if (count < 0 && errno == EINTR)
+            {
+                continue;
+            }
+            if (count <= 0)
+            {
+                return false;
+            }
+            offset += static_cast<u64>(count);
+            pending = pending.subspan(static_cast<usize>(count));
+        }
+        return !hash || EVP_DigestUpdate(hash.get(), destination.data(), destination.size()) == 1;
     };
     auto selected = select_slice(file_size, read_at,
                                  graph_slice_budget ? max_graph_architectures
@@ -984,7 +1124,7 @@ auto detail::read_image_source(const std::filesystem::path& path, Options option
                        "selected Mach-O slice exceeds the graph source size limit");
     }
     if (info.size > std::vector<std::byte>().max_size() ||
-        info.size > static_cast<u64>(std::numeric_limits<std::streamsize>::max()))
+        info.size > static_cast<u64>(std::numeric_limits<ssize_t>::max()))
     {
         return failure(ErrorCode::io, info.offset,
                        "selected slice is too large to inspect in this process");
@@ -995,8 +1135,11 @@ auto detail::read_image_source(const std::filesystem::path& path, Options option
         return short_read(info.offset);
     }
     // Foreign slice extents were checked against this length, even if their payloads were skipped.
-    input.seekg(0, std::ios::end);
-    if (input.tellg() != static_cast<std::streamoff>(file_size))
+    if (::fstat(file.get(), &properties) < 0)
+    {
+        return file_error("cannot recheck file size");
+    }
+    if (static_cast<u64>(properties.st_size) != file_size)
     {
         return failure(ErrorCode::io, 0, "file size changed while reading Mach-O slices");
     }
@@ -1034,7 +1177,17 @@ auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)
 auto inspect_file(const std::filesystem::path& path, Options options)
     -> std::expected<Inspection, ParseError>
 {
-    auto source = detail::read_image_source(path, options);
+    auto metadata = detail::open_file_metadata(path);
+    if (!metadata)
+    {
+        return failure(ErrorCode::io, 0, "cannot open file: " + metadata.error().message());
+    }
+    auto file = open_regular_file(*metadata, nullptr);
+    if (!file)
+    {
+        return std::unexpected(std::move(file.error()));
+    }
+    auto source = detail::read_image_source(*file, options);
     if (!source)
     {
         return std::unexpected(std::move(source.error()));

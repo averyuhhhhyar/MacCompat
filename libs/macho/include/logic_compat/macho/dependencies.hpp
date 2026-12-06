@@ -38,6 +38,7 @@ enum class AbsoluteInstallNames
 // Discovers regular and weak dylib edges without mapping or executing images.
 // Canonical files must be inside allowed_root. This is not a filesystem sandbox.
 // Missing weak providers keep their edge and ordinal but have no image.
+// Confined reads require openat2 (Linux 5.6+) and /proc/thread-self/fd.
 [[nodiscard]] std::expected<DependencyGraph, ParseError>
 discover_dependencies(const std::filesystem::path& entry,
                       const std::filesystem::path& allowed_root);

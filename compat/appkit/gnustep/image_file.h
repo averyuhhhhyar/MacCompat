@@ -3,10 +3,11 @@
 
 #include <stdbool.h>
 
-@class NSArray, NSData, NSURL;
+@class NSArray, NSData;
 
-// Read a bounded regular image file without blocking on special files.
-NSData* logic_compat_read_image_file(NSURL* url);
+// Read a bounded regular image file from a newly opened descriptor. The caller closes it.
+NSData* logic_compat_read_image_descriptor(int descriptor);
 
-// AppKit also uses GNUstep's bitmap decoder for ICNS families without PNG frames.
-NSArray* logic_compat_image_representations(NSData* data, bool include_native_icns);
+// AppKit icons can include RLE RGB ICNS records (is32, il32, ih32, it32) with 8-bit masks.
+// JPEG 2000, raw RGB, ARGB, indexed color, and nested ICNS variants are unsupported.
+NSArray* logic_compat_image_representations(NSData* data, bool bundle_icon);

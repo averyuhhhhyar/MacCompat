@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#define _GNU_SOURCE
+
 #import "gnustep_support.h"
 #import "image_file.h"
 
@@ -8,6 +10,11 @@
 #import <objc/runtime.h>
 
 #include <logic_compat/corefoundation/cf_bundle.h>
+
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 const void* const logic_compat_application_icon_name = @"NSApplicationIcon";
 static NSURL* application_bundle;
@@ -20,6 +27,49 @@ void logic_compat_appkit_set_icon_bundle(const char* path)
         [application_bundle release];
         application_bundle = directory ? [[NSURL fileURLWithPath:directory] retain] : nil;
     }
+}
+
+static int open_beneath(int directory, const char* path, int flags)
+{
+    const struct open_how how = {
+        .flags = flags,
+        .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS,
+    };
+    return (int)syscall(SYS_openat2, directory, path, &how, sizeof(how));
+}
+
+static NSData* read_bundle_icon(NSString* name)
+{
+    const char* bundle_path = [[application_bundle path] fileSystemRepresentation];
+    const char* icon_name = [name fileSystemRepresentation];
+    if (!bundle_path || !icon_name)
+    {
+        return nil;
+    }
+    const int directory_flags = O_PATH | O_DIRECTORY | O_CLOEXEC;
+    const int bundle = open(bundle_path, directory_flags);
+    if (bundle < 0)
+    {
+        return nil;
+    }
+
+    // Resolve Resources beneath the bundle, then resolve the icon beneath
+    // Resources. If the kernel cannot enforce containment, use the default icon.
+    const int resources = open_beneath(bundle, "Contents/Resources", directory_flags);
+    close(bundle);
+    if (resources < 0)
+    {
+        return nil;
+    }
+    const int icon = open_beneath(resources, icon_name, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    close(resources);
+    if (icon < 0)
+    {
+        return nil;
+    }
+    NSData* data = logic_compat_read_image_descriptor(icon);
+    close(icon);
+    return data;
 }
 
 static NSImage* bundle_icon(void)
@@ -38,15 +88,7 @@ static NSImage* bundle_icon(void)
     {
         name = [name stringByAppendingPathExtension:@"icns"];
     }
-    NSString* resources =
-        [[application_bundle path] stringByAppendingPathComponent:@"Contents/Resources"];
-    NSString* path =
-        [[resources stringByAppendingPathComponent:name] stringByResolvingSymlinksInPath];
-    if (![[path stringByDeletingLastPathComponent] isEqualToString:resources])
-    {
-        return nil;
-    }
-    NSData* data = logic_compat_read_image_file([NSURL fileURLWithPath:path]);
+    NSData* data = read_bundle_icon(name);
     NSArray* representations = logic_compat_image_representations(data, true);
     if (![representations count])
     {

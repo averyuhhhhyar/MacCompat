@@ -4,9 +4,16 @@
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
 
+#include "../macho_binding_internal.hpp"
+#include "../macho_dependencies_internal.hpp"
+#include "../macho_file_internal.hpp"
+#include "../macho_objc_imports_internal.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -16,8 +23,11 @@
 #include <system_error>
 #include <utility>
 
+#include <fcntl.h>
 #include <gtest/gtest.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 namespace
@@ -765,6 +775,18 @@ class MachOGraph : public ::testing::Test
         ASSERT_TRUE(stream);
     }
 
+    void write_provider_with_unmapped_trie(const char* name, std::uint64_t size)
+    {
+        auto bytes = binding_provider(true);
+        constexpr auto trie_offset = 1024U;
+        bytes.resize(trie_offset + 29);
+        std::copy_n(bytes.begin() + graph_exports, 29, bytes.begin() + trie_offset);
+        put_le(bytes, first_library + dylib_command_size + 8, trie_offset);
+        put_le(bytes, first_library + dylib_command_size + 12, size);
+        write(name, bytes);
+        std::filesystem::resize_file(root_ / name, trie_offset + size);
+    }
+
     std::filesystem::path root_;
 };
 
@@ -843,17 +865,22 @@ TEST_F(MachOGraph, ReportsContainerOffsetsAndValidatesUnselectedHeaders)
     EXPECT_EQ(mismatch.error().offset, page + 4);
 }
 
+auto host_consumer() -> std::vector<std::byte>
+{
+    auto middle = single_dependency_consumer();
+    graph_dependency_commands(middle, {"@loader_path/host"}, false);
+    put_le(middle, fixup_payload + 84, 0);
+    put_le(middle, first_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{3} << 51), 8);
+    return middle;
+}
+
 TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
 {
     using logic_compat::macho::AbsoluteInstallNames;
     using logic_compat::macho::HostImage;
     auto entry = binding_provider(false);
     graph_dependency_commands(entry, {"@loader_path/middle"}, false);
-    auto middle = single_dependency_consumer();
-    graph_dependency_commands(middle, {"@loader_path/host"}, false);
-    put_le(middle, fixup_payload + 84, 0);
-    put_le(middle, first_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{3} << 51), 8);
-    write("middle", middle);
+    write("middle", host_consumer());
 
     struct Mutation
     {
@@ -890,6 +917,212 @@ TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
           "changed since dependency discovery");
     check(page + 4, '\0', ErrorCode::malformed, page + 4, "does not match");
     check(35, 11, ErrorCode::io, far_slice_offset, "changed since dependency discovery");
+}
+
+TEST_F(MachOGraph, ConfinesStagingToTheValidatedProviderRoot)
+{
+    using namespace logic_compat::macho;
+    const auto providers = root_ / "providers";
+    const auto elsewhere = root_ / "elsewhere";
+    std::filesystem::create_directories(providers / "nested");
+    std::filesystem::create_directory(elsewhere);
+    auto entry = binding_provider(false);
+    graph_dependency_commands(entry, {"@loader_path/middle", "@loader_path/alias"}, false);
+    write("providers/entry", entry);
+    write("providers/middle", host_consumer());
+    const auto tail = binding_provider(true);
+    write("providers/nested/tail", tail);
+    write("elsewhere/tail", tail);
+    std::filesystem::create_symlink("nested/tail", providers / "alias");
+
+    struct ReplaceDirectory
+    {
+        std::filesystem::path providers;
+        std::filesystem::path destination;
+        std::error_code error;
+        bool attempted = false;
+    } replacement{providers, elsewhere, {}};
+    const auto resolve = [](std::string_view, void* context) -> std::uintptr_t
+    {
+        auto& state = *static_cast<ReplaceDirectory*>(context);
+        if (!std::exchange(state.attempted, true))
+        {
+            const auto nested = state.providers / "nested";
+            std::filesystem::rename(nested, state.providers / "original", state.error);
+            if (!state.error)
+            {
+                std::filesystem::create_directory_symlink(state.destination, nested, state.error);
+            }
+        }
+        return reinterpret_cast<std::uintptr_t>(context);
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, resolve, &replacement}};
+    const auto bound =
+        bind_graph(providers / "entry", providers, AbsoluteInstallNames::host_paths, hosts);
+    ASSERT_TRUE(replacement.attempted);
+    ASSERT_FALSE(replacement.error);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::io);
+    EXPECT_NE(bound.error().message.find("cannot open canonical path within its authority"),
+              std::string::npos)
+        << bound.error().message;
+}
+
+TEST_F(MachOGraph, RetainsSeparateDirectoryAnchorsForProviderRootAndExplicitEntry)
+{
+    using namespace logic_compat::macho;
+    const auto providers = root_ / "providers";
+    const auto app = root_ / "app";
+    std::filesystem::create_directory(providers);
+    std::filesystem::create_directory(app);
+    auto entry = binding_provider(false);
+    graph_dependency_commands(entry, {"/middle", "/tail-alias"}, false);
+    write("app/entry", entry);
+    write("providers/middle", host_consumer());
+    write("providers/tail", binding_provider(true));
+    std::filesystem::create_symlink("tail", providers / "tail-alias");
+    std::filesystem::create_symlink("app/entry", root_ / "entry-alias");
+    std::filesystem::create_directory_symlink("providers", root_ / "providers-alias");
+
+    struct RelocateAuthorities
+    {
+        const std::filesystem::path& root;
+        std::error_code error;
+        bool attempted = false;
+    } relocation{root_, {}};
+    const auto resolve = [](std::string_view, void* context) -> std::uintptr_t
+    {
+        auto& state = *static_cast<RelocateAuthorities*>(context);
+        if (!std::exchange(state.attempted, true))
+        {
+            std::filesystem::rename(state.root / "providers", state.root / "saved-providers",
+                                    state.error);
+            if (!state.error)
+            {
+                std::filesystem::rename(state.root / "app", state.root / "saved-app", state.error);
+            }
+        }
+        return reinterpret_cast<std::uintptr_t>(context);
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, resolve, &relocation}};
+    const auto bound = bind_graph(root_ / "entry-alias", root_ / "providers-alias",
+                                  AbsoluteInstallNames::under_provider_root, hosts);
+    ASSERT_TRUE(relocation.attempted);
+    ASSERT_FALSE(relocation.error);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->graph().images.size(), 4U);
+    EXPECT_EQ(bound->graph().images[0].path, app / "entry");
+    EXPECT_EQ(bound->graph().images[3].path, providers / "tail");
+}
+
+TEST_F(MachOGraph, ReadsSizeAndBytesFromTheOpenedDescriptor)
+{
+    using namespace logic_compat::macho;
+    const auto bytes = image_bytes();
+    write("entry", bytes);
+    const auto directory = detail::open_source_directory(std::filesystem::canonical(root_));
+    ASSERT_TRUE(directory) << directory.error().message;
+    const auto opened = detail::open_image_file(*directory, "entry");
+    ASSERT_TRUE(opened) << opened.error().message;
+    std::filesystem::rename(root_ / "entry", root_ / "original");
+    write("entry", std::vector<std::byte>(bytes.size() + 1));
+    const auto source = detail::read_image_source(*opened, {.maximum_file_bytes = bytes.size()});
+    ASSERT_TRUE(source) << source.error().message;
+    EXPECT_EQ(source->slice, bytes);
+}
+
+TEST_F(MachOGraph, RejectsNonregularSources)
+{
+    using namespace logic_compat::macho;
+    const auto path = root_ / "fifo";
+    ASSERT_EQ(::mkfifo(path.c_str(), 0600), 0);
+    const auto inspected = inspect_file(path);
+    ASSERT_FALSE(inspected);
+    EXPECT_EQ(inspected.error().code, ErrorCode::io);
+    EXPECT_NE(inspected.error().message.find("not a regular file"), std::string::npos);
+    const auto bound = bind_graph(path, root_);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::io);
+    EXPECT_NE(bound.error().message.find("not a regular file"), std::string::npos);
+}
+
+TEST_F(MachOGraph, DoesNotWaitForAConflictingSourceLease)
+{
+    using namespace logic_compat::macho;
+    const auto path = root_ / "entry";
+    write("entry", image_bytes());
+    constexpr int leases_unavailable = 77;
+    const auto child = ::fork();
+    ASSERT_GE(child, 0);
+    if (child == 0)
+    {
+        std::signal(SIGIO, SIG_IGN);
+        ::alarm(5);
+        const int fd = ::open(path.c_str(), O_RDWR | O_CLOEXEC);
+        if (fd < 0)
+        {
+            std::perror("cannot open test file for a lease");
+            _exit(2);
+        }
+        if (::fcntl(fd, F_SETLEASE, F_WRLCK) < 0)
+        {
+            const std::error_code error(errno, std::generic_category());
+            int leases_enabled = 1;
+            std::ifstream("/proc/sys/fs/leases-enable") >> leases_enabled;
+            if (error == std::errc::operation_not_supported ||
+                error == std::errc::function_not_supported || leases_enabled == 0)
+            {
+                _exit(leases_unavailable);
+            }
+            std::fprintf(stderr, "cannot acquire test file lease: %s\n", error.message().c_str());
+            _exit(2);
+        }
+        const auto source = inspect_file(path);
+        _exit(!source && source.error().code == ErrorCode::io ? 0 : 1);
+    }
+    int status;
+    pid_t waited;
+    do
+    {
+        waited = ::waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    ASSERT_EQ(waited, child);
+    ASSERT_TRUE(WIFEXITED(status)) << "Lease test child did not exit normally";
+    if (WEXITSTATUS(status) == leases_unavailable)
+    {
+        GTEST_SKIP() << "File leases are unavailable";
+    }
+    EXPECT_EQ(WEXITSTATUS(status), 0);
+}
+
+TEST_F(MachOGraph, RejectsAnAliasResolvedInAReplacementProviderRoot)
+{
+    namespace fs = std::filesystem;
+    using namespace logic_compat::macho;
+    const auto providers = fs::canonical(root_) / "providers";
+    fs::create_directory(providers);
+    const auto bytes = binding_provider(true);
+    write("providers/tail", bytes);
+    auto anchored = detail::open_source_directory(providers);
+    ASSERT_TRUE(anchored) << anchored.error().message;
+    detail::SourceAuthorities authorities;
+    authorities.root_path = providers;
+    authorities.root = std::move(*anchored);
+
+    fs::rename(providers, root_ / "old-providers");
+    fs::create_directory(providers);
+    write("providers/tail", bytes);
+    fs::create_symlink("tail", providers / "alias");
+    const auto located = detail::open_file_metadata(providers / "alias");
+    ASSERT_TRUE(located) << located.error().message();
+    const auto canonical = fs::read_symlink(detail::descriptor_path(*located));
+    ASSERT_EQ(canonical, providers / "tail");
+    const auto source = authorities.open(canonical, &*located);
+    ASSERT_FALSE(source);
+    EXPECT_EQ(source.error().code, ErrorCode::io);
+    EXPECT_NE(source.error().message.find("does not match its directory authority"),
+              std::string::npos)
+        << source.error().message;
 }
 
 TEST_F(MachOGraph, BoundsSelectedBytesAndUniversalTableWorkIndependently)
@@ -985,6 +1218,66 @@ TEST_F(MachOGraph, SnapshotsOnlyLoadedHostExports)
     const auto unused = bound->find_export("_unused_host_export");
     ASSERT_TRUE(unused);
     EXPECT_EQ(*unused, 0U);
+}
+
+TEST(MachOBinding, ChargesReservedObjcImportSlotsAndOwnedNamesToOneBudget)
+{
+    using logic_compat::macho::BoundClassImport;
+    using logic_compat::macho::BoundObjcDataImport;
+    using logic_compat::macho::ObjcDataBindKind;
+    using logic_compat::macho::detail::append_objc_import;
+
+    std::vector<BoundClassImport> classes;
+    std::vector<BoundObjcDataImport> data_imports;
+    const BoundClassImport record{0, 0, 1, {}, 0};
+    const BoundObjcDataImport data_record{0, 0, 2, {}, ObjcDataBindKind::metaclass, 0};
+    constexpr std::uint64_t initial_budget = 64 * 1024;
+    auto budget = initial_budget;
+    const auto check_accounting = [&]
+    {
+        auto used =
+            classes.capacity() * sizeof(record) + data_imports.capacity() * sizeof(data_record);
+        for (const auto& entry : classes)
+        {
+            used += entry.class_name.capacity() + 1;
+        }
+        for (const auto& entry : data_imports)
+        {
+            used += entry.class_name.capacity() + 1;
+        }
+        EXPECT_EQ(budget, initial_budget - used);
+    };
+    const std::string long_name(96, 'A');
+    ASSERT_TRUE(append_objc_import(data_imports, data_record, long_name, budget));
+    ASSERT_TRUE(append_objc_import(classes, record, "A", budget));
+    check_accounting();
+
+    const auto full_capacity = classes.capacity();
+    while (classes.size() < full_capacity)
+    {
+        ASSERT_TRUE(append_objc_import(classes, record, "A", budget));
+    }
+    check_accounting();
+
+    std::uint64_t too_small = sizeof(record) + 1;
+    EXPECT_FALSE(append_objc_import(classes, record, "A", too_small));
+    EXPECT_EQ(classes.size(), full_capacity);
+    EXPECT_EQ(classes.capacity(), full_capacity);
+    EXPECT_EQ(too_small, sizeof(record) + 1);
+    EXPECT_FALSE(append_objc_import(classes, record, long_name, too_small));
+
+    ASSERT_TRUE(append_objc_import(classes, record, "A", budget));
+    EXPECT_GT(classes.capacity(), full_capacity);
+    check_accounting();
+
+    std::vector<BoundClassImport> reserved;
+    reserved.reserve(1);
+    constexpr std::string_view exact_name = "SixteenByteClass";
+    static_assert(exact_name.size() == 16);
+    std::uint64_t exact_budget = std::string{exact_name}.capacity() + 1;
+    ASSERT_TRUE(append_objc_import(reserved, record, exact_name, exact_budget));
+    EXPECT_EQ(reserved.front().class_name, exact_name);
+    EXPECT_EQ(exact_budget, 0U);
 }
 
 TEST_F(MachOGraph, SnapshotsOnlyExactStrongObjcDataBindsWithoutChangingTargets)
@@ -1127,28 +1420,8 @@ TEST_F(MachOGraph, BindsMoreThan128MiBOfSelectedSlices)
               reinterpret_cast<std::uintptr_t>(tail + 3 * page + 64));
 }
 
-TEST_F(MachOGraph, ChargesRetainedProviderTriesAlongsideTheActiveSlice)
+auto five_provider_consumer() -> std::vector<std::byte>
 {
-    // Keep five providers live: three 16 MiB tries, one almost 16 MiB
-    // and one 29-byte trie. The valid trie data begins outside __LINKEDIT.
-    constexpr std::uint64_t mib = 1024 * 1024;
-    const auto write_provider = [&](const char* name, std::uint64_t size)
-    {
-        auto bytes = binding_provider(true);
-        constexpr auto trie_offset = 1024U;
-        bytes.resize(trie_offset + 29);
-        std::copy_n(bytes.begin() + graph_exports, 29, bytes.begin() + trie_offset);
-        put_le(bytes, first_library + dylib_command_size + 8, trie_offset);
-        put_le(bytes, first_library + dylib_command_size + 12, size);
-        write(name, bytes);
-        std::filesystem::resize_file(root_ / name, trie_offset + size);
-    };
-    write_provider("a", 16 * mib);
-    write_provider("b", 16 * mib);
-    write_provider("c", 16 * mib);
-    write_provider("d", 16 * mib - 29);
-    write_provider("e", 29);
-
     auto entry = binding_image(2);
     put_le(entry, 12, 6);
     // Move the original data bytes beyond the five load commands.
@@ -1161,7 +1434,20 @@ TEST_F(MachOGraph, ChargesRetainedProviderTriesAlongsideTheActiveSlice)
         false);
     put_le(entry, fixup_payload + 88, 5 | (7U << 9));
     put_le(entry, fixup_payload + 92, 0);
-    write("entry", entry);
+    return entry;
+}
+
+TEST_F(MachOGraph, ChargesRetainedProviderTriesAlongsideTheActiveSlice)
+{
+    // Keep five providers live: three 16 MiB tries, one almost 16 MiB
+    // and one 29-byte trie. The valid trie data begins outside __LINKEDIT.
+    constexpr std::uint64_t mib = 1024 * 1024;
+    write_provider_with_unmapped_trie("a", 16 * mib);
+    write_provider_with_unmapped_trie("b", 16 * mib);
+    write_provider_with_unmapped_trie("c", 16 * mib);
+    write_provider_with_unmapped_trie("d", 16 * mib - 29);
+    write_provider_with_unmapped_trie("e", 29);
+    write("entry", five_provider_consumer());
     std::filesystem::resize_file(root_ / "entry", 64 * mib);
 
     const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
@@ -1170,22 +1456,65 @@ TEST_F(MachOGraph, ChargesRetainedProviderTriesAlongsideTheActiveSlice)
     EXPECT_EQ(
         pointer_at(bound->mappings()[0].host_base() + 3 * page + 16),
         reinterpret_cast<std::uintptr_t>(bound->mappings()[5].host_base() + 3 * page + 64 + 7));
-    write_provider("e", 30);
+    write_provider_with_unmapped_trie("e", 30);
     const auto rejected = logic_compat::macho::bind_graph(root_ / "entry", root_);
     ASSERT_FALSE(rejected);
     EXPECT_EQ(rejected.error().code, ErrorCode::io);
     EXPECT_NE(rejected.error().message.find("graph source size limit"), std::string::npos);
+}
 
-    // The active provider itself fits. Copying its original trie while its
-    // source is still live must also fit, before that source can be released.
-    write_provider("d", 16 * mib);
-    write_provider("e", 16 * mib);
-    std::filesystem::resize_file(root_ / "e", 64 * mib);
-    const auto overlap = logic_compat::macho::bind_graph(root_ / "entry", root_);
-    ASSERT_FALSE(overlap);
-    EXPECT_EQ(overlap.error().code, ErrorCode::dependency_limit);
-    EXPECT_EQ(overlap.error().offset, 1024U);
-    EXPECT_NE(overlap.error().message.find("export trie exceeds"), std::string::npos);
+TEST_F(MachOGraph, RetainsTheValidatedSliceWhenTheTrieCopyWouldExceedTheBudget)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::detail::GraphBinder;
+    for (const auto* name : {"a", "b", "c", "d"})
+    {
+        write_provider_with_unmapped_trie(name, 1024);
+    }
+    write_provider_with_unmapped_trie("e", 8192);
+    constexpr std::uint64_t large_slice = 12 * 1024;
+    std::filesystem::resize_file(root_ / "e", large_slice);
+    write("entry", five_provider_consumer());
+
+    // Four 1 KiB trie copies plus the 12 KiB slice leave just over 5 KiB:
+    // enough for the consumer but not for copying the fifth provider's 8 KiB trie.
+    constexpr std::uint64_t entry_at_cap = 5 * 1024 + 1;
+    constexpr std::uint64_t budget = 4 * 1024 + large_slice + entry_at_cap;
+    const auto bind = [&]
+    {
+        return GraphBinder::bind(root_ / "entry", root_, AbsoluteInstallNames::host_paths, {},
+                                 budget);
+    };
+    const auto check_bind = [&]
+    {
+        const auto bound = bind();
+        ASSERT_TRUE(bound) << bound.error().message;
+        ASSERT_EQ(bound->mappings().size(), 6U);
+        EXPECT_EQ(
+            pointer_at(bound->mappings()[0].host_base() + 3 * page + 16),
+            reinterpret_cast<std::uintptr_t>(bound->mappings()[5].host_base() + 3 * page + 64 + 7));
+    };
+    check_bind();
+    std::filesystem::resize_file(root_ / "entry", entry_at_cap);
+    check_bind();
+    std::filesystem::resize_file(root_ / "entry", entry_at_cap + 1);
+    const auto rejected = bind();
+    ASSERT_FALSE(rejected);
+    EXPECT_EQ(rejected.error().code, ErrorCode::io);
+    EXPECT_NE(rejected.error().message.find("graph source size limit"), std::string::npos);
+
+    // A later sibling needs the entire budget after the retained slice is consumed.
+    std::filesystem::resize_file(root_ / "entry", entry_at_cap);
+    auto late = binding_provider(false);
+    graph_dependency_commands(late, {}, false);
+    write("late", late);
+    std::filesystem::resize_file(root_ / "late", budget);
+    auto outer = binding_provider(false);
+    graph_dependency_commands(outer, {"@loader_path/entry", "@loader_path/late"}, false);
+    write("outer", outer);
+    const auto released =
+        GraphBinder::bind(root_ / "outer", root_, AbsoluteInstallNames::host_paths, {}, budget);
+    ASSERT_TRUE(released) << released.error().message;
 }
 
 TEST_F(MachOGraph, BoundsDurableInspectionMetadataAcrossImages)

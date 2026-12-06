@@ -3,8 +3,29 @@
 
 #include <logic_compat/macho/inspector.hpp>
 
+#include <system_error>
+
 namespace logic_compat::macho::detail
 {
+
+class FileDescriptor
+{
+  public:
+    explicit FileDescriptor(int fd = -1) noexcept : fd_(fd)
+    {
+    }
+    ~FileDescriptor();
+    FileDescriptor(FileDescriptor&& other) noexcept;
+    FileDescriptor& operator=(FileDescriptor&& other) noexcept;
+
+    [[nodiscard]] int get() const noexcept
+    {
+        return fd_;
+    }
+
+  private:
+    int fd_;
+};
 
 struct ImageSource
 {
@@ -16,7 +37,16 @@ struct ImageSource
 // Covers the file length, every container/header read, and the selected slice.
 using SourceDigest = std::array<unsigned char, 32>;
 
-[[nodiscard]] auto read_image_source(const std::filesystem::path& path, Options options,
+[[nodiscard]] auto open_source_directory(const std::filesystem::path& canonical_path)
+    -> std::expected<FileDescriptor, ParseError>;
+[[nodiscard]] auto open_file_metadata(const std::filesystem::path& path)
+    -> std::expected<FileDescriptor, std::error_code>;
+[[nodiscard]] auto descriptor_path(const FileDescriptor& file) -> std::filesystem::path;
+[[nodiscard]] auto open_image_file(const FileDescriptor& directory,
+                                   const std::filesystem::path& canonical_relative_path,
+                                   const FileDescriptor* discovered = nullptr)
+    -> std::expected<FileDescriptor, ParseError>;
+[[nodiscard]] auto read_image_source(const FileDescriptor& file, Options options,
                                      std::optional<u64> graph_slice_budget = std::nullopt,
                                      SourceDigest* digest = nullptr)
     -> std::expected<ImageSource, ParseError>;

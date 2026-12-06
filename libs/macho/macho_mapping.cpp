@@ -6,10 +6,12 @@
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
 
+#include "macho_binding_internal.hpp"
 #include "macho_dependencies_internal.hpp"
 #include "macho_dyld_info_internal.hpp"
 #include "macho_exports_internal.hpp"
 #include "macho_initializers_internal.hpp"
+#include "macho_objc_imports_internal.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -705,6 +707,17 @@ namespace
 
 using HostSymbols = std::unordered_map<std::string_view, const HostSymbol*>;
 
+struct RetainedExportTrie
+{
+    std::vector<std::byte> storage;
+    LinkEditData range{};
+
+    [[nodiscard]] auto view() const -> Bytes
+    {
+        return Bytes(storage).subspan(range.file_offset, range.size);
+    }
+};
+
 struct ProviderView
 {
     const MappedImage& mapping;
@@ -1183,6 +1196,16 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                                                  AbsoluteInstallNames absolute_names,
                                                  std::span<const HostImage> host_images)
 {
+    return detail::GraphBinder::bind(entry, allowed_root, absolute_names, host_images,
+                                     detail::max_source_bytes);
+}
+
+auto detail::GraphBinder::bind(const std::filesystem::path& entry,
+                               const std::filesystem::path& allowed_root,
+                               AbsoluteInstallNames absolute_names,
+                               std::span<const HostImage> host_images, u64 source_budget)
+    -> std::expected<BoundGraph, ParseError>
+{
     std::vector<std::string_view> host_names;
     std::unordered_map<std::string_view, HostSymbols> host_symbols;
     std::unordered_map<std::string_view, const HostImage*> hosts_by_name;
@@ -1216,7 +1239,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     std::vector<Inspection> inspections(graph->images.size());
-    std::vector<std::vector<std::byte>> export_tries(graph->images.size());
+    std::vector<RetainedExportTrie> export_tries(graph->images.size());
     std::vector<usize> remaining_consumers(graph->images.size());
     for (const auto& node : graph->images)
     {
@@ -1234,7 +1257,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
     std::vector<BoundClassImport> class_imports;
     std::vector<BoundObjcDataImport> objc_data_imports;
     std::uint64_t remaining_span = max_image_span;
-    u64 remaining_source = detail::max_source_bytes;
+    u64 remaining_source = std::min(source_budget, detail::max_source_bytes);
     u64 remaining_metadata = max_graph_metadata_bytes;
     for (const auto index : sources.staging_order)
     {
@@ -1256,9 +1279,14 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
             error.message = node.path.string() + ": " + error.message;
             return std::unexpected(std::move(error));
         };
+        auto file = sources.authorities.open(node.path);
+        if (!file)
+        {
+            return with_path(std::move(file.error()));
+        }
         detail::SourceDigest digest;
         auto source = detail::read_image_source(
-            node.path, {}, std::min(remaining_source, detail::max_slice_bytes), &digest);
+            *file, {}, std::min(remaining_source, detail::max_slice_bytes), &digest);
         if (!source)
         {
             return with_path(std::move(source.error()));
@@ -1293,7 +1321,7 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
             const auto provider_index = *edge.image_index;
             const auto& info = inspections[provider_index];
             const auto& provider_node = graph->images[provider_index];
-            ProviderView view{*staged[provider_index], info, export_tries[provider_index],
+            ProviderView view{*staged[provider_index], info, export_tries[provider_index].view(),
                               provider_node.dependencies.size()};
             if (provider_node.host_provided)
             {
@@ -1313,8 +1341,8 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
             if (edge.image_index && --remaining_consumers[*edge.image_index] == 0)
             {
                 auto& trie = export_tries[*edge.image_index];
-                remaining_source += trie.size();
-                std::vector<std::byte>().swap(trie);
+                remaining_source += trie.storage.capacity();
+                trie = {};
             }
         }
         auto mapping = detail::ImageStager::stage(source->slice, image, fixups->rebases, *binds,
@@ -1358,29 +1386,26 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                         *node.dependencies[import.library_ordinal - 1].image_index;
                     const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
                     const auto target = (*binds)[slot].value;
-                    const auto class_name = symbol.substr(prefix.size());
-                    const auto import_bytes =
-                        class_name.size() + 1 +
-                        (classrefs ? sizeof(BoundClassImport) : sizeof(BoundObjcDataImport));
-                    if (import_bytes > remaining_metadata)
-                    {
-                        return with_path({ErrorCode::dependency_limit, image.slice_offset,
-                                          "graph Objective-C imports exceed metadata limit"});
-                    }
-                    remaining_metadata -= import_bytes;
-                    std::string name(class_name);
+                    const auto name = symbol.substr(prefix.size());
+                    bool appended;
                     if (classrefs)
                     {
-                        class_imports.push_back(
-                            {index, bind->location, provider, std::move(name), target});
+                        appended = detail::append_objc_import(
+                            class_imports, {index, bind->location, provider, {}, target}, name,
+                            remaining_metadata);
                     }
                     else
                     {
-                        objc_data_imports.push_back({index, bind->location, provider,
-                                                     std::move(name),
-                                                     metaclass ? ObjcDataBindKind::metaclass
-                                                               : ObjcDataBindKind::class_object,
-                                                     target});
+                        const auto kind = metaclass ? ObjcDataBindKind::metaclass
+                                                    : ObjcDataBindKind::class_object;
+                        appended = detail::append_objc_import(
+                            objc_data_imports, {index, bind->location, provider, {}, kind, target},
+                            name, remaining_metadata);
+                    }
+                    if (!appended)
+                    {
+                        return with_path({ErrorCode::dependency_limit, image.slice_offset,
+                                          "graph Objective-C imports exceed metadata limit"});
                     }
                 }
             }
@@ -1406,17 +1431,22 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
         if (remaining_consumers[index] != 0 && image.exports_trie &&
             image.exports_trie->size <= max_provider_trie_size)
         {
-            // Binds use original trie bytes even when the range isn't in readable
-            // mapped __LINKEDIT. During extraction both the slice and copy are live.
+            // The original trie may be outside mapped __LINKEDIT. When both buffers
+            // would exceed the live budget, keep the validated slice as its backing.
             const auto [offset, size] = *image.exports_trie;
-            if (size > remaining_source - source->slice.size())
+            auto& retained = export_tries[index];
+            if (size <= remaining_source - source->slice.capacity())
             {
-                return with_path({ErrorCode::dependency_limit, image.slice_offset + offset,
-                                  "export trie exceeds remaining graph source budget"});
+                const auto trie = Bytes(source->slice).subspan(offset, size);
+                retained.storage = std::vector<std::byte>(trie.begin(), trie.end());
+                retained.range = {0, size};
             }
-            const auto trie = Bytes(source->slice).subspan(offset, size);
-            export_tries[index] = std::vector<std::byte>(trie.begin(), trie.end());
-            remaining_source -= size;
+            else
+            {
+                retained.storage = std::move(source->slice);
+                retained.range = *image.exports_trie;
+            }
+            remaining_source -= retained.storage.capacity();
         }
         inspections[index] = std::move(source->inspection);
     }

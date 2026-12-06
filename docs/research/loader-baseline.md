@@ -283,17 +283,21 @@ canonical alias deduplication, out-of-root symlink rejection, and the bounds.
 
 `bind_graph(entry, allowed_root)` fingerprints the validated inputs during
 discovery and releases the slice before visiting the next image. In staging
-order it rereads the file, checks the fingerprint (file length, container and
-architecture-header reads, and selected bytes), then decodes and maps from
-that same owned buffer. A changed input is rejected. For each image, positive
+order it opens the image under the same directory authority, checks the
+fingerprint (file length, container and architecture-header reads, and
+selected bytes), then decodes and maps from that same owned buffer.
+Size and bytes come from the same descriptor; an input changed between
+passes is rejected. For each image, positive
 library ordinals select its own dependency edges in load-command order.
 The resolver uses the selected provider's export trie; it never falls back
 to another image with the same symbol. Each canonical image is staged once.
 The returned `BoundGraph` owns the mappings, indexed by the discovery graph.
 On failure, all staged mappings are released before returning an error
-containing the failing image path. The live slice plus original provider trie
-copies cost at most 128 MiB, including simultaneous source and copy. A trie
-is released after its last consumer; a graph may therefore span more than
+containing the failing image path. The live slices and original provider
+tries cost at most 128 MiB. If there is no room for both the active source
+and a trie copy, the binder keeps the span in its existing slice and
+charges the whole retained allocation. A trie is released after its last
+consumer; a graph may therefore span more than
 128 MiB of input files. The per-image limit remains 64 MiB. Inspections and
 Objective-C import records have a separate 128 MiB accounting limit, and
 mapped spans total at most 512 MiB. These are not process RSS limits. Graph
