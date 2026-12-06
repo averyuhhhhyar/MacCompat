@@ -706,10 +706,10 @@ took 42.45 s, did no work on a no-op rebuild, and tested in 36.93 s.
 
 ## Engineering priorities
 
-1. Sloth and KeyCastr bind past Sparkle's `_objc_exception_throw` and stop
-   at `_statfs$INODE64` from libSystem. Check the Darwin filesystem-stat
-   layout and failure contract before exposing that symbol. Neither original
-   application has reached its main entry or thrown an exception.
+1. Sloth and KeyCastr bind past Sparkle's `_statfs$INODE64` and stop at
+   `_sysctlbyname` from libSystem. Identify the names and size/error contract
+   at Sparkle's call sites before exporting it. Neither original application
+   has reached its main entry or called the filesystem adapter.
    After an original app reaches `LC_MAIN`, use the fixture's X11 observer
    strategy to verify mapping, rendering, input, and close on the app.
 2. Widen libSystem and CoreGraphics from what such applications import, one

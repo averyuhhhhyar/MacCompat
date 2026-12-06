@@ -1,8 +1,9 @@
 # Intel guest unwind metadata
 
 KeyCastr 0.11.1 and Sloth 3.6 previously stopped at Sparkle's strong import of
-`_objc_exception_throw`. Both now bind past it and stop before `LC_MAIN` at
-`_statfs$INODE64` in libSystem. The Intel KeyCastr Sparkle slice has
+`_objc_exception_throw`. The unwind change advanced both to `_statfs$INODE64`;
+with the [filesystem adapter](host-frameworks.md#libsystem-filesystem-status) they
+stop at `_sysctlbyname` before `LC_MAIN`. The Intel KeyCastr Sparkle slice has
 27 LSDA descriptors in `__TEXT,__unwind_info`, and binds
 `___objc_personality_v0` and `__Unwind_Resume`. This is static evidence, not
 an observed throw or catch.

@@ -1064,3 +1064,38 @@ their unique tests had equivalents on the path above; the last commit
 containing them is `7314f99`. Sections of the
 [loader baseline](loader-baseline.md) and the
 [Darling reuse notes](darling-reuse.md) that describe them are history.
+
+## libSystem filesystem status
+
+KeyCastr 0.11.1's Intel Sparkle calls `_statfs$INODE64`, checks for return 0
+and reads bit 0 (`MNT_RDONLY`) at byte `0x40` of the output. This is static
+inspection. Unmodified KeyCastr and Sloth 3.6 both bind past the call but
+exit 1 before `LC_MAIN` at Sparkle's `_sysctlbyname` import.
+
+An independent Clang 21 `x86_64-apple-macos13` probe built from the
+[pinned XNU `bsd/sys/mount.h`](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/bsd/sys/mount.h)
+layout and symbol spelling produced a 2168-byte, 8-aligned `struct statfs`:
+`f_fsid` at 48, flags at 64, type name at 72, mount names at 88 and 1112,
+extended flags at 2136. Its Mach-O imported `_statfs$INODE64` and observed
+`MNT_RDONLY=0` on a writable mount and `1` on a read-only squashfs mount in
+both fixup formats. No native macOS run was made.
+
+The [Darling syscall](https://github.com/darlinghq/darling-xnu/blob/49d79c28140d7621df1ee3926d58a8ea78372c26/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/stat/statfs.c)
+delegates to `guest_mount_statfs` after per-thread vchroot resolution. Its
+guest volume names and raw negative syscall errors do not match this runtime's
+host-path/libc boundary. No upstream source was imported. MacCompat snapshots
+the pathname, follows links once with `O_PATH` and uses that descriptor for
+both statistics and the `statx` mount ID. Mount names are decoded from the
+calling thread's mountinfo. `f_fsid` identifies the Linux device; mounter UID
+and Darwin VFS type/subtype are undefined (all ones). Only read-only, sync,
+noexec, nosuid, nodev, noatime and known-local flags are translated. There is
+no Darwin volume namespace, `fstatfs` or legacy-inode export. Missing mount
+metadata fails rather than returning guessed names. Copy-in/out requires
+Linux self `process_vm_readv/writev`; an inaccessible page during copy-out
+may leave a partial output, as with kernel copy-out.
+
+Reproduce: `ctest --test-dir BUILD -R '^libsystem\.statfs$' -V` with GNUstep
+guest fixtures enabled. Both compiled guests check the write extent, mount
+flags against `statvfs`, filesystem identity, successful errno preservation,
+a link to another mount, missing paths, a link loop, inaccessible arguments,
+and the 1023/1024-byte pathname boundary.

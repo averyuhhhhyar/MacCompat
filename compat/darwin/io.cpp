@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/darwin/io.hpp>
 
+#include "statfs_internal.hpp"
+
 #include <array>
 #include <cerrno>
 #include <cstdarg>
@@ -202,6 +204,19 @@ auto logic_compat::darwin::close_descriptor(i32 descriptor) noexcept -> i32
 {
     // Linux can release the descriptor before reporting an error.
     return static_cast<i32>(io_syscall(SYS_close, descriptor));
+}
+
+auto logic_compat::darwin::filesystem_status(const char* path, void* output) noexcept -> i32
+{
+    const auto saved_errno = errno;
+    const auto error = read_statfs64(path, output);
+    errno = saved_errno;
+    if (error != 0)
+    {
+        darwin_errno = translate_io_error(error);
+        return -1;
+    }
+    return 0;
 }
 
 auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept -> i32

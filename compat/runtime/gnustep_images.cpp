@@ -370,6 +370,7 @@ struct Tables
         system.push_back(function("_close", &darwin::close_descriptor));
         system.push_back(function("_open", &darwin::open_path));
         system.push_back(function("_fchown", &darwin::change_descriptor_owner));
+        system.push_back(function("_statfs$INODE64", &darwin::filesystem_status));
         system.push_back(function("_getxattr", &darwin::get_extended_attribute));
         system.push_back(function("_removexattr", &darwin::remove_extended_attribute));
         system.push_back(function("_mkdtemp", &darwin::create_temporary_directory));
