@@ -38,6 +38,7 @@ constexpr std::uint32_t supported_flags = 0x04 | 0x10; // SG_NORELOC | SG_READ_O
 constexpr std::uint64_t max_image_span = 512 * 1024 * 1024;
 constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
 constexpr u64 max_graph_metadata_bytes = 128 * 1024 * 1024;
+constexpr usize max_graph_reexport_probes = 1'048'576;
 
 struct Region
 {
@@ -49,6 +50,7 @@ struct ResolvedBind
 {
     std::uint64_t location;
     std::uintptr_t value;
+    usize provider_index;
 };
 
 using Bytes = std::span<const std::byte>;
@@ -728,6 +730,56 @@ struct ProviderView
     const HostImage* host_image = nullptr;
 };
 
+struct BindProvider
+{
+    std::vector<usize> search_order;
+    usize last_use = 0;
+    std::optional<ProviderView> view;
+};
+
+auto plan_providers(const DependencyGraph& graph, std::span<const usize> staging_order)
+    -> std::vector<BindProvider>
+{
+    std::vector<BindProvider> providers(graph.images.size());
+    for (usize stage = 0; stage < staging_order.size(); ++stage)
+    {
+        const auto index = staging_order[stage];
+        auto& provider = providers[index];
+        provider.last_use = stage;
+        provider.search_order.push_back(index);
+        std::vector<bool> seen(providers.size());
+        seen[index] = true;
+        for (const auto& edge : graph.images[index].dependencies)
+        {
+            if (edge.reexport && edge.image_index)
+            {
+                for (const auto candidate : providers[*edge.image_index].search_order)
+                {
+                    if (!seen[candidate])
+                    {
+                        seen[candidate] = true;
+                        provider.search_order.push_back(candidate);
+                    }
+                }
+            }
+        }
+    }
+    // A re-export's original trie must outlive every consumer of its umbrella.
+    for (usize stage = staging_order.size(); stage-- > 0;)
+    {
+        const auto index = staging_order[stage];
+        for (const auto& edge : graph.images[index].dependencies)
+        {
+            if (edge.image_index)
+            {
+                auto& last = providers[*edge.image_index].last_use;
+                last = std::max(last, edge.reexport ? providers[index].last_use : stage);
+            }
+        }
+    }
+    return providers;
+}
+
 const Segment* export_segment(const MappedImage& mapping, const Inspection& image,
                               std::uint64_t value)
 {
@@ -746,9 +798,85 @@ const Segment* export_segment(const MappedImage& mapping, const Inspection& imag
     return segment == image.segments.end() ? nullptr : &*segment;
 }
 
+struct BindTarget
+{
+    const std::byte* host_base;
+    u64 offset;
+    u64 begin;
+    u64 end;
+    usize provider_index;
+};
+
+auto direct_target(const BindProvider& candidate, const std::string& name, u64 consumer_offset)
+    -> std::expected<std::optional<BindTarget>, ParseError>
+{
+    const auto unsupported = [&](std::string message)
+    {
+        return std::unexpected(
+            ParseError{ErrorCode::unsupported_binding, consumer_offset, std::move(message)});
+    };
+    const auto index = candidate.search_order.front();
+    const auto& provider = *candidate.view;
+    if (provider.host)
+    {
+        const auto& image = *provider.host_image;
+        if (image.deferred)
+        {
+            return std::unexpected(ParseError{ErrorCode::unresolved_symbol, consumer_offset,
+                                              "cannot defer " + std::string(image.install_name) +
+                                                  ": imports " + name});
+        }
+        const auto symbol = provider.host->find(name);
+        if (symbol != provider.host->end())
+        {
+            const auto* address = reinterpret_cast<const std::byte*>(symbol->second->address);
+            return BindTarget{address, 0, 0, std::max<u64>(symbol->second->size, 1), index};
+        }
+        if (const auto resolved = image.resolve ? image.resolve(name, image.context) : 0)
+        {
+            return BindTarget{reinterpret_cast<const std::byte*>(resolved), 0, 0, 1, index};
+        }
+        return std::nullopt;
+    }
+    const auto& trie = provider.inspection.exports_trie;
+    if (!trie && candidate.search_order.size() > 1)
+    {
+        return std::nullopt; // A whole-library facade can have no local exports.
+    }
+    if (!trie || trie->size > max_provider_trie_size)
+    {
+        return unsupported("provider needs a bounded export trie for " + name);
+    }
+    const auto file_offset = provider.inspection.slice_offset + trie->file_offset;
+    auto exported =
+        detail::lookup_export_in_trie(provider.trie, name, provider.dependency_count, file_offset);
+    if (!exported)
+    {
+        return std::unexpected(std::move(exported.error()));
+    }
+    if (!*exported)
+    {
+        return std::nullopt;
+    }
+    const auto& symbol = **exported;
+    if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
+    {
+        return unsupported("unsupported export kind for " + name);
+    }
+    const auto* segment = export_segment(provider.mapping, provider.inspection, symbol.value);
+    if (!segment)
+    {
+        return unsupported("export is outside accessible provider segments: " + name);
+    }
+    const auto begin = segment->virtual_address - provider.mapping.guest_base();
+    return BindTarget{provider.mapping.host_base(), symbol.value, begin,
+                      begin + segment->virtual_size, index};
+}
+
 std::expected<std::vector<ResolvedBind>, ParseError>
-resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<ProviderView>> providers,
-              std::uint64_t consumer_offset)
+resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>> ordinals,
+              std::span<const BindProvider> providers, u64 consumer_offset,
+              usize& remaining_reexport_probes)
 {
     const auto failure = [&](ErrorCode code, std::string message)
     {
@@ -758,24 +886,17 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<Provide
     {
         return failure(ErrorCode::unsupported_binding, std::move(message));
     };
-    struct Target
-    {
-        const std::byte* host_base;
-        std::uint64_t offset;
-        std::uint64_t begin;
-        std::uint64_t end;
-    };
-    std::vector<std::optional<Target>> targets;
+    std::vector<std::optional<BindTarget>> targets;
     targets.reserve(fixups.imports.size());
     for (const auto& import : fixups.imports)
     {
         if (import.library_ordinal <= 0 ||
-            static_cast<std::size_t>(import.library_ordinal) > providers.size())
+            static_cast<std::size_t>(import.library_ordinal) > ordinals.size())
         {
             return unsupported("unsupported library ordinal for " + import.symbol);
         }
-        const auto& view = providers[import.library_ordinal - 1];
-        if (!view)
+        const auto& index = ordinals[import.library_ordinal - 1];
+        if (!index)
         {
             if (!import.weak_import)
             {
@@ -786,81 +907,40 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<Provide
             targets.push_back(std::nullopt);
             continue;
         }
-        const auto& provider = *view;
-        if (provider.host)
+        const auto& provider = providers[*index];
+        std::optional<BindTarget> target;
+        for (const auto candidate : provider.search_order)
         {
-            const auto& image = *provider.host_image;
-            if (image.deferred)
+            if (candidate != *index)
             {
-                return failure(ErrorCode::unresolved_symbol, "cannot defer " +
-                                                                 std::string(image.install_name) +
-                                                                 ": imports " + import.symbol);
+                if (remaining_reexport_probes == 0)
+                {
+                    return failure(ErrorCode::dependency_limit,
+                                   "graph re-export lookup limit exceeded");
+                }
+                --remaining_reexport_probes;
             }
-            const auto symbol = provider.host->find(import.symbol);
-            const auto resolved = symbol == provider.host->end() && image.resolve
-                                      ? image.resolve(import.symbol, image.context)
-                                      : 0;
-            if (symbol != provider.host->end())
+            auto found = direct_target(providers[candidate], import.symbol, consumer_offset);
+            if (!found)
             {
-                const auto* const address =
-                    reinterpret_cast<const std::byte*>(symbol->second->address);
-                const auto size = std::max<std::uint64_t>(symbol->second->size, 1);
-                targets.push_back(Target{address, 0, 0, size});
+                return std::unexpected(std::move(found.error()));
             }
-            else if (resolved != 0)
+            if (*found)
             {
-                targets.push_back(Target{reinterpret_cast<const std::byte*>(resolved), 0, 0, 1});
+                target = *found;
+                break;
             }
-            else if (import.weak_import)
-            {
-                targets.push_back(std::nullopt);
-            }
-            else
-            {
-                return failure(ErrorCode::unresolved_symbol,
-                               "missing strong import " + import.symbol + " from host image " +
-                                   std::string(provider.host_image->install_name));
-            }
-            continue;
         }
-        if (!provider.inspection.exports_trie ||
-            provider.inspection.exports_trie->size > max_provider_trie_size)
+        if (!target && !import.weak_import)
         {
-            return unsupported("provider needs a bounded export trie for " + import.symbol);
-        }
-        const auto provider_base = provider.mapping.guest_base();
-        const auto trie_file_offset =
-            provider.inspection.slice_offset + provider.inspection.exports_trie->file_offset;
-        auto exported = detail::lookup_export_in_trie(provider.trie, import.symbol,
-                                                      provider.dependency_count, trie_file_offset);
-        if (!exported)
-        {
-            return std::unexpected(std::move(exported.error()));
-        }
-        if (!*exported)
-        {
-            if (!import.weak_import)
+            auto message = "missing strong import " + import.symbol;
+            if (const auto* host = provider.view->host_image)
             {
-                return failure(ErrorCode::unresolved_symbol,
-                               "missing strong import " + import.symbol);
+                message += " from host image " + std::string(host->install_name);
             }
-            targets.push_back(std::nullopt);
-            continue;
+            return failure(ErrorCode::unresolved_symbol, std::move(message));
         }
-        const auto& symbol = **exported;
-        if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
-        {
-            return unsupported("unsupported export kind for " + import.symbol);
-        }
-        const auto* const segment =
-            export_segment(provider.mapping, provider.inspection, symbol.value);
-        if (!segment)
-        {
-            return unsupported("export is outside accessible provider segments: " + import.symbol);
-        }
-        const auto begin = segment->virtual_address - provider_base;
-        targets.push_back(Target{provider.mapping.host_base(), symbol.value, begin,
-                                 begin + segment->virtual_size});
+        targets.push_back(target);
     }
 
     std::vector<ResolvedBind> binds;
@@ -875,7 +955,7 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<Provide
             {
                 return unsupported("missing weak import has an addend: " + import.symbol);
             }
-            binds.push_back({bind.location, 0});
+            binds.push_back({bind.location, 0, 0});
             continue;
         }
         // Mapping spans are bounded, so the offsets and differences fit in int64_t.
@@ -886,7 +966,8 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<Provide
             return unsupported("bind addend leaves provider segment: " + import.symbol);
         }
         const auto* address = target->host_base + (offset + import.addend);
-        binds.push_back({bind.location, reinterpret_cast<std::uintptr_t>(address)});
+        binds.push_back(
+            {bind.location, reinterpret_cast<std::uintptr_t>(address), target->provider_index});
     }
     return binds;
 }
@@ -934,9 +1015,12 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     {
         return std::unexpected(std::move(fixups.error()));
     }
-    const std::optional view{
-        ProviderView{provider.mapping_, provider.inspection_, provider.trie_, 0}};
-    auto binds = resolve_binds(*fixups, std::span(&view, 1), image->slice_offset);
+    const BindProvider direct{
+        {0}, 0, ProviderView{provider.mapping_, provider.inspection_, provider.trie_, 0}};
+    const std::optional<usize> ordinal{0};
+    usize remaining_reexport_probes = 0;
+    auto binds = resolve_binds(*fixups, std::span(&ordinal, 1), std::span(&direct, 1),
+                               image->slice_offset, remaining_reexport_probes);
     if (!binds)
     {
         return std::unexpected(std::move(binds.error()));
@@ -1306,17 +1390,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     std::vector<Inspection> inspections(graph->images.size());
     std::vector<RetainedExportTrie> export_tries(graph->images.size());
-    std::vector<usize> remaining_consumers(graph->images.size());
-    for (const auto& node : graph->images)
-    {
-        for (const auto& edge : node.dependencies)
-        {
-            if (edge.image_index)
-            {
-                ++remaining_consumers[*edge.image_index];
-            }
-        }
-    }
+    auto providers = plan_providers(*graph, sources.staging_order);
     std::vector<BoundGraph::HostExports> host_exports(graph->images.size());
     InitializerPlan initializers;
     MainEntryPlan main_entry;
@@ -1325,13 +1399,17 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     std::uint64_t remaining_span = max_image_span;
     u64 remaining_source = std::min(source_budget, detail::max_source_bytes);
     u64 remaining_metadata = max_graph_metadata_bytes;
-    for (const auto index : sources.staging_order)
+    usize remaining_reexport_probes = max_graph_reexport_probes;
+    for (usize stage = 0; stage < sources.staging_order.size(); ++stage)
     {
+        const auto index = sources.staging_order[stage];
         const auto& node = graph->images[index];
         if (node.host_provided)
         {
             staged[index].emplace(detail::ImageStager::host_placeholder());
             const auto& host = *hosts_by_name.find(node.path.native())->second;
+            providers[index].view.emplace(*staged[index], inspections[index], Bytes{}, 0,
+                                          &host_symbols.at(host.install_name), &host);
             auto& exports = host_exports[index];
             exports.reserve(host.symbols.size());
             for (const auto& symbol : host.symbols)
@@ -1375,38 +1453,24 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         {
             return with_path(std::move(fixups.error()));
         }
-        std::vector<std::optional<ProviderView>> providers;
-        providers.reserve(node.dependencies.size());
+        std::vector<std::optional<usize>> ordinals;
+        ordinals.reserve(node.dependencies.size());
         for (const auto& edge : node.dependencies)
         {
-            if (!edge.image_index)
-            {
-                providers.emplace_back(std::nullopt);
-                continue;
-            }
-            const auto provider_index = *edge.image_index;
-            const auto& info = inspections[provider_index];
-            const auto& provider_node = graph->images[provider_index];
-            ProviderView view{*staged[provider_index], info, export_tries[provider_index].view(),
-                              provider_node.dependencies.size()};
-            if (provider_node.host_provided)
-            {
-                view.host_image = hosts_by_name.find(edge.load_path)->second;
-                view.host = &host_symbols.find(edge.load_path)->second;
-            }
-            providers.emplace_back(view);
+            ordinals.push_back(edge.image_index);
         }
-        auto binds = resolve_binds(*fixups, providers, image.slice_offset);
+        auto binds = resolve_binds(*fixups, ordinals, providers, image.slice_offset,
+                                   remaining_reexport_probes);
         if (!binds)
         {
             return with_path(std::move(binds.error()));
         }
-        providers.clear();
-        for (const auto& edge : node.dependencies)
+        for (usize other = 0; other < providers.size(); ++other)
         {
-            if (edge.image_index && --remaining_consumers[*edge.image_index] == 0)
+            if (providers[other].last_use == stage)
             {
-                auto& trie = export_tries[*edge.image_index];
+                providers[other].view.reset();
+                auto& trie = export_tries[other];
                 remaining_source += trie.storage.capacity();
                 trie = {};
             }
@@ -1448,9 +1512,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                     {
                         continue;
                     }
-                    const auto provider =
-                        *node.dependencies[import.library_ordinal - 1].image_index;
                     const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
+                    const auto provider = (*binds)[slot].provider_index;
                     const auto target = (*binds)[slot].value;
                     const auto name = symbol.substr(prefix.size());
                     bool appended;
@@ -1494,7 +1557,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         }
         remaining_span -= mapping->size();
         staged[index].emplace(std::move(*mapping));
-        if (remaining_consumers[index] != 0 && image.exports_trie &&
+        if (providers[index].last_use > stage && image.exports_trie &&
             image.exports_trie->size <= max_provider_trie_size)
         {
             // The original trie may be outside mapped __LINKEDIT. When both buffers
@@ -1515,6 +1578,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
             remaining_source -= retained.storage.capacity();
         }
         inspections[index] = std::move(source->inspection);
+        providers[index].view.emplace(*staged[index], inspections[index],
+                                      export_tries[index].view(), node.dependencies.size());
     }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());
