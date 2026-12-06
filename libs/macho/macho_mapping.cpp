@@ -710,40 +710,6 @@ namespace
 
 using HostSymbols = std::unordered_map<std::string_view, const HostSymbol*>;
 
-struct RetainedExportTrie
-{
-    std::vector<std::byte> storage;
-    LinkEditData trie{};
-
-    [[nodiscard]] auto view() const -> Bytes
-    {
-        return Bytes(storage).subspan(trie.file_offset, trie.size);
-    }
-
-    void retain(detail::ImageSource& source, u64& remaining_source)
-    {
-        const auto source_trie = source.inspection.exports_trie.value_or(LinkEditData{});
-        if (source_trie.size == 0 || source_trie.size > max_provider_trie_size)
-        {
-            return;
-        }
-
-        trie = source_trie;
-        if (trie.size <= remaining_source - source.slice.capacity())
-        {
-            const auto bytes = Bytes(source.slice).subspan(trie.file_offset, trie.size);
-            storage.assign(bytes.begin(), bytes.end());
-            trie.file_offset = 0;
-        }
-        else
-        {
-            // Keep the validated source as backing when copying would exceed the live budget.
-            storage = std::move(source.slice);
-        }
-        remaining_source -= storage.capacity();
-    }
-};
-
 struct TableRange
 {
     u64 file_offset{};
@@ -780,7 +746,7 @@ auto fingerprint_tables(const detail::ImageSource& source)
     second->cache_offset = std::min<u64>(first->size, second->file_offset - first->file_offset);
     for (auto* range : {first, second})
     {
-        const auto bytes = Bytes(source.slice).subspan(range->file_offset, range->size);
+        const auto bytes = source.slice.view().subspan(range->file_offset, range->size);
         range->file_offset += source.inspection.slice_offset;
         auto digest = detail::fingerprint_range(bytes, range->file_offset);
         if (!digest)
@@ -885,7 +851,7 @@ class LegacyLookup
     struct Entry
     {
         usize index;
-        std::vector<std::byte> bytes;
+        detail::SourceBytes bytes;
     };
     const DependencyGraph& graph_;
     const detail::SourceAuthorities& authorities_;
@@ -922,7 +888,7 @@ class LegacyLookup
         auto& cached = by_image_[index];
         if (cached != entries_.end())
         {
-            cached_bytes_ -= cached->bytes.capacity();
+            cached_bytes_ -= cached->bytes.size();
             entries_.erase(cached);
             cached = entries_.end();
         }
@@ -939,7 +905,7 @@ class LegacyLookup
         if (cached != entries_.end())
         {
             entries_.splice(entries_.begin(), entries_, cached);
-            return Bytes(cached->bytes);
+            return cached->bytes.view();
         }
         const auto& path = graph_.images[index].path;
         const auto size = tables.storage_size();
@@ -957,7 +923,7 @@ class LegacyLookup
         {
             return std::unexpected(std::move(file.error()));
         }
-        std::vector<std::byte> bytes(size);
+        detail::SourceBytes bytes(size);
         std::array ranges{&tables.symbols, &tables.strings};
         std::ranges::sort(ranges, {}, &TableRange::file_offset);
         usize filled = 0;
@@ -966,16 +932,53 @@ class LegacyLookup
             const auto prefix = std::min(range->size, filled - range->cache_offset);
             auto result = detail::read_verified_range(
                 *file, range->file_offset,
-                std::span(bytes).subspan(range->cache_offset, range->size), range->digest, prefix);
+                bytes.writable().subspan(range->cache_offset, range->size), range->digest, prefix);
             if (!result)
             {
                 return std::unexpected(std::move(result.error()));
             }
             filled += range->size - prefix;
         }
-        cached_bytes_ += bytes.capacity();
         cached = entries_.emplace(entries_.begin(), index, std::move(bytes));
-        return Bytes(cached->bytes);
+        cached_bytes_ += cached->bytes.size();
+        return cached->bytes.view();
+    }
+};
+
+struct RetainedExportTrie
+{
+    detail::SourceBytes storage;
+    LinkEditData trie{};
+
+    [[nodiscard]] auto view() const -> Bytes
+    {
+        return storage.view().subspan(trie.file_offset, trie.size);
+    }
+
+    void retain(detail::ImageSource& source, u64& remaining_source, LegacyLookup& legacy)
+    {
+        const auto source_trie = source.inspection.exports_trie.value_or(LinkEditData{});
+        if (source_trie.size == 0 || source_trie.size > max_provider_trie_size)
+        {
+            return;
+        }
+
+        trie = source_trie;
+        const auto spare = remaining_source - source.slice.size();
+        if (trie.size <= spare)
+        {
+            legacy.set_budget(spare - trie.size);
+            const auto bytes = source.slice.view().subspan(trie.file_offset, trie.size);
+            storage = detail::SourceBytes(trie.size);
+            std::ranges::copy(bytes, storage.writable().begin());
+            trie.file_offset = 0;
+        }
+        else
+        {
+            // Keep the validated source as backing when copying would exceed the live budget.
+            storage = std::move(source.slice);
+        }
+        remaining_source -= storage.size();
     }
 };
 
@@ -1688,7 +1691,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                               "graph inspection metadata exceeds size limit"});
         }
         remaining_metadata -= metadata_bytes;
-        auto fixups = decode_fixups(source->slice, image, false);
+        auto fixups = decode_fixups(source->slice.view(), image, false);
         if (!fixups)
         {
             return with_path(std::move(fixups.error()));
@@ -1712,12 +1715,12 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 providers[other].view.reset();
                 legacy.release(other);
                 auto& retained = export_data[other];
-                remaining_source += retained.storage.capacity();
+                remaining_source += retained.storage.size();
                 retained = {};
             }
         }
-        auto mapping = detail::ImageStager::stage(source->slice, image, fixups->rebases, *binds,
-                                                  remaining_span);
+        auto mapping = detail::ImageStager::stage(source->slice.view(), image, fixups->rebases,
+                                                  *binds, remaining_span);
         if (!mapping)
         {
             return with_path(std::move(mapping.error()));
@@ -1812,12 +1815,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 }
                 tables = *verified;
             }
-            const auto spare = remaining_source - source->slice.capacity();
-            if (trie.size <= max_provider_trie_size && trie.size <= spare)
-            {
-                legacy.set_budget(spare - trie.size);
-            }
-            retained.retain(*source, remaining_source);
+            retained.retain(*source, remaining_source, legacy);
         }
         inspections[index] = std::move(source->inspection);
         providers[index].view.emplace(*staged[index], inspections[index], retained.view(),

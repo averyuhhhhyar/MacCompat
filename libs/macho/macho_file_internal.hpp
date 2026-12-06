@@ -3,6 +3,7 @@
 
 #include <logic_compat/macho/inspector.hpp>
 
+#include <memory>
 #include <span>
 #include <system_error>
 
@@ -36,10 +37,40 @@ struct SymbolTable
     u32 string_size;
 };
 
+// Source budgets count available byte elements; a fixed array has no spare capacity.
+class SourceBytes
+{
+  public:
+    SourceBytes() = default;
+    explicit SourceBytes(usize size)
+        : bytes_(std::make_unique_for_overwrite<std::byte[]>(size)), size_(size)
+    {
+    }
+
+    [[nodiscard]] usize size() const noexcept
+    {
+        return bytes_ ? size_ : 0;
+    }
+
+    [[nodiscard]] auto view() const noexcept -> std::span<const std::byte>
+    {
+        return {bytes_.get(), size()};
+    }
+
+    [[nodiscard]] auto writable() noexcept -> std::span<std::byte>
+    {
+        return {bytes_.get(), size()};
+    }
+
+  private:
+    std::unique_ptr<std::byte[]> bytes_;
+    usize size_ = 0;
+};
+
 struct ImageSource
 {
     // Only the selected slice is retained. Inspection offsets still refer to the container.
-    std::vector<std::byte> slice;
+    SourceBytes slice;
     Inspection inspection;
     SymbolTable symbols;
 };
