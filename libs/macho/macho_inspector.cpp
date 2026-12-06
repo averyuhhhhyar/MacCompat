@@ -412,16 +412,8 @@ auto select_slice(u64 file_size, const auto& read_at, u32 maximum_architectures)
                          fat64 ? "64-bit universal Mach-O" : "universal Mach-O"};
 }
 
-struct SymbolTable
-{
-    u32 symbol_offset;
-    u32 symbol_count;
-    u32 string_offset;
-    u32 string_size;
-};
-
 std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset,
-                                              const SymbolTable& table, Options options,
+                                              const detail::SymbolTable& table, Options options,
                                               Inspection& inspection)
 {
     const auto symbol_bytes = static_cast<u64>(table.symbol_count) * 16;
@@ -489,7 +481,8 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
 }
 
 std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice selected,
-                                                 Options options)
+                                                 Options options,
+                                                 detail::SymbolTable* validated_symbols = nullptr)
 {
     const auto& declared = selected.info();
     const auto slice_file_offset = declared.offset;
@@ -552,7 +545,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     inspection.load_command_count = command_count;
     inspection.slices = std::move(selected.slices);
 
-    std::optional<SymbolTable> symbol_table;
+    std::optional<detail::SymbolTable> symbol_table;
     const auto command_end = u64{32} + command_bytes;
     u64 command_offset = 32;
     for (u32 index = 0; index < command_count; ++index)
@@ -668,7 +661,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 return std::unexpected(malformed("duplicate symbol table command",
                                                  slice_file_offset + command_offset));
             }
-            symbol_table = SymbolTable{
+            symbol_table = detail::SymbolTable{
                 read_u32(command_view, 8, ByteOrder::little),
                 read_u32(command_view, 12, ByteOrder::little),
                 read_u32(command_view, 16, ByteOrder::little),
@@ -931,6 +924,10 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
         {
             return std::unexpected(result.error());
         }
+        if (validated_symbols)
+        {
+            *validated_symbols = *symbol_table;
+        }
     }
     return inspection;
 }
@@ -1143,7 +1140,8 @@ auto detail::read_image_source(const FileDescriptor& file, Options options,
     {
         return failure(ErrorCode::io, 0, "file size changed while reading Mach-O slices");
     }
-    auto inspection = parse_thin(slice, std::move(*selected), options);
+    SymbolTable symbols{};
+    auto inspection = parse_thin(slice, std::move(*selected), options, &symbols);
     if (!inspection)
     {
         return std::unexpected(std::move(inspection.error()));
@@ -1152,7 +1150,7 @@ auto detail::read_image_source(const FileDescriptor& file, Options options,
     {
         return failure(ErrorCode::io, inspection->slice_offset, "cannot fingerprint Mach-O source");
     }
-    return ImageSource{std::move(slice), std::move(*inspection)};
+    return ImageSource{std::move(slice), std::move(*inspection), symbols};
 }
 
 auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)
