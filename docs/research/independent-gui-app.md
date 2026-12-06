@@ -970,6 +970,23 @@ It did not execute `imageNamed:`, reach `LC_MAIN`, or open a window. The
 release ZIP SHA-256 was `71fb7dd90a9bb96de2990499da280ce03e13cbd559a77477515191864977a65c`;
 the original app and ICNS remain outside the repository.
 
+The generated host export stubs and `scripts/missing-imports.py` count 69
+missing strong `(image, provider, symbol)` combinations across KeyCastr,
+KCVisualizer, ShortcutRecorder and Sparkle, excluding Sparkle helper
+executables and dynamic loads. Static CoreFoundation imports in Sparkle
+also include `CFArrayGetCount` and `CFArrayGetValueAtIndex`. Sparkle's
+[`SUSignatureVerifier.m`](https://github.com/sparkle-project/Sparkle/blob/ac2def288cbff5cfc7df3ffef6abdf45b72bcb0a/Autoupdate/SUSignatureVerifier.m#L273)
+constructs the input stream from a file path in its legacy DSA path, then
+passes it to Security as a `CFReadStreamRef`. Resolving the class would not
+establish toll-free stream bridging or update verification.
+Darling's pinned [Apple-origin `CFStream.c`](https://github.com/darlinghq/darling-corefoundation/blob/5e72ecad5758ed2cd78338312e0e88760fb31e27/CFStream.c#L1019-L1090)
+(APSL 2.0) dispatches open, close and read to `NSInputStream` for Objective-C
+streams; this is a separate contract from exporting the class pointer.
+The vendored GNUstep Base test `Tests/base/NSStream/memandfile.m` passed
+both file-to-memory and memory-to-file checks as native Linux code. It does
+not exercise the CoreFoundation bind or the Security bridge. No upstream
+stream code was imported.
+
 ## Gaps as recorded before that run
 
 Closed on 2026-12-05: the launcher's graph policy, a subclassable `NSObject`,
@@ -1019,6 +1036,12 @@ The generated macOS x86_64 executable needed a declaration for `_pow` in
 its libSystem link stub. `macho-run` then exited 1 before `LC_MAIN`, reporting
 `missing strong import _pow from host image /usr/lib/libSystem.B.dylib`.
 Only the Linux reference run demonstrated calculator behavior.
+Darling's pinned
+[`src/libm/Source/Intel/xmm_power.c`](https://github.com/darlinghq/darling/blob/57ba2a9be62e15e241233c1b78aac842edc3ea5c/src/libm/Source/Intel/xmm_power.c)
+has an Apple copyright notice, no file-local grant, and implements special
+values and floating-point exceptions as well as finite powers. It was read
+as a reference only. `CalcBrain` calls `pow` for decimal digit entry; the
+guest's bind must resolve before the window can appear, even for integer input.
 
 ### KeepingYouAwake
 

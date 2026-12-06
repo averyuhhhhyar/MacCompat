@@ -45,9 +45,10 @@ link -e _main -o "$images/LaunchApp" "$scratch/launch_app.o" "$images/libdep.dyl
     "$stubs/libSystem.B.dylib.tbd"
 
 compile -fobjc-arc -c "$fixtures/macho_objc_darwin_app.m" -o "$scratch/objc.o"
+compile -fno-objc-arc -c "$fixtures/macho_objc_return_mrc.m" -o "$scratch/return.o"
 link -e _main -no_objc_relative_method_lists -o "$images/ObjcApp" "$scratch/objc.o" \
-    "$stubs/libobjc.A.dylib.tbd" "$stubs/libSystem.B.dylib.tbd" "$stubs/Foundation.tbd" \
-    "$stubs/CoreFoundation.tbd"
+    "$scratch/return.o" "$stubs/libobjc.A.dylib.tbd" "$stubs/libSystem.B.dylib.tbd" \
+    "$stubs/Foundation.tbd" "$stubs/CoreFoundation.tbd"
 # A build without AppKit has no stubs for it.
 if [ -e "$stubs/AppKit.tbd" ]; then
     compile -fobjc-arc -c "$fixtures/macho_appkit_window_app.m" -o "$scratch/window.o"
