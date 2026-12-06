@@ -1,0 +1,15 @@
+add_library(logic_elf elf_exports.cpp)
+add_library(MacCompat::elf ALIAS logic_elf)
+target_include_directories(logic_elf PUBLIC include)
+target_link_libraries(logic_elf PRIVATE logic_warnings logic_options ${CMAKE_DL_LIBS})
+
+if(BUILD_TESTING)
+    add_library(elf-test-library SHARED tests/elf_test_library.c)
+    target_link_libraries(elf-test-library PRIVATE logic_warnings logic_options)
+    add_executable(elf-unit-tests tests/elf_exports_test.cpp)
+    target_link_libraries(elf-unit-tests PRIVATE
+        logic_warnings logic_options MacCompat::elf elf-test-library GTest::gtest_main)
+    target_compile_definitions(elf-unit-tests PRIVATE "ELF_TEST_LIBRARY=\"$<TARGET_FILE_NAME:elf-test-library>\"")
+    add_test(NAME elf.unit COMMAND elf-unit-tests)
+    set_tests_properties(elf.unit PROPERTIES LABELS "fast;unit")
+endif()

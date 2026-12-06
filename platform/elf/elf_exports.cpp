@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "elf_exports.hpp"
+#include <logic_compat/platform/elf_exports.hpp>
 
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iterator>
 #include <span>
 
+#include <dlfcn.h>
 #include <elf.h>
+#include <link.h>
 
-namespace logic_compat::runtime
+namespace logic_compat::platform
 {
 namespace
 {
@@ -73,4 +77,38 @@ std::vector<std::string> elf_exported_symbols(const std::filesystem::path& libra
     return names;
 }
 
-} // namespace logic_compat::runtime
+NativeLibrary::NativeLibrary(const char* soname) noexcept
+    : handle_(dlopen(soname, RTLD_NOLOAD | RTLD_LAZY))
+{
+    link_map* map = nullptr;
+    if (!handle_ || dlinfo(handle_, RTLD_DI_LINKMAP, &map) != 0)
+    {
+        std::fprintf(stderr, "host image library %s is not loaded\n", soname);
+        std::abort();
+    }
+    base_ = map->l_addr;
+    path_ = map->l_name;
+}
+
+NativeLibrary::~NativeLibrary()
+{
+    dlclose(handle_);
+}
+
+std::uintptr_t NativeLibrary::own_export(const char* name) const noexcept
+{
+    // dlsym also searches the library's dependencies; accept only its own symbols.
+    void* const address = dlsym(handle_, name);
+    Dl_info info{};
+    return address && dladdr(address, &info) != 0 &&
+                   reinterpret_cast<std::uintptr_t>(info.dli_fbase) == base_
+               ? reinterpret_cast<std::uintptr_t>(address)
+               : 0;
+}
+
+std::vector<std::string> NativeLibrary::exported_symbols() const
+{
+    return elf_exported_symbols(path_);
+}
+
+} // namespace logic_compat::platform

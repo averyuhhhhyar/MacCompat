@@ -10,6 +10,7 @@ does not require building its reverse dependencies.
 | `libs/macho` | `logic_macho` | Mach-O inspection, dependency graph, mapping, exports, fixups, and initializer metadata |
 | `libs/logging` | `logic_logging` | Project logging interface and compile-time format checks; depends on spdlog |
 | `platform/host` | `logic_host` (headers) | Compile-time host identification for the inspector |
+| `platform/elf` | `logic_elf` | Native shared-library symbol lookup and ELF export enumeration |
 | `platform/x11` | `logic_x11_input_idle`, `logic_x11_keyboard` | X11 keyboard snapshots and change events; input-idle query with optional XScreenSaver support |
 | `compat/darwin` | `logic_darwin` | Host-backed Darwin process, descriptor, and stream adapters with guest errno |
 | `compat/bundle` | `logic_bundle` | Bounded executable-bundle metadata shared by the launcher and AppKit |
@@ -57,6 +58,10 @@ in the table on the command line.
   for its Process Manager subset. Its Linux process lookup is private
   to the implementation. The guest `os_log` bridge uses project logging
   and libobjc2; the runtime adds its read-only export table to libSystem.
+- The runtime uses `MacCompat::elf` to discover native library exports
+  and resolve symbols owned by those libraries. The platform target has
+  no guest ABI or GNUstep dependency. Mach-O names, Objective-C class
+  lookup, and framework re-export policy stay in the runtime.
 - AppKit uses `logic_bundle`, `logic_nib`, logging, the GNUstep host
   interface, and the X11 keyboard and input-idle backends. Xlib and XKB
   calls live in `platform/x11`. AppKit owns the Darwin input-idle argument
@@ -138,4 +143,12 @@ ApplicationServices and `os_log` also build and test headlessly:
 ```sh
 cmake --build build/corefoundation --target application-services-unit-tests os-log-unit-tests
 ctest --test-dir build/corefoundation --output-on-failure -R '^(application-services|os-log)\.unit$'
+```
+
+Native ELF lookup can be tested without the guest runtime:
+
+```sh
+cmake --preset dev -B build/elf -DLOGIC_GNUSTEP=OFF
+cmake --build build/elf --target elf-unit-tests
+ctest --test-dir build/elf --output-on-failure -R '^elf\.unit$'
 ```

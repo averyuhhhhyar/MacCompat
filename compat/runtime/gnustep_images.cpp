@@ -2,8 +2,6 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "host_images_internal.hpp"
 
-#include "elf_exports.hpp"
-
 #include <logic_compat/application_services/image.hpp>
 #include <logic_compat/coredata/descriptors.h>
 #include <logic_compat/corefoundation/cf_bundle.h>
@@ -17,6 +15,7 @@
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 #include <logic_compat/os_log/exports.hpp>
+#include <logic_compat/platform/elf_exports.hpp>
 #include <logic_compat/runtime/bundle.hpp>
 #include <logic_compat/runtime/launch.hpp>
 #include <logic_compat/security/image.hpp>
@@ -30,8 +29,6 @@
 #include <cstring>
 #include <optional>
 
-#include <dlfcn.h>
-#include <link.h>
 #include <sys/random.h>
 #include <unistd.h>
 
@@ -237,41 +234,11 @@ unsigned long unlimited(::id, ::SEL)
 
 } // namespace constant_string
 
-// A native shared library exposed to guests: C symbols are found in the
-// library itself and classes in the runtime.
-struct NativeLibrary
-{
-    explicit NativeLibrary(const char* soname) : handle(dlopen(soname, RTLD_NOLOAD | RTLD_LAZY))
-    {
-        link_map* map = nullptr;
-        if (!handle || dlinfo(handle, RTLD_DI_LINKMAP, &map) != 0)
-        {
-            std::fprintf(stderr, "host image library %s is not loaded\n", soname);
-            std::abort();
-        }
-        base = map->l_addr;
-        path = map->l_name;
-    }
-
-    void* handle;
-    std::uintptr_t base = 0;
-    std::filesystem::path path;
-};
+using platform::NativeLibrary;
 
 constexpr std::string_view class_prefix = "_OBJC_CLASS_$_";
 constexpr std::string_view metaclass_prefix = "_OBJC_METACLASS_$_";
 constexpr std::string_view native_class_prefix = "._OBJC_CLASS_";
-
-std::uintptr_t native_export(const NativeLibrary& library, const std::string& name)
-{
-    // dlsym also searches the library's dependencies; accept only its own symbols.
-    void* const address = dlsym(library.handle, name.c_str());
-    Dl_info info{};
-    return address && dladdr(address, &info) != 0 &&
-                   reinterpret_cast<std::uintptr_t>(info.dli_fbase) == library.base
-               ? reinterpret_cast<std::uintptr_t>(address)
-               : 0;
-}
 
 std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& library,
                                  bool require_class_export)
@@ -282,7 +249,7 @@ std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& lib
         const std::string class_name(
             name.substr(metaclass ? metaclass_prefix.size() : class_prefix.size()));
         if (require_class_export &&
-            !native_export(library, std::string(native_class_prefix) + class_name))
+            !library.own_export((std::string(native_class_prefix) + class_name).c_str()))
         {
             return 0;
         }
@@ -290,7 +257,7 @@ std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& lib
         return reinterpret_cast<std::uintptr_t>(
             cls && metaclass ? object_getClass(reinterpret_cast<::id>(cls)) : cls);
     }
-    return name.starts_with('_') ? native_export(library, std::string(name.substr(1))) : 0;
+    return name.starts_with('_') ? library.own_export(std::string(name.substr(1)).c_str()) : 0;
 }
 
 std::uintptr_t resolve_native(std::string_view name, void* context)
@@ -325,7 +292,7 @@ const void* sc_dynamic_store_copy_console_user(const void*, std::uint32_t*, std:
 
 void append_native_exports(const NativeLibrary& library, std::vector<std::string>& names)
 {
-    for (const auto& name : elf_exported_symbols(library.path))
+    for (const auto& name : library.exported_symbols())
     {
         if (name.starts_with(native_class_prefix))
         {
