@@ -8,6 +8,7 @@
 #include <array>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <string_view>
@@ -291,6 +292,57 @@ TEST(MachOInitializerFixtureDeathTest, RejectsInvalidMainBeforeRunningInitialize
     ASSERT_EXIT(std::_Exit(run_main_case(true)), ::testing::ExitedWithCode(EXIT_SUCCESS),
                 "invalid LC_MAIN rejected; sentinels stayed 42,17,19");
     std::cout << "Child rejected invalid LC_MAIN: 42,17,19 unchanged\n";
+}
+
+TEST(MachOInitializerFixture, FindsCompilerUnwindSectionsForEachMappedDependency)
+{
+    const auto* directory = std::getenv("MACCOMPAT_TEST_FIXTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    const auto root = std::filesystem::path(directory) / "valid";
+    const auto bound = logic_compat::macho::bind_graph(root / "graph_root.dylib", root);
+    ASSERT_TRUE(bound) << bound.error().message;
+    Sentinels sentinels{};
+    Offsets offsets{};
+    ASSERT_TRUE(locate_fixture_symbols(*bound, sentinels, offsets));
+
+    for (std::size_t i = 0; i < fixtures.size(); ++i)
+    {
+        const auto index = fixtures[i].index;
+        SCOPED_TRACE(fixtures[i].filename);
+        const auto& mapping = bound->mappings()[index];
+        const auto pc = reinterpret_cast<std::uintptr_t>(mapping.host_base() + offsets[i]);
+        const auto sections = bound->find_unwind_sections(pc);
+        ASSERT_TRUE(sections) << sections.error().message;
+        ASSERT_TRUE(*sections);
+        EXPECT_EQ((*sections)->image_index, index);
+        EXPECT_EQ((*sections)->mach_header, mapping.host_base());
+        const auto& image = bound->inspections()[index];
+        const auto text =
+            std::ranges::find(image.segments, "__TEXT", &logic_compat::macho::Segment::name);
+        ASSERT_NE(text, image.segments.end());
+        std::ifstream file(bound->graph().images[index].path, std::ios::binary);
+        ASSERT_TRUE(file);
+        const auto check_bytes = [&](std::string_view name, std::span<const std::byte> bytes)
+        {
+            const auto section =
+                std::ranges::find(text->sections, name, &logic_compat::macho::Section::name);
+            ASSERT_NE(section, text->sections.end());
+            ASSERT_FALSE(bytes.empty());
+            ASSERT_EQ(bytes.size(), section->size);
+            EXPECT_EQ(bytes.data(), mapping.host_base() + section->file_offset);
+            std::vector<std::byte> disk(bytes.size());
+            file.seekg(image.slice_offset + section->file_offset);
+            ASSERT_TRUE(file.read(reinterpret_cast<char*>(disk.data()), disk.size()));
+            EXPECT_TRUE(std::ranges::equal(bytes, disk));
+        };
+        check_bytes("__unwind_info", (*sections)->compact_unwind);
+        check_bytes("__eh_frame", (*sections)->eh_frame);
+
+        const auto data =
+            bound->find_unwind_sections(reinterpret_cast<std::uintptr_t>(sentinels[i]));
+        ASSERT_TRUE(data);
+        EXPECT_FALSE(*data);
+    }
 }
 
 } // namespace

@@ -41,6 +41,14 @@ struct MainEntry
 
 using MainEntryPlan = std::expected<std::optional<MainEntry>, ParseError>;
 
+struct UnwindSections
+{
+    usize image_index;
+    const std::byte* mach_header;
+    std::span<const std::byte> compact_unwind;
+    std::span<const std::byte> eh_frame;
+};
+
 struct BoundClassImport
 {
     usize image_index;
@@ -120,6 +128,13 @@ class BoundGraph
     // First export with this Mach-O spelling in graph discovery order. Zero
     // means absent. Includes regular mapped and explicitly supplied host exports.
     [[nodiscard]] auto find_export(std::string_view name) const -> std::expected<uptr, ParseError>;
+
+    // Finds the image containing a host instruction address in file-backed
+    // executable bytes. The caller adjusts return addresses if appropriate.
+    // Empty spans mean absent sections. Section contents are not decoded.
+    // The result borrows the graph's mappings with their initial permissions.
+    [[nodiscard]] auto find_unwind_sections(uptr pc) const
+        -> std::expected<std::optional<UnwindSections>, ParseError>;
 
   private:
     using HostExports = std::vector<std::pair<std::string, uptr>>;

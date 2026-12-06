@@ -1078,6 +1078,72 @@ std::expected<std::optional<Export>, ParseError> mapped_export(const MappedImage
 
 } // namespace
 
+auto BoundGraph::find_unwind_sections(uptr pc) const
+    -> std::expected<std::optional<UnwindSections>, ParseError>
+{
+    for (usize index = 0; index < mappings_.size(); ++index)
+    {
+        const auto& mapping = mappings_[index];
+        const auto base = reinterpret_cast<uptr>(mapping.host_base());
+        if (pc < base || pc - base >= mapping.size())
+        {
+            continue;
+        }
+        const auto& image = inspections_[index];
+        const auto offset = pc - base;
+        const auto* code = export_segment(mapping, image, offset);
+        if (!code || !(code->initial_protection & vm_execute) ||
+            offset - (code->virtual_address - mapping.guest_base()) >= code->file_size)
+        {
+            return std::nullopt;
+        }
+        const auto text = std::ranges::find(image.segments, "__TEXT", &Segment::name);
+        constexpr usize mach_header_size = 32;
+        if (text == image.segments.end() || !(text->initial_protection & vm_read) ||
+            text->file_offset != 0 || text->file_size < mach_header_size ||
+            text->virtual_address < mapping.guest_base())
+        {
+            return std::unexpected(ParseError{ErrorCode::malformed, image.slice_offset,
+                                              "unwind image has no mapped __TEXT header"});
+        }
+        const auto text_offset = text->virtual_address - mapping.guest_base();
+        if (!byte_range_fits(mapping.size(), text_offset, text->file_size))
+        {
+            return std::unexpected(ParseError{ErrorCode::malformed, image.slice_offset,
+                                              "unwind image __TEXT exceeds mapping"});
+        }
+        UnwindSections result{index, mapping.host_base() + text_offset, {}, {}};
+        for (const auto& section : text->sections)
+        {
+            auto* bytes = &result.compact_unwind;
+            if (section.name == "__eh_frame")
+            {
+                bytes = &result.eh_frame;
+            }
+            else if (section.name != "__unwind_info")
+            {
+                continue;
+            }
+            if (section.size == 0)
+            {
+                continue;
+            }
+            if (!bytes->empty() || section.segment_name != "__TEXT" || !section.has_file_contents ||
+                section.address < text->virtual_address ||
+                section.address - text->virtual_address != section.file_offset ||
+                !byte_range_fits(text->file_size, section.file_offset, section.size))
+            {
+                return std::unexpected(ParseError{
+                    ErrorCode::malformed, image.slice_offset + section.file_offset,
+                    "unwind section is duplicated or not backed by mapped __TEXT bytes"});
+            }
+            *bytes = Bytes(result.mach_header + section.file_offset, section.size);
+        }
+        return result;
+    }
+    return std::nullopt;
+}
+
 BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                        std::vector<Inspection> inspections, InitializerPlan initializers,
                        MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,

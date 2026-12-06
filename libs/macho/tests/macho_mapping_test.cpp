@@ -1667,4 +1667,42 @@ TEST_F(MachOGraph, ReleasesBothStagedProvidersWhenTheRootHasAMissingStrongImport
     }
 }
 
+TEST_F(MachOGraph, BoundsUnwindLookupToFileBackedCodeAndMatchingSectionOffsets)
+{
+    auto bytes = binding_provider(false);
+    put_le(bytes, text + 40, 0, 8);
+    put_le(bytes, text + 48, 640, 8);
+    auto check = [&](bool has_section, bool valid)
+    {
+        write("entry", bytes);
+        const auto graph = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        ASSERT_TRUE(graph) << graph.error().message;
+        const auto base = reinterpret_cast<std::uintptr_t>(graph->mappings().front().host_base());
+        for (const auto pc :
+             {std::uintptr_t{0}, base - 1, base + 640, base + page, base + 3 * page})
+        {
+            const auto lookup = graph->find_unwind_sections(pc);
+            ASSERT_TRUE(lookup);
+            EXPECT_FALSE(*lookup);
+        }
+        const auto lookup = graph->find_unwind_sections(base + 639);
+        if (!valid)
+        {
+            ASSERT_FALSE(lookup);
+            EXPECT_EQ(lookup.error().code, ErrorCode::malformed);
+            EXPECT_EQ(lookup.error().offset, 620U);
+            return;
+        }
+        ASSERT_TRUE(lookup);
+        ASSERT_TRUE(*lookup);
+        EXPECT_TRUE((*lookup)->eh_frame.empty());
+        EXPECT_EQ((*lookup)->compact_unwind.size(), has_section ? 8U : 0U);
+    };
+    check(false, true);
+    add_section(bytes, text, image_base + 620, 620, 8, "__unwind_info", 0);
+    check(true, true);
+    put_le(bytes, text + segment_size + 32, image_base + 621, 8);
+    check(true, false);
+}
+
 } // namespace
