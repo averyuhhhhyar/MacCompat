@@ -1,7 +1,7 @@
 # SwiftUI Hello App
 
-`HelloWorldApp.swift` is the supplied SwiftUI app. The separate
-[Objective-C Hello App build](../hello-app/build.sh) compiles `main.m` against
+[HelloWorldApp.swift](HelloWorldApp.swift) is the supplied SwiftUI app. The separate
+[Objective-C Hello App build](build.sh) compiles `main.m` against
 AppKit. Its button and alert exercise a different implementation; passing that
 test does not establish that SwiftUI can present this scene or update its state.
 
@@ -11,7 +11,7 @@ From the repository root on a Mac with Xcode and a macOS SDK that supports
 Intel macOS 13, build the native reference and the Intel guest:
 
 ```sh
-src=tests/fixtures/swiftui-hello/HelloWorldApp.swift
+src=tests/fixtures/hello-app/HelloWorldApp.swift
 out=build/swiftui-hello
 mkdir -p "$out"
 xcrun --sdk macosx swiftc -parse-as-library -target "$(uname -m)-apple-macosx13.0" \
@@ -42,7 +42,7 @@ The Intel `Swift.swiftinterface` used here has SHA-256
 `42b87b60eb505ac92d78e4e538d774686dad204a8f33d4e4a70df32ac71fc772`.
 
 ```sh
-src=tests/fixtures/swiftui-hello/HelloWorldApp.swift
+src=tests/fixtures/hello-app/HelloWorldApp.swift
 swiftc -frontend -parse "$src"
 swiftc -frontend -typecheck -target x86_64-apple-macosx13.0 -parse-as-library \
     -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
