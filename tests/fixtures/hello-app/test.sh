@@ -2,10 +2,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 set -eu
 if [ "$1" != --on-xvfb ]; then
-    if ! command -v xvfb-run >/dev/null; then
-        echo "Hello App needs xvfb-run to isolate automated mouse input"
-        exit 77
-    fi
+    for tool in xvfb-run Xvfb xauth; do
+        if ! command -v "$tool" >/dev/null; then
+            echo "Hello App needs $tool to isolate automated mouse input"
+            exit 77
+        fi
+    done
     exec xvfb-run -a -s '-screen 0 1024x768x24 -noreset' sh "$0" --on-xvfb "$@"
 fi
 shift
@@ -26,7 +28,8 @@ mkdir "$scratch/stubs"
 "$stub_writer" --stubs "$scratch/stubs"
 guest_name="HelloApp-${scratch##*/}"
 for fixups in -fixup_chains -no_fixup_chains; do
-    sh "$here/build.sh" "$scratch/$guest_name" "$scratch/stubs" "$clang" "$linker" "$fixups"
+    sh "$here/build.sh" "$scratch/$guest_name" "$scratch/stubs" "$clang" "$linker" "$fixups" \
+        --verify-text-network
     "$launcher" "$scratch/$guest_name" >"$scratch/guest.log" 2>&1 &
     pid=$!
     if ! "$observer" "$pid" --window-class "$guest_name" --hello-app; then
