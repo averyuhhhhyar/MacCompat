@@ -120,7 +120,7 @@ int main(void)
   PASS(NSIsEmptyRect(tabs->tipRect) && NSIsEmptyRect([first _tabRect]),
        "hiding the strip clears both tooltip and hit rectangles");
   [tabs setTabViewType: NSTopTabsBezelBorder];
-  addItem(tabs, @"Project Timeline");
+  RecordingTab *timeline = addItem(tabs, @"Project Timeline");
   addItem(tabs, @"Resource Library");
   addItem(tabs, @"Export Settings");
   [tabs setAllowsTruncatedLabels: YES];
@@ -140,9 +140,13 @@ int main(void)
   [first setLabel: @"I"];
   [second setLabel: @"Two"];
   [tabs display];
+  PASS(NSWidth(first->labelRect) == [first sizeOfLabel: NO].width
+       && NSWidth(second->labelRect) == [second sizeOfLabel: NO].width
+       && NSWidth(timeline->labelRect) < [timeline sizeOfLabel: NO].width,
+       "fitting a mixed-width strip truncates the long label but neither short label");
   PASS(labelIsHittable(tabs, first) && labelIsHittable(tabs, second)
        && fabs(NSMaxX([[[tabs tabViewItems] lastObject] _tabRect]) - NSMaxX([tabs bounds])) < 0.01,
-       "short labels keep their complete width while longer titles share the remaining space");
+       "short labels remain hittable and the fitted strip ends at the right edge");
   [tabs setAllowsTruncatedLabels: NO];
   [tabs display];
   PASS(NSWidth(first->labelRect) == [first sizeOfLabel: NO].width
