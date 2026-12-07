@@ -4,14 +4,19 @@
 #include "pthread_keys.hpp"
 
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <string_view>
 
 #include <gnu/libc-version.h>
+#include <pthread.h>
+#include <unistd.h>
 
 // These checks are terminal in Release builds too. The loaded libc owns
 // abnormal termination, including its handling of concurrent host fork.
@@ -31,16 +36,62 @@ constexpr u32 no_waiters = 1;
 using Word = std::atomic_ref<u32>;
 static_assert(sizeof(u32) == 4 && Word::required_alignment == 4 && Word::is_always_lock_free);
 
-void abort_if_assert_locks_stderr(const char* diagnostic) noexcept
+void write_fatal_diagnostic(int descriptor, std::string_view line) noexcept
+{
+    sigset_t pipe_signal, previous_mask;
+    ::sigemptyset(&pipe_signal);
+    ::sigaddset(&pipe_signal, SIGPIPE);
+    if (::pthread_sigmask(SIG_BLOCK, &pipe_signal, &previous_mask) != 0)
+    {
+        return;
+    }
+
+    sigset_t pending;
+    if (::sigpending(&pending) == 0)
+    {
+        ssize_t count;
+        do
+        {
+            count = ::write(descriptor, line.data(), line.size());
+        } while (count < 0 && errno == EINTR);
+        if (count < 0 && errno == EPIPE)
+        {
+            // Standard signals coalesce. Never take a SIGPIPE that was already
+            // pending, or unblock an indistinguishable new one before abort().
+            if (::sigismember(&pending, SIGPIPE) == 1)
+            {
+                return;
+            }
+            constexpr timespec no_wait{};
+            int signal;
+            do
+            {
+                signal = ::sigtimedwait(&pipe_signal, nullptr, &no_wait);
+            } while (signal < 0 && errno == EINTR);
+            if (signal < 0 && errno != EAGAIN)
+            {
+                return; // Cannot safely unblock after EPIPE.
+            }
+        }
+    }
+    if (::sigismember(&previous_mask, SIGPIPE) == 0)
+    {
+        ::pthread_sigmask(SIG_UNBLOCK, &pipe_signal, nullptr);
+    }
+}
+
+void abort_if_assert_locks_stderr(std::string_view line) noexcept
 {
     // Noble's assertion reporter flushes stderr. Its abort() does not. Choose
     // by the loaded libc, including when the binary was built on a newer host.
     if (::strverscmp(::gnu_get_libc_version(), "2.43") < 0)
     {
+        // The embedding host must not reassign, reopen or close this stream
+        // during the terminal diagnostic. A peer may hold its FILE lock.
         const int descriptor = stderr ? ::fileno_unlocked(stderr) : -1;
         if (descriptor >= 0)
         {
-            ::dprintf(descriptor, "%s\n", diagnostic);
+            write_fatal_diagnostic(descriptor, line);
         }
         std::abort();
     }
@@ -49,7 +100,7 @@ void abort_if_assert_locks_stderr(const char* diagnostic) noexcept
 #define MACCOMPAT_UNFAIR_LOCK_FAILURE(reason)                                                      \
     do                                                                                             \
     {                                                                                              \
-        abort_if_assert_locks_stderr(reason);                                                      \
+        abort_if_assert_locks_stderr(reason "\n");                                                 \
         assert(false && reason);                                                                   \
     } while (false)
 

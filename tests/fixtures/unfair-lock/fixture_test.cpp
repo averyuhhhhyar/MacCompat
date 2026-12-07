@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 #include <pthread.h>
 #include <sys/prctl.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 namespace
@@ -29,6 +30,15 @@ int protected_count = 0;
 bool barged = false;
 volatile std::sig_atomic_t caught_abort = 0;
 volatile std::sig_atomic_t handler_output = STDERR_FILENO;
+enum PipeState : std::sig_atomic_t
+{
+    unchecked,
+    unblocked,
+    blocked,
+    blocked_and_pending
+};
+volatile std::sig_atomic_t pipe_at_entry = unchecked;
+volatile std::sig_atomic_t fault_tid = 0;
 
 void hold_error_stream()
 {
@@ -72,11 +82,45 @@ void record_abort(int)
     }
 }
 
+void check_pipe_at_abort(int signal, siginfo_t*, void* context)
+{
+    // Check the mask at delivery. A signal trampoline (including TSan's)
+    // can block additional signals for the duration of the callback.
+    const sigset_t& mask = static_cast<const ucontext_t*>(context)->uc_sigmask;
+    sigset_t pending;
+    if (::gettid() != fault_tid || ::sigpending(&pending) != 0 ||
+        ::sigismember(&mask, SIGPIPE) != (pipe_at_entry != unblocked) ||
+        ::sigismember(&pending, SIGPIPE) != (pipe_at_entry == blocked_and_pending))
+    {
+        std::_Exit(4);
+    }
+    record_abort(signal);
+}
+
+void prepare_pipe_state()
+{
+    if (pipe_at_entry == unchecked)
+    {
+        return;
+    }
+    fault_tid = ::gettid();
+    sigset_t pipe_signal;
+    ::sigemptyset(&pipe_signal);
+    ::sigaddset(&pipe_signal, SIGPIPE);
+    if (::pthread_sigmask(pipe_at_entry == unblocked ? SIG_UNBLOCK : SIG_BLOCK, &pipe_signal,
+                          nullptr) != 0 ||
+        (pipe_at_entry == blocked_and_pending && std::raise(SIGPIPE) != 0))
+    {
+        std::_Exit(5);
+    }
+}
+
 void start_worker(int (*callback)())
 {
     workers.emplace_back(
         [callback]
         {
+            prepare_pipe_state();
             if (const int error = callback())
             {
                 std::fprintf(stderr, "unfair-lock worker failed: %d\n", error);
@@ -153,6 +197,34 @@ class UnfairLock : public ::testing::TestWithParam<const char*>
         }
         run(mode);
     }
+
+    void run_broken_stream(PipeState state)
+    {
+        int broken_pipe[2];
+        if (::pipe(broken_pipe) != 0 || ::close(broken_pipe[0]) != 0)
+        {
+            std::_Exit(1);
+        }
+        FILE* stream = ::fdopen(broken_pipe[1], "w");
+        if (!stream)
+        {
+            std::_Exit(1);
+        }
+        stderr = stream; // Descriptor 2 remains the usable death-test capture.
+        ::flockfile(stderr);
+        pipe_at_entry = state;
+        struct sigaction observer{};
+        ::sigemptyset(&observer.sa_mask);
+        observer.sa_flags = SA_SIGINFO;
+        observer.sa_sigaction = check_pipe_at_abort;
+        if (::sigaction(SIGABRT, &observer, nullptr) != 0 ||
+            std::signal(SIGPIPE, SIG_DFL) == SIG_ERR)
+        {
+            std::_Exit(1);
+        }
+        run_invalid("peer");
+        ::funlockfile(stderr);
+    }
 };
 
 TEST_P(UnfairLock, PublishesOwnerAndProtectedDataAcrossWaitAndWake)
@@ -216,6 +288,18 @@ TEST_P(UnfairLock, RejectsInvalidOperations)
         ::testing::KilledBySignal(SIGABRT), "invalid owner tag");
     EXPECT_EXIT(run_invalid("abandon"), ::testing::KilledBySignal(SIGABRT),
                 "not a live guest thread");
+}
+
+TEST_P(UnfairLock, BrokenHostErrorStreamPreservesFaultThreadPipeState)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    const char* output =
+        ::strverscmp(::gnu_get_libc_version(), "2.43") < 0
+            ? "^fixture: SIGABRT handler returned\n$"
+            : "os_unfair_lock: unlock by non-owner[^\n]*\nfixture: SIGABRT handler returned";
+    EXPECT_EXIT(run_broken_stream(unblocked), ::testing::KilledBySignal(SIGABRT), output);
+    EXPECT_EXIT(run_broken_stream(blocked), ::testing::KilledBySignal(SIGABRT), output);
+    EXPECT_EXIT(run_broken_stream(blocked_and_pending), ::testing::KilledBySignal(SIGABRT), output);
 }
 
 INSTANTIATE_TEST_SUITE_P(Fixups, UnfairLock, ::testing::Values("classic", "chained"));
