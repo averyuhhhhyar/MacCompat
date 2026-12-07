@@ -11,6 +11,7 @@
 #endif
 
 #include <logic_compat/objc/gnu/runtime_api.hpp>
+#include <logic_compat/objc/image_notifications.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -682,6 +683,7 @@ auto libobjc_symbols() -> std::span<const macho::HostSymbol>
             function("_objc_opt_self", &guest::opt_self),
             function("_objc_opt_isKindOfClass", &guest::opt_is_kind_of_class),
             function("_objc_opt_respondsToSelector", &guest::opt_responds_to_selector),
+            function("_objc_addLoadImageFunc", &add_load_image_function),
             function("_objc_getClass", &guest::get_class),
             function("_objc_lookUpClass", &guest::get_class),
             function("_objc_getMetaClass", &guest::get_meta_class),

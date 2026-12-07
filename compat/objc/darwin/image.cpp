@@ -2,6 +2,8 @@
 #include "ivar_ownership.hpp"
 #include "runtime_internal.hpp"
 
+#include <logic_compat/objc/image_notifications.hpp>
+
 #include <algorithm>
 #include <cstring>
 #include <optional>
@@ -595,10 +597,19 @@ std::expected<RegisteredImage, ParseError> register_image(const macho::BoundGrap
     {
         return reject(staged.error().code, staged.error().message);
     }
+    const bool notify = receives_image_notifications(bound.inspections()[image_index]);
+    if (notify && !bound.image_header(image_index))
+    {
+        return reject(ErrorCode::malformed, "missing mapped header for Objective-C notification");
+    }
     const auto loads = detail::commit_image(*staged);
     if (!loads)
     {
         return reject(ErrorCode::unsupported_objc_metadata, loads.error());
+    }
+    if (notify)
+    {
+        notify_image_commit(bound, image_index);
     }
     const auto load = sel_register("load");
     for (const auto& [cls, implementation] : *loads)

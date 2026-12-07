@@ -4,7 +4,7 @@ target_include_directories(logic_objc_host INTERFACE host/include)
 target_link_libraries(logic_objc_host INTERFACE logic_gnustep_base)
 
 add_library(logic_objc darwin/image.cpp darwin/messenger.S darwin/exception_table.cpp
-    darwin/ivar_ownership.cpp gnu/adapter.cpp gnu/exception_frames.cpp gnu/ivar_ownership.c)
+    darwin/image_notifications.cpp darwin/ivar_ownership.cpp gnu/adapter.cpp gnu/exception_frames.cpp gnu/ivar_ownership.c)
 set_source_files_properties(gnu/ivar_ownership.c PROPERTIES
     COMPILE_OPTIONS "-idirafter;${PROJECT_SOURCE_DIR}/third_party/libobjc2")
 add_library(MacCompat::objc ALIAS logic_objc)

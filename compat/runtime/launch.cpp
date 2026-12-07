@@ -11,6 +11,7 @@
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/exception_frames.hpp>
+#include <logic_compat/objc/image_notifications.hpp>
 
 #include <algorithm>
 #include <array>
@@ -469,6 +470,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
     const darwin::NumericLocaleScope numeric_locales;
     GuestProcessVars process(header, graph.images.front().path, arguments);
     prepare_guest_process(argc, process.argv);
+    const objc::darwin::ImageNotificationScope image_notifications(bound);
     const AutoreleasePool pool;
     set_main_executable(graph.images.front().path);
     for (const auto index : order)

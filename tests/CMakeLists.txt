@@ -124,6 +124,10 @@ add_executable(image-queries-fixture-test fixtures/image-queries/fixture_test.cp
 target_link_libraries(image-queries-fixture-test PRIVATE logic_warnings logic_options
     MacCompat::runtime GTest::gtest_main)
 add_runtime_fixture(libsystem.image-queries image-queries/run.sh "$<TARGET_FILE:image-queries-fixture-test>")
+add_executable(image-notifications-fixture-test fixtures/image-notifications/fixture_test.cpp)
+target_link_libraries(image-notifications-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime MacCompat::objc GTest::gtest_main Threads::Threads)
+add_runtime_fixture(objc.image-notifications image-notifications/run.sh "$<TARGET_FILE:image-notifications-fixture-test>")
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.properties libsystem-properties/run.sh "${LOGIC_FIXTURE_PYTHON}")
