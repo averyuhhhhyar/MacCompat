@@ -162,13 +162,13 @@ llvm_companion() (
     target=$(realpath "$objdump")
     name=${target##*/}
     case $name in
-        llvm-objdump*) ;;
+        *llvm-objdump*) ;;
         *) name=${objdump##*/} ;;
     esac
-    sibling=${target%/*}/$1${name#llvm-objdump}
+    sibling=${target%/*}/$(printf '%s\n' "$name" | sed "s/llvm-objdump/$1/")
     if [ ! -x "$sibling" ]; then
         name=${objdump##*/}
-        sibling=${objdump%/*}/$1${name#llvm-objdump}
+        sibling=${objdump%/*}/$(printf '%s\n' "$name" | sed "s/llvm-objdump/$1/")
     fi
     test -x "$sibling" || exit 1
     echo "$sibling"
@@ -375,9 +375,9 @@ mkdir "$fake/alias" "$fake/llvm-21" "$fake/bin" "$fake/libexec"
 cat >"$fake/libexec/llvm" <<'SH'
 #!/bin/sh
 case ${0##*/} in
-    llvm-objdump*) exec "$ORACLE_OBJDUMP" "$@" ;;
-    obj2yaml*) exec "$ORACLE_YAML" "$@" ;;
-    llvm-nm*) exec "$ORACLE_NM" "$@" ;;
+    *llvm-objdump*) exec "$ORACLE_OBJDUMP" "$@" ;;
+    *obj2yaml*) exec "$ORACLE_YAML" "$@" ;;
+    *llvm-nm*) exec "$ORACLE_NM" "$@" ;;
     *) exit 1 ;;
 esac
 SH
@@ -397,3 +397,13 @@ objdump=$fake/bin/llvm-objdump
 test "$(llvm_companion llvm-nm)" = "$fake/bin/llvm-nm"
 PATH="$fake/bin:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
     "$inspector" llvm-objdump "$scratch/equal"
+
+prefix=x86_64-linux-gnu
+cp "$fake/libexec/llvm" "$fake/llvm-21/$prefix-llvm-objdump-21"
+for tool in llvm-nm obj2yaml; do
+    ln -s ../libexec/llvm "$fake/llvm-21/$prefix-$tool-21"
+done
+ln -s "../llvm-21/$prefix-llvm-objdump-21" "$fake/bin/llvm-objdump-21"
+objdump=$fake/bin/llvm-objdump-21
+test "$(llvm_companion llvm-nm)" = "$fake/llvm-21/$prefix-llvm-nm-21"
+"$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal"
