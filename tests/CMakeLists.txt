@@ -88,6 +88,7 @@ add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capab
     "$<TARGET_FILE:pthread-identity-unavailable>" "$<TARGET_FILE:pthread-identity-capability-probe>")
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(libsystem.properties libsystem-properties/run.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
 add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh)
 add_runtime_fixture(foundation.item-provider-data item-provider/run.sh)

@@ -1,0 +1,27 @@
+# CTest name<TAB>symbols exercised<TAB>observable contract. Includes guest-visible data and runtime entry points.
+libsystem.properties	_strlen _strcmp _strncmp _strchr _strrchr _strstr _memchr _strcpy _strncpy	Generated C strings: lengths, unsigned ordering, addresses, bounded scans, padding and untouched canaries
+libsystem.properties	_malloc _realloc _free _calloc _aligned_alloc	Generated sizes and alignments, zero fill, preserved prefixes and paired release
+libsystem.properties	_fopen _fclose _fileno _fwrite _fread _ftell _fseek _rewind	Repeated binary round trips with generated positions and element counts under a descriptor ceiling
+libsystem.properties	_abort dyld_stub_binder	Isolated terminating calls: SIGABRT, plus the fallback binder diagnostic
+launch.fixture	_getpid _geteuid _write _close ___error	Process identity, descriptor errors, translated Darwin errno and preservation on success
+launch.fixture	_memcpy _memmove _memset _memcmp ___bzero _arc4random_uniform	Moved and copied bytes, overlap, zeroed region with guards, bounded random results
+launch.fixture	_open _fchown _getxattr _removexattr _mkdtemp _mkstemps	Descriptor access modes, file and symlink ownership, attribute contents, temp path creation and error handling
+launch.fixture	___fpclassifyd _pow _mach_absolute_time _mach_timebase_info	Float classes and FP flags, monotonic time and timebase result/layout
+launch.fixture	_sscanf	Successful conversions, mismatch, EOF and untouched output slots
+launch.fixture	___stack_chk_guard ___stack_chk_fail ___assert_rtn	Initialized stack guard, fatal stack-check and assertion diagnostics
+libsystem.statfs	_statfs$INODE64	Intel layout, real filesystem fields, pointer/path failures
+libsystem.stderr	___stderrp _fputc _putc _clearerr _ferror	Intel FILE slot, payload, failed stream indicators and reset
+libsystem.formatted-output	_fputs _fprintf _vfprintf _snprintf	Output and counts, variadic forwarding, invalid formats, truncation and destination guards
+libsystem.syslog	_syslog$DARWIN_EXTSN	Intel variadic messages delivered once with expected priority and data; oversized and unsupported formats
+libsystem.dlopen-noload	_dlopen _dlclose _dlerror _dlsym	Lookup scopes and aliases, reference lifetime, single-consumption error and missing name
+libsystem.cxa-atexit	___cxa_atexit ___cxa_finalize _exit	Callback order, registration during finalize, DSO scoping and explicit exit status
+libsystem.rune-locale	__DefaultRuneLocale	Intel public C locale layout, byte mappings and negative bind control
+libsystem.pthread-cond	_pthread_mutex_lock _pthread_mutex_unlock _pthread_cond_wait$NOCANCEL _pthread_cond_broadcast	Guest mutex ownership and contended waiters awakened by broadcast
+libsystem.pthread-key	_pthread_key_create _pthread_key_delete _pthread_setspecific _pthread_getspecific	Per-thread values, destructor re-registration, invalid key generations and shutdown
+libsystem.pthread-key	_pthread_self _pthread_mach_thread_np _pthread_from_mach_thread_np	Conditional exports: live thread and peer identity, retired names; capability absence checked separately
+libsystem.dispatch	_dispatch_queue_attr_make_with_qos_class _dispatch_queue_create _dispatch_async _dispatch_after _dispatch_once _dispatch_once_f _dispatch_time _dispatch_walltime	Private serial queue and main callbacks, ordering, single invocation, delayed execution
+libsystem.dispatch	__dispatch_main_q __dispatch_source_type_timer _dispatch_source_create _dispatch_source_set_event_handler _dispatch_source_set_timer _dispatch_source_cancel _dispatch_resume	Guest main-queue timer, handler delivery, cancellation and invalid timer creation
+libsystem.os-log	_os_log_create _os_log_type_enabled __os_log_impl __os_log_error_impl	Retained handles, filtering and actual public UTF-8 output or rejected private records
+objc.compact-exception	__Unwind_RaiseException __Unwind_Resume __Unwind_DeleteException __Unwind_GetIP __Unwind_GetRegionStart __Unwind_GetLanguageSpecificData __Unwind_SetIP __Unwind_SetGR	Foreign catch, cleanup, callback reason, context and landing-pad register/selector checks
+launch.intel-tlv	__tlv_bootstrap	Compiler-generated descriptor calls; relocated thread-local data and cross-thread independence
+libsystem.properties	__NSConcreteStackBlock __NSConcreteGlobalBlock __NSConcreteMallocBlock __Block_copy __Block_release __Block_object_assign __Block_object_dispose	Compiler-emitted byref helpers, captured variable after stack return, shared heap lifetime across copies and all three class identities
