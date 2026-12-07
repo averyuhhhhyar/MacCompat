@@ -31,6 +31,19 @@ _Static_assert(__builtin_offsetof(GuestStream, seek_fd) == 72, "Intel FILE seek 
 _Static_assert(__builtin_offsetof(GuestStream, write_fd) == 80, "Intel FILE write callback");
 
 extern GuestStream* __stderrp;
+extern GuestStream* __stdinp;
+extern GuestStream* __stdoutp;
+extern int getc(GuestStream*);
+extern int ungetc(int, GuestStream*);
+extern long getline(char**, unsigned long*, GuestStream*);
+extern int fflush(GuestStream*);
+extern int feof(GuestStream*);
+extern void flockfile(GuestStream*);
+extern void funlockfile(GuestStream*);
+extern int fseeko(GuestStream*, long long, int);
+extern long long ftello(GuestStream*);
+extern int fprintf(GuestStream*, const char*, ...);
+extern void free(void*);
 extern int fileno(GuestStream* stream);
 extern unsigned long fwrite(const void* data, unsigned long size, unsigned long count,
                             GuestStream* stream);
@@ -189,6 +202,107 @@ static int check_reassignment(GuestStream** slot, GuestStream* saved, const char
     return fclose(reader) == 0 && exact ? 0 : 29;
 }
 
+static int check_standard_streams(const char* path, const char* redirected_path)
+{
+    GuestStream* const in = __stdinp;
+    GuestStream* const out = __stdoutp;
+    GuestStream** const input_slot = dlsym((void*)-2L, "__stdinp");
+    GuestStream** const output_slot = dlsym((void*)-2L, "__stdoutp");
+    if (!in || !out || in == out || in == __stderrp || out == __stderrp ||
+        input_slot != &__stdinp || output_slot != &__stdoutp || in->flags != 4 || out->flags != 8 ||
+        in->descriptor != 0 || out->descriptor != 1 || in->cookie != in || out->cookie != out ||
+        in->read_fd != __stderrp->read_fd || out->write_fd != __stderrp->write_fd)
+    {
+        return 41;
+    }
+    GuestStream* const writer = fopen(redirected_path, "wb");
+    GuestStream* const reader = fopen(redirected_path, "rb");
+    if (!writer || !reader)
+    {
+        return 51;
+    }
+    *output_slot = writer;
+    *input_slot = reader;
+    const int reassigned = __stdoutp == writer && __stdinp == reader && fileno(in) == 0 &&
+                           fileno(out) == 1 && fprintf(__stdoutp, "%s", "R") == 1 &&
+                           fflush(__stdoutp) == 0 && getc(__stdinp) == 'R';
+    *output_slot = out;
+    *input_slot = in;
+    if (fclose(writer) || fclose(reader) || !reassigned || __stdinp != in || __stdoutp != out ||
+        getc(in) != 'A' || in->read_space < 2 || !in->next || ftello(in) != 1)
+    {
+        return 42;
+    }
+    flockfile(in);
+    --in->read_space;
+    const int byte = *in->next++;
+    const int pushed = ungetc(0x1fe, in);
+    funlockfile(in);
+    char* line = 0;
+    unsigned long capacity = 0;
+    if (byte != 0xff || pushed != 0xfe || getline(&line, &capacity, in) != 2 ||
+        __builtin_memcmp(line, "\xfe\n", 3) || ftello(in) != 3 ||
+        getline(&line, &capacity, in) != 4 || __builtin_memcmp(line, "last", 5) || getc(in) != -1 ||
+        !feof(in) || !(in->flags & 0x20) || ferror(in))
+    {
+        return 43;
+    }
+    free(line);
+    line = 0;
+    capacity = 99;
+    if (getline(&line, &capacity, in) != -1 || !line || !capacity || *line || !feof(in) ||
+        getline(0, &capacity, in) != -1 || *__error() != 22 || !ferror(in))
+    {
+        return 49;
+    }
+    free(line);
+    clearerr(in);
+    if (ungetc('Z', in) != 'Z' || feof(in) || getc(in) != 'Z' || getc(in) != -1 ||
+        fseeko(in, -2, 1) || feof(in) || getc(in) != 's' || fflush(in) || in->read_space != 0 ||
+        in->seek_fd(in, 0, 1) != 6 || getc(in) != 't')
+    {
+        return 44;
+    }
+    if (fseeko(in, 0, 0) || getc(in) != 'A' || ungetc('Y', in) != 'Y' || ungetc('X', in) != 'X' ||
+        getc(in) != 'X' || getc(in) != 'Y' || getc(in) != 0xff || ftello(in) != 2 || fflush(0) ||
+        in->seek_fd(in, 0, 1) != 2)
+    {
+        return 50;
+    }
+    GuestStream* const observer = fopen(path, "rb");
+    if (!observer || ftell(out) != 0 || fprintf(out, "%c:%d", 'A', 1) != 3 ||
+        out->write_space < 1 || out->next != out->buffer.base + 3)
+    {
+        return 45;
+    }
+    flockfile(out);
+    flockfile(out);
+    --out->write_space;
+    *out->next++ = 0xff;
+    const int written = fwrite("B", 1, 1, out) == 1 && ftello(out) == 5;
+    funlockfile(out);
+    funlockfile(out);
+    char bytes[8];
+    if (!written || fread(bytes, 1, 1, observer) || !feof(observer) || fflush(0) ||
+        fseek(observer, 0, 0) || fread(bytes, 1, sizeof(bytes), observer) != 5 ||
+        __builtin_memcmp(bytes,
+                         "A:1\xff"
+                         "B",
+                         5) ||
+        fclose(observer))
+    {
+        return 46;
+    }
+    if (putc('x', in) != -1 || *__error() != 9 || !ferror(in) || getc(out) != -1 ||
+        *__error() != 9 || !ferror(out))
+    {
+        return 47;
+    }
+    clearerr(in);
+    clearerr(out);
+    return putc('!', out) == '!' ? 0 : 48; // Visible on normal process exit.
+}
+
 int main(int argc, char** argv)
 {
     GuestStream** const slot = dlsym((void*)-2L, "__stderrp"); // Darwin RTLD_DEFAULT
@@ -211,6 +325,10 @@ int main(int argc, char** argv)
     if (strcmp(argv[2], "callbacks") == 0)
     {
         return check_callbacks(stream, guest_errno);
+    }
+    if (strcmp(argv[2], "streams") == 0)
+    {
+        return check_standard_streams(argv[1], argv[3]);
     }
     const int reassignment = check_reassignment(slot, stream, argv[3]);
     if (reassignment != 0)
