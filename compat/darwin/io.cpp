@@ -2,6 +2,7 @@
 #include <logic_compat/darwin/io.hpp>
 
 #include "io_internal.hpp"
+#include "standard_stream.hpp"
 #include "statfs_internal.hpp"
 
 #include <array>
@@ -381,9 +382,9 @@ auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexc
 auto logic_compat::darwin::close_stream(void* stream) noexcept -> i32
 {
     static_assert(EOF == -1);
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::close();
+        return file->close();
     }
     if (!stream)
     {
@@ -398,9 +399,10 @@ auto logic_compat::darwin::close_stream(void* stream) noexcept -> i32
 
 auto logic_compat::darwin::stream_descriptor(void* stream) noexcept -> i32
 {
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::descriptor();
+        const std::scoped_lock lock(file->mutex());
+        return file->fd;
     }
     if (!stream)
     {
@@ -420,10 +422,9 @@ auto logic_compat::darwin::read_stream(void* buffer, usize size, usize count, vo
     {
         return 0;
     }
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        standard_error::reject_read();
-        return 0;
+        return file->read(buffer, size * count) / size;
     }
     auto* const file = static_cast<std::FILE*>(stream);
     const i32 saved_errno = errno;
@@ -444,9 +445,9 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
     {
         return 0;
     }
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::write(data, size * count) / size;
+        return file->write(data, size * count) / size;
     }
     const i32 saved_errno = errno;
     errno = 0;
@@ -457,10 +458,10 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
 
 auto logic_compat::darwin::put_character(i32 character, void* stream) noexcept -> i32
 {
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
         const auto byte = static_cast<u8>(character);
-        return standard_error::write(&byte, 1) == 1 ? byte : EOF;
+        return file->write(&byte, 1) == 1 ? byte : EOF;
     }
     if (!stream)
     {
@@ -473,11 +474,115 @@ auto logic_compat::darwin::put_character(i32 character, void* stream) noexcept -
     return result;
 }
 
+auto logic_compat::darwin::get_character(void* stream) noexcept -> i32
+{
+    u8 byte{};
+    return read_stream(&byte, 1, 1, stream) == 1 ? byte : EOF;
+}
+
+auto logic_compat::darwin::unget_character(i32 character, void* stream) noexcept -> i32
+{
+    if (auto* file = StandardStream::lookup(stream))
+    {
+        return file->put_back(character);
+    }
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return EOF;
+    }
+    const auto saved_errno = errno;
+    errno = 0;
+    const auto result = std::ungetc(character, static_cast<std::FILE*>(stream));
+    finish_io_call(saved_errno, result == EOF && errno != 0);
+    return result;
+}
+
+auto logic_compat::darwin::read_stream_line(char** line, usize* capacity, void* stream) noexcept
+    -> i64
+{
+    if (auto* file = StandardStream::lookup(stream))
+    {
+        return file->read_line(line, capacity);
+    }
+    if (!line || !capacity || !stream)
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
+    const auto saved_errno = errno;
+    errno = 0;
+    const auto length = ::getline(line, capacity, static_cast<std::FILE*>(stream));
+    finish_io_call(saved_errno, length < 0 && errno != 0);
+    return length;
+}
+
+auto logic_compat::darwin::flush_stream(void* stream) noexcept -> i32
+{
+    if (auto* file = StandardStream::lookup(stream))
+    {
+        return file->flush();
+    }
+    const auto status = stream ? 0 : flush_standard_streams();
+    const auto saved_errno = errno;
+    const auto result = std::fflush(static_cast<std::FILE*>(stream));
+    finish_io_call(saved_errno, result == EOF);
+    return result == 0 ? status : EOF;
+}
+
+void logic_compat::darwin::lock_stream(void* stream) noexcept
+{
+    if (auto* file = StandardStream::lookup(stream))
+    {
+        file->mutex().lock();
+    }
+    else if (stream)
+    {
+        ::flockfile(static_cast<std::FILE*>(stream));
+    }
+    else
+    {
+        darwin_errno = darwin_efault;
+    }
+}
+
+void logic_compat::darwin::unlock_stream(void* stream) noexcept
+{
+    if (auto* file = StandardStream::lookup(stream))
+    {
+        file->mutex().unlock();
+    }
+    else if (stream)
+    {
+        ::funlockfile(static_cast<std::FILE*>(stream));
+    }
+    else
+    {
+        darwin_errno = darwin_efault;
+    }
+}
+
+auto logic_compat::darwin::stream_eof(void* stream) noexcept -> i32
+{
+    if (auto* file = StandardStream::lookup(stream))
+    {
+        const std::scoped_lock lock(file->mutex());
+        return (file->flags & StandardStream::end_of_file) != 0;
+    }
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return 0;
+    }
+    return std::feof(static_cast<std::FILE*>(stream)) != 0;
+}
+
 auto logic_compat::darwin::stream_error(void* stream) noexcept -> i32
 {
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::error_indicator();
+        const std::scoped_lock lock(file->mutex());
+        return (file->flags & StandardStream::failed) != 0;
     }
     if (!stream)
     {
@@ -489,9 +594,10 @@ auto logic_compat::darwin::stream_error(void* stream) noexcept -> i32
 
 void logic_compat::darwin::clear_stream_error(void* stream) noexcept
 {
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        standard_error::clear_indicators();
+        const std::scoped_lock lock(file->mutex());
+        file->flags &= ~(StandardStream::failed | StandardStream::end_of_file);
         return;
     }
     if (!stream)
@@ -515,9 +621,9 @@ auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noe
         darwin_errno = darwin_einval;
         return -1;
     }
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::seek(offset, origin);
+        return file->seek(offset, origin);
     }
     const i32 saved_errno = errno;
     const auto status = std::fseek(static_cast<std::FILE*>(stream), offset, origin);
@@ -527,9 +633,9 @@ auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noe
 
 auto logic_compat::darwin::tell_stream(void* stream) noexcept -> i64
 {
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::tell();
+        return file->tell();
     }
     if (!stream)
     {
@@ -545,9 +651,11 @@ auto logic_compat::darwin::tell_stream(void* stream) noexcept -> i64
 
 void logic_compat::darwin::rewind_stream(void* stream) noexcept
 {
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        standard_error::rewind();
+        const std::scoped_lock lock(file->mutex());
+        (void)file->seek(0, SEEK_SET);
+        clear_stream_error(file);
         return;
     }
     if (!stream)

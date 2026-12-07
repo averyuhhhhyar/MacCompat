@@ -3,6 +3,8 @@
 #include <logic_compat/darwin/process.hpp>
 
 #include <array>
+#include <atomic>
+#include <barrier>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
@@ -224,6 +226,118 @@ TEST(DarwinStreamRead, TranslatesPipeErrorsAndRewindClearsTheStreamError)
     EXPECT_EQ(*logic_compat_darwin_error(), 29);
     EXPECT_EQ(logic_compat::darwin::close_stream(stream), 0);
     *logic_compat_darwin_error() = 0;
+}
+
+TEST(DarwinStandardStreamsDeathTest, RetainsPendingBytesAcrossNonblockingFlushFailure)
+{
+    using namespace logic_compat::darwin;
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    Pipe pipe;
+    const int capacity = ::fcntl(pipe.writer(), F_GETPIPE_SZ);
+    ASSERT_GT(capacity, 0);
+    std::string filling(static_cast<usize>(capacity), 'p');
+    ASSERT_EXIT(
+        {
+            auto* out = standard_output_pointer;
+            if (::dup2(pipe.writer(), STDOUT_FILENO) < 0 ||
+                ::write(pipe.writer(), filling.data(), filling.size()) != capacity ||
+                write_stream("head", 1, 4, out) != 4)
+            {
+                std::_Exit(1);
+            }
+            errno = ERANGE;
+            if (flush_stream(out) != EOF || *logic_compat_darwin_error() != darwin_eagain ||
+                errno != ERANGE || !stream_error(out) || stream_eof(out))
+            {
+                std::_Exit(2);
+            }
+            if (::read(pipe.reader(), filling.data(), filling.size()) != capacity ||
+                put_character('!', out) != '!' || flush_stream(out) || !stream_error(out))
+            {
+                std::_Exit(3);
+            }
+            clear_stream_error(out);
+            char received[6]{};
+            std::_Exit(!stream_error(out) &&
+                               ::read(pipe.reader(), received, sizeof(received)) == 5 &&
+                               std::string_view(received) == "head!"
+                           ? 0
+                           : 4);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(DarwinStandardStreamsDeathTest, DistinguishesWouldBlockFromEofAndKeepsUnreadPipeBytes)
+{
+    using namespace logic_compat::darwin;
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    Pipe pipe;
+    ASSERT_EXIT(
+        {
+            auto* in = standard_input_pointer;
+            if (::dup2(pipe.reader(), STDIN_FILENO) < 0 || get_character(in) != EOF ||
+                !stream_error(in) || stream_eof(in) ||
+                *logic_compat_darwin_error() != darwin_eagain)
+            {
+                std::_Exit(1);
+            }
+            clear_stream_error(in);
+            std::string text(3072, 'q');
+            text[1500] = '\0';
+            text.back() = '\n';
+            if (::write(pipe.writer(), text.data(), text.size()) !=
+                    static_cast<ssize_t>(text.size()) ||
+                ::close(pipe.writer()) || get_character(in) != 'q' || flush_stream(in) ||
+                unget_character('Q', in) != 'Q')
+            {
+                std::_Exit(2);
+            }
+            char* line = nullptr;
+            usize size = 123; // ignored with a null line pointer
+            text.front() = 'Q';
+            const auto length = read_stream_line(&line, &size, in);
+            if (length != static_cast<i64>(text.size()) || size <= text.size() ||
+                std::string_view(line, text.size()) != text || line[length] != '\0')
+            {
+                std::_Exit(3);
+            }
+            std::free(line);
+            *logic_compat_darwin_error() = 123;
+            std::_Exit(get_character(in) == EOF && stream_eof(in) && !stream_error(in) &&
+                               *logic_compat_darwin_error() == 123
+                           ? 0
+                           : 4);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
+TEST(DarwinStandardStreams, RecursiveLockKeepsPushbackAndReadTogether)
+{
+    using namespace logic_compat::darwin;
+    std::barrier start(2);
+    std::atomic<bool> matched = true;
+    auto round_trip = [&](int byte)
+    {
+        auto* stream = standard_input_pointer;
+        start.arrive_and_wait();
+        for (int i = 0; i < 256; ++i)
+        {
+            lock_stream(stream);
+            lock_stream(stream);
+            const auto pushed = unget_character(byte, stream);
+            unlock_stream(stream);
+            std::this_thread::yield();
+            if (pushed != byte || get_character(stream) != byte)
+            {
+                matched = false;
+            }
+            unlock_stream(stream);
+        }
+    };
+    std::jthread worker(round_trip, 'x');
+    round_trip('y');
+    worker.join();
+    EXPECT_TRUE(matched.load());
 }
 
 TEST(DarwinScan, DistinguishesEndOfInputFromInvalidPointers)
