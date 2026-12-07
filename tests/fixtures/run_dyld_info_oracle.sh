@@ -13,8 +13,9 @@ python=$5
 objdump=$(command -v "$6")
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
-scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf -- "$scratch"' EXIT
+scratch_path=$(CDPATH='' cd -- "$scratch" && pwd -P)
+scratch=$scratch_path
 images=$scratch/images
 stubs=$scratch/stubs
 mkdir "$images" "$stubs"
@@ -368,6 +369,10 @@ export ORACLE_OBJDUMP ORACLE_YAML ORACLE_NM
 mkdir "$fake/alias" "$fake/llvm-21" "$fake/bin" "$fake/libexec"
 cat >"$fake/libexec/llvm" <<'SH'
 #!/bin/sh
+if [ -n "${ORACLE_SDK_BIN:-}" ] && [ "${0%/*}" != "$ORACLE_SDK_BIN" ]; then
+    echo "lost SDK launcher directory: $0" >&2
+    exit 1
+fi
 case ${0##*/} in
     *llvm-objdump*) exec "$ORACLE_OBJDUMP" "$@" ;;
     *obj2yaml*) exec "$ORACLE_YAML" "$@" ;;
@@ -394,8 +399,16 @@ PATH="$fake/bin:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dy
 mkdir "$fake/work" "$fake/release"
 ln -s ../release "$fake/work/current"
 objdump=$fake/work/current/../bin/llvm-objdump
-test "$(llvm_companion llvm-nm)" = "$fake/bin/llvm-nm"
+test "$(llvm_companion llvm-nm)" = "$fake/work/current/../bin/llvm-nm"
 "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal"
+
+mkdir "$fake/sdk" "$fake/shared-tools"
+ln -s ../shared-tools "$fake/sdk/bin"
+for tool in llvm-objdump obj2yaml; do
+    cp "$fake/libexec/llvm" "$fake/shared-tools/$tool"
+done
+ORACLE_SDK_BIN="$fake/sdk/bin" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
+    "$inspector" "$fake/sdk/bin/llvm-objdump" "$scratch/equal"
 
 prefix=x86_64-linux-gnu
 cp "$fake/libexec/llvm" "$fake/llvm-21/$prefix-llvm-objdump-21"

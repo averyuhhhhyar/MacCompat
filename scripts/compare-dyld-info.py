@@ -136,14 +136,16 @@ def llvm_launcher(objdump):
     executable = shutil.which(objdump)
     if executable is None:
         sys.exit(f"cannot find {objdump}")
-    directory, name = os.path.split(executable)
-    return os.path.join(os.path.realpath(directory or "."), name)
+    return executable
 
 
 def llvm_companion(objdump, companion):
     executable = llvm_launcher(objdump)
     launcher_dir, launcher = os.path.split(executable)
+    launcher_dir = launcher_dir or "."
     target_dir, target = os.path.split(os.path.realpath(executable))
+    if target_dir == os.path.realpath(launcher_dir):
+        target_dir = launcher_dir  # SDK wrappers can use their invocation path to find resources.
     if "llvm-objdump" not in target:
         target = launcher  # A multicall executable gets the tool name from its launcher.
     missing = []
