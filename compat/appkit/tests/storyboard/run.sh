@@ -34,6 +34,10 @@ for encoding in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/CoreFoundation.tbd" "$scratch/stubs/AppKit.tbd"
     "$python" "$here/archive.py" "$board" complete
     expect 0 'storyboard Main: loaded'
+    "$python" "$here/archive.py" "$board" tabs
+    expect 0 'storyboard Main: loaded'
+    "$python" "$here/archive.py" "$board" tabs-flipped
+    expect 0 'storyboard Main: loaded'
 done
 for pair in 'duplicate|duplicate storyboard scene name' 'traversal|invalid or duplicate storyboard scene name' \
     'cycle|cyclic external view nib' 'unresolved|unresolved storyboard placeholder' \

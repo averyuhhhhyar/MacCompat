@@ -228,6 +228,13 @@ typedef NSInteger GSLayoutViewAttribute;
 
 BOOL GSAutoLayoutEngineExists = NO;
 
+@implementation NSLayoutConstraint (GSSolverCoordinates)
+- (BOOL) _gsUsesTopDownAnchorOffsets
+{
+  return NO;
+}
+@end
+
 @implementation GSAutoLayoutEngine
 
 - (instancetype) initWithSolver: (GSCassowarySolver *)cassowarySolver;
@@ -441,7 +448,20 @@ BOOL GSAutoLayoutEngineExists = NO;
   CGFloat multiplier = [constraint multiplier];
 
   GSCSConstraintOperator op = GSCSConstraintOperatorEqual;
-  switch ([constraint relation])
+  NSLayoutRelation relation = [constraint relation];
+  CGFloat constant = [constraint constant];
+  // Imported archives can express vertical edge distances towards the bottom.
+  // Native GNUstep anchors and the solver both use y-up distances.
+  if ([constraint _gsUsesTopDownAnchorOffsets] &&
+      ([constraint firstAttribute] == NSLayoutAttributeTop ||
+       [constraint firstAttribute] == NSLayoutAttributeBottom) &&
+      ([constraint secondAttribute] == NSLayoutAttributeTop ||
+       [constraint secondAttribute] == NSLayoutAttributeBottom))
+    {
+      constant = -constant;
+      relation = -relation;
+    }
+  switch (relation)
     {
     case NSLayoutRelationEqual:
       op = GSCSConstraintOperatorEqual;
@@ -453,7 +473,6 @@ BOOL GSAutoLayoutEngineExists = NO;
       op = GSCSConstraintOperationGreaterThanOrEqual;
       break;
     }
-  double constant = [constraint constant];
 
   GSCSLinearExpression *rightExpression = [[GSCSLinearExpression alloc]
     initWithVariable: secondItemConstraintVariable
@@ -1058,7 +1077,7 @@ BOOL GSAutoLayoutEngineExists = NO;
 - (BOOL) hasConstraintsForView: (NSView *)view
 {
   NSNumber *viewIndex = [self indexForView: view];
-  return [[_constraintsByViewIndex objectForKey: viewIndex] count] > 0;
+  return viewIndex != nil && [[_constraintsByViewIndex objectForKey: viewIndex] count] > 0;
 }
 
 - (GSCSConstraint *) getExistingConstraintForAutolayoutConstraint:
@@ -1240,14 +1259,86 @@ BOOL GSAutoLayoutEngineExists = NO;
   END_FOR_IN(viewsWithChanges);
 }
 
+// Reflection is its own inverse when converting between solver coordinates
+// (y-up) and the bounds of a flipped window content view.
+- (NSRect) _convertContentYAxis: (NSRect)rect
+{
+  if ([_contentView isFlipped])
+    {
+      NSRect bounds = [_contentView bounds];
+      rect.origin.y = NSMinY(bounds) + NSMaxY(bounds) - NSMaxY(rect);
+    }
+  return rect;
+}
+
 - (NSRect) alignmentRectForView: (NSView *)view
 {
+  if (![self hasConstraintsForView: view])
+    {
+      return [view frame];
+    }
   GSCSSolution *solution = [_solver solve];
   if (![self solverCanSolveAlignmentRectForView: view solution: solution])
     {
-      return NSZeroRect;
+      return [view frame];
     }
-  return [self solverAlignmentRectForView: view solution: solution];
+  NSRect rect = [self solverAlignmentRectForView: view solution: solution];
+  // A translated autoresizing mask already specifies the frame in its
+  // superview's coordinates.
+  if ([view translatesAutoresizingMaskIntoConstraints])
+    {
+      return rect;
+    }
+  return [[view superview] convertRect: [self _convertContentYAxis: rect]
+                              fromView: _contentView];
+}
+
+- (void) removeManagedFrameForView: (NSView *)view
+{
+  NSNumber *index = [self indexForView: view];
+  NSArray *pins = index ? [_managedFramePins objectForKey: index] : nil;
+  if (pins != nil)
+    {
+      [_solver removeConstraints: pins];
+      [_managedFramePins removeObjectForKey: index];
+      [self updateAlignmentRectsForTrackedViews];
+    }
+}
+
+- (void) setManagedFrame: (NSRect)frame forView: (NSView *)view
+{
+  if (![self hasConstraintsForView: view])
+    {
+      [self removeManagedFrameForView: view];
+      return;
+    }
+  NSRect rect = [self _convertContentYAxis:
+    [_contentView convertRect: frame fromView: [view superview]]];
+  NSNumber *index = [self indexForView: view];
+  if ([_managedFramePins objectForKey: index] != nil &&
+      NSEqualRects(rect, [self currentAlignmentRectForViewAtIndex: index]))
+    {
+      return;
+    }
+  [self removeManagedFrameForView: view];
+  GSLayoutAttribute attributes[] = {GSLayoutAttributeMinX, GSLayoutAttributeMinY,
+                                     GSLayoutAttributeWidth, GSLayoutAttributeHeight};
+  CGFloat values[] = {NSMinX(rect), NSMinY(rect), NSWidth(rect), NSHeight(rect)};
+  NSMutableArray *pins = [NSMutableArray arrayWithCapacity: 4];
+  for (NSUInteger i = 0; i < 4; i++)
+    {
+      GSCSVariable *variable = [self variableForView: view andAttribute: attributes[i]];
+      [pins addObject: [GSCSConstraint constraintWithLeftVariable: variable
+                                                         operator: GSCSConstraintOperatorEqual
+                                                    rightConstant: values[i]]];
+    }
+  if (!_managedFramePins)
+    {
+      _managedFramePins = [NSMutableDictionary new];
+    }
+  [_solver addConstraints: pins];
+  [_managedFramePins setObject: pins forKey: index];
+  [self updateAlignmentRectsForTrackedViews];
 }
 
 - (void) addSupportingSolverConstraint: (GSCSConstraint *)supportingConstraint
@@ -1421,6 +1512,7 @@ BOOL GSAutoLayoutEngineExists = NO;
 
 - (void) dealloc
 {
+    RELEASE(_managedFramePins);
     RELEASE(_contentView);
     RELEASE(_contentWidthConstraint);
     RELEASE(_contentHeightConstraint);

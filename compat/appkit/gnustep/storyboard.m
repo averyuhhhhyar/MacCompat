@@ -245,6 +245,15 @@ static NSDictionary* dictionary(NSData* data)
 }
 @end
 
+@interface LogicStoryboardConstraint : NSLayoutConstraint
+@end
+@implementation LogicStoryboardConstraint
+- (BOOL)_gsUsesTopDownAnchorOffsets
+{
+    return YES;
+}
+@end
+
 @interface NSWindowController (LogicCompatStoryboard)
 - (void)_setStoryboard:(NSStoryboard*)board;
 @end
@@ -435,6 +444,7 @@ static LogicStoryboardCoder* open_scene(int directory, NSString* name, NSDiction
         identifiers[@(i)] = identifier;
     }
     coder.viewIdentifiers = identifiers;
+    [coder setClass:[LogicStoryboardConstraint class] forClassName:@"NSLayoutConstraint"];
     [coder setClass:[LogicStoryboardPlaceholder class]
         forClassName:@"NSNibExternalObjectPlaceholder"];
     [coder setClass:[LogicStoryboardSwapper class] forClassName:@"NSClassSwapper"];
@@ -538,6 +548,8 @@ bool logic_compat_appkit_load_storyboard(const char* bundle, const char* name, v
             require(initial_window && initial_window.contentView == [window.viewController view],
                     @"initial storyboard window has no connected content view");
             [board.sceneObjects addObject:window.viewController];
+            // A content view already at the window's size gets no resize-driven layout pass.
+            [initial_window layoutIfNeeded];
             [board.sceneController showWindow:nil];
             return true;
         }

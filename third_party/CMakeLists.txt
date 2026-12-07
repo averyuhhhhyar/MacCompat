@@ -217,8 +217,11 @@ if(LOGIC_GNUSTEP)
             BUILD_BYPRODUCTS "${gnustep_gui}")
         # Refresh local fixes in already configured builds as well as fresh ones.
         set(gnustep_gui_fixes
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSAutoLayoutEngine.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSAutoLayoutEngine.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSNibLoading.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSLayoutConstraint.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTabView.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTextContainer.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTextView.m")
         ExternalProject_Add_Step(vendored_gnustep_gui sync_local_fixes
