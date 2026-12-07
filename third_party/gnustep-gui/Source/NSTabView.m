@@ -42,6 +42,7 @@
 #import "AppKit/NSWindow.h"
 #import "GNUstepGUI/GSTheme.h"
 #import "GSBindingHelpers.h"
+#import "GSAutoLayoutEngine.h"
 #import "NSViewPrivate.h"
 
 @interface NSTabViewItem (KeyViewLoop)
@@ -261,6 +262,7 @@
       
       if (_selected != nil)
         {
+          [[self _layoutEngine] removeManagedFrameForView: [_selected view]];
           [_selected _setTabState: NSBackgroundTab];
 
           /* NB: If [_selected view] is nil this does nothing, which
@@ -280,6 +282,12 @@
           [selectedView setAutoresizingMask:
 	    NSViewWidthSizable | NSViewHeightSizable];
           [selectedView setFrame: [self contentRect]];
+          if (![selectedView translatesAutoresizingMaskIntoConstraints] &&
+              [self _layoutEngine] != nil)
+            {
+              [self setNeedsLayout: YES];
+              [self layoutSubtreeIfNeeded];
+            }
 	  firstResponder = [_selected initialFirstResponder];
 	  if (firstResponder == nil)
 	    {
@@ -420,6 +428,27 @@
 						   tabViewType: [self tabViewType]
 						       tabView: self];
   return result;
+}
+
+- (void) layout
+{
+  // The theme owns the page frame. Constraints inside the selected page
+  // consume that geometry but do not determine it.
+  NSView *page = [_selected view];
+  if (page != nil && ![page translatesAutoresizingMaskIntoConstraints])
+    {
+      [[self _layoutEngine] setManagedFrame: [self contentRect] forView: page];
+    }
+  [super layout];
+}
+
+- (void) viewWillMoveToWindow: (NSWindow *)window
+{
+  if (_selected != nil && window != [self window])
+    {
+      [[self _layoutEngine] removeManagedFrameForView: [_selected view]];
+    }
+  [super viewWillMoveToWindow: window];
 }
 
 // Drawing.

@@ -42,6 +42,43 @@ class Nib:
                                         fmt=plistlib.FMT_BINARY))
 
 
+def inset_constraints(nib, child, parent, inset):
+    constraints = []
+    for attribute in (3, 4, 5, 6):  # top, bottom, leading, trailing
+        first, second = (child, parent) if attribute in (3, 5) else (parent, child)
+        constraint = nib.object("NSLayoutConstraint", NSFirstItem=first, NSSecondItem=second,
+                                NSFirstAttribute=attribute, NSSecondAttribute=attribute,
+                                NSConstant=inset + 4 if attribute == 3 else inset)
+        constraints.append(constraint)
+        nib.children.append((constraint, parent))
+    nib.objects[parent.data]["NSViewConstraints"] = nib.array(constraints)
+
+
+def tab_content(nib, root, owner):
+    items = []
+    pages = []
+    for label in ("Left", "Right"):
+        child = nib.object("NSView", NSFrame=nib.add("{{3, 5}, {13, 19}}"),
+                           NSDoNotTranslateAutoresizingMask=True)
+        page = nib.object("NSView", NSFrameSize=nib.add("{144, 80}"), NSvFlags=274,
+                          NSSubviews=nib.array([child]))
+        item = nib.object("NSTabViewItem", NSLabel=nib.add(label), NSView=page)
+        items.append(item)
+        pages.append(page)
+        nib.children.extend([(child, page), (page, item)])
+        nib.outlet(owner, label.lower(), child)
+        inset_constraints(nib, child, page, 9)
+    tabs = nib.object("NSTabView", NSFrameSize=nib.add("{180, 120}"), NSvFlags=268,
+                      NSSubviews=nib.array([pages[1]]), NSDoNotTranslateAutoresizingMask=True,
+                      NSTabViewItems=nib.array(items), NSSelectedTabViewItem=items[1],
+                      NSReuseIdentifierKey=nib.add("nested-content"))
+    nib.objects[root.data]["NSSubviews"] = nib.array([tabs])
+    nib.children.extend((item, tabs) for item in items)
+    nib.children.append((tabs, root))
+    inset_constraints(nib, tabs, root, 6)
+    return tabs
+
+
 def create(directory, mode):
     manifest = {"NSStoryboardVersion": 1, "NSStoryboardMainMenu": "app",
                 "NSStoryboardDesignatedEntryPointIdentifier": "initial",
@@ -96,12 +133,21 @@ def create(directory, mode):
     view = Nib()
     owner = view.object("NSNibExternalObjectPlaceholder",
                         NSExternalObjectPlaceholderIdentifier=view.add("other" if mode == "unresolved" else "upstream"))
-    child = view.object("NSView", NSFrame=view.add("{{7, 9}, {30, 40}}"),
-                        NSReuseIdentifierKey=view.add("nested-content"))
-    root = view.object("NSView", NSFrameSize=view.add("{320, 180}"), NSSubviews=view.array([child]))
+    if mode == "tabs-flipped":
+        root = view.object("NSClassSwapper", NSOriginalClassName=view.add("NSView"),
+                           NSClassName=view.add("SceneFlippedRoot"), NSFrameSize=view.add("{320, 180}"))
+    else:
+        root = view.object("NSView", NSFrameSize=view.add("{240, 140}" if mode == "tabs" else "{320, 180}"))
+    view.children = [(root, view.root), (owner, view.root)]
+    if mode in ("tabs", "tabs-flipped"):
+        child = tab_content(view, root, owner)
+    else:
+        child = view.object("NSView", NSFrame=view.add("{{7, 9}, {30, 40}}"),
+                            NSReuseIdentifierKey=view.add("nested-content"))
+        view.objects[root.data]["NSSubviews"] = view.array([child])
+        view.children.append((child, root))
     if mode == "view-cycle":
         view.objects[child.data]["NSSubviews"] = view.array([root])
-    view.children = [(root, view.root), (child, root), (owner, view.root)]
     view.outlet(view.root, "view", root)
     view.outlet(owner, "missing" if mode == "outlet" else "sample", child)
     if mode == "double-outlet":

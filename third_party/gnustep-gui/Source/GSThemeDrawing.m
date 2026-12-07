@@ -77,6 +77,137 @@
 /* 7.0 gives us the NeXT Look (which is 8 pix wide including the shadow) */
 #define COLOR_WELL_BORDER_WIDTH 7.0
 
+@interface NSTabView (GSCenteredTabStrip)
+- (BOOL) _gsUsesCenteredTabStrip;
+@end
+
+@interface NSTabViewItem (GSThemeDrawing)
+- (void) _setTabRect: (NSRect)rect;
+@end
+
+static BOOL usesCenteredTabStrip(NSTabView *tabs)
+{
+  return [tabs respondsToSelector: @selector(_gsUsesCenteredTabStrip)]
+    && [tabs _gsUsesCenteredTabStrip];
+}
+
+/* Top-tab metrics in view coordinates, independent of the dirty or visible rect. */
+static NSRect centeredTabRow(NSRect bounds, NSControlSize size)
+{
+  CGFloat top = 6;
+  CGFloat height = 20;
+  if (size == NSSmallControlSize)
+    {
+      top = 4;
+      height = 17;
+    }
+  else if (size == NSMiniControlSize)
+    {
+      top = 2;
+      height = 14;
+    }
+  return NSMakeRect(NSMinX(bounds), NSMinY(bounds) + top, NSWidth(bounds), height);
+}
+
+static CGFloat tabLabelWidthLimit(NSArray *widths, CGFloat available)
+{
+  NSUInteger remaining = [widths count];
+  CGFloat share = 0;
+  for (NSNumber *width in [widths sortedArrayUsingSelector: @selector(compare:)])
+    {
+      share = available / remaining;
+      if ([width doubleValue] >= share)
+        break;
+      available -= [width doubleValue];
+      remaining--;
+    }
+  return share;
+}
+
+static void drawCenteredTopTabs(NSTabView *view, NSArray *items, NSTabViewItem *selected)
+{
+  const NSRect bounds = [view bounds];
+  const NSRect row = centeredTabRow(bounds, [view controlSize]);
+  const NSRect bezel = NSMakeRect(NSMinX(bounds), NSMidY(row), NSWidth(bounds),
+    MAX(0, NSMaxY(bounds) - NSMidY(row)));
+  NSColor *paper = [NSColor textBackgroundColor];
+  NSColor *ink = [NSColor controlTextColor];
+  NSColor *surface = [paper blendedColorWithFraction: 0.075 ofColor: ink];
+  if ([view drawsBackground])
+    {
+      [surface set];
+      NSRectFill(bounds);
+      [[surface blendedColorWithFraction: 0.04 ofColor: ink] set];
+      NSRectFill(bezel);
+    }
+  [[surface blendedColorWithFraction: 0.11 ofColor: ink] set];
+  NSFrameRect(bezel);
+  const NSUInteger count = [items count];
+  if (count == 0)
+    return;
+
+  const BOOL truncate = [view allowsTruncatedLabels];
+  const CGFloat available = NSWidth(bounds);
+  NSMutableArray *widths = [NSMutableArray arrayWithCapacity: count];
+  CGFloat textWidth = 0;
+  for (NSTabViewItem *item in items)
+    {
+      CGFloat measured = [item sizeOfLabel: truncate].width;
+      [widths addObject: [NSNumber numberWithDouble: measured]];
+      textWidth += measured;
+    }
+  CGFloat minPadding = MIN(2, available / (4.0 * count));
+  CGFloat padding = MIN(14, MAX(minPadding, (available - textWidth) / (2.0 * count)));
+  CGFloat spaceForLabels = MAX(0, available - 2 * padding * count);
+  BOOL compressed = truncate && textWidth > spaceForLabels;
+  CGFloat limit = compressed ? tabLabelWidthLimit(widths, spaceForLabels) : textWidth;
+  CGFloat width = compressed ? available : textWidth + 2 * padding * count;
+  if (width <= 0)
+    {
+      for (NSTabViewItem *item in items)
+        [item _setTabRect: NSZeroRect];
+      return;
+    }
+  CGFloat x = NSMinX(bounds) + MAX(0, floor((available - width) / 2));
+  NSRect strip = NSMakeRect(x, NSMinY(row), width, NSHeight(row));
+  NSBezierPath *outline = [NSBezierPath
+    bezierPathWithRoundedRect: NSInsetRect(strip, MIN(0.5, width / 2), 0.5)
+    xRadius: 4 yRadius: 4];
+  NSColor *edge = [paper blendedColorWithFraction: 0.2 ofColor: ink];
+  NSGraphicsContext *ctxt = GSCurrentContext();
+  DPSgsave(ctxt);
+  [outline addClip];
+  [paper set];
+  [outline fill];
+  for (NSUInteger i = 0; i < count; i++)
+    {
+      NSTabViewItem *item = [items objectAtIndex: i];
+      CGFloat labelWidth = MIN([[widths objectAtIndex: i] doubleValue], limit);
+      CGFloat right = i + 1 == count ? NSMaxX(strip) : x + labelWidth + 2 * padding;
+      NSRect segment = NSMakeRect(x, NSMinY(row), right - x, NSHeight(row));
+      if (item == selected)
+        {
+          [[paper blendedColorWithFraction: 0.12 ofColor: ink] set];
+          NSRectFill(segment);
+        }
+      if (i != 0)
+        {
+          [edge set];
+          NSRectFill(NSMakeRect(x, NSMinY(row) + 1, 1, NSHeight(row) - 2));
+        }
+      DPSgsave(ctxt);
+      NSRectClip(segment);
+      [item drawLabel: truncate inRect: NSMakeRect(x + padding, NSMinY(row),
+                                                   labelWidth, NSHeight(row))];
+      DPSgrestore(ctxt);
+      [item _setTabRect: segment];
+      x = NSMaxX(segment);
+    }
+  DPSgrestore(ctxt);
+  [edge set];
+  [outline stroke];
+}
+
 @interface NSTableView (Private)
 - (CGFloat *)_columnOrigins;
 - (void) _willDisplayCell: (NSCell*)cell
@@ -2527,6 +2658,13 @@ static NSDictionary *titleTextAttributes[3] = {nil, nil, nil};
       cRect = [tiles contentRectForRect: cRect
 			      isFlipped: [view isFlipped]];
     }
+  if (type == NSTopTabsBezelBorder && usesCenteredTabStrip(view))
+    {
+      NSRect row = centeredTabRow(aRect, [view controlSize]);
+      CGFloat top = MAX(NSMinY(cRect), NSMaxY(row) + 7);
+      cRect.size.height = MAX(0, NSMaxY(cRect) - top);
+      cRect.origin.y = top;
+    }
   return cRect;
 }
 
@@ -2594,8 +2732,22 @@ static NSDictionary *titleTextAttributes[3] = {nil, nil, nil};
 
   const BOOL truncate = [(NSTabView *)view allowsTruncatedLabels];
   const CGFloat tabHeight = [self tabHeightForType: type];
+  BOOL centered = usesCenteredTabStrip((NSTabView *)view);
   
   DPSgsave(ctxt);
+
+  if (centered && type == NSTopTabsBezelBorder)
+    {
+      drawCenteredTopTabs((NSTabView *)view, items, selected);
+      DPSgrestore(ctxt);
+      return;
+    }
+
+  if (centered && type != NSBottomTabsBezelBorder)
+    {
+      for (NSTabViewItem *item in items)
+        [item _setTabRect: NSZeroRect];
+    }
   
   [self drawTabViewBezelRect: aRect
  		 tabViewType: type

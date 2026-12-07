@@ -143,11 +143,28 @@ top-level `.gitignore`. The gui copy has these local fixes:
   `NSCustomView` and `NSCustomResource`. LeakSanitizer traced these to discarded nib placeholders.
 * `Source/NSLayoutConstraint.m` checks the other object's class before comparing constraint
   fields in `isEqual:`. The nib loader's object map can compare a constraint with a view
-  when their hashes land in the same bucket.
+  when their hashes land in the same bucket. Its constraint factory preserves the
+  receiving class so generated mask constraints remain identifiable.
+* `Source/{NSTabView,NSView}.m` and `Source/GSAutoLayoutEngine.{h,m}` supply the selected
+  tab's theme-managed content rectangle to the solver, project solved frames into
+  the superview, and preserve unmanaged frames. Autoresizing-mask edges are
+  relative to the parent bounds; the solver relates these distances to its
+  content coordinates, including after a change of bounds scale or a switch
+  from explicit tab-page geometry to a mask. See
+  `Tests/gui/NSLayoutConstraint/tabPageMask.m`. Compiled storyboard constraints
+  can use top-down edge offsets without changing native GNUstep anchor constants.
+* `Source/GSThemeDrawing.m` and `Source/NSTabViewItem.m` support a centered
+  top strip for storyboard tabs, including the segment hit and tooltip rectangles.
+  [Darling Cocotron's `NSTabView.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/AppKit/NSTabView.m)
+  (MIT) is the behavioral reference for strip placement and control-size metrics.
+  No Cocotron drawing code was imported.
 * `Source/NSTextView.m` and `Source/NSTextContainer.m` disconnect an owning text
   view from its container before destroying the text storage. The previous
   cleanup required a second call to `dealloc`, which libobjc2's deallocation
   guard prevents. LeakSanitizer traced this to the alert's field editor.
+* `Source/NSPasteboard.m` lets MacCompat's process-local notification center
+  wait for local `gpbs` registration instead of a distributed startup notice.
+  The subsequent GNUstep root-proxy lookup still determines success.
 
 These files carry GNUstep's LGPL notices, retained in place. `gnustep-back` has no patches.
 In `gnustep-gui/Source` and `Headers`, 679 of 684

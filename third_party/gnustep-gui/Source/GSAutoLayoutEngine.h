@@ -50,6 +50,7 @@ extern BOOL GSAutoLayoutEngineExists;
    NSMapTable *_supportingConstraintsByConstraint;
    int _viewCounter;
    NSView *_contentView;
+   NSMutableDictionary *_managedFramePins;
    NSLayoutConstraint *_contentWidthConstraint;
    NSLayoutConstraint *_contentHeightConstraint;
    /* While _batchDepth is above zero the solver constraints produced by a
@@ -76,6 +77,11 @@ extern BOOL GSAutoLayoutEngineExists;
 - (void) pinContentView: (NSView *)contentView;
 
 - (BOOL) updateContentViewSize;
+
+- (void) setManagedFrame: (NSRect)frame forView: (NSView *)view;
+- (BOOL) removeManagedFrameForView: (NSView *)view;
+- (void) removeMaskConstraintsForView: (NSView *)view;
+- (void) refreshMaskScaleBelowView: (NSView *)view;
 
 @end
 

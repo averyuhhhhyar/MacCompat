@@ -24,7 +24,10 @@
 #import "AppKit/NSLayoutConstraint.h"
 #import "GSCSConstraint.h"
 #import "GSFastEnumeration.h"
+#import "NSAutoresizingMaskLayoutConstraint.h"
 #import "NSViewPrivate.h"
+#include <float.h>
+#include <math.h>
 
 enum
 {
@@ -115,6 +118,9 @@ typedef NSInteger GSLayoutViewAttribute;
 
 - (GSCSVariable *) variableForView: (NSView *)view
                       andAttribute: (GSLayoutAttribute)attribute;
+
+- (GSCSVariable *) constraintVariableForView: (NSView *)view
+                                   attribute: (GSLayoutAttribute)attribute;
 
 - (GSCSVariable *) variableForView: (NSView *)view
                   andViewAttribute: (GSLayoutViewAttribute)attribute;
@@ -227,6 +233,13 @@ typedef NSInteger GSLayoutViewAttribute;
 @end
 
 BOOL GSAutoLayoutEngineExists = NO;
+
+@implementation NSLayoutConstraint (GSSolverCoordinates)
+- (BOOL) _gsUsesTopDownAnchorOffsets
+{
+  return NO;
+}
+@end
 
 @implementation GSAutoLayoutEngine
 
@@ -349,6 +362,8 @@ BOOL GSAutoLayoutEngineExists = NO;
     }
 
   [_supportingConstraintsByConstraint removeObjectForKey: solverConstraint];
+  [_layoutConstraintsBySolverConstraint removeObjectForKey: solverConstraint];
+  [_constraintsByAutoLayoutConstaintHash removeObjectForKey: constraint];
 
   if (_batchDepth == 0)
     {
@@ -400,24 +415,89 @@ BOOL GSAutoLayoutEngineExists = NO;
     }
 }
 
+- (NSView *) parentForMaskConstraint: (NSLayoutConstraint *)constraint
+{
+  NSView *first = [constraint firstItem];
+  NSView *second = [constraint secondItem];
+  if ([second superview] == first)
+    return first;
+  NSView *parent = [first superview];
+  return second == nil || second == parent ? parent : nil;
+}
+
+- (CGFloat) solverConstantForConstraint: (NSLayoutConstraint *)constraint
+{
+  CGFloat constant = [constraint constant];
+  if (constant == 0 || ![constraint isKindOfClass: [NSAutoresizingMaskLayoutConstraint class]])
+    return constant;
+
+  NSView *parent = [self parentForMaskConstraint: constraint];
+  if (parent == nil || parent == _contentView)
+    return constant;
+  GSLayoutAttribute axis = [constraint firstAttribute];
+  BOOL horizontal = axis == GSLayoutAttributeMinX || axis == GSLayoutAttributeMaxX ||
+                    axis == GSLayoutAttributeWidth;
+  NSAffineTransform *toWindow = [parent _matrixToWindow];
+  NSAffineTransform *fromWindow = [_contentView _matrixFromWindow];
+  NSSize x = [fromWindow transformSize: [toWindow transformSize: NSMakeSize(1, 0)]];
+  NSSize y = [fromWindow transformSize: [toWindow transformSize: NSMakeSize(0, 1)]];
+  // These equations name content-space X and Y. Do not apply local-axis
+  // scales to them when the transform mixes the two axes.
+  CGFloat smallerAxis = MIN(fabs(x.width), fabs(y.height));
+  CGFloat epsilon = sizeof(CGFloat) == sizeof(double) ? DBL_EPSILON : FLT_EPSILON;
+  CGFloat roundoff = smallerAxis * (8 * epsilon);
+  if (!isfinite(x.width) || !isfinite(y.height) || smallerAxis == 0 ||
+      !(fabs(x.height) <= roundoff && fabs(y.width) <= roundoff))
+    return constant;
+  BOOL fixedSize = [constraint secondItem] == nil &&
+    (axis == GSLayoutAttributeWidth || axis == GSLayoutAttributeHeight);
+  // Lengths are unsigned even if an axis runs backwards. A reversed
+  // positional edge requires a different min/max relationship.
+  CGFloat scale = horizontal ? x.width : y.height;
+  BOOL inverse = !horizontal && ([parent isFlipped] != [_contentView isFlipped]);
+  if (!fixedSize && (inverse ? scale >= 0 : scale <= 0))
+    return constant;
+  return constant * fabs(scale);
+}
+
+- (void) refreshMaskScaleBelowView: (NSView *)view
+{
+  if (view == _contentView || ![view isDescendantOf: _contentView])
+    return;
+  NSMutableArray *changed = [NSMutableArray array];
+  for (NSLayoutConstraint *constraint in [_constraintsByAutoLayoutConstaintHash keyEnumerator])
+    {
+      if ([constraint isKindOfClass: [NSAutoresizingMaskLayoutConstraint class]] &&
+          [[self parentForMaskConstraint: constraint] isDescendantOf: view])
+        {
+          GSCSConstraint *installed = [self getExistingConstraintForAutolayoutConstraint: constraint];
+          GSCSConstraint *updated = [self solverConstraintForConstraint: constraint];
+          if ([[installed expression] constant] != [[updated expression] constant])
+            [changed addObject: constraint];
+        }
+    }
+  [self removeConstraints: changed];
+  [self addConstraints: changed];
+}
+
 - (GSCSConstraint *) solverConstraintForNonRelationalConstraint:
     (NSLayoutConstraint *)constraint
 {
   GSCSVariable *firstItemConstraintVariable =
-    [self variableForView: [constraint firstItem]
-             andAttribute: (GSLayoutAttribute)[constraint firstAttribute]];
+    [self constraintVariableForView: [constraint firstItem] attribute: [constraint firstAttribute]];
   GSCSConstraint *newConstraint;
+  CGFloat constant = [self solverConstantForConstraint: constraint];
   switch ([constraint relation])
     {
     case NSLayoutRelationLessThanOrEqual:
-      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorLessThanOrEqual rightConstant: [constraint constant]];
+      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorLessThanOrEqual rightConstant: constant];
       break;
     case NSLayoutRelationEqual:
     default:
-      newConstraint =  [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorEqual rightConstant: [constraint constant]];
+      newConstraint =  [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorEqual rightConstant: constant];
       break;
     case NSLayoutRelationGreaterThanOrEqual:
-      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperationGreaterThanOrEqual rightConstant: [constraint constant]];
+      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperationGreaterThanOrEqual rightConstant: constant];
       break;
     }
   GSCSStrength *strength =
@@ -432,16 +512,27 @@ BOOL GSAutoLayoutEngineExists = NO;
   (NSLayoutConstraint *)constraint
 {
   GSCSVariable *firstItemConstraintVariable =
-    [self variableForView: [constraint firstItem]
-             andAttribute: (GSLayoutAttribute)[constraint firstAttribute]];
+    [self constraintVariableForView: [constraint firstItem] attribute: [constraint firstAttribute]];
   GSCSVariable *secondItemConstraintVariable =
-    [self variableForView: [constraint secondItem]
-             andAttribute: (GSLayoutAttribute)[constraint secondAttribute]];
+    [self constraintVariableForView: [constraint secondItem] attribute: [constraint secondAttribute]];
 
   CGFloat multiplier = [constraint multiplier];
 
   GSCSConstraintOperator op = GSCSConstraintOperatorEqual;
-  switch ([constraint relation])
+  NSLayoutRelation relation = [constraint relation];
+  CGFloat constant = [self solverConstantForConstraint: constraint];
+  // Imported archives can express vertical edge distances towards the bottom.
+  // Native GNUstep anchors and the solver both use y-up distances.
+  if ([constraint _gsUsesTopDownAnchorOffsets] &&
+      ([constraint firstAttribute] == NSLayoutAttributeTop ||
+       [constraint firstAttribute] == NSLayoutAttributeBottom) &&
+      ([constraint secondAttribute] == NSLayoutAttributeTop ||
+       [constraint secondAttribute] == NSLayoutAttributeBottom))
+    {
+      constant = -constant;
+      relation = -relation;
+    }
+  switch (relation)
     {
     case NSLayoutRelationEqual:
       op = GSCSConstraintOperatorEqual;
@@ -453,7 +544,6 @@ BOOL GSAutoLayoutEngineExists = NO;
       op = GSCSConstraintOperationGreaterThanOrEqual;
       break;
     }
-  double constant = [constraint constant];
 
   GSCSLinearExpression *rightExpression = [[GSCSLinearExpression alloc]
     initWithVariable: secondItemConstraintVariable
@@ -510,6 +600,47 @@ BOOL GSAutoLayoutEngineExists = NO;
     [self getVariableIdentifierForView: view
                           withAttribute: (GSLayoutAttribute)attribute];
   return [self variableWithName: variableIdentifier];
+}
+
+// Mask equations express an edge as a distance from the superview's bounds
+// origin. Keep those variables distinct from the solver's content-space edges.
+- (GSCSVariable *) constraintVariableForView: (NSView *)view
+                                   attribute: (GSLayoutAttribute)attribute
+{
+  if (attribute == GSLayoutAttributeMinX || attribute == GSLayoutAttributeMaxX ||
+      attribute == GSLayoutAttributeMinY || attribute == GSLayoutAttributeMaxY)
+    {
+      NSString *name = [[self getVariableIdentifierForView: view withAttribute: attribute]
+                         stringByAppendingString: @".inSuperview"];
+      GSCSVariable *variable = [self variableWithName: name];
+      return variable ? variable : [self createVariableWithName: name];
+    }
+  return [self variableForView: view andAttribute: attribute];
+}
+
+- (void) relateMaskEdge: (GSLayoutAttribute)edge ofView: (NSView *)view
+           toConstraint: (GSCSConstraint *)constraint
+{
+  NSView *parent = [view superview];
+  BOOL vertical = edge == GSLayoutAttributeMinY || edge == GSLayoutAttributeMaxY;
+  BOOL flipped = vertical && [parent isFlipped];
+  GSLayoutAttribute origin = vertical ? GSLayoutAttributeMinY : GSLayoutAttributeMinX;
+  GSLayoutAttribute absoluteEdge = edge;
+  if (flipped)
+    {
+      origin = GSLayoutAttributeMaxY;
+      absoluteEdge = edge == GSLayoutAttributeMinY ? GSLayoutAttributeMaxY : GSLayoutAttributeMinY;
+    }
+  GSCSVariable *absolute = [self variableForView: view andAttribute: absoluteEdge];
+  GSCSVariable *base = [self variableForView: parent andAttribute: origin];
+  GSCSLinearExpression *distance = [[GSCSLinearExpression alloc]
+    initWithVariable: absolute coefficient: flipped ? -1 : 1 constant: 0];
+  [distance addVariable: base coefficient: flipped ? 1 : -1];
+  GSCSConstraint *link = [GSCSConstraint constraintWithLeftVariable:
+    [self constraintVariableForView: view attribute: edge]
+    operator: GSCSConstraintOperatorEqual rightExpression: distance];
+  [self addSupportingSolverConstraint: link forSolverConstraint: constraint];
+  RELEASE(distance);
 }
 
 - (GSCSVariable *) createVariableWithName: (NSString *)name
@@ -667,6 +798,12 @@ BOOL GSAutoLayoutEngineExists = NO;
 
   switch (attribute)
     {
+    case GSLayoutAttributeMinX:
+    case GSLayoutAttributeMaxX:
+    case GSLayoutAttributeMinY:
+    case GSLayoutAttributeMaxY:
+      [self relateMaskEdge: attribute ofView: view toConstraint: constraint];
+      break;
     case NSLayoutAttributeTrailing:
       [self addInternalTrailingConstraintForView: view
                                       constraint: constraint];
@@ -1058,7 +1195,7 @@ BOOL GSAutoLayoutEngineExists = NO;
 - (BOOL) hasConstraintsForView: (NSView *)view
 {
   NSNumber *viewIndex = [self indexForView: view];
-  return [[_constraintsByViewIndex objectForKey: viewIndex] count] > 0;
+  return viewIndex != nil && [[_constraintsByViewIndex objectForKey: viewIndex] count] > 0;
 }
 
 - (GSCSConstraint *) getExistingConstraintForAutolayoutConstraint:
@@ -1240,14 +1377,98 @@ BOOL GSAutoLayoutEngineExists = NO;
   END_FOR_IN(viewsWithChanges);
 }
 
+// Reflection is its own inverse when converting between solver coordinates
+// (y-up) and the bounds of a flipped window content view.
+- (NSRect) _convertContentYAxis: (NSRect)rect
+{
+  if ([_contentView isFlipped])
+    {
+      NSRect bounds = [_contentView bounds];
+      rect.origin.y = NSMinY(bounds) + NSMaxY(bounds) - NSMaxY(rect);
+    }
+  return rect;
+}
+
 - (NSRect) alignmentRectForView: (NSView *)view
 {
+  if (![self hasConstraintsForView: view])
+    {
+      return [view frame];
+    }
   GSCSSolution *solution = [_solver solve];
   if (![self solverCanSolveAlignmentRectForView: view solution: solution])
     {
-      return NSZeroRect;
+      return [view frame];
     }
-  return [self solverAlignmentRectForView: view solution: solution];
+  NSRect rect = [self solverAlignmentRectForView: view solution: solution];
+  return [[view superview] convertRect: [self _convertContentYAxis: rect]
+                              fromView: _contentView];
+}
+
+- (BOOL) removeManagedFrameForView: (NSView *)view
+{
+  NSNumber *index = [self indexForView: view];
+  NSArray *pins = index ? [_managedFramePins objectForKey: index] : nil;
+  if (pins != nil)
+    {
+      [_solver removeConstraints: pins];
+      [_managedFramePins removeObjectForKey: index];
+      [self updateAlignmentRectsForTrackedViews];
+      return YES;
+    }
+  return NO;
+}
+
+- (void) removeMaskConstraintsForView: (NSView *)view
+{
+  NSNumber *index = [self indexForView: view];
+  NSArray *constraints = index ? [_constraintsByViewIndex objectForKey: index] : nil;
+  NSMutableArray *mask = [NSMutableArray array];
+  for (NSLayoutConstraint *c in constraints)
+    {
+      if (![c isKindOfClass: [NSAutoresizingMaskLayoutConstraint class]])
+        continue;
+      id other = [c firstItem] == view ? [c secondItem] : [c firstItem];
+      if (other == nil || other == [view superview])
+        [mask addObject: c];
+    }
+  [self removeConstraints: mask];
+}
+
+- (void) setManagedFrame: (NSRect)frame forView: (NSView *)view
+{
+  if (![self hasConstraintsForView: view])
+    {
+      [self removeManagedFrameForView: view];
+      return;
+    }
+  NSRect rect = [self _convertContentYAxis:
+    [_contentView convertRect: frame fromView: [view superview]]];
+  NSNumber *index = [self indexForView: view];
+  if ([_managedFramePins objectForKey: index] != nil &&
+      NSEqualRects(rect, [self currentAlignmentRectForViewAtIndex: index]))
+    {
+      return;
+    }
+  [self removeManagedFrameForView: view];
+  GSLayoutAttribute attributes[] = {GSLayoutAttributeMinX, GSLayoutAttributeMinY,
+                                     GSLayoutAttributeWidth, GSLayoutAttributeHeight};
+  CGFloat values[] = {NSMinX(rect), NSMinY(rect), NSWidth(rect), NSHeight(rect)};
+  NSMutableArray *pins = [NSMutableArray arrayWithCapacity: 4];
+  for (NSUInteger i = 0; i < 4; i++)
+    {
+      GSCSVariable *variable = [self variableForView: view andAttribute: attributes[i]];
+      [pins addObject: [GSCSConstraint constraintWithLeftVariable: variable
+                                                         operator: GSCSConstraintOperatorEqual
+                                                    rightConstant: values[i]]];
+    }
+  if (!_managedFramePins)
+    {
+      _managedFramePins = [NSMutableDictionary new];
+    }
+  [_solver addConstraints: pins];
+  [_managedFramePins setObject: pins forKey: index];
+  [self updateAlignmentRectsForTrackedViews];
 }
 
 - (void) addSupportingSolverConstraint: (GSCSConstraint *)supportingConstraint
@@ -1421,6 +1642,7 @@ BOOL GSAutoLayoutEngineExists = NO;
 
 - (void) dealloc
 {
+    RELEASE(_managedFramePins);
     RELEASE(_contentView);
     RELEASE(_contentWidthConstraint);
     RELEASE(_contentHeightConstraint);

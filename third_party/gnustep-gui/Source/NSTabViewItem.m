@@ -29,11 +29,16 @@
 #import "AppKit/NSFont.h"
 #import "AppKit/NSGraphics.h"
 #import "AppKit/NSImage.h"
+#import "AppKit/NSParagraphStyle.h"
 #import "AppKit/NSStringDrawing.h"
 #import "AppKit/NSTabView.h"
 #import "AppKit/NSTabViewItem.h"
 #import "AppKit/PSOperators.h"
 #import "AppKit/NSViewController.h"
+
+@interface NSTabView (GSCenteredTabStrip)
+- (BOOL) _gsUsesCenteredTabStrip;
+@end
 
 @implementation NSTabViewItem
 
@@ -245,7 +250,23 @@
     labelRect.origin.y = tabRect.origin.y + ((tabRect.size.height - size.height) / 2);
     labelRect.size.height = size.height;
 
-    [string drawInRect: labelRect withAttributes: attr];
+    if (shouldTruncateLabel && size.width > NSWidth(labelRect)
+        && [_tabview tabViewType] == NSTopTabsBezelBorder
+        && [_tabview respondsToSelector: @selector(_gsUsesCenteredTabStrip)]
+        && [_tabview _gsUsesCenteredTabStrip])
+      {
+        NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+        NSMutableDictionary *truncated = [attr mutableCopy];
+        [style setLineBreakMode: NSLineBreakByTruncatingTail];
+        [truncated setObject: style forKey: NSParagraphStyleAttributeName];
+        [string drawInRect: labelRect withAttributes: truncated];
+        RELEASE(truncated);
+        RELEASE(style);
+      }
+    else
+      {
+        [string drawInRect: labelRect withAttributes: attr];
+      }
   }
   RELEASE(attr);
 }
@@ -320,6 +341,11 @@
 - (NSRect) _tabRect
 {
   return _rect;
+}
+
+- (void) _setTabRect: (NSRect)rect
+{
+  _rect = NSIntersectionRect(rect, [_tabview visibleRect]);
 }
 
 - (void) _setTabState: (NSTabState)tabState
