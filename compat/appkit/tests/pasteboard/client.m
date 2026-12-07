@@ -12,7 +12,8 @@ static NSString* const service = @"GNUstepGSPasteboardServer";
 typedef struct
 {
     atomic_bool finished;
-    double registeredAt;
+    double lastAbsentFrom;
+    double firstPresentBy;
 } Registration;
 
 static double monotonicTime(void)
@@ -33,11 +34,13 @@ static void* observeRegistration(void* argument)
             @autoreleasepool
             {
                 bool finalLookup = atomic_load(&registration->finished);
+                double lookupStart = monotonicTime();
                 if ([names portForName:service] != nil)
                 {
-                    registration->registeredAt = monotonicTime();
+                    registration->firstPresentBy = monotonicTime();
                     break;
                 }
+                registration->lastAbsentFrom = lookupStart;
                 if (finalLookup)
                 {
                     break;
@@ -55,13 +58,14 @@ int main(void)
     {
         logic_compat_appkit_prepare();
         NSPortNameServer* names = [NSPortNameServer systemDefaultPortNameServer];
+        Registration registration = {
+            .finished = false, .lastAbsentFrom = monotonicTime(), .firstPresentBy = -1.0};
         if ([names portForName:service] != nil)
         {
             NSLog(@"Expected an empty pasteboard service namespace");
             return 1;
         }
 
-        Registration registration = {.finished = false, .registeredAt = -1.0};
         pthread_t observer;
         if (pthread_create(&observer, NULL, observeRegistration, &registration) != 0)
         {
@@ -72,15 +76,23 @@ int main(void)
         double completedAt = monotonicTime();
         atomic_store(&registration.finished, true);
         pthread_join(observer, NULL);
-        if (!board || registration.registeredAt < 0.0)
+        if (!board || registration.firstPresentBy < 0.0)
         {
             NSLog(@"Cold pasteboard lookup did not produce a registered server");
             return 1;
         }
-        double delay = completedAt - registration.registeredAt;
-        if (delay >= 3.0)
+        double minimumDelay = completedAt - registration.firstPresentBy;
+        double maximumDelay = completedAt - registration.lastAbsentFrom;
+        if (minimumDelay >= 3.0)
         {
-            NSLog(@"Pasteboard lookup returned %.3f s after gpbs registered", delay);
+            NSLog(@"Pasteboard lookup returned at least %.3f s after gpbs registered",
+                  minimumDelay);
+            return 1;
+        }
+        if (maximumDelay >= 3.0)
+        {
+            NSLog(@"Inconclusive registration timing: delay could have been as long as %.3f s",
+                  maximumDelay);
             return 1;
         }
         [board declareTypes:@[ NSStringPboardType ] owner:nil];
