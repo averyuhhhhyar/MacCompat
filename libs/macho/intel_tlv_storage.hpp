@@ -24,8 +24,9 @@ class IntelTlvStorage
 
     // The caller must finish using the address before thread exit or image destruction.
     // Once the thread's exit hook has run with no TLV to retire, storage comes from a fixed
-    // native arena of 4096 bytes and 8 images per thread; exceeding it aborts, as does access
-    // after TLV was retired. If a thread's first access comes from another native destructor
+    // native arena per thread: 8 images whose prefixes, templates and alignment padding fit in
+    // 4096 bytes laid out from a page boundary. Exceeding it aborts, as does access after TLV
+    // was retired. If a thread's first access comes from another native destructor
     // after this hook's slot on the final pass, its blocks last until their image is destroyed
     // and its block index until process exit.
     [[nodiscard]] void* address(usize offset) noexcept;

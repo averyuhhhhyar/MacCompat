@@ -155,21 +155,26 @@ int run_late_scenario(bool worker, int first)
     ::pthread_exit(nullptr);
 }
 
-// Mirrors LateStorage in intel_tlv_storage.cpp: 4096 pointer-aligned bytes for at most 8 images.
+// Mirrors LateStorage in intel_tlv_storage.cpp: at most 8 images in 4096 bytes laid out from
+// a page boundary. Each image's prefix and inter-image padding count against the budget.
+usize fill_alignment = 1;
+usize fill_prefix = 0;
 std::vector<usize> fill_sizes;
 std::array<std::optional<IntelTlvStorage>, 16> fill_images;
 bool filled = false;
 
 void fill_pass(void*)
 {
-    static constexpr std::array<std::byte, 8192> zeros{};
+    alignas(4096) static constexpr std::array<std::byte, 3 * 4096> zeros{};
     require(observer_calls == 1);
     uptr end = 0;
     for (usize index = 0; index < fill_sizes.size(); ++index)
     {
         const usize size = fill_sizes[index];
-        auto& late = fill_images[index].emplace(std::span(zeros).first(size), 1);
+        auto& late =
+            fill_images[index].emplace(std::span(zeros).subspan(fill_prefix, size), fill_alignment);
         auto* base = static_cast<std::byte*>(late.address(0));
+        require(reinterpret_cast<uptr>(base) % fill_alignment == fill_prefix);
         require(reinterpret_cast<uptr>(base) >= end && late.address(size - 1) == base + size - 1);
         base[size - 1] = std::byte{1};
         end = reinterpret_cast<uptr>(base) + size;
@@ -177,9 +182,11 @@ void fill_pass(void*)
     filled = true;
 }
 
-int run_fill_scenario(std::span<char*> sizes)
+int run_fill_scenario(std::span<char*> layout)
 {
-    for (const char* size : sizes)
+    fill_alignment = std::strtoul(layout[0], nullptr, 10);
+    fill_prefix = std::strtoul(layout[1], nullptr, 10);
+    for (const char* size : layout.subspan(2))
     {
         fill_sizes.push_back(std::strtoul(size, nullptr, 10));
     }
@@ -220,16 +227,35 @@ TEST(IntelTlvFinalPassDeathTest, WorkerThreadKeepsLateStorageAcrossPasses)
 
 TEST(IntelTlvFinalPassDeathTest, ArenaHoldsExactlyItsByteCapacity)
 {
-    EXPECT_EXIT(run_scenario({"fill", "4096"}), ::testing::ExitedWithCode(EXIT_SUCCESS), "");
-    EXPECT_EXIT(run_scenario({"fill", "4096", "1"}), ::testing::KilledBySignal(SIGABRT), "");
-    EXPECT_EXIT(run_scenario({"fill", "4097"}), ::testing::KilledBySignal(SIGABRT), "");
+    EXPECT_EXIT(run_scenario({"fill", "1", "0", "4096"}), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "");
+    EXPECT_EXIT(run_scenario({"fill", "1", "0", "4096", "1"}), ::testing::KilledBySignal(SIGABRT),
+                "");
+    EXPECT_EXIT(run_scenario({"fill", "1", "0", "4097"}), ::testing::KilledBySignal(SIGABRT), "");
+}
+
+TEST(IntelTlvFinalPassDeathTest, ArenaCapacityDoesNotDependOnAlignmentOrItsOwnAddress)
+{
+    EXPECT_EXIT(run_scenario({"fill", "4096", "0", "4096"}),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+    EXPECT_EXIT(run_scenario({"fill", "4096", "1", "4095"}),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+    EXPECT_EXIT(run_scenario({"fill", "4096", "4095", "1"}),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+    EXPECT_EXIT(run_scenario({"fill", "4096", "1", "4096"}), ::testing::KilledBySignal(SIGABRT),
+                "");
+    // The second image's base must again be one byte past a 64-byte boundary: 4033 fits.
+    EXPECT_EXIT(run_scenario({"fill", "64", "1", "4032", "1"}),
+                ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+    EXPECT_EXIT(run_scenario({"fill", "64", "1", "4033", "1"}), ::testing::KilledBySignal(SIGABRT),
+                "");
 }
 
 TEST(IntelTlvFinalPassDeathTest, ArenaHoldsExactlyItsImageCapacity)
 {
-    EXPECT_EXIT(run_scenario({"fill", "1", "1", "1", "1", "1", "1", "1", "1"}),
+    EXPECT_EXIT(run_scenario({"fill", "1", "0", "1", "1", "1", "1", "1", "1", "1", "1"}),
                 ::testing::ExitedWithCode(EXIT_SUCCESS), "");
-    EXPECT_EXIT(run_scenario({"fill", "1", "1", "1", "1", "1", "1", "1", "1", "1"}),
+    EXPECT_EXIT(run_scenario({"fill", "1", "0", "1", "1", "1", "1", "1", "1", "1", "1", "1"}),
                 ::testing::KilledBySignal(SIGABRT), "");
 }
 
@@ -244,7 +270,7 @@ int main(int argc, char** argv)
     {
         return run_late_scenario(arguments[2] == "worker"sv, std::atoi(arguments[3]));
     }
-    if (argc > 2 && arguments[1] == "fill"sv)
+    if (argc > 4 && arguments[1] == "fill"sv)
     {
         return run_fill_scenario(arguments.subspan(2));
     }

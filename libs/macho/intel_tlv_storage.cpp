@@ -49,7 +49,12 @@ struct LateStorage
         usize base;
     };
 
-    std::array<std::byte, 4096> bytes;
+    static constexpr usize capacity = 4096;
+    static constexpr usize max_alignment = 4096;
+
+    // The budget starts at the first page boundary, so layout does not depend on where
+    // the native TLS block happens to sit.
+    std::array<std::byte, capacity + max_alignment - 1> bytes;
     std::array<Entry, 8> images;
     usize used;
     usize count;
@@ -57,25 +62,28 @@ struct LateStorage
     std::byte* base(u64 id, usize alignment, usize prefix,
                     std::span<const std::byte> source) noexcept
     {
+        auto* origin = bytes.data() + (-reinterpret_cast<uptr>(bytes.data()) & (max_alignment - 1));
         for (const auto& entry : std::span(images).first(count))
         {
             if (entry.image_id == id)
             {
-                return bytes.data() + entry.base;
+                return origin + entry.base;
             }
         }
-        const usize padding =
-            (prefix - reinterpret_cast<uptr>(bytes.data() + used)) & (alignment - 1);
-        const usize remaining = bytes.size() - used;
-        if (count == images.size() || padding > remaining || source.size() > remaining - padding)
+        if (alignment > max_alignment || count == images.size())
+        {
+            std::abort();
+        }
+        const usize padding = (prefix - used) & (alignment - 1);
+        const usize remaining = capacity - used;
+        if (padding > remaining || source.size() > remaining - padding)
         {
             std::abort();
         }
         const usize start = used + padding;
         used = start + source.size();
         images[count++] = {id, start};
-        return static_cast<std::byte*>(
-            std::memcpy(bytes.data() + start, source.data(), source.size()));
+        return static_cast<std::byte*>(std::memcpy(origin + start, source.data(), source.size()));
     }
 };
 constinit thread_local LateStorage late_storage{};
