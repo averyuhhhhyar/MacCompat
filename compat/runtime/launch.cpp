@@ -5,6 +5,7 @@
 #include "host_images_internal.hpp"
 #include "pthread_keys.hpp"
 
+#include <logic_compat/darwin/locale.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/exception_frames.hpp>
@@ -377,6 +378,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         }
         log_warn("guest exception frames unavailable: {}", installed.error().message);
     }
+    const darwin::LocaleScope locales;
     prepare_guest_process(argc, argv);
     // Guest deallocators can still consult envp and apple while the pool drains.
     const char* empty[] = {nullptr};

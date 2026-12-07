@@ -12,6 +12,7 @@
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
 #include <logic_compat/darwin/io.hpp>
+#include <logic_compat/darwin/locale.hpp>
 #include <logic_compat/darwin/math.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/darwin/pthread.hpp>
@@ -494,6 +495,11 @@ struct Tables
         system.push_back(function("_exit", &guest_exit));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
         system.push_back(function("___assert_rtn", &logic_compat_darwin_assert_rtn));
+        system.push_back(function("_newlocale", &darwin::create_locale));
+        system.push_back(function("_freelocale", &darwin::free_locale));
+        system.push_back(function("____mb_cur_max_l", &darwin::multibyte_max_length));
+        system.push_back(function("____tolower_l", &darwin::lowercase_rune));
+        system.push_back(function("____toupper_l", &darwin::uppercase_rune));
         system.push_back({"__DefaultRuneLocale",
                           reinterpret_cast<uptr>(&darwin::default_rune_locale),
                           sizeof(darwin::default_rune_locale)});

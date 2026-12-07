@@ -117,6 +117,7 @@ add_runtime_fixture(libsystem.syslog syslog/run.sh "$<TARGET_FILE:syslog-capture
 add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
 add_runtime_fixture(libsystem.dlopen-noload dlopen-noload/run.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)
+add_runtime_fixture(libsystem.ctype-locale ctype-locale/run.sh)
 add_runtime_fixture(security.fixture run_security_fixture.sh)
 add_runtime_fixture(service-management.fixture run_service_management_fixture.sh)
 add_runtime_fixture(libsystem.dispatch run_dispatch_fixture.sh)
