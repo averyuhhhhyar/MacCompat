@@ -43,6 +43,7 @@ static BOOL supported_instance_methods(Class native, Class root)
 			Method method = method_at_index(list, i);
 			const char *name = sel_getName(method->selector);
 			const char *type = method->types;
+			if (strcmp(name, ".cxx_construct") == 0) { return NO; }
 			BOOL init = strcmp(name, "init") == 0;
 			BOOL destruct = strcmp(name, ".cxx_destruct") == 0;
 			if (!init && !destruct && declares_selector(root, name)) { return NO; }

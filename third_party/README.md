@@ -115,7 +115,8 @@ and explicit Class conversion for trusted native callers. `class.h` and
 the instance receiver. `runtime.c` installs the guest isa before construction
 and guards class/isa mutation; `arc.mm` uses native flags for ownership and
 weak references; `associate.m` rejects hidden-class installation on mixed
-instances. In `class_table.c`, name lookup and native class enumeration use
+instances, including for `@synchronized`. The registration subset rejects
+`.cxx_construct`. In `class_table.c`, name lookup and native class enumeration use
 the registrar's recursive lock in opt-in builds. The name reader releases
 the lock before `objc_getClass` invokes the miss hook. The option adds no
 Darwin exports. The native contract and lifetime

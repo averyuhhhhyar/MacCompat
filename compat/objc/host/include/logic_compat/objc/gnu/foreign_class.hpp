@@ -10,8 +10,10 @@
 // exit, including after an error later in launch. Borrowed images do not meet
 // this contract. Success publishes one final pair per process, irreversibly:
 // native Class inputs/results are GNU handles. Only the instance isa is foreign.
-// No class methods, indexed allocation, custom RR/forwarding or general object
-// returns: native-callable instance IMPs take scalar user arguments and return
+// No class methods, indexed allocation, .cxx_construct, custom RR/forwarding
+// or general object returns. Associations and @synchronized(instance) require
+// installing a hidden class; creating either aborts rather than replacing the isa.
+// Native-callable instance IMPs take scalar user arguments and return
 // scalars/void, except -init, which must return the initialized instance or nil.
 extern "C"
 {

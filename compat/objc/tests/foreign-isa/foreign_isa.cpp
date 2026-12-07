@@ -333,6 +333,16 @@ TEST(ForeignIsa, RejectsReplacingAnInstanceIsaOrInstallingAHiddenClass)
             objc_setAssociatedObject(obj, &guest, obj, OBJC_ASSOCIATION_ASSIGN);
         },
         ::testing::KilledBySignal(SIGABRT), "");
+    EXPECT_EXIT(
+        {
+            const auto obj = objc_alloc_init(registered());
+            if (objc_sync_exit(obj) == 0 || raw_isa(obj) != n)
+            {
+                std::_Exit(1);
+            }
+            objc_sync_enter(obj);
+        },
+        ::testing::KilledBySignal(SIGABRT), "");
 }
 
 TEST(ForeignIsa, RejectsUnpreparedPairsAndUnsupportedMethodBoundariesBeforePublication)
@@ -349,6 +359,17 @@ TEST(ForeignIsa, RejectsUnpreparedPairsAndUnsupportedMethodBoundariesBeforePubli
             const auto cls = prepare();
             EXPECT_TRUE(class_addMethod(cls, sel_registerName("guestType"),
                                         implementation(return_type), "#@:"));
+            EXPECT_FALSE(maccompat_register_foreign(cls, n, nm));
+            EXPECT_EQ(lookup_class(name), nullptr);
+            EXPECT_EQ(maccompat_native_class(n), nullptr);
+            std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "");
+    EXPECT_EXIT(
+        {
+            const auto cls = prepare();
+            EXPECT_TRUE(class_addMethod(cls, sel_registerName(".cxx_construct"),
+                                        implementation(set_number), "v@:i"));
             EXPECT_FALSE(maccompat_register_foreign(cls, n, nm));
             EXPECT_EQ(lookup_class(name), nullptr);
             EXPECT_EQ(maccompat_native_class(n), nullptr);
