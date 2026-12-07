@@ -409,6 +409,9 @@ for tool in llvm-objdump obj2yaml; do
 done
 ORACLE_SDK_BIN="$fake/sdk/bin" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
     "$inspector" "$fake/sdk/bin/llvm-objdump" "$scratch/equal"
+relative_sdk=$("$python" -c 'import os, sys; print(os.path.relpath(sys.argv[1]))' "$fake/sdk/bin")
+PATH="$relative_sdk:$PATH" ORACLE_SDK_BIN="$(pwd -P)/$relative_sdk" \
+    "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" llvm-objdump "$scratch/equal"
 
 prefix=x86_64-linux-gnu
 cp "$fake/libexec/llvm" "$fake/llvm-21/$prefix-llvm-objdump-21"

@@ -136,7 +136,9 @@ def llvm_launcher(objdump):
     executable = shutil.which(objdump)
     if executable is None:
         sys.exit(f"cannot find {objdump}")
-    return executable
+    if os.path.isabs(executable):
+        return executable
+    return os.path.join(os.getcwd(), executable)
 
 
 def llvm_companion(objdump, companion):
