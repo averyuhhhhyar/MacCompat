@@ -39,6 +39,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <limits>
 #include <optional>
 
@@ -190,6 +191,8 @@ void darwin_memset_pattern16(void* destination, const void* pattern, std::size_t
 void append_shared_c_library(std::vector<macho::HostSymbol>& system)
 {
     using Size = std::size_t;
+    static_assert(std::numeric_limits<wchar_t>::is_signed && sizeof(wchar_t) == 4 &&
+                  alignof(wchar_t) == 4);
     system.insert(
         system.end(),
         {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
@@ -200,6 +203,9 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("___bzero", &darwin_bzero),
          function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
          function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
+         function("_wmemchr",
+                  static_cast<const wchar_t* (*)(const wchar_t*, wchar_t, Size)>(&std::wmemchr)),
+         function("_wmemcmp", &std::wmemcmp),
          function("_strlen", static_cast<Size (*)(const char*)>(&std::strlen)),
          function("_strcmp", static_cast<int (*)(const char*, const char*)>(&std::strcmp)),
          function("_strncmp", static_cast<int (*)(const char*, const char*, Size)>(&std::strncmp)),
