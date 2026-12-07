@@ -132,9 +132,18 @@ def lazy_pointer(ranges, segment, section, address, path):
     return False
 
 
+def llvm_launcher(objdump):
+    executable = shutil.which(objdump)
+    if executable is None:
+        sys.exit(f"cannot find {objdump}")
+    directory, name = os.path.split(executable)
+    return os.path.join(os.path.realpath(directory or "."), name)
+
+
 def llvm_companion(objdump, companion):
-    launcher_dir, launcher = os.path.split(os.path.abspath(objdump))
-    target_dir, target = os.path.split(os.path.realpath(objdump))
+    executable = llvm_launcher(objdump)
+    launcher_dir, launcher = os.path.split(executable)
+    target_dir, target = os.path.split(os.path.realpath(executable))
     if "llvm-objdump" not in target:
         target = launcher  # A multicall executable gets the tool name from its launcher.
     missing = []
@@ -242,10 +251,7 @@ def decoded(inspect, path):
 
 
 def reference(objdump, path):
-    executable = shutil.which(objdump)
-    if not executable:
-        sys.exit(f"{path}: cannot find {objdump}")
-    objdump = os.path.abspath(executable)
+    objdump = llvm_launcher(objdump)
     headers = run(objdump, "--macho", "--arch=x86_64", "--private-headers", path)
     base = int(re.search(r"segname __TEXT\n\s+vmaddr (0x[0-9a-f]+)", headers)[1], 16)
     tables = run(

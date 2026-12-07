@@ -13,6 +13,7 @@ python=$5
 objdump=$(command -v "$6")
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
+scratch=$(cd "$scratch" && pwd -P)
 trap 'rm -rf -- "$scratch"' EXIT
 images=$scratch/images
 stubs=$scratch/stubs
@@ -386,10 +387,15 @@ PATH="$fake/alias:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-
 for tool in llvm-objdump obj2yaml llvm-nm; do
     ln -s ../libexec/llvm "$fake/bin/$tool"
 done
-objdump=$fake/bin/llvm-objdump
-test "$(llvm_companion llvm-nm)" = "$fake/bin/llvm-nm"
+objdump=llvm-objdump
+test "$(PATH="$fake/bin:$PATH" llvm_companion llvm-nm)" = "$fake/bin/llvm-nm"
 PATH="$fake/bin:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
     "$inspector" llvm-objdump "$scratch/equal"
+mkdir "$fake/work" "$fake/release"
+ln -s ../release "$fake/work/current"
+objdump=$fake/work/current/../bin/llvm-objdump
+test "$(llvm_companion llvm-nm)" = "$fake/bin/llvm-nm"
+"$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal"
 
 prefix=x86_64-linux-gnu
 cp "$fake/libexec/llvm" "$fake/llvm-21/$prefix-llvm-objdump-21"
