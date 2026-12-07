@@ -129,6 +129,26 @@ PRIVATE void objc_compute_ivar_offsets(Class class)
 // Public API functions
 ////////////////////////////////////////////////////////////////////////////////
 
+Ivar maccompat_kvcIvarAtOffset(Class cls, ptrdiff_t offset)
+{
+	for (; cls != Nil; cls = class_getSuperclass(cls))
+	{
+		if (!objc_test_class_flag(cls, objc_class_flag_user_created) || !cls->ivars)
+		{
+			continue;
+		}
+		for (int i = 0; i < cls->ivars->count; i++)
+		{
+			Ivar field = ivar_at_index(cls->ivars, i);
+			if ((field->flags & ivar_maccompat_kvc) && ivar_getOffset(field) == offset)
+			{
+				return field;
+			}
+		}
+	}
+	return NULL;
+}
+
 void object_setIvar(id object, Ivar ivar, id value)
 {
 	id *addr = (id*)((char*)object + ivar_getOffset(ivar));

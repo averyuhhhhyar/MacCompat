@@ -78,7 +78,10 @@ if(LOGIC_GNUSTEP)
         COMMAND ${CMAKE_COMMAND} -E true
         DEPENDEES configure
         DEPENDERS build
-        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/runtime.c")
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/runtime.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/ivar.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/ivar.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/objc/runtime.h")
 
     set(gnustep_dispatch "${gnustep_prefix}/lib/libdispatch.so")
     set(dispatch_sanitizer "")
@@ -175,6 +178,7 @@ if(LOGIC_GNUSTEP)
         BUILD_BYPRODUCTS "${gnustep_base}")
 
     set(gnustep_base_patched_sources
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSKeyValueCoding+Caching.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSKVOSupport.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSThread.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSURLSession.m"
@@ -185,6 +189,7 @@ if(LOGIC_GNUSTEP)
         DEPENDERS build
         DEPENDS ${gnustep_base_patched_sources})
     set(gnustep_base_patched_additions
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/Additions/GSObjCRuntime.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/Additions/GSStandaloneXMLParser.m")
     ExternalProject_Add_Step(vendored_gnustep_base copy_patched_additions
         COMMAND ${CMAKE_COMMAND} -E copy_if_different ${gnustep_base_patched_additions}

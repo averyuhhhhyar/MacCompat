@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ivar_ownership.hpp"
 #include "runtime_internal.hpp"
 
 #include <algorithm>
@@ -169,6 +170,31 @@ class ImageView
             }
         }
         return nullptr;
+    }
+
+    [[nodiscard]] Staged<std::span<const std::uint8_t>> layout(std::uintptr_t address,
+                                                               std::uint32_t instance_size) const
+    {
+        if (address == 0)
+        {
+            return std::span<const std::uint8_t>{};
+        }
+        for (const auto& range : ranges_)
+        {
+            if ((range.protection & vm_read) != 0 && address >= range.begin && address < range.end)
+            {
+                // Each nonzero byte consumes at least one pointer-sized word.
+                const auto limit =
+                    std::min<std::size_t>(range.end - address, instance_size / sizeof(void*) + 1);
+                const auto* bytes = reinterpret_cast<const std::uint8_t*>(address);
+                if (const auto* end =
+                        static_cast<const std::uint8_t*>(std::memchr(bytes, 0, limit)))
+                {
+                    return std::span(bytes, end + 1);
+                }
+            }
+        }
+        return malformed("invalid or unterminated Objective-C ivar layout");
     }
 
     // A section's contents as host pointers, or an empty span if absent.
@@ -441,6 +467,15 @@ Staged<detail::StagedImage> stage(const ImageView& view)
         LOGIC_TRY(instance_methods, methods(view, ro->base_methods));
         LOGIC_TRY(class_methods, methods(view, meta_ro->base_methods));
         LOGIC_TRY(instance_variables, ivars(view, ro->ivars));
+        LOGIC_TRY(strong, view.layout(ro->ivar_layout, ro->instance_size));
+        LOGIC_TRY(weak, view.layout(ro->weak_ivar_layout, ro->instance_size));
+        if (const auto result = detail::stage_ivar_ownership(
+                ro->flags, ro->instance_start, ro->instance_size, *strong, *weak, *instance_methods,
+                *instance_variables);
+            !result)
+        {
+            return unsupported("class " + std::string(name) + ": " + std::string(result.error()));
+        }
         LOGIC_TRY(adopted, protocol_names(view, ro->base_protocols));
         classes.push_back({cls, meta, name, ro->instance_start, ro->instance_size,
                            std::move(*instance_methods), std::move(*class_methods),

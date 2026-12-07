@@ -72,6 +72,15 @@ four GNUstep revisions in the table are the commits referenced by the upstream r
 Local MIT patch: `libobjc2/runtime.c` records the supplied size and log2 alignment in
 `class_addIvar` and initializes all other flag bits to zero. The API takes no ownership
 qualifier. Upstream `d0b8a0401d030a23e1ca1218290b83b9ba892ed6` still has the v2.3 code.
+The adapter uses the pinned `ivar.h` ownership setter before class registration.
+Its alignment shift is an enum constant so that the header's alignment mask is
+an integer constant expression in C under GCC (same value and layout). Bit 9 of an
+ivar's flags marks a translated ARC object slot for Foundation. The host-only
+`maccompat_kvcIvarAtOffset` in `libobjc2/ivar.c` returns such a field, if any.
+The direct object branches in GNUstep Base's `Source/Additions/GSObjCRuntime.m`
+and the getter-slot construction in `Source/NSKeyValueCoding+Caching.m` (both
+LGPL-2.1-or-later) then use the runtime's ownership-aware get/set operations.
+Ordinary native ivars keep the existing KVC paths.
 
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects

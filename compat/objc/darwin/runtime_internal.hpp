@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "../ivar_ownership.h"
+
 #include <logic_compat/objc/darwin.hpp>
 
 #include <string>
@@ -32,6 +34,7 @@ struct IvarRecord
     // Empty when the compiler emitted none.
     const char* name;
     const char* type;
+    logic_ivar_ownership ownership = logic_ivar_unqualified;
 };
 
 struct StagedProtocol

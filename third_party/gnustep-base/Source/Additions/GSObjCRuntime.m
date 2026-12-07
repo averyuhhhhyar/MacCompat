@@ -1030,6 +1030,13 @@ GSObjCGetVal(NSObject *self, const char *key, SEL sel,
 
 	      if (sel == 0)
 		{
+#ifdef MACCOMPAT_HAS_IVAR_KVC
+		  Ivar ivar = maccompat_kvcIvarAtOffset(object_getClass(self), offset);
+		  if (ivar != NULL)
+		    {
+		      return object_getIvar(self, ivar);
+		    }
+#endif
 		  v = *(id *)((char *)self + offset);
 		}
 	      else
@@ -1496,6 +1503,14 @@ GSObjCSetVal(NSObject *self, const char *key, id val, SEL sel,
 		{
 		  id *ptr = (id *)((char *)self + offset);
 
+#ifdef MACCOMPAT_HAS_IVAR_KVC
+		  Ivar ivar = maccompat_kvcIvarAtOffset(object_getClass(self), offset);
+		  if (ivar != NULL)
+		    {
+		      object_setIvar(self, ivar, v);
+		      break;
+		    }
+#endif
 		  ASSIGN(*ptr, v);
 		}
 	      else

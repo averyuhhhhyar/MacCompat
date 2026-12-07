@@ -49,6 +49,7 @@ struct _KVCCacheSlot
   union
   {
     IMP      imp;
+    Ivar     ivar;
     intptr_t offset;
     // Just for readability when checking for emptyness
     intptr_t contents;
@@ -220,8 +221,16 @@ _getBoxedStructForIvar(struct _KVCCacheSlot *slot, id obj)
 
 #pragma clang diagnostic pop
 
+#ifdef MACCOMPAT_HAS_IVAR_KVC
+static id
+_getManagedIvar(struct _KVCCacheSlot *slot, id obj)
+{
+  return object_getIvar(obj, slot->ivar);
+}
+#endif
+
 static struct _KVCCacheSlot
-_getBoxedBlockForIVar(NSString *key, Ivar ivar)
+_getBoxedBlockForIVar(Class cls, NSString *key, Ivar ivar)
 {
   const char          *encoding = ivar_getTypeEncoding(ivar);
   struct _KVCCacheSlot slot = {};
@@ -237,6 +246,16 @@ _getBoxedBlockForIVar(NSString *key, Ivar ivar)
   // Get the current objc_method_cache_version as we do not explicitly
   // request a new slot when looking up ivars.
   slot.version = objc_method_cache_version;
+
+#ifdef MACCOMPAT_HAS_IVAR_KVC
+  if ((encoding[0] == '@' || encoding[0] == '#')
+      && maccompat_kvcIvarAtOffset(cls, slot.offset) == ivar)
+    {
+      slot.ivar = ivar;
+      slot.get = _getManagedIvar;
+      return slot;
+    }
+#endif
 
   switch (encoding[0])
     {
@@ -558,7 +577,7 @@ ValueForKeyLookup(Class cls, NSObject *self, NSString *boxedKey,
       Ivar ivar = class_getInstanceVariable(cls, name);
       if (ivar != NULL)
         { // _key
-          return _getBoxedBlockForIVar(boxedKey, ivar);
+          return _getBoxedBlockForIVar(cls, boxedKey, ivar);
         }
 
       // 4.2 Check if the _is<Key> ivar exists
@@ -570,7 +589,7 @@ ValueForKeyLookup(Class cls, NSObject *self, NSString *boxedKey,
       ivar = class_getInstanceVariable(cls, name);
       if (ivar != NULL)
         {
-          return _getBoxedBlockForIVar(boxedKey, ivar);
+          return _getBoxedBlockForIVar(cls, boxedKey, ivar);
         }
 
       // 4.3 Check if the <key> ivar exists
@@ -579,7 +598,7 @@ ValueForKeyLookup(Class cls, NSObject *self, NSString *boxedKey,
       ivar = class_getInstanceVariable(cls, name);
       if (ivar != NULL)
         {
-          return _getBoxedBlockForIVar(boxedKey, ivar);
+          return _getBoxedBlockForIVar(cls, boxedKey, ivar);
         }
 
       // 4.4 Check if the is<Key> ivar exists
@@ -588,7 +607,7 @@ ValueForKeyLookup(Class cls, NSObject *self, NSString *boxedKey,
       ivar = class_getInstanceVariable(cls, name);
       if (ivar != NULL)
         {
-          return _getBoxedBlockForIVar(boxedKey, ivar);
+          return _getBoxedBlockForIVar(cls, boxedKey, ivar);
         }
     }
 

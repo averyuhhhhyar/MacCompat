@@ -155,6 +155,11 @@ add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
     "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
 add_runtime_fixture(objc.typed-exception typed-exception/run.sh "$<TARGET_FILE:macho-inspect>")
 add_runtime_fixture(objc.root-autorelease root-autorelease/run.sh "$<TARGET_FILE:logic_gnustep_objc>")
+add_executable(ivar-ownership-fixture-test fixtures/ivar-ownership/fixture_test.cpp)
+target_link_libraries(ivar-ownership-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime MacCompat::objc MacCompat::objc_host GTest::gtest_main)
+add_runtime_fixture(objc.ivar-ownership ivar-ownership/run.sh "$<TARGET_FILE:ivar-ownership-fixture-test>"
+    "$<BOOL:${LOGIC_GNUSTEP_GUI}>")
 add_runtime_fixture(libsystem.file-status file-status/run.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
