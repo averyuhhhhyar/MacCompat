@@ -121,7 +121,9 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
         sources->images.push_back({digest, image.slice_size});
         if (!sources->has_weak_writes)
         {
-            sources->has_weak_writes = detail::has_classic_weak_writes(source->slice.view(), image);
+            sources->has_weak_writes =
+                detail::has_classic_weak_writes(source->slice.view(), image) ||
+                detail::has_chained_weak_lookups(source->slice.view(), image);
         }
     }
     return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
