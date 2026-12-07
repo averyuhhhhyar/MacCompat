@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <span>
 #include <utility>
 
@@ -16,6 +17,7 @@ namespace
 using Bytes = std::span<const std::byte>;
 constexpr std::size_t max_name_length = 4096;
 constexpr std::size_t max_walk_bytes = 4 * 1024 * 1024;
+constexpr std::size_t max_listed_name_bytes = 64 * 1024 * 1024;
 
 std::optional<std::uint64_t> take_uleb(Bytes& bytes)
 {
@@ -117,6 +119,78 @@ std::expected<Export, ParseError> decode_terminal(Bytes terminal, std::string_vi
     return result;
 }
 
+struct Edge
+{
+    std::string_view label;
+    std::size_t child;
+};
+
+struct Node
+{
+    Bytes terminal;
+    std::size_t end;
+};
+
+// ld64 releases that insert exports in address order (609 and 711 do) write a
+// symbol that is a prefix of an earlier one as an empty-label last edge from a
+// non-terminal node to that symbol's terminal. No other use of an empty label
+// is accepted: dyld takes the first matching edge, so later ones are unreachable.
+std::expected<Node, const char*> read_node(Bytes trie, std::size_t offset, std::vector<Edge>& edges)
+{
+    auto node = trie.subspan(offset);
+    const auto terminal_size = take_uleb(node);
+    if (!terminal_size || *terminal_size >= node.size())
+    {
+        return std::unexpected("export terminal or child count exceeds trie");
+    }
+    const auto terminal = node.first(*terminal_size);
+    node = node.subspan(*terminal_size);
+    const auto child_count = std::to_integer<unsigned>(node.front());
+    node = node.subspan(1);
+
+    edges.clear();
+    for (unsigned index = 0; index < child_count; ++index)
+    {
+        const auto label = take_string(node);
+        const auto child = take_uleb(node);
+        if (!label || !child || *child == 0 || *child >= trie.size())
+        {
+            return std::unexpected("invalid export edge label or child offset");
+        }
+        if (label->empty() && (index + 1 != child_count || !terminal.empty()))
+        {
+            return std::unexpected("misplaced empty export edge label");
+        }
+        edges.emplace_back(*label, static_cast<std::size_t>(*child));
+    }
+    const auto end = trie.size() - node.size();
+    if (std::ranges::any_of(edges,
+                            [&](const Edge& edge)
+                            {
+                                return offset <= edge.child && edge.child < end;
+                            }))
+    {
+        return std::unexpected("cyclic or overlapping export nodes");
+    }
+    return Node{terminal, end};
+}
+
+using NodeRange = std::pair<std::size_t, std::size_t>;
+
+std::optional<std::size_t> find_overlap(std::vector<NodeRange>& nodes)
+{
+    std::ranges::sort(nodes);
+    const auto second = std::ranges::adjacent_find(nodes,
+                                                   [](const NodeRange& left, const NodeRange& right)
+                                                   {
+                                                       return right.first < left.second;
+                                                   });
+    return second == nodes.end() ? std::nullopt : std::optional(std::next(second)->first);
+}
+
+// Every step consumes part of the name except an empty edge, which leads from
+// a non-terminal node to a terminal one and so cannot repeat. A cyclic trie
+// therefore ends the walk within twice the name length; it is reported after.
 std::expected<std::optional<Export>, ParseError> walk_trie(Bytes trie, std::string_view symbol,
                                                            std::size_t dependency_count,
                                                            std::uint64_t file_offset)
@@ -128,86 +202,109 @@ std::expected<std::optional<Export>, ParseError> walk_trie(Bytes trie, std::stri
     std::size_t walked_bytes = 0;
     std::size_t offset = 0;
     auto remaining_name = symbol;
-    std::vector<std::pair<std::size_t, std::size_t>> visited;
+    bool after_empty_label = false;
+    std::vector<Edge> edges;
+    std::vector<NodeRange> visited;
+    const auto malformed = [file_offset](std::size_t node_offset, const char* message)
+    {
+        return std::unexpected(
+            ParseError{ErrorCode::malformed, file_offset + node_offset, message});
+    };
     for (;;)
     {
-        const auto malformed = [file_offset, offset](const char* message)
+        const auto node = read_node(trie, offset, edges);
+        if (!node)
         {
-            return std::unexpected(ParseError{ErrorCode::malformed, file_offset + offset, message});
-        };
-        auto node = trie.subspan(offset);
-        const auto terminal_size = take_uleb(node);
-        if (!terminal_size || *terminal_size >= node.size())
-        {
-            return malformed("export terminal or child count exceeds trie");
+            return malformed(offset, node.error());
         }
-        const auto terminal = node.first(*terminal_size);
-        node = node.subspan(*terminal_size);
-        const auto child_count = std::to_integer<unsigned>(node.front());
-        node = node.subspan(1);
-
-        std::optional<std::size_t> next;
-        std::size_t match_length = 0;
-        std::size_t first_forward_child = trie.size();
-        for (unsigned index = 0; index < child_count; ++index)
+        if (after_empty_label && node->terminal.empty())
         {
-            const auto label = take_string(node);
-            const auto child = take_uleb(node);
-            if (!label || label->empty() || !child || *child == 0 || *child >= trie.size())
-            {
-                return malformed("invalid export edge label or child offset");
-            }
-            if (*child >= offset)
-            {
-                first_forward_child =
-                    std::min(first_forward_child, static_cast<std::size_t>(*child));
-            }
-            if (remaining_name.starts_with(*label))
+            return malformed(offset, "misplaced empty export edge label");
+        }
+        const Edge* next = nullptr;
+        for (const auto& edge : edges)
+        {
+            if (!edge.label.empty() && remaining_name.starts_with(edge.label))
             {
                 if (next)
                 {
-                    return malformed("ambiguous export edges");
+                    return malformed(offset, "ambiguous export edges");
                 }
-                next = *child;
-                match_length = label->size();
+                next = &edge;
             }
         }
-
-        const auto node_end = trie.size() - node.size();
-        if (first_forward_child < node_end || std::ranges::any_of(
-                                                  visited,
-                                                  [&](const auto& range)
-                                                  {
-                                                      return offset < range.second &&
-                                                             range.first < node_end;
-                                                  }))
-        {
-            return malformed("cyclic or overlapping export nodes");
-        }
-        if (node_end - offset > max_walk_bytes - walked_bytes)
+        if (node->end - offset > max_walk_bytes - walked_bytes)
         {
             return std::unexpected(ParseError{ErrorCode::unsupported_exports, file_offset + offset,
                                               "export lookup exceeds traversal limit"});
         }
-        walked_bytes += node_end - offset;
-        if (remaining_name.empty() && !terminal.empty())
+        walked_bytes += node->end - offset;
+        visited.emplace_back(offset, node->end);
+
+        const auto found = remaining_name.empty() && !node->terminal.empty();
+        if (!next && !found && !edges.empty() && edges.back().label.empty())
         {
-            auto result = decode_terminal(terminal, symbol, dependency_count,
-                                          file_offset + (terminal.data() - trie.data()));
+            next = &edges.back();
+        }
+        if (found || !next)
+        {
+            if (const auto overlap = find_overlap(visited))
+            {
+                return malformed(*overlap, "cyclic or overlapping export nodes");
+            }
+            if (!found)
+            {
+                return std::nullopt;
+            }
+            auto result = decode_terminal(node->terminal, symbol, dependency_count,
+                                          file_offset + (node->terminal.data() - trie.data()));
             if (!result)
             {
                 return std::unexpected(std::move(result.error()));
             }
             return std::move(*result);
         }
-        if (!next)
-        {
-            return std::nullopt;
-        }
-        visited.emplace_back(offset, node_end);
-        offset = *next;
-        remaining_name.remove_prefix(match_length);
+        after_empty_label = next->label.empty();
+        offset = next->child;
+        remaining_name.remove_prefix(next->label.size());
     }
+}
+
+struct PendingNode
+{
+    std::size_t offset;
+    std::size_t parent_name_size;
+    std::string_view label;
+};
+
+struct ImageTrie
+{
+    Bytes bytes;
+    std::size_t dependency_count;
+    std::uint64_t file_offset;
+};
+
+std::expected<ImageTrie, ParseError> find_trie(const std::vector<std::byte>& bytes)
+{
+    auto image = inspect_bytes(bytes);
+    if (!image)
+    {
+        return std::unexpected(std::move(image.error()));
+    }
+    if (!image->exports_trie)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_exports, image->slice_offset,
+                                          "image has no LC_DYLD_EXPORTS_TRIE"});
+    }
+    const auto [offset, size] = *image->exports_trie;
+    const auto file_offset = image->slice_offset + offset;
+    const auto dependencies = std::ranges::count_if(image->dynamic_libraries,
+                                                    [](const DynamicLibrary& library)
+                                                    {
+                                                        return library.kind != "id";
+                                                    });
+    return ImageTrie{Bytes(bytes).subspan(file_offset, size),
+                     static_cast<std::size_t>(dependencies), file_offset};
 }
 
 } // namespace
@@ -228,28 +325,137 @@ detail::lookup_export_in_trie(Bytes trie, std::string_view symbol, std::size_t d
     return walk_trie(trie, symbol, dependency_count, file_offset);
 }
 
+// Depth first with each node's edges in label order, which yields ascending
+// names. Each trie byte belongs to at most one node, so the work is linear in
+// the trie apart from sorting sibling labels and copying names.
+std::expected<std::vector<NamedExport>, ParseError>
+detail::list_exports_in_trie(Bytes trie, std::size_t dependency_count, std::uint64_t file_offset)
+{
+    std::vector<NamedExport> exports;
+    if (trie.empty())
+    {
+        return exports;
+    }
+    const auto fail = [file_offset](ErrorCode code, std::size_t offset, const char* message)
+    {
+        return std::unexpected(ParseError{code, file_offset + offset, message});
+    };
+    std::vector<bool> claimed(trie.size());
+    const auto claim = [&claimed](std::size_t offset, std::size_t end)
+    {
+        for (; offset < end && !claimed[offset]; ++offset)
+        {
+            claimed[offset] = true;
+        }
+        return offset == end;
+    };
+    std::string name;
+    std::size_t name_bytes = 0;
+    std::vector<Edge> edges;
+    std::vector<Edge> terminal_edges;
+    std::vector<PendingNode> pending{{0, 0, {}}};
+    while (!pending.empty())
+    {
+        const auto [offset, parent_name_size, label] = pending.back();
+        pending.pop_back();
+        if (label.size() > max_name_length - parent_name_size)
+        {
+            return fail(ErrorCode::unsupported_exports, offset, "export name exceeds length limit");
+        }
+        name.resize(parent_name_size);
+        name += label;
+        const auto node = read_node(trie, offset, edges);
+        if (!node)
+        {
+            return fail(ErrorCode::malformed, offset, node.error());
+        }
+        if (!claim(offset, node->end))
+        {
+            return fail(ErrorCode::malformed, offset, "cyclic or overlapping export nodes");
+        }
+        auto terminal = node->terminal;
+        if (!edges.empty() && edges.back().label.empty())
+        {
+            // The empty edge's node carries this name's terminal; its own edges
+            // compete with this node's for the rest of a name.
+            const auto named_offset = edges.back().child;
+            edges.pop_back();
+            const auto named = read_node(trie, named_offset, terminal_edges);
+            if (!named)
+            {
+                return fail(ErrorCode::malformed, named_offset, named.error());
+            }
+            if (named->terminal.empty())
+            {
+                return fail(ErrorCode::malformed, named_offset,
+                            "misplaced empty export edge label");
+            }
+            if (!claim(named_offset, named->end))
+            {
+                return fail(ErrorCode::malformed, named_offset,
+                            "cyclic or overlapping export nodes");
+            }
+            terminal = named->terminal;
+            edges.insert(edges.end(), terminal_edges.begin(), terminal_edges.end());
+        }
+        if (!terminal.empty())
+        {
+            if (name.empty())
+            {
+                return fail(ErrorCode::malformed, offset, "export with an empty name");
+            }
+            if (name.size() > max_listed_name_bytes - name_bytes)
+            {
+                return fail(ErrorCode::unsupported_exports, offset,
+                            "export names exceed listing limit");
+            }
+            name_bytes += name.size();
+            auto symbol = decode_terminal(terminal, name, dependency_count,
+                                          file_offset + (terminal.data() - trie.data()));
+            if (!symbol)
+            {
+                return std::unexpected(std::move(symbol.error()));
+            }
+            exports.emplace_back(name, std::move(*symbol));
+        }
+        std::ranges::sort(edges, std::ranges::greater{}, &Edge::label);
+        if (std::ranges::adjacent_find(edges,
+                                       [](const Edge& longer, const Edge& shorter)
+                                       {
+                                           return longer.label.starts_with(shorter.label);
+                                       }) != edges.end())
+        {
+            return fail(ErrorCode::malformed, offset, "ambiguous export edges");
+        }
+        for (const auto& edge : edges)
+        {
+            pending.emplace_back(edge.child, name.size(), edge.label);
+        }
+    }
+    return exports;
+}
+
 std::expected<std::optional<Export>, ParseError> lookup_export(const std::vector<std::byte>& bytes,
                                                                std::string_view symbol)
 {
-    auto image = inspect_bytes(bytes);
-    if (!image)
+    const auto trie = find_trie(bytes);
+    if (!trie)
     {
-        return std::unexpected(std::move(image.error()));
+        return std::unexpected(trie.error());
     }
-    if (!image->exports_trie)
+    return detail::lookup_export_in_trie(trie->bytes, symbol, trie->dependency_count,
+                                         trie->file_offset);
+}
+
+std::expected<std::vector<NamedExport>, ParseError>
+list_exports(const std::vector<std::byte>& bytes)
+{
+    const auto trie = find_trie(bytes);
+    if (!trie)
     {
-        return std::unexpected(ParseError{ErrorCode::unsupported_exports, image->slice_offset,
-                                          "image has no LC_DYLD_EXPORTS_TRIE"});
+        return std::unexpected(trie.error());
     }
-    const auto [offset, size] = *image->exports_trie;
-    const auto file_offset = image->slice_offset + offset;
-    const auto dependencies = std::ranges::count_if(image->dynamic_libraries,
-                                                    [](const DynamicLibrary& library)
-                                                    {
-                                                        return library.kind != "id";
-                                                    });
-    return detail::lookup_export_in_trie(Bytes(bytes).subspan(file_offset, size), symbol,
-                                         dependencies, file_offset);
+    return detail::list_exports_in_trie(trie->bytes, trie->dependency_count, trie->file_offset);
 }
 
 } // namespace logic_compat::macho

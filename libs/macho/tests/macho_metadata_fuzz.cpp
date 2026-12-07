@@ -10,5 +10,6 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     static_cast<void>(logic_compat::macho::inspect_fixups(bytes));
     static_cast<void>(logic_compat::macho::lookup_export(bytes, "_maccompat_strong_data"));
     static_cast<void>(logic_compat::macho::lookup_export(bytes, "_maccompat_inline_bind"));
+    static_cast<void>(logic_compat::macho::list_exports(bytes));
     return 0;
 }

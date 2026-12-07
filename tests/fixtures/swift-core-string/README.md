@@ -168,10 +168,13 @@ and reverse lookup; the names cannot send Mach messages or control a thread.
 
 After the `_snprintf` import was provided, both unchanged Swift guests exited 1
 while loading `libc++.1.dylib`: `duplicate or overlapping dyld-info fixups`.
-With the [repeated binds](../weak-import/) accepted, both exit 1 with
+With the [repeated binds](../weak-import/) accepted, both exited 1 with
 `libc++.1.dylib: invalid export edge label or child offset`. The first failing
-lookup is libc++'s `__Znam` import from `libc++abi.dylib`: the reader rejects
+lookup was libc++'s `__Znam` import from `libc++abi.dylib`: the reader rejected
 an empty edge in the provider's export trie.
+After the reader accepted [ld64's prefix edges](../export-prefix/), both unchanged
+guests exit 1 at `libc++.1.dylib: missing strong import ___stdinp from host image /usr/lib/libSystem.B.dylib`.
+LLVM's Intel bind table places this ordinary pointer bind in `__DATA,__got`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout

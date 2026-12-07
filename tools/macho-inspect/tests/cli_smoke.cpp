@@ -44,6 +44,40 @@ TEST(MachOInspectorCli, InspectsAThinIntelImage)
     std::filesystem::remove(fixture_path);
 }
 
+TEST(MachOInspectorCli, ListsEachExportOnOneLineIncludingOneBehindAnEmptyEdgeLabel)
+{
+    const auto fixture_path = std::filesystem::temp_directory_path() /
+                              ("logic-compat-cli-exports-" + std::to_string(getpid()) + ".macho");
+    // A header and LC_DYLD_EXPORTS_TRIE naming the 29 bytes at offset 48: the
+    // root with edges "_ab" and "\n", a non-terminal _ab with edges "c" and "",
+    // then _abc, weak _ab and the export named by a newline.
+    const unsigned char image[] = {
+        0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00, 0x00, 0x06,
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x33, 0x00, 0x00, 0x80, 0x10, 0x00, 0x00,
+        0x00, 0x30, 0x00, 0x00, 0x00, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x02, '_',  'a',
+        'b',  0x00, 0x0a, 0x0a, 0x00, 0x19, 0x00, 0x02, 'c',  0x00, 0x11, 0x00, 0x15,
+        0x02, 0x00, 0x30, 0x00, 0x02, 0x04, 0x20, 0x00, 0x02, 0x00, 0x40, 0x00,
+    };
+    {
+        std::ofstream output(fixture_path, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(image), sizeof(image));
+        ASSERT_TRUE(output);
+    }
+
+    const auto path = fixture_path.string();
+    EXPECT_EXIT(
+        {
+            dup2(STDERR_FILENO, STDOUT_FILENO);
+            execl("./macho-inspect", "macho-inspect", "--exports", path.c_str(),
+                  static_cast<char*>(nullptr));
+            std::_Exit(127);
+        },
+        ::testing::ExitedWithCode(EXIT_SUCCESS),
+        "Exports: 3\n  \\\\x0a 0x40\n  _ab 0x20 weak\n  _abc 0x30\n");
+    std::filesystem::remove(fixture_path);
+}
+
 TEST(MachOInspectorCli, ReportsInputErrorsOnStderr)
 {
     const auto missing_path = std::filesystem::temp_directory_path() /
