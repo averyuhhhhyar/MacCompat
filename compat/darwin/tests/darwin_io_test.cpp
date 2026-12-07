@@ -2,16 +2,15 @@
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/process.hpp>
 
+#include "../standard_stream.hpp"
+
 #include <algorithm>
 #include <array>
 #include <atomic>
 #include <barrier>
 #include <cerrno>
-#include <chrono>
 #include <cstdio>
 #include <cstdlib>
-#include <fstream>
-#include <latch>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -370,26 +369,6 @@ auto fill_terminal(int slave) -> usize
     return ::fcntl(slave, F_SETFL, flags) == 0 ? queued : 0;
 }
 
-bool wait_for_blocked_reader(pid_t tid)
-{
-    const auto path = "/proc/self/task/" + std::to_string(tid) + "/status";
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
-    while (std::chrono::steady_clock::now() < deadline)
-    {
-        std::ifstream status(path);
-        std::string line;
-        while (std::getline(status, line))
-        {
-            if (line.starts_with("State:\tS"))
-            {
-                return true;
-            }
-        }
-        std::this_thread::yield();
-    }
-    return false;
-}
-
 TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerminalRead)
 {
     using namespace logic_compat::darwin;
@@ -452,23 +431,15 @@ TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerm
             {
                 std::_Exit(7);
             }
-            std::latch started(1);
-            pid_t reader_tid{};
+            std::atomic_bool contended{};
             std::jthread contender(
                 [&]
                 {
-                    lock_stream(standard_input_pointer);
-                    reader_tid = ::gettid();
-                    started.count_down();
-                    input = get_character(standard_input_pointer);
-                    unlock_stream(standard_input_pointer);
+                    u8 byte{};
+                    auto* in = StandardStream::lookup(standard_input_pointer);
+                    input = in->read(&byte, 1, &contended) == 1 ? byte : EOF;
                 });
-            started.wait();
-            // After signaling, the contender only refills stdin. Hold stdout until it blocks.
-            if (!wait_for_blocked_reader(reader_tid))
-            {
-                std::_Exit(12);
-            }
+            contended.wait(false);
             unlock_stream(out);
             unlock_stream(out);
             char padding[1024];

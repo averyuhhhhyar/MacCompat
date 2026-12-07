@@ -283,7 +283,7 @@ auto StandardStream::write(const void* source, usize bytes) noexcept -> usize
     return accepted;
 }
 
-auto StandardStream::refill() noexcept -> bool
+auto StandardStream::refill(std::atomic_bool* prompt_contention) noexcept -> bool
 {
     if (read_space <= 0)
     {
@@ -303,7 +303,16 @@ auto StandardStream::refill() noexcept -> bool
     {
         // Darwin's terminal refill takes locks in POSIX input-before-output order.
         auto& output = files[1];
-        const std::scoped_lock output_lock(output.mutex());
+        std::unique_lock output_lock(output.mutex(), std::try_to_lock);
+        if (!output_lock)
+        {
+            if (prompt_contention)
+            {
+                prompt_contention->store(true);
+                prompt_contention->notify_one();
+            }
+            output_lock.lock();
+        }
         const auto saved_error = *logic_compat_darwin_error();
         (void)output.flush_output();
         *logic_compat_darwin_error() = saved_error;
@@ -332,12 +341,13 @@ void StandardStream::restore_read_buffer() noexcept
     }
 }
 
-auto StandardStream::read(void* destination, usize size) noexcept -> usize
+auto StandardStream::read(void* destination, usize size,
+                          std::atomic_bool* prompt_contention) noexcept -> usize
 {
     const std::scoped_lock guard(mutex());
     auto* data = static_cast<u8*>(destination);
     usize received = 0;
-    while (received < size && refill())
+    while (received < size && refill(prompt_contention))
     {
         const auto count = std::min(size - received, static_cast<usize>(read_space));
         std::memcpy(data + received, next, count);

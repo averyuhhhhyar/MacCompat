@@ -4,6 +4,7 @@
 #include <logic_compat/types.hpp>
 
 #include <array>
+#include <atomic>
 #include <cstdarg>
 #include <mutex>
 
@@ -45,7 +46,8 @@ struct StandardStream
     auto mutex() noexcept -> std::recursive_mutex&;
     auto close() noexcept -> i32;
     auto flush() noexcept -> i32;
-    auto read(void* data, usize size) noexcept -> usize;
+    auto read(void* data, usize size, std::atomic_bool* prompt_contention = nullptr) noexcept
+        -> usize;
     auto write(const void* data, usize size) noexcept -> usize;
     auto put_back(i32 character) noexcept -> i32;
     auto read_line(char** line, usize* capacity) noexcept -> i64;
@@ -56,7 +58,7 @@ struct StandardStream
   private:
     void prepare_buffer() noexcept;
     void reset_write_space() noexcept;
-    auto refill() noexcept -> bool;
+    auto refill(std::atomic_bool* prompt_contention = nullptr) noexcept -> bool;
     void restore_read_buffer() noexcept;
     auto write_bytes(const u8* data, usize size) noexcept -> usize;
     auto flush_output() noexcept -> i32;
