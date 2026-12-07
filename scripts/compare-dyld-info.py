@@ -240,7 +240,12 @@ def bind_rows(tables):
         elif table == "weak" and (marker := re.fullmatch(r"\s+strong([ \t].*)", line)):
             # LLVM 21 pads "strong" to a fixed column; subsequent spaces belong to the name.
             field = marker[1]
-            symbol = field[14:] if field.startswith(" " * 14) else field.lstrip()
+            if field.startswith(" " * 14):
+                symbol = field[14:]
+            elif field.startswith("\t"):
+                symbol = field[1:]
+            else:
+                symbol = field.lstrip()
             if not symbol:
                 sys.exit("empty strong symbol in LLVM weak bind table")
             yield "strong", symbol, None
