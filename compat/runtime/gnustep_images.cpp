@@ -2,6 +2,7 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "image_queries.hpp"
 #include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
@@ -546,6 +547,8 @@ struct Tables
         system.push_back(function("_dlclose", &guest_dlclose));
         system.push_back(function("_dlerror", &guest_dlerror));
         system.push_back(function("_dlsym", &guest_dlsym));
+        system.push_back(function("_dladdr", &guest_dladdr));
+        system.push_back(function("_getsectiondata", &guest_getsectiondata));
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("___cxa_atexit", &guest_cxa_atexit));
         system.push_back(function("___cxa_finalize", &guest_cxa_finalize));

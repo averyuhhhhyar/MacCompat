@@ -11,6 +11,7 @@
 #include "macho_dependencies_internal.hpp"
 #include "macho_dyld_info_internal.hpp"
 #include "macho_exports_internal.hpp"
+#include "macho_image_queries_internal.hpp"
 #include "macho_initializers_internal.hpp"
 #include "macho_lazy_traps_internal.hpp"
 #include "macho_objc_imports_internal.hpp"
@@ -1812,12 +1813,13 @@ BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                        MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
                        std::vector<BoundObjcDataImport> objc_data_imports,
                        std::vector<HostExports> host_exports,
+                       std::vector<detail::ImageQueries> queries,
                        std::unique_ptr<detail::MissingLazyTraps> lazy_traps) noexcept
     : graph_(std::move(graph)), mappings_(std::move(mappings)),
       inspections_(std::move(inspections)), initializers_(std::move(initializers)),
       main_entry_(std::move(main_entry)), class_imports_(std::move(class_imports)),
       objc_data_imports_(std::move(objc_data_imports)), host_exports_(std::move(host_exports)),
-      lazy_traps_(std::move(lazy_traps))
+      queries_(std::move(queries)), lazy_traps_(std::move(lazy_traps))
 {
 }
 
@@ -2026,7 +2028,9 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     std::vector<BoundObjcDataImport> objc_data_imports;
     std::uint64_t remaining_span = max_image_span;
     u64 remaining_source = std::min(source_budget, detail::max_source_bytes);
-    u64 remaining_metadata = max_graph_metadata_bytes;
+    std::vector<detail::ImageQueries> queries(graph->images.size());
+    u64 remaining_metadata =
+        max_graph_metadata_bytes - queries.capacity() * sizeof(queries.front());
     usize remaining_reexport_probes = max_graph_reexport_probes;
     LegacyLookup legacy(*graph, sources.authorities,
                         std::min(reread_budget, max_legacy_reread_bytes));
@@ -2249,6 +2253,12 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
             }
         }
         remaining_span -= mapping->size();
+        auto image_queries = detail::prepare_image_queries(*source, *mapping, remaining_metadata);
+        if (!image_queries)
+        {
+            return with_path(std::move(image_queries.error()));
+        }
+        queries[index] = std::move(*image_queries);
         staged[index].emplace(std::move(*mapping));
         auto& retained = export_data[index];
         LegacyTables tables{};
@@ -2342,7 +2352,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     }
     return BoundGraph(std::move(*graph), std::move(mappings), std::move(inspections),
                       std::move(initializers), std::move(main_entry), std::move(class_imports),
-                      std::move(objc_data_imports), std::move(host_exports), std::move(lazy_traps));
+                      std::move(objc_data_imports), std::move(host_exports), std::move(queries),
+                      std::move(lazy_traps));
 }
 
 } // namespace logic_compat::macho

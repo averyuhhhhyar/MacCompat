@@ -18,6 +18,7 @@ class BoundImage;
 namespace detail
 {
 class GraphBinder;
+struct ImageQueries;
 class MissingLazyTraps;
 } // namespace detail
 
@@ -59,6 +60,14 @@ struct BoundClassImport
     usize provider_index;
     std::string class_name;
     uptr target;
+};
+
+struct ImageAddressInfo
+{
+    const char* path;
+    const std::byte* header;
+    const char* symbol;
+    const std::byte* symbol_address;
 };
 
 enum class ObjcDataBindKind
@@ -168,6 +177,14 @@ class BoundGraph
     [[nodiscard]] auto find_unwind_sections(uptr pc) const
         -> std::expected<std::optional<UnwindSections>, ParseError>;
 
+    // Results borrow validated guest mappings and immutable graph data.
+    [[nodiscard]] const std::byte* image_header(usize image_index) const noexcept;
+    [[nodiscard]] auto section_data(const void* header, std::string_view segment,
+                                    std::string_view section) const noexcept
+        -> std::optional<std::span<std::byte>>;
+    [[nodiscard]] auto address_info(const void* address) const noexcept
+        -> std::optional<ImageAddressInfo>;
+
   private:
     using HostExports = std::vector<std::pair<std::string, uptr>>;
 
@@ -179,7 +196,7 @@ class BoundGraph
                std::vector<Inspection> inspections, InitializerPlan initializers,
                MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
                std::vector<BoundObjcDataImport> objc_data_imports,
-               std::vector<HostExports> host_exports,
+               std::vector<HostExports> host_exports, std::vector<detail::ImageQueries> queries,
                std::unique_ptr<detail::MissingLazyTraps> lazy_traps) noexcept;
 
     DependencyGraph graph_;
@@ -190,6 +207,7 @@ class BoundGraph
     std::vector<BoundClassImport> class_imports_;
     std::vector<BoundObjcDataImport> objc_data_imports_;
     std::vector<HostExports> host_exports_;
+    std::vector<detail::ImageQueries> queries_;
     std::unique_ptr<detail::MissingLazyTraps> lazy_traps_;
 };
 

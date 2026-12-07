@@ -7,6 +7,7 @@
 #include "../macho_binding_internal.hpp"
 #include "../macho_dependencies_internal.hpp"
 #include "../macho_file_internal.hpp"
+#include "../macho_image_queries_internal.hpp"
 #include "../macho_objc_imports_internal.hpp"
 
 #include <algorithm>
@@ -275,6 +276,72 @@ std::uintptr_t pointer_at(const std::byte* location)
     std::uintptr_t pointer = 0;
     std::memcpy(&pointer, location, sizeof(pointer));
     return pointer;
+}
+
+TEST(MachOImageQueries, ChargesAllIndexCapacitiesAndValidatesSectionExtents)
+{
+    using namespace logic_compat;
+    auto bytes = binding_provider(false);
+    constexpr u32 record = fixup_payload + 208;
+    constexpr u32 strings = record + 16;
+    put_le(bytes, record, 1);
+    put_le(bytes, record + 4, 0x0f, 1);
+    put_le(bytes, record + 5, 1, 1);
+    put_le(bytes, record + 8, image_base + 3 * page, 8);
+    std::memcpy(bytes.data() + strings, "\0_name", 7);
+    const auto mapping = map_image(bytes);
+    ASSERT_TRUE(mapping) << mapping.error().message;
+    auto inspection = macho::inspect_bytes(bytes);
+    ASSERT_TRUE(inspection);
+    auto& segment = inspection->segments[2];
+    ASSERT_EQ(segment.name, "__DATA");
+    macho::Section section{};
+    section.name = "__marker";
+    section.segment_name = segment.name;
+    section.address = segment.virtual_address;
+    section.size = segment.file_size;
+    section.file_offset = segment.file_offset;
+    section.has_file_contents = true;
+    segment.sections.push_back(section);
+    section.name = "__bad_offset";
+    ++section.file_offset;
+    segment.sections.push_back(section);
+    section.name = "__bad_owner";
+    section.segment_name = "__TEXT";
+    segment.sections.push_back(section);
+    section.name = "__too_big";
+    section.segment_name = segment.name;
+    section.has_file_contents = false;
+    section.size = segment.virtual_size + 1;
+    segment.sections.push_back(section);
+    section.name = "__empty";
+    section.address += segment.virtual_size;
+    section.size = 0;
+    segment.sections.push_back(section);
+    macho::detail::ImageSource source{macho::detail::SourceBytes(bytes.size()),
+                                      std::move(*inspection),
+                                      {record, 1, strings, 7, {0, 0, 0, 1}}};
+    std::ranges::copy(bytes, source.slice.writable().begin());
+    u64 budget = 4096;
+    const auto queries = macho::detail::prepare_image_queries(source, *mapping, budget);
+    ASSERT_TRUE(queries);
+    ASSERT_EQ(queries->named_sections.size(), 2U);
+    EXPECT_EQ(queries->named_sections.front()->name, "__empty");
+    EXPECT_EQ(queries->named_sections.back()->name, "__marker");
+    EXPECT_EQ(queries->symbols.size(), 1U);
+    const auto cost = queries->segments.capacity() * sizeof(const macho::Segment*) +
+                      (queries->named_sections.capacity() + queries->symbol_sections.capacity()) *
+                          sizeof(const macho::Section*) +
+                      queries->symbols.capacity() * sizeof(u32);
+    EXPECT_EQ(4096 - budget, cost);
+    budget = cost - 1;
+    const auto short_index = macho::detail::prepare_image_queries(source, *mapping, budget);
+    ASSERT_FALSE(short_index);
+    EXPECT_EQ(short_index.error().code, macho::ErrorCode::dependency_limit);
+    EXPECT_EQ(budget, cost - 1);
+    budget = cost;
+    EXPECT_TRUE(macho::detail::prepare_image_queries(source, *mapping, budget));
+    EXPECT_EQ(budget, 0U);
 }
 
 std::string permissions_at(std::uintptr_t target)
@@ -983,6 +1050,24 @@ class MachOGraph : public ::testing::Test
 
     std::filesystem::path root_;
 };
+
+TEST_F(MachOGraph, AddressQueryExcludesReservationHolesAndPagePadding)
+{
+    auto bytes = binding_provider(true);
+    graph_dependency_commands(bytes, {}, true);
+    write("library", bytes);
+    const auto graph = logic_compat::macho::bind_graph(root_ / "library", root_);
+    ASSERT_TRUE(graph) << graph.error().message;
+    const auto& mapping = graph->mappings().front();
+    const auto* header = graph->image_header(0);
+    ASSERT_EQ(header, mapping.host_base());
+    EXPECT_FALSE(graph->address_info(nullptr));
+    EXPECT_FALSE(graph->address_info(header + page));
+    EXPECT_TRUE(graph->address_info(header + 3 * page));
+    EXPECT_TRUE(graph->address_info(header + 4 * page));
+    EXPECT_FALSE(graph->address_info(header + 4 * page + 1));
+    EXPECT_FALSE(graph->address_info(header + mapping.size()));
+}
 
 TEST_F(MachOGraph, LaterStrongMarkerOverridesWeakUsesAcrossImages)
 {

@@ -3,6 +3,7 @@
 
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "image_queries.hpp"
 #include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
@@ -237,26 +238,21 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
     }
 }
 
-const std::byte* executable_header(const macho::BoundGraph& bound)
+} // namespace
+
+std::byte* guest_getsectiondata(const void* header, const char* segment, const char* section,
+                                u64* size) noexcept
 {
-    const auto& segments = bound.inspections().front().segments;
-    const auto text = std::ranges::find(segments, "__TEXT", &macho::Segment::name);
-    constexpr usize header_size = 32;
-    constexpr u32 vm_read = 1;
-    if (text == segments.end() || !(text->initial_protection & vm_read) || text->file_offset != 0 ||
-        text->file_size < header_size)
-    {
-        return nullptr;
-    }
-    // Staging bounded every non-empty segment within this mapping (which excludes __PAGEZERO).
-    const auto& mapping = bound.mappings().front();
-    const auto* header = mapping.host_base() + (text->virtual_address - mapping.guest_base());
-    u32 command_bytes;
-    std::memcpy(&command_bytes, header + 20, sizeof(command_bytes));
-    return command_bytes <= text->file_size - header_size ? header : nullptr;
+    const std::scoped_lock lock(export_scope_mutex);
+    return active_scope ? query_section(active_scope->graph, header, segment, section, size)
+                        : nullptr;
 }
 
-} // namespace
+int guest_dladdr(const void* address, macho::ImageAddressInfo* info) noexcept
+{
+    const std::scoped_lock lock(export_scope_mutex);
+    return active_scope ? query_address(active_scope->graph, address, info) : 0;
+}
 
 void* guest_dlopen(const char* path, int mode) noexcept
 {
@@ -396,7 +392,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
                                                  "null guest argument before argc"});
     }
-    const auto* header = executable_header(bound);
+    const auto* header = bound.image_header(0);
     if (!header)
     {
         return std::unexpected(macho::ParseError{
