@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#import <Foundation/Foundation.h>
+#import "library_export.h"
 #include <logic_compat/itunes_library/library.h>
 
 #include <fcntl.h>
@@ -8,7 +8,55 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-static NSDictionary* read_library_export(NSString* path)
+static NSData* utf8_xml_data(NSData* data)
+{
+    const char* bytes = data.bytes;
+    const NSUInteger length = data.length;
+    NSUInteger first = 0;
+    while (first < length && memchr(" \t\r\n", bytes[first], 4))
+    {
+        ++first;
+    }
+    if (first == length || bytes[first] != '<' ||
+        ![[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding])
+    {
+        return nil;
+    }
+    // Give GNUstep an explicit encoding so it cannot infer one from a later processing instruction.
+    NSUInteger insertion = 0;
+    const char* prefix = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n";
+    if (length > 5 && memcmp(bytes, "<?xml", 5) == 0 && memchr(" \t\r\n", bytes[5], 4))
+    {
+        const char* end = memchr(bytes, '>', length);
+        if (!end)
+        {
+            return nil;
+        }
+        NSString* declaration = [[NSString alloc] initWithBytes:bytes
+                                                         length:(NSUInteger)(end - bytes) + 1
+                                                       encoding:NSASCIIStringEncoding];
+        NSString* syntax = @"^<\\?xml\\s+version\\s*=\\s*(['\"])1\\.[0-9]+\\1"
+                           @"(?:\\s+encoding\\s*=\\s*(['\"])(?i:utf-?8)\\2)?"
+                           @"(?:\\s+standalone\\s*=\\s*(['\"])(?:yes|no)\\3)?\\s*\\?>$";
+        if (![declaration rangeOfString:syntax options:NSRegularExpressionSearch].length)
+        {
+            return nil;
+        }
+        if ([declaration rangeOfString:@"encoding"].length)
+        {
+            return data;
+        }
+        NSRange standalone = [declaration rangeOfString:@"standalone"];
+        insertion = standalone.length ? standalone.location : declaration.length - 2;
+        prefix = " encoding=\"UTF-8\" ";
+    }
+    NSMutableData* xml = [NSMutableData dataWithBytes:bytes length:insertion];
+    [xml appendBytes:prefix length:strlen(prefix)];
+    [xml appendBytes:bytes + insertion length:length - insertion];
+    return xml;
+}
+
+NSDictionary* logic_itunes_read_library_export(NSString* path)
 {
     int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0)
@@ -25,8 +73,23 @@ static NSDictionary* read_library_export(NSString* path)
         }
         NSFileHandle* file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:NO];
         NSData* data = [file readDataUpToLength:(NSUInteger)status.st_size + 1 error:NULL];
-        if (data.length != (NSUInteger)status.st_size || data.length < 5 ||
-            memcmp(data.bytes, "<?xml", 5) != 0)
+        const char* bytes = data.bytes;
+        const NSUInteger length = data.length;
+        const NSUInteger offset = length >= 3 && memcmp(bytes, "\xEF\xBB\xBF", 3) == 0 ? 3 : 0;
+        if (length != (NSUInteger)status.st_size)
+        {
+            return nil;
+        }
+        if (offset != 0)
+        {
+            // GNUstep selects the XML decoder from the declaration at byte zero.
+            data = utf8_xml_data([data subdataWithRange:NSMakeRange(offset, length - offset)]);
+            if (!data)
+            {
+                return nil;
+            }
+        }
+        else if (length < 5 || memcmp(bytes, "<?xml", 5) != 0)
         {
             return nil;
         }
@@ -98,7 +161,7 @@ static NSURL* local_folder_url(id value)
     {
         NSString* path = [NSHomeDirectory()
             stringByAppendingPathComponent:@"Music/iTunes/iTunes Music Library.xml"];
-        NSDictionary* library = read_library_export(path);
+        NSDictionary* library = logic_itunes_read_library_export(path);
         id location = library[@"Music Folder"];
         NSURL* url = local_folder_url(location);
         if (library && (!location || url))
