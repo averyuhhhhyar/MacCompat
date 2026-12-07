@@ -6,10 +6,12 @@
 #include <logic_compat/byte_range.hpp>
 #include <logic_compat/decode_integer.hpp>
 #include <logic_compat/macho/compact_unwind.hpp>
+#include <logic_compat/objc/darwin.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <typeinfo>
 
 namespace logic_compat::objc::darwin
 {
@@ -18,6 +20,34 @@ namespace
 extern "C" void __register_frame(const void*);
 extern "C" void __deregister_frame(const void*);
 using Bytes = std::span<const std::byte>;
+
+// The three Intel descriptor words are the RTTI address point, name and class.
+// Only our own descriptor is admitted to the host personality's type table.
+class ExceptionType final : public std::type_info
+{
+  public:
+    ExceptionType() : std::type_info("NSException"), cls_(gnu::lookup_class("NSException"))
+    {
+    }
+
+    bool __do_catch(const std::type_info* thrown, void** adjusted, unsigned) const override
+    {
+        const auto object = object_from_guest_throw(thrown, *adjusted);
+        for (auto cls = object_getClass(object); cls; cls = class_getSuperclass(cls))
+        {
+            if (cls == cls_)
+            {
+                *adjusted = object;
+                return true;
+            }
+        }
+        return false;
+    }
+
+  private:
+    ::Class cls_;
+};
+static_assert(sizeof(ExceptionType) == 3 * sizeof(uptr));
 
 u32 word(Bytes bytes, usize offset)
 {
@@ -100,7 +130,8 @@ const macho::Section* section(const macho::Segment& text, std::string_view name)
     return &*it;
 }
 
-bool objc_slot(const macho::MappedImage& mapping, const macho::Inspection& image, u64 address)
+bool slot_contains(const macho::MappedImage& mapping, const macho::Inspection& image, u64 address,
+                   uptr expected)
 {
     if (address < mapping.guest_base() ||
         !byte_range_fits(mapping.size(), address - mapping.guest_base(), sizeof(uptr)))
@@ -115,7 +146,7 @@ bool objc_slot(const macho::MappedImage& mapping, const macho::Inspection& image
             uptr slot;
             std::memcpy(&slot, mapping.host_base() + (address - mapping.guest_base()),
                         sizeof(slot));
-            return slot == reinterpret_cast<uptr>(&catchall_personality);
+            return slot == expected;
         }
     }
     return false;
@@ -153,7 +184,32 @@ struct ImageTables
     const macho::Section& exceptions;
     const std::byte* header;
 
-    Bytes supported_lsda(const macho::CompactUnwindRecord& record) const
+    struct Table
+    {
+        Bytes bytes;
+        uptr type = 0;
+
+        usize storage_size() const
+        {
+            return type ? ((bytes.size() + 7) & ~usize{7}) + sizeof(uptr) : bytes.size();
+        }
+
+        void copy_to(std::vector<u8>& copy) const
+        {
+            std::memcpy(copy.data(), bytes.data(), bytes.size());
+            if (type)
+            {
+                // Keep the indirect pcrel sdata4 reference inside the owned copy.
+                const usize slot = copy.size() - sizeof(uptr);
+                const usize field = bytes.size() - sizeof(i32);
+                const i32 displacement = static_cast<i32>(slot - field);
+                std::memcpy(copy.data() + field, &displacement, sizeof(displacement));
+                std::memcpy(copy.data() + slot, &type, sizeof(type));
+            }
+        }
+    };
+
+    Table supported_lsda(const macho::CompactUnwindRecord& record) const
     {
         // RBP mode, no continuation bit or reserved bit in the register list.
         if ((record.encoding & 0x8f008000U) != 0x01000000U || !record.personality_slot_offset ||
@@ -168,16 +224,45 @@ struct ImageTables
         if (!byte_range_fits(code.size, record.start_offset - code.file_offset, size) ||
             offset >= exceptions.size ||
             add_overflows(text.virtual_address, *record.personality_slot_offset, slot) ||
-            !objc_slot(mapping, image, slot))
+            !slot_contains(mapping, image, slot, reinterpret_cast<uptr>(&catchall_personality)))
         {
             return {};
         }
         const Bytes table(header + *record.lsda_offset,
                           std::min<usize>(65536, exceptions.size - offset));
-        return table.first(detail::catchall_table_size(table, size));
+        const auto length = detail::single_type_table_size(table, size);
+        if (!length)
+        {
+            return {};
+        }
+        const auto bytes = table.first(length);
+        if (bytes[1] == std::byte{0xff})
+        {
+            return {bytes};
+        }
+        const auto displacement = decode_integer<u32>(bytes.last<4>(), std::endian::little);
+        if (!displacement)
+        {
+            return {bytes};
+        }
+        u64 field;
+        const auto type = ns_exception_type_symbol().address;
+        if (add_overflows(text.virtual_address, *record.lsda_offset + length - 4, field) ||
+            __builtin_add_overflow(field, std::bit_cast<i32>(displacement), &slot) ||
+            slot % alignof(uptr) || !slot_contains(mapping, image, slot, type))
+        {
+            return {};
+        }
+        return {bytes, type};
     }
 };
 } // namespace
+
+macho::HostSymbol ns_exception_type_symbol()
+{
+    static const ExceptionType descriptor;
+    return {"_OBJC_EHTYPE_$_NSException", reinterpret_cast<uptr>(&descriptor), sizeof(descriptor)};
+}
 
 ExceptionFrames::~ExceptionFrames()
 {
@@ -263,23 +348,24 @@ auto ExceptionFrames::install(const macho::BoundGraph& graph)
                 continue;
             }
             const auto table = tables.supported_lsda(record);
-            if (table.empty())
+            if (table.bytes.empty())
             {
                 continue;
             }
-            if (table.size() + 64 > copy_budget)
+            const usize storage = table.storage_size();
+            if (storage + 64 > copy_budget)
             {
                 return std::unexpected(macho::ParseError{
                     macho::ErrorCode::unsupported_unwind, image.slice_offset + *record.lsda_offset,
                     "compact unwind registration storage limit"});
             }
-            auto& copy = exception_tables_.emplace_back(table.size());
-            std::memcpy(copy.data(), table.data(), table.size());
+            auto& copy = exception_tables_.emplace_back(storage);
+            table.copy_to(copy);
             if (append_fde(frames_, reinterpret_cast<uptr>(base + pc), size, record.encoding,
                            reinterpret_cast<uptr>(copy.data())))
             {
                 previous_end = record.end_offset;
-                copy_budget -= table.size() + 64;
+                copy_budget -= storage + 64;
             }
             else
             {

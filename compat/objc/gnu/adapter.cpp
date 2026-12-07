@@ -523,6 +523,13 @@ macho::HostSymbol class_symbol(std::string_view name, const void* cls)
 
 } // namespace
 
+::id object_from_guest_throw(const std::type_info* type, void* payload) noexcept
+{
+    return payload && type == &typeid(guest::ThrownObject)
+               ? static_cast<guest::ThrownObject*>(payload)->object
+               : nullptr;
+}
+
 auto libobjc_symbols() -> std::span<const macho::HostSymbol>
 {
     static const std::vector<macho::HostSymbol> symbols = []
