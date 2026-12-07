@@ -88,6 +88,8 @@ add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYT
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")
 if(LOGIC_FIXTURE_OBJDUMP)
     add_runtime_fixture(launch.weak-definition run_weak_definition_fixture.sh "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.chained-weak-lookup run_chained_weak_lookup_fixture.sh
+        "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(launch.lazy-missing lazy-missing/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(launch.weak-import weak-import/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(launch.export-prefix export-prefix/run.sh "${LOGIC_FIXTURE_OBJDUMP}"
