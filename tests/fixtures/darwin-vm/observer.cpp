@@ -23,7 +23,8 @@ void* observe_teardown(void* allocation, void* section)
     leftover = allocation;
     borrowed = section;
     auto* hint = static_cast<char*>(allocation) + page;
-    host_page = ::mmap(hint, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    host_page = ::mmap(hint, page, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (host_page != MAP_FAILED)
     {
         *static_cast<char*>(host_page) = 31;
@@ -92,10 +93,12 @@ TEST(DarwinVm, ModelAndLaunchTeardown)
         leftover = borrowed = nullptr;
         const auto before = fd_count();
         const auto result = runtime::run_main(*graph, run ? 2 : 1, arguments);
-        const int writable = 3;
+        std::array<int, 16> writable;
+        writable.fill(3);
         if (host_page != MAP_FAILED)
         {
-            EXPECT_TRUE(observe_pages(host_page, &writable, 1));
+            EXPECT_EQ(host_page, static_cast<char*>(leftover) + page);
+            EXPECT_TRUE(observe_pages(host_page, writable.data(), 1));
             EXPECT_EQ(::munmap(host_page, page), 0);
             host_page = MAP_FAILED;
         }
@@ -104,7 +107,7 @@ TEST(DarwinVm, ModelAndLaunchTeardown)
         ASSERT_NE(leftover, nullptr);
         const int unmapped[3] = {-1, -1, -1};
         ASSERT_TRUE(observe_pages(leftover, unmapped, 3));
-        ASSERT_TRUE(observe_pages(borrowed, &writable, 1));
+        ASSERT_TRUE(observe_pages(borrowed, writable.data(), writable.size()));
         if (run != 0)
         {
             EXPECT_EQ(fd_count(), before); // Exclude GNUstep's first-use initialization.
