@@ -1713,19 +1713,23 @@ TEST_F(MachOGraph, HandleSearchVisitsAWholeLibraryReexportAsADependency)
               reinterpret_cast<uptr>(bound->mappings()[leaf].host_base() + 3 * page + 64));
 }
 
-TEST_F(MachOGraph, BoundsFileAndHostImagesTogetherAt128)
+TEST_F(MachOGraph, BoundsFileAndHostImagesTogetherAt256)
 {
     using namespace logic_compat::macho;
     constexpr auto policy = AbsoluteInstallNames::under_provider_root;
     const std::array hosts{HostImage{"/host", {}}, HostImage{"/extra-host", {}}};
 
+    constexpr unsigned image_limit = 256;
+    constexpr unsigned tree_nodes = image_limit - 1;
+    const auto last_name = std::to_string(tree_nodes);
+
     // A shallow binary tree fits the fixture's small Mach-O headers without hitting the depth cap.
     auto leaf = binding_provider(false);
     graph_dependency_commands(leaf, {}, false);
-    for (unsigned i = 1; i <= 127; ++i)
+    for (unsigned i = 1; i <= tree_nodes; ++i)
     {
         auto node = leaf;
-        if (i <= 63)
+        if (i <= tree_nodes / 2)
         {
             const auto left = "/" + std::to_string(2 * i);
             const auto right = "/" + std::to_string(2 * i + 1);
@@ -1739,22 +1743,23 @@ TEST_F(MachOGraph, BoundsFileAndHostImagesTogetherAt128)
     for (const std::string_view target : {"/extra-file", "/host"})
     {
         graph_dependency_commands(last, {target, target}, false);
-        write("127", last);
+        write(last_name.c_str(), last);
         const auto bound = bind_graph(root_ / "1", root_, policy, hosts);
         ASSERT_TRUE(bound) << bound.error().message;
         const auto& images = bound->graph().images;
-        ASSERT_EQ(images.size(), 128U);
+        ASSERT_EQ(images.size(), image_limit);
         EXPECT_EQ(images.back().host_provided, target == "/host");
-        ASSERT_EQ(images[126].path, root_ / "127");
-        ASSERT_EQ(images[126].dependencies.size(), 2U);
-        EXPECT_EQ(images[126].dependencies[0].image_index, 127U);
-        EXPECT_EQ(images[126].dependencies[1].image_index, 127U);
+        const auto& last_node = images[tree_nodes - 1];
+        ASSERT_EQ(last_node.path, root_ / last_name);
+        ASSERT_EQ(last_node.dependencies.size(), 2U);
+        EXPECT_EQ(last_node.dependencies[0].image_index, tree_nodes);
+        EXPECT_EQ(last_node.dependencies[1].image_index, tree_nodes);
     }
 
     for (const std::string_view extra : {"/extra-file", "/extra-host"})
     {
         graph_dependency_commands(last, {"/host", extra}, false);
-        write("127", last);
+        write(last_name.c_str(), last);
         const auto rejected = bind_graph(root_ / "1", root_, policy, hosts);
         ASSERT_FALSE(rejected) << extra;
         EXPECT_EQ(rejected.error().code, ErrorCode::dependency_limit);

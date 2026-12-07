@@ -17,7 +17,7 @@ namespace
 
 namespace fs = std::filesystem;
 
-constexpr std::size_t max_images = 128;
+constexpr std::size_t max_images = 256;
 constexpr std::size_t max_depth = 32;
 constexpr std::size_t max_edges = 1024;
 constexpr std::size_t max_run_paths = 64;
