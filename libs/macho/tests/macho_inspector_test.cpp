@@ -227,7 +227,7 @@ void expect_error(const std::vector<std::byte>& bytes, ErrorCode code)
     EXPECT_EQ(result.error().code, code);
 }
 
-Fixture with_export_trie(std::initializer_list<unsigned char> trie)
+Fixture with_export_trie(const std::vector<unsigned char>& trie)
 {
     auto fixture = make_thin();
     const auto offset = static_cast<std::uint32_t>(fixture.bytes.size());
@@ -239,6 +239,11 @@ Fixture with_export_trie(std::initializer_list<unsigned char> trie)
         fixture.bytes.push_back(static_cast<std::byte>(byte));
     }
     return fixture;
+}
+
+Fixture with_export_trie(std::initializer_list<unsigned char> trie)
+{
+    return with_export_trie(std::vector<unsigned char>(trie));
 }
 
 TEST(MachOExports, FindsExactSymbolsAndPrefixTerminalsInUniversalSlice)
@@ -497,6 +502,61 @@ TEST(MachOExports, EndsWalksOfCyclicTriesWithinTheNameLength)
     const auto listed = logic_compat::macho::list_exports(loop);
     ASSERT_FALSE(listed);
     EXPECT_EQ(listed.error().message, "cyclic or overlapping export nodes");
+}
+
+TEST(MachOExports, BoundsLabelsAndNamesAt4096Bytes)
+{
+    using logic_compat::macho::list_exports;
+    using logic_compat::macho::lookup_export;
+    // Root -"aaa..."-> terminal -"b"-> terminal.
+    const auto chain = [](std::size_t label_size)
+    {
+        std::vector<unsigned char> trie{0, 1};
+        trie.insert(trie.end(), label_size, 'a');
+        const auto first = label_size + 5;
+        const auto second = first + 8;
+        const auto low = [](std::size_t offset)
+        {
+            return static_cast<unsigned char>(0x80 | (offset & 0x7f));
+        };
+        const auto high = [](std::size_t offset)
+        {
+            return static_cast<unsigned char>(offset >> 7);
+        };
+        for (const auto byte : {0, int{low(first)}, int{high(first)}, 2, 0, 0x10, 1, int{'b'}, 0,
+                                int{low(second)}, int{high(second)}, 2, 0, 0x20, 0})
+        {
+            trie.push_back(static_cast<unsigned char>(byte));
+        }
+        return with_export_trie(trie).bytes;
+    };
+    const std::string longest(4096, 'a');
+
+    const auto within = chain(4095);
+    const auto listed = list_exports(within);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->size(), 2);
+    EXPECT_EQ((*listed)[1].name, longest.substr(1) + 'b');
+    EXPECT_EQ((*listed)[1].symbol.value, 0x20);
+
+    const auto over = chain(4096);
+    const auto found = lookup_export(over, longest);
+    ASSERT_TRUE(found) << found.error().message;
+    ASSERT_TRUE(*found);
+    EXPECT_EQ((*found)->value, 0x10);
+    const auto name_too_long = lookup_export(over, longest + 'b');
+    ASSERT_FALSE(name_too_long);
+    EXPECT_EQ(name_too_long.error().code, ErrorCode::unsupported_exports);
+    const auto listing_too_long = list_exports(over);
+    ASSERT_FALSE(listing_too_long);
+    EXPECT_EQ(listing_too_long.error().code, ErrorCode::unsupported_exports);
+    EXPECT_EQ(listing_too_long.error().message, "export name exceeds length limit");
+
+    const auto label_too_long = chain(4097);
+    const auto walked = lookup_export(label_too_long, longest);
+    ASSERT_FALSE(walked);
+    EXPECT_EQ(walked.error().code, ErrorCode::malformed);
+    EXPECT_FALSE(list_exports(label_too_long));
 }
 
 TEST(MachOExports, ListingRejectsExportsThatLookupCannotReach)

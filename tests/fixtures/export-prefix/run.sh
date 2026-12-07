@@ -10,6 +10,7 @@ clang=$3
 linker=$4
 objdump=$5
 python=$6
+inspect=$7
 here=$(dirname "$0")
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -31,14 +32,20 @@ fail() {
     echo "export-prefix $fixups: $1" >&2
     exit 1
 }
-# expect SHAPE: the provider exports both names, spells _ab as SHAPE, and the
-# client reaches the right function through each name.
+# expect SHAPE: the provider exports both names, spells _ab as SHAPE,
+# macho-inspect lists what llvm-objdump does, and the client reaches the right
+# function through each name.
 expect() {
     "$objdump" --macho --exports-trie "$provider" >"$scratch/exports"
     cat "$scratch/exports"
     for name in _ab _abc; do
         grep -Eq "^0x[[:xdigit:]]+ +$name\$" "$scratch/exports" || fail "$1: $name is not exported"
     done
+    awk '/^0x/ { print $2, tolower($1) }' "$scratch/exports" | sed 's/ 0x0*/ 0x/' | sort \
+        >"$scratch/expected"
+    "$inspect" --exports "$provider" | sed -n '/^Exports: /,$p' >"$scratch/listing"
+    awk 'NR > 1 { print $1, $2 }' "$scratch/listing" | sort >"$scratch/listed"
+    cmp "$scratch/expected" "$scratch/listed" || fail "$1: macho-inspect lists other exports"
     shape=$("$python" "$here/ld64_trie.py" shape "$provider" _ab)
     [ "$shape" = "$1" ] || fail "_ab is spelled as $shape, not $1"
     status=0

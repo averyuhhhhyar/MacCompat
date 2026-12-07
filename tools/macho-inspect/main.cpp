@@ -83,6 +83,25 @@ bool print_fixups(const std::string& path)
     return true;
 }
 
+// Keeps a name from the image on one output line.
+std::string escaped(std::string_view text)
+{
+    constexpr std::string_view digits = "0123456789abcdef";
+    std::string result;
+    for (const unsigned char byte : text)
+    {
+        if (byte < 0x20 || byte == 0x7f || byte == '\\')
+        {
+            result += {'\\', 'x', digits[byte >> 4], digits[byte & 0xf]};
+        }
+        else
+        {
+            result += static_cast<char>(byte);
+        }
+    }
+    return result;
+}
+
 // Values are image offsets, except absolute values.
 bool print_exports(const std::string& path)
 {
@@ -102,10 +121,10 @@ bool print_exports(const std::string& path)
     std::cout << "Exports: " << exports->size() << '\n';
     for (const auto& [name, symbol] : *exports)
     {
-        std::cout << "  " << name;
+        std::cout << "  " << escaped(name);
         if (symbol.kind == ExportKind::reexport)
         {
-            std::cout << " re-export " << symbol.imported_name << " ordinal "
+            std::cout << " re-export " << escaped(symbol.imported_name) << " ordinal "
                       << symbol.library_ordinal;
         }
         else

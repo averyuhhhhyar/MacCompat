@@ -358,12 +358,12 @@ detail::list_exports_in_trie(Bytes trie, std::size_t dependency_count, std::uint
     {
         const auto [offset, parent_name_size, label] = pending.back();
         pending.pop_back();
-        name.resize(parent_name_size);
-        name += label;
-        if (name.size() > max_name_length)
+        if (label.size() > max_name_length - parent_name_size)
         {
             return fail(ErrorCode::unsupported_exports, offset, "export name exceeds length limit");
         }
+        name.resize(parent_name_size);
+        name += label;
         const auto node = read_node(trie, offset, edges);
         if (!node)
         {
