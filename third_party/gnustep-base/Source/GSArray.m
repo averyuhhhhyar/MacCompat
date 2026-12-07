@@ -74,6 +74,8 @@ static int (*lsanCheck)(void) = __lsan_do_recoverable_leak_check;
  */
 @interface GSInlineArray : GSArray
 {
+@public
+  __unsafe_unretained id _inlineObjects[];
 }
 @end
 
@@ -436,8 +438,7 @@ static int (*lsanCheck)(void) = __lsan_do_recoverable_leak_check;
 {
   if (nil != (self = [super initWithObjects: 0 count: 0]))
     {
-      _contents_array
-	= (id*)(((void*)self) + class_getInstanceSize([self class]));
+      _contents_array = _inlineObjects;
 
       if (count > 0)
 	{
@@ -1241,7 +1242,7 @@ if (unlikely(lsanCheck))
 else
   {
     a = (id)NSAllocateObject(GSInlineArrayClass, c*sizeof(id), [self zone]);
-    a->_contents_array = (id*)(((void*)a) + class_getInstanceSize([a class]));
+    a->_contents_array = a->_inlineObjects;
   }
 #endif
       if (c > 0)

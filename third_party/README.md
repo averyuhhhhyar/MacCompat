@@ -100,6 +100,12 @@ degree angles, radians overrides and runtime replacements retain the upstream
 radians path. On the x86_64 ELF Clang build, the built-in radians method is
 identified by its private code section; without that identity the provider
 keeps normal dispatch.
+`gnustep-base/Source/GSArray.m` declares the private inline element storage as
+a flexible array of object pointers. On x86_64, libobjc2 reports a 20-byte
+superclass instance; appending pointers directly at that offset misaligned
+both ordinary indexed access and the pointer returned by fast enumeration.
+The declared tail lets the runtime include the required alignment padding.
+Object ownership and the archive formats are unchanged.
 
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects

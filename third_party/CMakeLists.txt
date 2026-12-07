@@ -182,6 +182,7 @@ if(LOGIC_GNUSTEP)
     set(gnustep_base_patched_sources
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSKeyValueCoding+Caching.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSAffineTransform.m"
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/GSArray.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSKVOSupport.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSThread.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSURLSession.m"
