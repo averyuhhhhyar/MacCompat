@@ -319,6 +319,16 @@ TEST(ForeignIsa, RejectsRawGuestClassInBothNativeMessengerForms)
         ::testing::KilledBySignal(SIGABRT), "guest class receiver");
 }
 
+id instance_after_unmatched_sync_exit()
+{
+    const auto obj = objc_alloc_init(registered());
+    if (objc_sync_exit(obj) == 0 || raw_isa(obj) != n)
+    {
+        std::_Exit(1);
+    }
+    return obj;
+}
+
 TEST(ForeignIsa, RejectsReplacingAnInstanceIsaOrInstallingAHiddenClass)
 {
     EXPECT_EXIT(
@@ -335,20 +345,12 @@ TEST(ForeignIsa, RejectsReplacingAnInstanceIsaOrInstallingAHiddenClass)
         ::testing::KilledBySignal(SIGABRT), "");
     EXPECT_EXIT(
         {
-            const auto obj = objc_alloc_init(registered());
-            if (objc_sync_exit(obj) == 0 || raw_isa(obj) != n)
-            {
-                std::_Exit(1);
-            }
-            objc_release(obj);
+            objc_release(instance_after_unmatched_sync_exit());
             std::_Exit(0);
         },
         ::testing::ExitedWithCode(0), "");
     EXPECT_EXIT(
-        {
-            const auto obj = objc_alloc_init(registered());
-            objc_sync_enter(obj);
-        },
+        { objc_sync_enter(instance_after_unmatched_sync_exit()); },
         ::testing::KilledBySignal(SIGABRT), "");
 }
 
