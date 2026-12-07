@@ -15,12 +15,13 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <sys/mman.h>
 #include <type_traits>
-#include <unistd.h>
 #include <utility>
 
 namespace logic_compat::os_log
@@ -206,21 +207,54 @@ bool signpost_enabled(::id handle) noexcept
     }
 }
 
+using SignpostKey = std::array<unsigned char, 32>;
+
+const SignpostKey& process_key()
+{
+    struct KeyPage
+    {
+        SignpostKey bytes;
+        bool ready;
+    };
+    // A child starts with an uninitialized key even when a PID namespace reuses the parent's PID.
+    static const auto page = []
+    {
+        auto* mapping = mmap(nullptr, sizeof(KeyPage), PROT_READ | PROT_WRITE,
+                             MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+        if (mapping == MAP_FAILED)
+        {
+            throw std::runtime_error("signpost correlation key unavailable");
+        }
+        const auto release = [](KeyPage* key)
+        {
+            munmap(key, sizeof(KeyPage));
+        };
+        std::unique_ptr<KeyPage, decltype(release)> key(new (mapping) KeyPage{}, release);
+        if (madvise(mapping, sizeof(KeyPage), MADV_WIPEONFORK) != 0)
+        {
+            throw std::runtime_error("cannot isolate signpost correlation key");
+        }
+        return key;
+    }();
+    static std::mutex mutex;
+    const std::scoped_lock lock(mutex);
+    if (!page->ready)
+    {
+        if (RAND_priv_bytes(page->bytes.data(), page->bytes.size()) != 1)
+        {
+            throw std::runtime_error("signpost correlation key unavailable");
+        }
+        page->ready = true;
+    }
+    return page->bytes;
+}
+
 // IDs can be cast guest addresses. A keyed label correlates endpoints without exposing
 // addresses or retaining an unbounded table of unfinished intervals.
 auto signpost_label(::id handle, std::uint64_t id) -> std::optional<std::array<std::uint64_t, 2>>
 {
-    static const auto key = []
-    {
-        std::array<unsigned char, 32> bytes;
-        if (RAND_priv_bytes(bytes.data(), bytes.size()) != 1)
-        {
-            throw std::runtime_error("signpost correlation key unavailable");
-        }
-        return bytes;
-    }();
-    const std::array<std::uint64_t, 3> input{static_cast<std::uint64_t>(::getpid()),
-                                             reinterpret_cast<std::uintptr_t>(handle), id};
+    const auto& key = process_key();
+    const std::array<std::uint64_t, 2> input{reinterpret_cast<std::uintptr_t>(handle), id};
     std::array<unsigned char, 32> digest;
     if (!HMAC(EVP_sha256(), key.data(), key.size(),
               reinterpret_cast<const unsigned char*>(input.data()), sizeof(input), digest.data(),
