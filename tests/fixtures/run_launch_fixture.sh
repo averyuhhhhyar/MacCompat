@@ -39,6 +39,8 @@ mkdir "$scratch/stubs"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_xattr_app.c" -o "$scratch/xattr.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_remove_xattr_app.c" -o "$scratch/remove_xattr.o"
+"$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_temp_paths_app.c" -o "$scratch/temp_paths.o"
 "$clang" -target x86_64-apple-macos13 -O1 -Wall -Wextra -Wpedantic -Werror \
     -c "$fixtures/macho_mach_time_app.c" -o "$scratch/mach_time.o"
@@ -234,6 +236,8 @@ check_xattr() {
     xattr_fixups=$2
     "$linker" -arch x86_64 -platform_version macos 13 13 "$xattr_fixups" -e _main \
         -o "$xattr_dir/Xattr" "$scratch/xattr.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$xattr_fixups" -e _main \
+        -o "$xattr_dir/RemoveXattr" "$scratch/remove_xattr.o" "$scratch/stubs/libSystem.B.dylib.tbd"
     "$python" - "$launcher" "$xattr_dir" <<'PY'
 import os
 from pathlib import Path
@@ -256,6 +260,21 @@ if {"user.com.apple.quarantine", "user.security.maccompat-control"} & remaining:
     raise SystemExit("guest did not remove the expected user attributes")
 if os.getxattr(target, "user.maccompat-keep") != b"keep" or not link.is_symlink():
     raise SystemExit("guest changed the control attribute or link")
+
+dangling = root / "dangling"
+dangling.symlink_to("missing")
+suffix = "\u0080\u0800\U0001f600".encode("utf-8")
+limit = b"x" * (127 - len(suffix)) + suffix
+too_long = limit + b"!"
+for name in [limit, too_long, b"\xff"]:
+    os.setxattr(target, b"user." + name, b"value")
+subprocess.run([launcher, root / "RemoveXattr", target, dangling, limit, too_long],
+               check=True, timeout=10)
+if os.fsdecode(b"user." + limit) in os.listxattr(target):
+    raise SystemExit("guest did not remove the 127-byte UTF-8 name")
+for name in [too_long, b"\xff"]:
+    if os.getxattr(target, b"user." + name) != b"value":
+        raise SystemExit(f"rejection changed the host attribute {name!r}")
 PY
     echo "libSystem ($xattr_fixups): getxattr and removexattr verify binary data, symlinks and Darwin errors"
 }
