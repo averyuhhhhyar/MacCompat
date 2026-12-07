@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/exports.hpp>
 
+#include "../macho_exports_internal.hpp"
+
 #include <algorithm>
 #include <cstring>
 #include <functional>
@@ -26,11 +28,25 @@ bool same(const logic_compat::macho::Export& left, const logic_compat::macho::Ex
            left.imported_name == right.imported_name;
 }
 
+bool agrees(const std::expected<std::optional<logic_compat::macho::Export>,
+                                logic_compat::macho::ParseError>& found,
+            const logic_compat::macho::Export* listed, std::size_t trie_size)
+{
+    using namespace logic_compat::macho;
+    if (!found)
+    {
+        return trie_size > detail::max_export_walk_bytes &&
+               found.error().code == ErrorCode::unsupported_exports &&
+               found.error().message == "export lookup exceeds traversal limit";
+    }
+    return listed ? (*found && same(**found, *listed)) : !*found;
+}
+
 } // namespace
 
 // The first byte gives the length of a name to look up, which follows it. The
 // rest is the export trie of an image with one dependency. A trie that lists
-// must agree with lookup on every name tried.
+// must agree with every lookup that fits the independent walk budget.
 extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* input, std::size_t size)
 {
     using namespace logic_compat::macho;
@@ -70,15 +86,19 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* input, std::size_t siz
                                                    &NamedExport::name) == listed->end();
     const auto entry = std::ranges::find(*listed, name, &NamedExport::name);
     const auto valid_name = name.find('\0') == std::string_view::npos;
-    if (!sorted || (valid_name && (!found || found->has_value() != (entry != listed->end()))) ||
-        (entry != listed->end() && !same(**found, entry->symbol)))
+    const bool query_matches =
+        valid_name ? agrees(found, entry == listed->end() ? nullptr : &entry->symbol, rest.size())
+                   : entry == listed->end() && !found &&
+                         found.error().code == ErrorCode::unsupported_exports &&
+                         found.error().message == "invalid export lookup name";
+    if (!sorted || !query_matches)
     {
         __builtin_trap();
     }
     for (const auto& [listed_name, symbol] : *listed | std::views::take(64))
     {
         const auto again = lookup_export(image, listed_name);
-        if (!again || !*again || !same(**again, symbol))
+        if (!agrees(again, &symbol, rest.size()))
         {
             __builtin_trap();
         }

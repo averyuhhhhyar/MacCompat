@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/exports.hpp>
+#include <logic_compat/macho/inspection_snapshot.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/platform.hpp>
+
+#include "../macho_exports_internal.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -16,6 +19,8 @@
 
 #include <gtest/gtest.h>
 #include <unistd.h>
+
+extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* input, std::size_t size);
 
 namespace
 {
@@ -598,6 +603,112 @@ TEST(MachOExports, ListingRejectsExportsThatLookupCannotReach)
     EXPECT_EQ(listed.error().message, "ambiguous export edges");
 }
 
+TEST(MachOExports, ChargesRetainedRecordsAndBothReexportNames)
+{
+    using namespace logic_compat::macho;
+    const std::string name(32, 'a');
+    for (const auto& target : {std::string{}, std::string(48, 'b')})
+    {
+        std::vector<unsigned char> trie{0, 1};
+        trie.insert(trie.end(), name.begin(), name.end());
+        trie.insert(trie.end(), {0, static_cast<unsigned char>(name.size() + 4),
+                                 static_cast<unsigned char>(3 + target.size()), 8, 1});
+        trie.insert(trie.end(), target.begin(), target.end());
+        trie.insert(trie.end(), {0, 0});
+        const auto bytes = std::as_bytes(std::span(trie));
+        const auto listed = detail::list_exports_in_trie(bytes, 1, 0);
+        ASSERT_TRUE(listed) << listed.error().message;
+        ASSERT_EQ(listed->size(), 1u);
+        const auto& entry = listed->front();
+        EXPECT_EQ(entry.name, name);
+        EXPECT_EQ(entry.symbol.imported_name, target.empty() ? name : target);
+        const auto budget = sizeof(NamedExport) + entry.name.capacity() + 1 +
+                            entry.symbol.imported_name.capacity() + 1;
+        EXPECT_TRUE(detail::list_exports_in_trie(bytes, 1, 0, budget));
+        const auto over = detail::list_exports_in_trie(bytes, 1, 0, budget - 1);
+        ASSERT_FALSE(over);
+        EXPECT_EQ(over.error().code, ErrorCode::unsupported_exports);
+        EXPECT_EQ(over.error().offset, name.size() + 4);
+    }
+}
+
+TEST(MachOExports, ChargesSimultaneouslyLiveRecordBuffersDuringGrowth)
+{
+    using namespace logic_compat::macho;
+    const std::vector<unsigned char> trie{0, 2, 'a', 0, 8, 'b', 0, 12, 2, 0, 1, 0, 2, 0, 2, 0};
+    const auto bytes = std::as_bytes(std::span(trie));
+    const auto listed = detail::list_exports_in_trie(bytes, 0, 0);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->size(), 2u);
+    usize budget = 3 * sizeof(NamedExport); // One old slot plus two new slots.
+    for (const auto& [name, symbol] : *listed)
+    {
+        budget += name.capacity() + 1 + symbol.imported_name.capacity() + 1;
+    }
+    EXPECT_TRUE(detail::list_exports_in_trie(bytes, 0, 0, budget));
+    const auto over = detail::list_exports_in_trie(bytes, 0, 0, budget - 1);
+    ASSERT_FALSE(over);
+    EXPECT_EQ(over.error().code, ErrorCode::unsupported_exports);
+    EXPECT_EQ(over.error().offset, 12u);
+}
+
+void append_uleb(std::vector<unsigned char>& bytes, usize value)
+{
+    while (value >= 0x80)
+    {
+        bytes.push_back(static_cast<unsigned char>((value & 0x7f) | 0x80));
+        value >>= 7;
+    }
+    bytes.push_back(static_cast<unsigned char>(value));
+}
+
+TEST(MachOExports, ListingAgreesWithLookupsWithinTheirIndependentWalkBudget)
+{
+    using namespace logic_compat::macho;
+    // Each 'a' follows another wide node. Its disjoint siblings cost lookup
+    // nearly a MiB of label bytes per step, but add no exports to the list.
+    constexpr unsigned fanout = 240;
+    std::vector<unsigned char> trie(8);
+    auto child = trie.size();
+    trie.insert(trie.end(), {2, 0, 1, 0});
+    for (unsigned level = 0; level < 5; ++level)
+    {
+        const auto leaves = trie.size();
+        trie.resize(leaves + 2 * fanout);
+        const auto parent = trie.size();
+        trie.insert(trie.end(), {2, 0, 1, fanout + 1, 'a', 0});
+        append_uleb(trie, child);
+        for (unsigned i = 0; i < fanout; ++i)
+        {
+            trie.insert(trie.end(), {'z', static_cast<unsigned char>(i + 1)});
+            trie.insert(trie.end(), 3998, 'x');
+            trie.push_back(0);
+            append_uleb(trie, leaves + 2 * i);
+        }
+        child = parent;
+    }
+    std::vector<unsigned char> root{0, 1, 'a', 0};
+    append_uleb(root, child);
+    ASSERT_LE(root.size(), 8u);
+    std::ranges::copy(root, trie.begin());
+
+    const auto image = with_export_trie(trie).bytes;
+    const auto listed = list_exports(image);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->size(), 6u);
+    const auto within = lookup_export(image, "aaaa");
+    ASSERT_TRUE(within) << within.error().message;
+    ASSERT_TRUE(*within);
+    const auto over = lookup_export(image, "aaaaa");
+    ASSERT_FALSE(over);
+    EXPECT_EQ(over.error().code, ErrorCode::unsupported_exports);
+    EXPECT_EQ(over.error().message, "export lookup exceeds traversal limit");
+
+    std::vector<std::uint8_t> input{5, 'a', 'a', 'a', 'a', 'a'};
+    input.insert(input.end(), trie.begin(), trie.end());
+    EXPECT_EQ(LLVMFuzzerTestOneInput(input.data(), input.size()), 0);
+}
+
 TEST(MachOInspector, ParsesThinX86_64HeaderCommandsSegmentsSectionsAndSymbols)
 {
     const auto fixture = make_thin();
@@ -953,6 +1064,42 @@ TEST(MachOInspector, OpensFilesAndReportsIoErrors)
     const auto missing = logic_compat::macho::inspect_file(path);
     ASSERT_FALSE(missing);
     EXPECT_EQ(missing.error().code, ErrorCode::io);
+}
+
+TEST(MachOInspector, SnapshotKeepsHeaderAndReportsAfterSourceReplacement)
+{
+    using namespace logic_compat::macho;
+    const auto image = make_fat64(with_export_trie({0, 1, 'x', 0, 5, 2, 0, 3, 0}));
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("logic-compat-snapshot-" + std::to_string(getpid()));
+    {
+        std::ofstream output(path, std::ios::binary);
+        output.write(reinterpret_cast<const char*>(image.data()), image.size());
+        ASSERT_TRUE(output);
+    }
+    const auto limited = InspectionSnapshot::read(path, {.maximum_file_bytes = image.size() - 1});
+    ASSERT_FALSE(limited);
+    EXPECT_EQ(limited.error().code, ErrorCode::io);
+    const auto snapshot = InspectionSnapshot::read(
+        path, {.collect_symbols = true, .maximum_file_bytes = image.size()});
+    std::filesystem::remove(path);
+    {
+        std::ofstream replacement(path);
+        replacement << "replacement";
+    }
+    ASSERT_TRUE(snapshot) << snapshot.error().message;
+    EXPECT_EQ(snapshot->header().slice_offset, 4096u);
+    EXPECT_EQ(snapshot->header().symbols.size(), 2u);
+    const auto listed = snapshot->exports();
+    const auto fixups = snapshot->fixups();
+    std::filesystem::remove(path);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->size(), 1u);
+    EXPECT_EQ(listed->front().name, "x");
+    EXPECT_EQ(listed->front().symbol.value, 3u);
+    ASSERT_FALSE(fixups);
+    EXPECT_EQ(fixups.error().code, ErrorCode::unsupported_fixups);
+    EXPECT_EQ(fixups.error().offset, 4096u);
 }
 
 TEST(PlatformDetection, ReportsCurrentBuildHost)

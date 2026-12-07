@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/macho/exports.hpp>
+#include <logic_compat/macho/inspection_snapshot.hpp>
 
 #include "macho_exports_internal.hpp"
+#include "macho_file_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,8 +18,6 @@ namespace
 
 using Bytes = std::span<const std::byte>;
 constexpr std::size_t max_name_length = 4096;
-constexpr std::size_t max_walk_bytes = 4 * 1024 * 1024;
-constexpr std::size_t max_listed_name_bytes = 64 * 1024 * 1024;
 
 std::optional<std::uint64_t> take_uleb(Bytes& bytes)
 {
@@ -233,7 +233,7 @@ std::expected<std::optional<Export>, ParseError> walk_trie(Bytes trie, std::stri
                 next = &edge;
             }
         }
-        if (node->end - offset > max_walk_bytes - walked_bytes)
+        if (node->end - offset > detail::max_export_walk_bytes - walked_bytes)
         {
             return std::unexpected(ParseError{ErrorCode::unsupported_exports, file_offset + offset,
                                               "export lookup exceeds traversal limit"});
@@ -284,27 +284,61 @@ struct ImageTrie
     std::uint64_t file_offset;
 };
 
-std::expected<ImageTrie, ParseError> find_trie(const std::vector<std::byte>& bytes)
+auto image_trie(Bytes slice, const Inspection& image) -> std::expected<ImageTrie, ParseError>
+{
+    if (!image.exports_trie)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_exports, image.slice_offset,
+                                          "image has no LC_DYLD_EXPORTS_TRIE"});
+    }
+    const auto [offset, size] = *image.exports_trie;
+    const auto dependencies = std::ranges::count_if(image.dynamic_libraries,
+                                                    [](const DynamicLibrary& library)
+                                                    {
+                                                        return library.kind != "id";
+                                                    });
+    return ImageTrie{slice.subspan(offset, size), static_cast<std::size_t>(dependencies),
+                     image.slice_offset + offset};
+}
+
+auto find_trie(const std::vector<std::byte>& bytes) -> std::expected<ImageTrie, ParseError>
 {
     auto image = inspect_bytes(bytes);
     if (!image)
     {
         return std::unexpected(std::move(image.error()));
     }
-    if (!image->exports_trie)
+    return image_trie(Bytes(bytes).subspan(image->slice_offset, image->slice_size), *image);
+}
+
+bool append_export(std::vector<NamedExport>& exports, NamedExport entry, usize& remaining)
+{
+    // Conservatively charge both string buffers, even when stored inline.
+    const auto names = entry.name.capacity() + 1 + entry.symbol.imported_name.capacity() + 1;
+    if (names > remaining)
     {
-        return std::unexpected(ParseError{ErrorCode::unsupported_exports, image->slice_offset,
-                                          "image has no LC_DYLD_EXPORTS_TRIE"});
+        return false;
     }
-    const auto [offset, size] = *image->exports_trie;
-    const auto file_offset = image->slice_offset + offset;
-    const auto dependencies = std::ranges::count_if(image->dynamic_libraries,
-                                                    [](const DynamicLibrary& library)
-                                                    {
-                                                        return library.kind != "id";
-                                                    });
-    return ImageTrie{Bytes(bytes).subspan(file_offset, size),
-                     static_cast<std::size_t>(dependencies), file_offset};
+    remaining -= names;
+    if (exports.size() == exports.capacity())
+    {
+        // The old allocation remains live until reserve has moved every record.
+        const auto old = exports.capacity();
+        const auto available = remaining / sizeof(NamedExport);
+        const auto next = std::min(std::max(usize{1}, 2 * old), available);
+        if (next <= old)
+        {
+            return false;
+        }
+        exports.reserve(next);
+        if (exports.capacity() > available)
+        {
+            return false;
+        }
+        remaining -= (exports.capacity() - old) * sizeof(NamedExport);
+    }
+    exports.push_back(std::move(entry));
+    return true;
 }
 
 } // namespace
@@ -329,7 +363,8 @@ detail::lookup_export_in_trie(Bytes trie, std::string_view symbol, std::size_t d
 // names. Each trie byte belongs to at most one node, so the work is linear in
 // the trie apart from sorting sibling labels and copying names.
 std::expected<std::vector<NamedExport>, ParseError>
-detail::list_exports_in_trie(Bytes trie, std::size_t dependency_count, std::uint64_t file_offset)
+detail::list_exports_in_trie(Bytes trie, std::size_t dependency_count, std::uint64_t file_offset,
+                             usize remaining)
 {
     std::vector<NamedExport> exports;
     if (trie.empty())
@@ -350,7 +385,6 @@ detail::list_exports_in_trie(Bytes trie, std::size_t dependency_count, std::uint
         return offset == end;
     };
     std::string name;
-    std::size_t name_bytes = 0;
     std::vector<Edge> edges;
     std::vector<Edge> terminal_edges;
     std::vector<PendingNode> pending{{0, 0, {}}};
@@ -404,19 +438,16 @@ detail::list_exports_in_trie(Bytes trie, std::size_t dependency_count, std::uint
             {
                 return fail(ErrorCode::malformed, offset, "export with an empty name");
             }
-            if (name.size() > max_listed_name_bytes - name_bytes)
-            {
-                return fail(ErrorCode::unsupported_exports, offset,
-                            "export names exceed listing limit");
-            }
-            name_bytes += name.size();
             auto symbol = decode_terminal(terminal, name, dependency_count,
                                           file_offset + (terminal.data() - trie.data()));
             if (!symbol)
             {
                 return std::unexpected(std::move(symbol.error()));
             }
-            exports.emplace_back(name, std::move(*symbol));
+            if (!append_export(exports, {name, std::move(*symbol)}, remaining))
+            {
+                return fail(ErrorCode::unsupported_exports, offset, "exports exceed listing limit");
+            }
         }
         std::ranges::sort(edges, std::ranges::greater{}, &Edge::label);
         if (std::ranges::adjacent_find(edges,
@@ -451,6 +482,16 @@ std::expected<std::vector<NamedExport>, ParseError>
 list_exports(const std::vector<std::byte>& bytes)
 {
     const auto trie = find_trie(bytes);
+    if (!trie)
+    {
+        return std::unexpected(trie.error());
+    }
+    return detail::list_exports_in_trie(trie->bytes, trie->dependency_count, trie->file_offset);
+}
+
+auto InspectionSnapshot::exports() const -> std::expected<std::vector<NamedExport>, ParseError>
+{
+    const auto trie = image_trie(source_->slice.view(), source_->inspection);
     if (!trie)
     {
         return std::unexpected(trie.error());

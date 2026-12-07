@@ -5,6 +5,7 @@
 #include <logic_compat/decode_integer.hpp>
 #include <logic_compat/macho/binding.hpp>
 #include <logic_compat/macho/fixups.hpp>
+#include <logic_compat/macho/inspection_snapshot.hpp>
 
 #include "macho_binding_internal.hpp"
 #include "macho_dependencies_internal.hpp"
@@ -480,6 +481,11 @@ std::expected<ChainedFixups, ParseError> inspect_fixups(const std::vector<std::b
     }
     return decode_fixups(Bytes(bytes).subspan(image->slice_offset, image->slice_size), *image,
                          false);
+}
+
+auto InspectionSnapshot::fixups() const -> std::expected<ChainedFixups, ParseError>
+{
+    return decode_fixups(source_->slice.view(), source_->inspection, false);
 }
 
 MappedImage::MappedImage(std::byte* base, std::uint64_t guest_base, std::size_t size) noexcept
