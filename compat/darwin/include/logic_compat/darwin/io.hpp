@@ -60,6 +60,8 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto print_string(char* buffer, usize size, const char* format, ...) noexcept -> i32;
 [[nodiscard]] auto vprint_string(char* buffer, usize size, const char* format,
                                  std::va_list arguments) noexcept -> i32;
+// syslog$DARWIN_EXTSN for unqualified priorities and the supported bounded formatter conversions.
+void syslog_ext(i32 priority, const char* format, ...) noexcept;
 [[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
 void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;

@@ -108,6 +108,10 @@ add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
 add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)
+add_executable(syslog-capture ../tools/macho-run/main.cpp fixtures/syslog/capture.c)
+target_link_libraries(syslog-capture PRIVATE logic_warnings logic_options MacCompat::runtime
+    MacCompat::bundle MacCompat::logging)
+add_runtime_fixture(libsystem.syslog syslog/run.sh "$<TARGET_FILE:syslog-capture>")
 add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
 add_runtime_fixture(libsystem.dlopen-noload dlopen-noload/run.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)
