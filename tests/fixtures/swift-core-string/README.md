@@ -77,9 +77,15 @@ After weak coalescing was added, both signed-integer Swift guests stopped at
 the ordinary libc++abi import `__DefaultRuneLocale`. The [locale fixture](../run_rune_locale_fixture.sh)
 now reads all 3,208 bytes of that object from libSystem in each fixup format;
 run `ctest --test-dir "$BUILD" -R '^libsystem\.rune-locale$' -V` to reproduce.
-Both original Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import ___stderrp from host image /usr/lib/libSystem.B.dylib`.
-Neither has returned a string length.
+Both Swift guests then stopped at `___stderrp`. The [stderr fixture](../run_stderr_fixture.sh)
+now writes binary output through that libSystem export and checks the Darwin stream's
+error flag and errno after closing fd 2. Run `ctest --test-dir "$BUILD" -R '^libsystem\.stderr$' -V`.
+The stream's pointer indirection and initial flags follow [Darling Libc's Intel `findfp.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdio/FreeBSD/findfp.c#L68-L108).
+The adapter uses the [Intel `FILE` offsets](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/include/_stdio.h#L127-L158)
+and MacCompat's descriptor and errno handling. It does not include the upstream stdio implementation.
+The original Swift guests now exit 1 before `LC_MAIN` at
+`libc++abi.dylib: missing strong import __tlv_bootstrap from host image /usr/lib/libSystem.B.dylib`.
+Neither has used the stream or returned a string length.
 
 ## Runtime layout
 

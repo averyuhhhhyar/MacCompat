@@ -235,6 +235,8 @@ using platform::NativeLibrary;
 constexpr std::string_view class_prefix = "_OBJC_CLASS_$_";
 constexpr std::string_view metaclass_prefix = "_OBJC_METACLASS_$_";
 constexpr std::string_view native_class_prefix = "._OBJC_CLASS_";
+// GNUstep's GSPrintf accepts a host FILE*. It is not a macOS framework export.
+constexpr std::string_view gnustep_printf = "GSPrintf";
 
 std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& library,
                                  bool require_class_export)
@@ -253,7 +255,12 @@ std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& lib
         return reinterpret_cast<std::uintptr_t>(
             cls && metaclass ? object_getClass(reinterpret_cast<::id>(cls)) : cls);
     }
-    return name.starts_with('_') ? library.own_export(std::string(name.substr(1)).c_str()) : 0;
+    if (!name.starts_with('_'))
+    {
+        return 0;
+    }
+    const auto native_name = name.substr(1);
+    return native_name == gnustep_printf ? 0 : library.own_export(std::string(native_name).c_str());
 }
 
 std::uintptr_t resolve_native(std::string_view name, void* context)
@@ -306,7 +313,7 @@ void append_native_exports(const NativeLibrary& library, std::vector<std::string
             names.push_back(std::string(class_prefix) + cls);
             names.push_back(std::string(metaclass_prefix) + cls);
         }
-        else if (!name.starts_with('.') && !name.starts_with("_OBJC_") &&
+        else if (name != gnustep_printf && !name.starts_with('.') && !name.starts_with("_OBJC_") &&
                  !name.starts_with("__objc_"))
         {
             names.push_back("_" + name);
@@ -382,6 +389,12 @@ struct Tables
         system.push_back(function("_fileno", &darwin::stream_descriptor));
         system.push_back(function("_fread", &darwin::read_stream));
         system.push_back(function("_fwrite", &darwin::write_stream));
+        system.push_back(function("_fputc", &darwin::put_character));
+        system.push_back(function("_putc", &darwin::put_character));
+        system.push_back(function("_ferror", &darwin::stream_error));
+        system.push_back(function("_clearerr", &darwin::clear_stream_error));
+        system.push_back({"___stderrp", reinterpret_cast<uptr>(&darwin::standard_error_pointer),
+                          sizeof(darwin::standard_error_pointer)});
         system.push_back(function("_fseek", &darwin::seek_stream));
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));

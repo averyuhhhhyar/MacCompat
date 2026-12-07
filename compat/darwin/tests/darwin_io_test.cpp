@@ -5,6 +5,8 @@
 #include <array>
 #include <cerrno>
 #include <cstdio>
+#include <cstdlib>
+#include <string>
 #include <string_view>
 #include <thread>
 #include <vector>
@@ -143,6 +145,52 @@ TEST(DarwinStreamClose, TranslatesFlushErrorAndStillClosesDescriptor)
     EXPECT_EQ(guest_error, darwin_eagain);
     EXPECT_EQ(::fcntl(descriptor, F_GETFD), -1);
     EXPECT_EQ(errno, EBADF);
+}
+
+TEST(DarwinStandardErrorDeathTest, CountsWholeElementsAndKeepsErrorAfterPartialWrite)
+{
+    using namespace logic_compat::darwin;
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    Pipe pipe;
+    const int capacity = ::fcntl(pipe.writer(), F_GETPIPE_SZ);
+    ASSERT_GT(capacity, 2);
+
+    // An empty pipe fits one whole element and all but two bytes of the second.
+    const auto element_size = static_cast<std::size_t>(capacity) / 2 + 1;
+    std::string payload(2 * element_size, 'a');
+    payload[element_size] = 'b';
+    std::string received(static_cast<std::size_t>(capacity), '\0');
+    ASSERT_EXIT(
+        {
+            if (::dup2(pipe.writer(), STDERR_FILENO) == -1)
+            {
+                std::_Exit(1);
+            }
+            auto* const stream = standard_error_pointer;
+            *logic_compat_darwin_error() = 0;
+            if (stream_error(stream) != 0 ||
+                write_stream(payload.data(), element_size, 2, stream) != 1)
+            {
+                std::_Exit(2);
+            }
+            if (*logic_compat_darwin_error() != darwin_eagain || stream_error(stream) == 0)
+            {
+                std::_Exit(3);
+            }
+            if (::read(pipe.reader(), received.data(), received.size()) != capacity ||
+                !payload.starts_with(received))
+            {
+                std::_Exit(4);
+            }
+            char retry_byte{};
+            if (write_stream("x", 1, 1, stream) != 1 || stream_error(stream) == 0 ||
+                ::read(pipe.reader(), &retry_byte, 1) != 1 || retry_byte != 'x')
+            {
+                std::_Exit(5);
+            }
+            std::_Exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
 }
 
 TEST(DarwinStreamRead, TranslatesPipeErrorsAndRewindClearsTheStreamError)

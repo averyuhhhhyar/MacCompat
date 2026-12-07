@@ -113,7 +113,7 @@ SOURCE
 expect_missing_import() {
     framework=$1
     symbol=$2
-    install_name=/System/Library/Frameworks/$framework.framework/Versions/A/$framework
+    install_name=/System/Library/Frameworks/$framework.framework/Versions/${3:-A}/$framework
     cat > "$scratch/missing-import.tbd" <<STUB
 --- !tapi-tbd
 tbd-version: 4
@@ -138,6 +138,15 @@ STUB
         exit 1
     fi
 }
+for framework in Foundation AppKit Cocoa; do
+    if grep -Fq "'_GSPrintf'" "$scratch/stubs/$framework.tbd"; then
+        echo "$framework stub advertises GNUstep's GSPrintf" >&2
+        exit 1
+    fi
+done
+expect_missing_import Foundation '_GSPrintf' C
+expect_missing_import AppKit '_GSPrintf' C
+expect_missing_import Cocoa '_GSPrintf'
 expect_missing_import Cocoa '_getpid'
 expect_missing_import Cocoa '_OBJC_CLASS_$_Protocol'
 expect_missing_import Cocoa '_OBJC_CLASS_$_NSPersistentContainer'
