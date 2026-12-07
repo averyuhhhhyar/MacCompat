@@ -193,6 +193,7 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
          function("_realloc", &darwin_realloc),
          function("_free", static_cast<void (*)(void*)>(&std::free)),
+         function("_arc4random_buf", &::arc4random_buf),
          function("_arc4random_uniform", &::arc4random_uniform)});
 }
 

@@ -17,6 +17,7 @@ exercise individual contracts. Fixture success does not imply an application can
 | QuartzCore | [Shape overlays and explicit opacity fades](compat/appkit/gnustep/quartz_core.m) work in the fixture. There is no general Core Animation compositing, transaction system, or implicit animation. |
 | libcompression and Sparkle | The library load is deferred only if the graph has no imports targeting it. Compression APIs and Sparkle delta updates remain unsupported. |
 | IOKit | `IOPMCopyAssertionsByProcess` exposes only the missing-service failure path; it does not query assertions. |
+| Darwin randomness | [`arc4random_buf`](tests/fixtures/random-buffer/) fills a guest byte range through host libc; `arc4random_uniform` returns a bounded integer. The Intel buffer fixture exercises the two 8-byte calls used for Swift hash seeding. Neither StringGuest has run the Swift initializer. |
 | ImageIO | [Bounded local PNG and PNG-in-ICNS reads, pixel dimensions and single-frame PNG writes](tests/fixtures/macho_imageio_app.m). No other codecs, metadata options, or multi-frame output. |
 | Security and ServiceManagement | [Security](compat/security/tests/security_test.cpp) and [ServiceManagement](compat/service_management/tests/service_management_test.cpp) expose failure results for the observed Sparkle imports. No authorization, signature checking, key import, transforms, or job control are implemented. |
 | SystemConfiguration | Only the no-console-session return is available. No console identities, dynamic-store sessions, or `SCError`. |
