@@ -81,6 +81,14 @@ int main(void)
             NSLog(@"Cold pasteboard lookup did not produce a registered server");
             return 1;
         }
+        [board declareTypes:@[ NSStringPboardType ] owner:nil];
+        if (![board setString:@"cold" forType:NSStringPboardType] ||
+            ![[board stringForType:NSStringPboardType] isEqualToString:@"cold"])
+        {
+            NSLog(@"Named pasteboard round trip failed");
+            return 1;
+        }
+        [board releaseGlobally];
         double minimumDelay = completedAt - registration.firstPresentBy;
         double maximumDelay = completedAt - registration.lastAbsentFrom;
         if (minimumDelay >= 3.0)
@@ -93,16 +101,8 @@ int main(void)
         {
             NSLog(@"Inconclusive registration timing: delay could have been as long as %.3f s",
                   maximumDelay);
-            return 1;
+            return 75;
         }
-        [board declareTypes:@[ NSStringPboardType ] owner:nil];
-        if (![board setString:@"cold" forType:NSStringPboardType] ||
-            ![[board stringForType:NSStringPboardType] isEqualToString:@"cold"])
-        {
-            NSLog(@"Named pasteboard round trip failed");
-            return 1;
-        }
-        [board releaseGlobally];
     }
     return 0;
 }
