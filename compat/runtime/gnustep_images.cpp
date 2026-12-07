@@ -18,6 +18,7 @@
 #include <logic_compat/darwin/rune_locale.hpp>
 #include <logic_compat/dispatch/dispatch_bridge.h>
 #include <logic_compat/gameplaykit/rtree.h>
+#include <logic_compat/item_provider/data.h>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
@@ -404,6 +405,7 @@ struct Tables
 {
     Tables()
     {
+        logic_compat_install_item_provider_data();
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         system.push_back(function("__Unwind_RaiseException", &_Unwind_RaiseException));
         system.push_back(function("__Unwind_Resume", &_Unwind_Resume));
