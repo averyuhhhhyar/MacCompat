@@ -26,4 +26,9 @@ if(BUILD_TESTING)
         MacCompat::runtime GTest::gtest Threads::Threads)
     add_test(NAME runtime.pthread-identity COMMAND runtime-pthread-identity-tests)
     set_tests_properties(runtime.pthread-identity PROPERTIES LABELS "fast;unit" TIMEOUT 30)
+    add_test(NAME runtime.pthread-identity-ancestor-procfs
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/pthread_identity_pidns.sh"
+        $<TARGET_FILE:runtime-pthread-identity-tests>)
+    set_tests_properties(runtime.pthread-identity-ancestor-procfs PROPERTIES
+        LABELS "integration" SKIP_RETURN_CODE 77 TIMEOUT 30)
 endif()

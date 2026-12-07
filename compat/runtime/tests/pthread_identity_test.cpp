@@ -235,7 +235,11 @@ TEST(PthreadIdentity, ProcfsResolvesPeerWithoutThreadPidfdOrTimerQuota)
             ASSERT_EQ(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
             ASSERT_EQ(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program), 0);
 #endif
-            rlimit saved{};
+            rlimit fd_limit{}, saved{};
+            ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &fd_limit), 0);
+            const int first_free = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+            ASSERT_GE(first_free, 0);
+            ASSERT_EQ(::close(first_free), 0);
             ASSERT_EQ(::getrlimit(RLIMIT_SIGPENDING, &saved), 0);
             const rlimit none{0, saved.rlim_max};
             ASSERT_EQ(::setrlimit(RLIMIT_SIGPENDING, &none), 0);
@@ -252,8 +256,19 @@ TEST(PthreadIdentity, ProcfsResolvesPeerWithoutThreadPidfdOrTimerQuota)
                 EXPECT_EQ(errno, EAGAIN);
             }
             EXPECT_NE(name, 0U);
-            EXPECT_EQ(GuestThreadKeys::from_mach_thread(name), handle);
-            EXPECT_EQ(GuestThreadKeys::mach_thread(handle), name);
+            const rlimit one_fd{static_cast<rlim_t>(first_free) + 1, fd_limit.rlim_max};
+            if (::setrlimit(RLIMIT_NOFILE, &one_fd) != 0)
+            {
+                std::abort();
+            }
+            void* resolved = GuestThreadKeys::from_mach_thread(name);
+            const auto reverse = GuestThreadKeys::mach_thread(handle);
+            if (::setrlimit(RLIMIT_NOFILE, &fd_limit) != 0)
+            {
+                std::abort();
+            }
+            EXPECT_EQ(resolved, handle);
+            EXPECT_EQ(reverse, name);
             EXPECT_EQ(process_fd_count(), fds);
             EXPECT_EQ(process_timer_count(), timers);
             peer.request_stop();

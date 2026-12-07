@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <ctime>
 #include <fcntl.h>
+#include <glob.h>
 #include <limits>
 #include <linux/futex.h>
 #include <linux/magic.h>
@@ -76,10 +77,8 @@ auto local_thread(pid_t leader, pid_t tid) noexcept -> std::expected<bool, int>
 
 using TaskStatus = std::unique_ptr<std::FILE, int (*)(std::FILE*)>;
 
-auto pin_proc_task(pid_t tid) noexcept -> TaskStatus
+auto open_task_status(const char* path, pid_t tid) noexcept -> TaskStatus
 {
-    char path[64];
-    std::snprintf(path, sizeof(path), "/proc/self/task/%d/status", tid);
     TaskStatus status{std::fopen(path, "rce"), std::fclose};
     struct statfs fs{};
     if (status && ::fstatfs(::fileno(status.get()), &fs) == 0 && fs.f_type == PROC_SUPER_MAGIC)
@@ -117,6 +116,30 @@ auto pin_proc_task(pid_t tid) noexcept -> TaskStatus
         }
     }
     return {nullptr, std::fclose};
+}
+
+auto pin_proc_task(pid_t tid) noexcept -> TaskStatus
+{
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/self/task/%d/status", tid);
+    auto pin = open_task_status(path, tid);
+    if (pin)
+    {
+        return pin;
+    }
+
+    // An inherited proc mount may use a different number for every group member.
+    // Collect paths before opening any candidate so even one free FD suffices.
+    glob_t candidates{};
+    if (::glob("/proc/self/task/[0-9]*/status", GLOB_NOSORT, nullptr, &candidates) == 0)
+    {
+        for (size_t i = 0; i < candidates.gl_pathc && !pin; ++i)
+        {
+            pin = open_task_status(candidates.gl_pathv[i], tid);
+        }
+    }
+    ::globfree(&candidates);
+    return pin;
 }
 } // namespace
 
@@ -352,6 +375,10 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
         }
     }
 
+    if (!local_thread(leader, owner_tid).value_or(true))
+    {
+        return true;
+    }
     if (const auto status = pin_proc_task(owner_tid))
     {
         const auto match = matches_nptl_owner(owner_tid, registered_name);
