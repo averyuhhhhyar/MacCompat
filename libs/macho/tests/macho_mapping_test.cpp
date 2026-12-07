@@ -1678,6 +1678,55 @@ TEST_F(MachOGraph, HandleSearchVisitsAWholeLibraryReexportAsADependency)
               reinterpret_cast<uptr>(bound->mappings()[leaf].host_base() + 3 * page + 64));
 }
 
+TEST_F(MachOGraph, BoundsFileAndHostImagesTogetherAt128)
+{
+    using namespace logic_compat::macho;
+    constexpr auto policy = AbsoluteInstallNames::under_provider_root;
+    const std::array hosts{HostImage{"/host", {}}, HostImage{"/extra-host", {}}};
+
+    // A shallow binary tree fits the fixture's small Mach-O headers without hitting the depth cap.
+    auto leaf = binding_provider(false);
+    graph_dependency_commands(leaf, {}, false);
+    for (unsigned i = 1; i <= 127; ++i)
+    {
+        auto node = leaf;
+        if (i <= 63)
+        {
+            const auto left = "/" + std::to_string(2 * i);
+            const auto right = "/" + std::to_string(2 * i + 1);
+            graph_dependency_commands(node, {left, right}, false);
+        }
+        write(std::to_string(i).c_str(), node);
+    }
+
+    auto last = leaf;
+    write("extra-file", leaf);
+    for (const std::string_view target : {"/extra-file", "/host"})
+    {
+        graph_dependency_commands(last, {target, target}, false);
+        write("127", last);
+        const auto bound = bind_graph(root_ / "1", root_, policy, hosts);
+        ASSERT_TRUE(bound) << bound.error().message;
+        const auto& images = bound->graph().images;
+        ASSERT_EQ(images.size(), 128U);
+        EXPECT_EQ(images.back().host_provided, target == "/host");
+        ASSERT_EQ(images[126].path, root_ / "127");
+        ASSERT_EQ(images[126].dependencies.size(), 2U);
+        EXPECT_EQ(images[126].dependencies[0].image_index, 127U);
+        EXPECT_EQ(images[126].dependencies[1].image_index, 127U);
+    }
+
+    for (const std::string_view extra : {"/extra-file", "/extra-host"})
+    {
+        graph_dependency_commands(last, {"/host", extra}, false);
+        write("127", last);
+        const auto rejected = bind_graph(root_ / "1", root_, policy, hosts);
+        ASSERT_FALSE(rejected) << extra;
+        EXPECT_EQ(rejected.error().code, ErrorCode::dependency_limit);
+        EXPECT_NE(rejected.error().message.find(extra), std::string::npos);
+    }
+}
+
 TEST_F(MachOGraph, SnapshotsOnlyLoadedHostExports)
 {
     using logic_compat::macho::AbsoluteInstallNames;
