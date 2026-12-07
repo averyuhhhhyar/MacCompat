@@ -13,6 +13,25 @@ if(LOGIC_GNUSTEP_GUI)
     target_link_libraries(logic_runtime PRIVATE MacCompat::appkit logic_gnustep_gui)
 endif()
 
+find_package(BZip2 1.0.6 QUIET MODULE)
+set_property(TARGET logic_runtime PROPERTY LOGIC_HAVE_BZIP2 0)
+# FindBZip2 can retain paths in the cache after a development package is removed.
+if(TARGET BZip2::BZip2 AND EXISTS "${BZIP2_INCLUDE_DIR}/bzlib.h"
+        AND (NOT BZIP2_LIBRARY_RELEASE OR EXISTS "${BZIP2_LIBRARY_RELEASE}")
+        AND (NOT BZIP2_LIBRARY_DEBUG OR EXISTS "${BZIP2_LIBRARY_DEBUG}"))
+    target_link_libraries(logic_runtime PRIVATE BZip2::BZip2)
+    set_property(SOURCE gnustep_images.cpp APPEND PROPERTY COMPILE_DEFINITIONS LOGIC_HAVE_BZIP2)
+    set_property(TARGET logic_runtime PROPERTY LOGIC_HAVE_BZIP2 1)
+    if(BUILD_TESTING)
+        add_executable(runtime-bzip2-unit-tests tests/bzip2_image_test.cpp)
+        target_link_libraries(runtime-bzip2-unit-tests PRIVATE logic_warnings logic_options
+            MacCompat::runtime BZip2::BZip2 GTest::gtest_main)
+        add_test(NAME runtime.bzip2-exports COMMAND runtime-bzip2-unit-tests)
+        set_tests_properties(runtime.bzip2-exports PROPERTIES LABELS "fast;unit" TIMEOUT 30
+            ENVIRONMENT "${gnustep_test_environment}")
+    endif()
+endif()
+
 if(BUILD_TESTING)
     find_package(Threads REQUIRED)
     add_executable(runtime-exit-unit-tests tests/exit_handlers_test.cpp)

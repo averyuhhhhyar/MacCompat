@@ -15,3 +15,4 @@ third_party/gnustep-make/** -text -whitespace
 third_party/gnustep-base/** -text -whitespace
 third_party/gnustep-gui/** -text -whitespace
 third_party/gnustep-back/** -text -whitespace
+third_party/darling-bzip2/** -text -whitespace
