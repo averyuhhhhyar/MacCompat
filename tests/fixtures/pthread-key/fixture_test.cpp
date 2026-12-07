@@ -336,6 +336,12 @@ int main(int argc, char** argv)
     {
         run_final_pass_process(argv[2]);
     }
+    // The threadsafe death-test re-exec does not search PATH for a bare argv[0].
+    static char self_exe[] = "/proc/self/exe";
+    if (argc > 0 && std::string_view(argv[0]).find('/') == std::string_view::npos)
+    {
+        argv[0] = self_exe;
+    }
     ::testing::InitGoogleTest(&argc, argv);
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     return RUN_ALL_TESTS();
