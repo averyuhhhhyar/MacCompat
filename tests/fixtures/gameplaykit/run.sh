@@ -1,0 +1,20 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -eu
+src=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
+scratch=$(mktemp -d)
+trap 'rm -rf -- "$scratch"' EXIT
+export LOGIC_COMPAT_HOME=$scratch/home
+mkdir "$scratch/stubs"
+"$2" --stubs "$scratch/stubs"
+"$3" -target x86_64-apple-macos13 -fobjc-arc -O1 -fno-stack-protector -Wall -Wextra -Wpedantic \
+    -Werror -c "$src/main.m" -o "$scratch/main.o"
+for fixups in -fixup_chains -no_fixup_chains; do
+    "$4" -arch x86_64 -platform_version macos 13 13 -e _main "$fixups" -o "$scratch/Client" \
+        "$scratch/main.o" "$scratch/stubs/GameplayKit.tbd" "$scratch/stubs/Foundation.tbd" \
+        "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
+    status=0
+    "$1" "$scratch/Client" || status=$?
+    test "$status" = 73
+    echo "GKRTree $fixups: overlap, disjoint bounds, contained removal and ownership passed"
+done

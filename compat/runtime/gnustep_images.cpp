@@ -17,6 +17,7 @@
 #include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
 #include <logic_compat/dispatch/dispatch_bridge.h>
+#include <logic_compat/gameplaykit/rtree.h>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
@@ -535,6 +536,8 @@ struct Tables
         core_foundation.push_back(function("_CFArrayGetCount", &cf_array_count));
         core_foundation.push_back(function("_CFArrayGetValueAtIndex", &cf_array_value_at_index));
         append_core_foundation_classes(core_foundation);
+        append_class(gameplaykit, "_OBJC_CLASS_$_GKRTree", "_OBJC_METACLASS_$_GKRTree",
+                     static_cast<Class>(logic_compat_gameplaykit_rtree_class()));
         append_class(core_data, "_OBJC_CLASS_$_NSPropertyDescription",
                      "_OBJC_METACLASS_$_NSPropertyDescription",
                      static_cast<Class>(logic_compat_coredata_property_description_class()));
@@ -561,6 +564,9 @@ struct Tables
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             apple_archive::image(),
+            macho::HostImage{
+                "/System/Library/Frameworks/GameplayKit.framework/Versions/A/GameplayKit",
+                gameplaykit},
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security::image(),
             service_management::image(),
@@ -651,6 +657,7 @@ struct Tables
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
     std::vector<macho::HostSymbol> core_data;
+    std::vector<macho::HostSymbol> gameplaykit;
     // The exported symbols name pointer slots, owned for the lifetime of the host images.
     ::id const empty_array = message<::id>(class_object("NSArray"), "new");
     ::id const empty_dictionary = message<::id>(class_object("NSDictionary"), "new");

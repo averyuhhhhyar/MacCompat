@@ -6,7 +6,7 @@ target_link_libraries(logic_runtime
     PRIVATE logic_warnings logic_options MacCompat::apple_archive MacCompat::application_services
         MacCompat::bundle MacCompat::cf_encoding
         MacCompat::coredata MacCompat::corefoundation MacCompat::darwin MacCompat::dispatch MacCompat::elf
-        MacCompat::logging MacCompat::objc MacCompat::objc_host
+        MacCompat::gameplaykit MacCompat::logging MacCompat::objc MacCompat::objc_host
         MacCompat::os_log MacCompat::security MacCompat::service_management MacCompat::swiftui)
 if(LOGIC_GNUSTEP_GUI)
     target_compile_definitions(logic_runtime PRIVATE LOGIC_GNUSTEP_GUI)
