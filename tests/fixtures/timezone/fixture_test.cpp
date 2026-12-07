@@ -8,13 +8,52 @@
 #include <array>
 #include <cerrno>
 #include <cstdlib>
+#include <cstring>
+#include <limits>
+#include <memory>
 #include <thread>
 
 #include <gtest/gtest.h>
+#include <unistd.h>
 
 namespace
 {
 using namespace logic_compat;
+
+TEST(Timezone, InitialNamesFollowRecordedTransitions)
+{
+    // At epoch the sole transition selects EDT. The unused-in-transitions EST type
+    // applies before epoch, but Darwin's settzname scans transitions only.
+    constexpr u8 block[]{0,    0,    0,    0,    1,      // transition at epoch to type 1
+                         0xff, 0xff, 0xb9, 0xb0, 0,   0, // type 0: -18000, EST
+                         0xff, 0xff, 0xc7, 0xc0, 1,   4, // type 1: -14400, EDT
+                         'E',  'S',  'T',  0,    'E', 'D', 'T', 0};
+    std::array<u8, 44 + sizeof(block)> bytes{};
+    std::memcpy(bytes.data(), "TZif", 4);
+    bytes[35] = 1; // timecnt
+    bytes[39] = 2; // typecnt
+    bytes[43] = 8; // charcnt
+    std::memcpy(bytes.data() + 44, block, sizeof(block));
+
+    int pipe_fds[2];
+    ASSERT_EQ(::pipe(pipe_fds), 0);
+    const auto written = ::write(pipe_fds[1], bytes.data(), bytes.size());
+    ::close(pipe_fds[1]);
+    TimezoneRules* rules = nullptr;
+    TimezoneNames names{};
+    const int error = read_timezone_rules(pipe_fds[0], bytes.size(), &rules, &names);
+    ::close(pipe_fds[0]);
+    const std::unique_ptr<TimezoneRules, decltype(&std::free)> owner(rules, &std::free);
+    ASSERT_EQ(written, static_cast<ssize_t>(bytes.size()));
+    ASSERT_EQ(error, 0);
+    EXPECT_EQ(names.seconds_west, 14400);
+    EXPECT_EQ(names.names[0], nullptr);
+    EXPECT_STREQ(names.names[1], "EDT");
+    DarwinTm before{};
+    ASSERT_EQ(convert_timezone(owner.get(), -1, &before), 0);
+    EXPECT_EQ(before.gmtoff, -18000);
+    EXPECT_STREQ(before.zone, "EST");
+}
 
 TEST(Timezone, ProcessLifetime)
 {
@@ -58,7 +97,8 @@ TEST(Timezone, ProcessLifetime)
         const auto error_slot = first->find_export("___error");
         const auto conversion = first->find_export("_localtime_r");
         ASSERT_TRUE(error_slot && *error_slot && conversion && *conversion);
-        int* const guest_error = reinterpret_cast<int* (*)()>(*error_slot)();
+        const auto get_guest_error = reinterpret_cast<int* (*)()>(*error_slot);
+        int* const guest_error = get_guest_error();
         const auto convert = reinterpret_cast<DarwinTm* (*)(const i64*, DarwinTm*)>(*conversion);
         char ny[] = "TZ=America/New_York";
         char missing[] = "TZ=MacCompat/Unavailable";
@@ -81,17 +121,28 @@ TEST(Timezone, ProcessLifetime)
         EXPECT_EQ(failure_errno, EBUSY);
         EXPECT_EQ(*guest_error, 2);
         vector[0] = ny;
-        const auto read_zone = [&](i64 instant, const char* abbreviation)
+        const auto read_zone = [&](i64 instant, const char* abbreviation, int sentinel)
         {
+            int* const worker_error = get_guest_error();
+            ASSERT_NE(worker_error, guest_error);
+            constexpr i64 overflow = std::numeric_limits<i64>::max();
             for (int i = 0; i < 64; ++i)
             {
                 DarwinTm local{};
+                *worker_error = sentinel;
                 ASSERT_EQ(convert(&instant, &local), &local);
+                EXPECT_STREQ(local.zone, abbreviation);
+                EXPECT_EQ(*worker_error, sentinel);
+                EXPECT_EQ(convert(&overflow, &local), nullptr);
+                EXPECT_EQ(*worker_error, 84);
                 EXPECT_STREQ(local.zone, abbreviation);
             }
         };
-        const std::jthread summer(read_zone, 1182478260, "EDT");
-        const std::jthread winter(read_zone, 1198332540, "EST");
+        {
+            const std::jthread summer(read_zone, 1182478260, "EDT", 91);
+            const std::jthread winter(read_zone, 1198332540, "EST", 92);
+        }
+        EXPECT_EQ(*guest_error, 2);
     }
     for (const auto* bound : {&*first, &*second, &*first})
     {

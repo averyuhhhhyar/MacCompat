@@ -92,6 +92,14 @@ int main(int argc, char** argv)
         return 13;
     }
     char* borrowed_edt = tzname[1];
+    env[0] = "TZ=:/usr/share/zoneinfo/US/Eastern";
+    tzset();
+    if (timezone != 18000 || tzname[0] != borrowed_est || tzname[1] != borrowed_edt)
+    {
+        return 24;
+    }
+    env[0] = setting;
+    tzset();
     setting[3] = '\0';
     tzset();
     if (timezone || !same(tzname[0], "   ") || !same(tzname[1], "   ") ||
@@ -118,6 +126,11 @@ int main(int argc, char** argv)
     if (localtime_r(&solstice, &tm) || *__error() != 22)
     {
         return 17;
+    }
+    env[0] = "TZ=:/usr/share/zoneinfo-other/GMT";
+    if (localtime_r(&solstice, &tm) || *__error() != 22)
+    {
+        return 25;
     }
     env[0] = "TZ=America";
     if (localtime_r(&solstice, &tm) || *__error() != 22)

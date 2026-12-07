@@ -80,6 +80,7 @@ int read_timezone_rules(int fd, int64_t size, struct TimezoneRules** rules,
         }
         if (i == 0 && !names->names[0])
         {
+            // Darwin uses this offset but leaves the unobserved standard name unspecified.
             names->seconds_west = -type->tt_utoff;
         }
     }

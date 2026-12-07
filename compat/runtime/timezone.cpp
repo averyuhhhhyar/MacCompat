@@ -28,6 +28,7 @@ namespace
 static_assert(sizeof(DarwinTm) == 56 && alignof(DarwinTm) == 8 && offsetof(DarwinTm, isdst) == 32 &&
               offsetof(DarwinTm, gmtoff) == 40 && offsetof(DarwinTm, zone) == 48);
 constexpr char unspecified[] = "   ";
+constexpr std::string_view zone_directory = "/usr/share/zoneinfo/";
 long seconds_west = 0;
 std::array<const char*, 2> zone_names{unspecified, unspecified};
 static_assert(sizeof(seconds_west) == 8 && sizeof(zone_names) == 16);
@@ -70,7 +71,7 @@ struct FileVersion
 
 int open_named_zone(const char* name)
 {
-    const Descriptor directory(::open("/usr/share/zoneinfo", O_PATH | O_DIRECTORY | O_CLOEXEC));
+    const Descriptor directory(::open(zone_directory.data(), O_PATH | O_DIRECTORY | O_CLOEXEC));
     if (directory.value < 0)
     {
         return -1;
@@ -112,16 +113,21 @@ struct ZoneSession
         const char* name = env;
         if (env && *env)
         {
-            if (*name == ':')
+            std::string_view path = key;
+            if (path.starts_with(':'))
             {
-                ++name;
+                path.remove_prefix(1);
             }
-            const std::string_view path(name);
+            if (path.starts_with(zone_directory))
+            {
+                path.remove_prefix(zone_directory.size());
+            }
             if (path.empty() || path.starts_with('/') || path == ".." || path.starts_with("../") ||
                 path.ends_with("/..") || path.contains("/../"))
             {
                 return EINVAL;
             }
+            name = path.data();
         }
         std::optional<FileVersion> current;
         TimezoneRules* parsed = nullptr;
