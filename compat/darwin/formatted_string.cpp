@@ -235,18 +235,6 @@ class Output
     Output(char* data, usize capacity) noexcept : data_(data), capacity_(capacity)
     {
     }
-    Output() noexcept : growable_(true)
-    {
-    }
-    Output(const Output&) = delete;
-    Output& operator=(const Output&) = delete;
-    ~Output()
-    {
-        if (growable_)
-        {
-            std::free(data_);
-        }
-    }
 
     void append(std::string_view text) noexcept
     {
@@ -273,49 +261,15 @@ class Output
         return stored_;
     }
 
-    auto release_string() noexcept -> char*
-    {
-        room(0); // Even the empty string needs storage for its terminator.
-        if (failed_)
-        {
-            return nullptr;
-        }
-        data_[stored_] = '\0';
-        growable_ = false;
-        return data_;
-    }
-
   private:
-    auto room(usize size) noexcept -> usize
+    auto room(usize size) const noexcept -> usize
     {
-        if (!growable_)
-        {
-            return std::min(size, capacity_ - stored_);
-        }
-        if (failed_)
-        {
-            return 0;
-        }
-        if (size > capacity_ - stored_ || !data_)
-        {
-            const auto capacity = std::max({capacity_ * 2, stored_ + size, usize{127}});
-            auto* data = static_cast<char*>(std::realloc(data_, capacity + 1));
-            if (!data)
-            {
-                failed_ = true;
-                return 0;
-            }
-            data_ = data;
-            capacity_ = capacity;
-        }
-        return size;
+        return std::min(size, capacity_ - stored_);
     }
 
     char* data_{};
     usize capacity_{};
     usize stored_{};
-    bool growable_{};
-    bool failed_{};
 };
 
 struct Field
@@ -805,25 +759,9 @@ auto render(Output& output, std::string_view format, std::va_list* arguments) no
     return static_cast<i32>(total);
 }
 
-} // namespace
-
-auto vprint_string(char* buffer, usize size, const char* format, std::va_list arguments) noexcept
-    -> i32
+auto render_string(char* buffer, usize size, std::string_view format,
+                   std::va_list arguments) noexcept -> i32
 {
-    if (!format || (!buffer && size != 0))
-    {
-        *logic_compat_darwin_error() = darwin_efault;
-        return -1;
-    }
-    if (!supports_format(format))
-    {
-        if (size != 0)
-        {
-            buffer[0] = '\0';
-        }
-        *logic_compat_darwin_error() = darwin_einval;
-        return -1;
-    }
     // Intel Libc clamps a larger size to INT_MAX characters instead of failing.
     Output output(buffer, size == 0 ? 0 : std::min(size - 1, static_cast<usize>(length_limit)));
     std::va_list consumed;
@@ -843,6 +781,28 @@ auto vprint_string(char* buffer, usize size, const char* format, std::va_list ar
         return -1;
     }
     return *result;
+}
+
+} // namespace
+
+auto vprint_string(char* buffer, usize size, const char* format, std::va_list arguments) noexcept
+    -> i32
+{
+    if (!format || (!buffer && size != 0))
+    {
+        *logic_compat_darwin_error() = darwin_efault;
+        return -1;
+    }
+    if (!supports_format(format))
+    {
+        if (size != 0)
+        {
+            buffer[0] = '\0';
+        }
+        *logic_compat_darwin_error() = darwin_einval;
+        return -1;
+    }
+    return render_string(buffer, size, format, arguments);
 }
 
 auto print_string(char* buffer, usize size, const char* format, ...) noexcept -> i32
@@ -871,19 +831,22 @@ auto vprint_allocated_string(char** result, const char* format, std::va_list arg
         *logic_compat_darwin_error() = darwin_einval;
         return -1;
     }
-    Output output;
-    std::va_list consumed;
-    va_copy(consumed, arguments);
-    const auto length = render(output, format, &consumed);
-    va_end(consumed);
-    // Darwin's allocating form maps rendering errors (including overflow) to ENOMEM.
-    *result = length ? output.release_string() : nullptr;
-    if (!*result)
+    const auto length = render_string(nullptr, 0, format, arguments);
+    if (length < 0)
+    {
+        // Libc maps even an unrepresentable formatted length to ENOMEM here.
+        *logic_compat_darwin_error() = darwin_enomem;
+        return -1;
+    }
+    const auto capacity = static_cast<usize>(length) + 1;
+    std::unique_ptr<char, FreeDeleter> text(static_cast<char*>(std::malloc(capacity)));
+    if (!text || render_string(text.get(), capacity, format, arguments) != length)
     {
         *logic_compat_darwin_error() = darwin_enomem;
         return -1;
     }
-    return *length;
+    *result = text.release();
+    return length;
 }
 
 } // namespace logic_compat::darwin

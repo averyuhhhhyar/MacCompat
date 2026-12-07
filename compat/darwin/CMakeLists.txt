@@ -16,6 +16,7 @@ if(BUILD_TESTING)
     add_executable(darwin-format-unit-tests tests/darwin_format_test.cpp)
     target_link_libraries(darwin-format-unit-tests
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
+    target_link_options(darwin-format-unit-tests PRIVATE "LINKER:--wrap=malloc" "LINKER:--wrap=realloc")
     add_test(NAME darwin-format.unit COMMAND darwin-format-unit-tests)
     set_tests_properties(darwin-format.unit PROPERTIES LABELS "fast;unit")
 endif()

@@ -27,6 +27,7 @@ namespace
 
 namespace darwin = logic_compat::darwin;
 
+constexpr int darwin_enomem = 12;
 constexpr int darwin_efault = 14;
 constexpr int darwin_einval = 22;
 constexpr int darwin_eoverflow = 84;
@@ -620,6 +621,46 @@ auto allocate(char** result, const char* pattern, ...) -> int
     return length;
 }
 
+thread_local unsigned* large_allocation_attempts{};
+
+bool reject_large_allocation(std::size_t size)
+{
+    if (large_allocation_attempts && size > 4096)
+    {
+        ++*large_allocation_attempts;
+        return true;
+    }
+    return false;
+}
+
+TEST(DarwinFormat, AllocatingOverflowDoesNotAllocateTheRepresentablePrefix)
+{
+    unsigned attempts = 0;
+    char sentinel{};
+    char* text = &sentinel;
+    large_allocation_attempts = &attempts;
+    const int length = allocate(&text, "%8192s%*s", "", INT_MAX - 8192, "");
+    large_allocation_attempts = nullptr;
+    EXPECT_EQ(attempts, 0U);
+    EXPECT_EQ(length, -1);
+    EXPECT_EQ(text, nullptr);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_enomem);
+}
+
+TEST(DarwinFormat, AllocatingFormatFailsCleanlyWhenResultStorageIsUnavailable)
+{
+    unsigned attempts = 0;
+    char sentinel{};
+    char* text = &sentinel;
+    large_allocation_attempts = &attempts;
+    const int length = allocate(&text, "%8192s", "");
+    large_allocation_attempts = nullptr;
+    EXPECT_GT(attempts, 0U);
+    EXPECT_EQ(length, -1);
+    EXPECT_EQ(text, nullptr);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_enomem);
+}
+
 TEST(DarwinFormat, AllocatingFormatRejectsUnsupportedConversionsAndNullPointers)
 {
     char sentinel{};
@@ -683,3 +724,16 @@ TEST(DarwinFormat, ArgumentListsCrossRegistersAndTheStack)
 }
 
 } // namespace
+
+extern "C" void* __real_malloc(std::size_t size);
+extern "C" void* __real_realloc(void* ptr, std::size_t size);
+
+extern "C" void* __wrap_malloc(std::size_t size)
+{
+    return reject_large_allocation(size) ? nullptr : __real_malloc(size);
+}
+
+extern "C" void* __wrap_realloc(void* ptr, std::size_t size)
+{
+    return reject_large_allocation(size) ? nullptr : __real_realloc(ptr, size);
+}
