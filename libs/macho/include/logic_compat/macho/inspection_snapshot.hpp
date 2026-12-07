@@ -23,6 +23,11 @@ class InspectionSnapshot
     InspectionSnapshot(InspectionSnapshot&&) noexcept;
     InspectionSnapshot& operator=(InspectionSnapshot&&) noexcept;
 
+    // A moved-from snapshot has no source. The three report accessors require one.
+    [[nodiscard]] bool has_source() const noexcept
+    {
+        return source_ != nullptr;
+    }
     [[nodiscard]] const Inspection& header() const;
     [[nodiscard]] auto fixups() const -> std::expected<ChainedFixups, ParseError>;
     [[nodiscard]] auto exports() const -> std::expected<std::vector<NamedExport>, ParseError>;

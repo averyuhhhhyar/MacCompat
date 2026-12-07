@@ -8,7 +8,33 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-TEST(MachOInspectorCli, PrintsUsage)
+namespace
+{
+class MachOInspectorCli : public ::testing::Test
+{
+  protected:
+    void SetUp() override
+    {
+        auto pattern = (std::filesystem::temp_directory_path() / "maccompat-cli-XXXXXX").string();
+        const auto* created = mkdtemp(pattern.data());
+        ASSERT_NE(created, nullptr);
+        directory = created;
+    }
+
+    void TearDown() override
+    {
+        if (!directory.empty())
+        {
+            std::error_code error;
+            std::filesystem::remove_all(directory, error);
+            EXPECT_FALSE(error) << error.message();
+        }
+    }
+
+    std::filesystem::path directory;
+};
+
+TEST_F(MachOInspectorCli, PrintsUsage)
 {
     EXPECT_EXIT(
         {
@@ -19,10 +45,9 @@ TEST(MachOInspectorCli, PrintsUsage)
         ::testing::ExitedWithCode(EXIT_SUCCESS), "Usage: macho-inspect");
 }
 
-TEST(MachOInspectorCli, InspectsAThinIntelImage)
+TEST_F(MachOInspectorCli, InspectsAThinIntelImage)
 {
-    const auto fixture_path = std::filesystem::temp_directory_path() /
-                              ("logic-compat-cli-" + std::to_string(getpid()) + ".macho");
+    const auto fixture_path = directory / "thin.macho";
     const unsigned char header[] = {
         0xcf, 0xfa, 0xed, 0xfe, 0x07, 0x00, 0x00, 0x01, 0x03, 0x00, 0x00,
         0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
@@ -42,13 +67,11 @@ TEST(MachOInspectorCli, InspectsAThinIntelImage)
             std::_Exit(127);
         },
         ::testing::ExitedWithCode(EXIT_SUCCESS), "Architecture: x86_64");
-    std::filesystem::remove(fixture_path);
 }
 
-TEST(MachOInspectorCli, ListsEachExportOnOneLineIncludingOneBehindAnEmptyEdgeLabel)
+TEST_F(MachOInspectorCli, ListsEachExportOnOneLineIncludingOneBehindAnEmptyEdgeLabel)
 {
-    const auto fixture_path = std::filesystem::temp_directory_path() /
-                              ("logic-compat-cli-exports-" + std::to_string(getpid()) + ".macho");
+    const auto fixture_path = directory / "exports.macho";
     // A header and LC_DYLD_EXPORTS_TRIE naming the 29 bytes at offset 48: the
     // root with edges "_ab" and "\n", a non-terminal _ab with edges "c" and "",
     // then _abc, weak _ab and the export named by a newline.
@@ -76,13 +99,11 @@ TEST(MachOInspectorCli, ListsEachExportOnOneLineIncludingOneBehindAnEmptyEdgeLab
         },
         ::testing::ExitedWithCode(EXIT_SUCCESS),
         "Exports: 3\n  \\\\x0a 0x40\n  _ab 0x20 weak\n  _abc 0x30\n");
-    std::filesystem::remove(fixture_path);
 }
 
-TEST(MachOInspectorCli, ReportsInputErrorsOnStderr)
+TEST_F(MachOInspectorCli, ReportsInputErrorsOnStderr)
 {
-    const auto missing_path = std::filesystem::temp_directory_path() /
-                              ("logic-compat-missing-" + std::to_string(getpid()) + ".macho");
+    const auto missing_path = directory / "missing.macho";
     const auto path = missing_path.string();
     EXPECT_EXIT(
         {
@@ -93,10 +114,9 @@ TEST(MachOInspectorCli, ReportsInputErrorsOnStderr)
         ::testing::ExitedWithCode(EXIT_FAILURE), "at offset 0: cannot open file");
 }
 
-TEST(MachOInspectorCli, RejectsFifoWithoutOpeningItForReports)
+TEST_F(MachOInspectorCli, RejectsFifoWithoutOpeningItForReports)
 {
-    const auto path = std::filesystem::temp_directory_path() /
-                      ("logic-compat-cli-fifo-" + std::to_string(getpid()));
+    const auto path = directory / "fifo";
     ASSERT_EQ(mkfifo(path.c_str(), 0600), 0);
     EXPECT_EXIT(
         {
@@ -106,5 +126,5 @@ TEST(MachOInspectorCli, RejectsFifoWithoutOpeningItForReports)
             std::_Exit(127);
         },
         ::testing::ExitedWithCode(EXIT_FAILURE), "Mach-O source is not a regular file");
-    std::filesystem::remove(path);
 }
+} // namespace

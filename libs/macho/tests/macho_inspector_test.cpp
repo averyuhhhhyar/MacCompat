@@ -1094,7 +1094,7 @@ TEST(MachOInspector, SnapshotKeepsHeaderAndReportsAfterSourceReplacement)
     const auto limited = InspectionSnapshot::read(path, {.maximum_file_bytes = image.size() - 1});
     ASSERT_FALSE(limited);
     EXPECT_EQ(limited.error().code, ErrorCode::io);
-    const auto snapshot = InspectionSnapshot::read(
+    auto result = InspectionSnapshot::read(
         path, {.collect_symbols = true, .maximum_file_bytes = image.size()});
     ASSERT_TRUE(std::filesystem::remove(path));
     {
@@ -1103,11 +1103,14 @@ TEST(MachOInspector, SnapshotKeepsHeaderAndReportsAfterSourceReplacement)
         replacement.close();
         ASSERT_TRUE(replacement);
     }
-    ASSERT_TRUE(snapshot) << snapshot.error().message;
-    EXPECT_EQ(snapshot->header().slice_offset, 4096u);
-    EXPECT_EQ(snapshot->header().symbols.size(), 2u);
-    const auto listed = snapshot->exports();
-    const auto fixups = snapshot->fixups();
+    ASSERT_TRUE(result) << result.error().message;
+    const auto snapshot = std::move(*result);
+    EXPECT_FALSE(result->has_source());
+    ASSERT_TRUE(snapshot.has_source());
+    EXPECT_EQ(snapshot.header().slice_offset, 4096u);
+    EXPECT_EQ(snapshot.header().symbols.size(), 2u);
+    const auto listed = snapshot.exports();
+    const auto fixups = snapshot.fixups();
     ASSERT_TRUE(listed) << listed.error().message;
     ASSERT_EQ(listed->size(), 1u);
     EXPECT_EQ(listed->front().name, "x");
