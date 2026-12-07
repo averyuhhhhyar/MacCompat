@@ -80,4 +80,29 @@ TEST_F(BundleMetadata, RejectsDuplicateKeysAndIgnoresStandaloneExecutables)
     EXPECT_FALSE(*standalone);
 }
 
+TEST_F(BundleMetadata, SelectsOneUnqualifiedStoryboardName)
+{
+    write_plist("<key>NSMainStoryboardFile</key><string>Main</string>");
+    const auto info = logic_compat::bundle_info(executable());
+    ASSERT_TRUE(info && *info);
+    EXPECT_EQ((*info)->main_storyboard, "Main");
+    for (const auto keys : {"<key>NSMainStoryboardFile</key><string>../Main</string>",
+                            "<key>NSMainStoryboardFile</key><string/>",
+                            "<key>NSMainStoryboardFile~mac</key><string>Main</string>",
+                            "<key>NSMainStoryboardFile</key><string>Main</string>"
+                            "<key>NSMainNibFile</key><string>Menu</string>"})
+    {
+        write_plist(keys);
+        EXPECT_FALSE(logic_compat::bundle_info(executable())) << keys;
+    }
+}
+
+TEST_F(BundleMetadata, RejectsPlistSymlinkOutsideBundle)
+{
+    write_plist("<key>NSMainStoryboardFile</key><string>Main</string>");
+    fs::rename(contents_ / "Info.plist", root_ / "other.plist");
+    fs::create_symlink(root_ / "other.plist", contents_ / "Info.plist");
+    EXPECT_FALSE(logic_compat::bundle_info(executable()));
+}
+
 } // namespace

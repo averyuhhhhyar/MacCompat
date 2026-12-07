@@ -3,9 +3,15 @@
 
 #include <algorithm>
 #include <array>
-#include <fstream>
+#include <cstdio>
+#include <fcntl.h>
+#include <linux/openat2.h>
+#include <memory>
 #include <set>
 #include <string_view>
+#include <sys/stat.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 namespace logic_compat
 {
@@ -119,7 +125,8 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
     }
     skip_space(input);
     std::set<std::string_view> keys;
-    BundleInfo info{{}, "NSApplication", std::nullopt, std::nullopt};
+    BundleInfo info{};
+    info.principal_class = "NSApplication";
     if (!take(input, "<dict/>"))
     {
         if (!take(input, "<dict>"))
@@ -139,20 +146,15 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
                 return std::unexpected("duplicate Info.plist key: " + std::string(*key));
             }
             const auto base = key->substr(0, key->find_first_of("-~"));
-            if (base == "NSMainStoryboardFile")
-            {
-                return std::unexpected("unsupported Info.plist startup resource: " +
-                                       std::string(*key));
-            }
             if (base != *key && (base == "NSPrincipalClass" || base == "CFBundleExecutable" ||
-                                 base == "NSMainNibFile"))
+                                 base == "NSMainNibFile" || base == "NSMainStoryboardFile"))
             {
                 return std::unexpected("unsupported qualified Info.plist key: " +
                                        std::string(*key));
             }
             skip_space(input);
             if (*key != "CFBundleExecutable" && *key != "NSPrincipalClass" &&
-                *key != "NSMainNibFile")
+                *key != "NSMainNibFile" && *key != "NSMainStoryboardFile")
             {
                 if (*key == "CFBundleDisplayName" || (*key == "CFBundleName" && !info.display_name))
                 {
@@ -198,6 +200,16 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
                 }
                 info.main_nib = *value;
             }
+            if (*key == "NSMainStoryboardFile")
+            {
+                if (value->empty() || value->size() > 180 ||
+                    value->find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+                                             "0123456789_-") != value->npos)
+                {
+                    return std::unexpected("invalid NSMainStoryboardFile name in Info.plist");
+                }
+                info.main_storyboard = *value;
+            }
             skip_space(input);
         }
     }
@@ -210,6 +222,11 @@ std::expected<BundleInfo, std::string> parse_plist(std::string_view input,
     if (!input.empty())
     {
         return std::unexpected("trailing content in Info.plist");
+    }
+    if (info.main_nib && info.main_storyboard)
+    {
+        return std::unexpected(
+            "ambiguous bundle startup: both NSMainNibFile and NSMainStoryboardFile");
     }
     return info;
 }
@@ -236,21 +253,44 @@ auto bundle_info(const std::filesystem::path& canonical_executable)
     {
         return std::nullopt;
     }
-    const auto path = *contents / "Info.plist";
-    std::error_code error;
-    const auto size = std::filesystem::file_size(path, error);
-    if (error)
+    const int root =
+        ::open(contents->parent_path().c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (root < 0)
     {
-        return std::unexpected("cannot size Info.plist: " + error.message());
+        return std::unexpected("cannot open application bundle");
     }
+    const open_how how{.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
+                       .mode = 0,
+                       .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS};
+    const int fd =
+        static_cast<int>(::syscall(SYS_openat2, root, "Contents/Info.plist", &how, sizeof(how)));
+    ::close(root);
+    if (fd < 0)
+    {
+        return std::unexpected("cannot open Info.plist beneath application bundle");
+    }
+    auto close = [](std::FILE* file)
+    {
+        std::fclose(file);
+    };
+    const std::unique_ptr<std::FILE, decltype(close)> file(::fdopen(fd, "rb"));
+    if (!file)
+    {
+        ::close(fd);
+        return std::unexpected("cannot read Info.plist");
+    }
+    struct stat status{};
+    if (::fstat(fd, &status) != 0 || !S_ISREG(status.st_mode) || status.st_size < 0)
+    {
+        return std::unexpected("Info.plist is not a regular file");
+    }
+    const auto size = static_cast<std::uintmax_t>(status.st_size);
     if (size > max_plist_bytes)
     {
         return std::unexpected("Info.plist exceeds 256 KiB");
     }
-    std::ifstream file(path, std::ios::binary);
     std::string bytes(size + 1, '\0');
-    file.read(bytes.data(), static_cast<std::streamsize>(bytes.size()));
-    if (file.bad() || !file.eof() || file.gcount() != static_cast<std::streamsize>(size))
+    if (std::fread(bytes.data(), 1, bytes.size(), file.get()) != size || std::ferror(file.get()))
     {
         return std::unexpected("cannot read Info.plist or size changed during read");
     }

@@ -163,6 +163,17 @@ int application_main(int, const char**)
     {
         return EXIT_FAILURE;
     }
+    if (*info && (*info)->main_storyboard)
+    {
+        const auto& storyboard = *(*info)->main_storyboard;
+        if (!logic_compat_appkit_load_storyboard((*info)->bundle_path.c_str(), storyboard.c_str(),
+                                                 app))
+        {
+            log_error("NSApplicationMain: could not load compiled storyboard {}", storyboard);
+            return EXIT_FAILURE;
+        }
+        log_info("storyboard {}: loaded", storyboard);
+    }
     message<void>(app, "run");
     return EXIT_SUCCESS;
 }
