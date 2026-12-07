@@ -119,6 +119,29 @@ int main(void)
   [tabs display];
   PASS(NSIsEmptyRect(tabs->tipRect) && NSIsEmptyRect([first _tabRect]),
        "hiding the strip clears both tooltip and hit rectangles");
+  [tabs setTabViewType: NSTopTabsBezelBorder];
+  addItem(tabs, @"Project Timeline");
+  addItem(tabs, @"Resource Library");
+  addItem(tabs, @"Export Settings");
+  [tabs setAllowsTruncatedLabels: YES];
+  [tabs setFrameSize: NSMakeSize(180, 150)];
+  [tabs display];
+  BOOL reachable = YES;
+  for (RecordingTab *item in [tabs tabViewItems])
+    {
+      NSRect segment = [item _tabRect];
+      if (!NSContainsRect([tabs visibleRect], segment)
+          || NSIsEmptyRect(item->labelRect)
+          || NSWidth(item->labelRect) >= [item sizeOfLabel: NO].width
+          || [tabs tabViewItemAtPoint: NSMakePoint(NSMidX(segment), NSMidY(segment))] != item)
+        reachable = NO;
+    }
+  PASS(reachable, "every tab has a visible label and a hit target after narrowing the strip");
+  [tabs setAllowsTruncatedLabels: NO];
+  [tabs display];
+  PASS(NSWidth(first->labelRect) == [first sizeOfLabel: NO].width
+       && NSContainsRect([tabs visibleRect], first->labelRect),
+       "untruncated overflow retains the full first label at the leading edge");
   END_SET("Centered tab strip")
   [pool drain];
   return 0;

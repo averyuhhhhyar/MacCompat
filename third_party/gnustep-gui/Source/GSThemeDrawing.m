@@ -131,14 +131,27 @@ static void drawCenteredTopTabs(NSTabView *view, NSArray *items, NSTabViewItem *
     return;
 
   const BOOL truncate = [view allowsTruncatedLabels];
-  const CGFloat padding = 14;
-  CGFloat width = 0;
+  const CGFloat available = NSWidth(bounds);
+  const CGFloat count = [items count];
+  CGFloat textWidth = 0;
   for (NSTabViewItem *item in items)
-    width += [item sizeOfLabel: truncate].width + 2 * padding;
-  CGFloat x = NSMinX(bounds) + floor((NSWidth(bounds) - width) / 2);
+    textWidth += [item sizeOfLabel: truncate].width;
+  CGFloat minPadding = MIN(2, available / (4 * count));
+  CGFloat padding = MIN(14, MAX(minPadding, (available - textWidth) / (2 * count)));
+  CGFloat spaceForLabels = MAX(0, available - 2 * padding * count);
+  CGFloat scale = truncate && textWidth > spaceForLabels ? spaceForLabels / textWidth : 1;
+  CGFloat width = textWidth * scale + 2 * padding * count;
+  if (width <= 0)
+    {
+      for (NSTabViewItem *item in items)
+        [item _setTabRect: NSZeroRect];
+      return;
+    }
+  CGFloat x = NSMinX(bounds) + MAX(0, floor((available - width) / 2));
   NSRect strip = NSMakeRect(x, NSMinY(row), width, NSHeight(row));
   NSBezierPath *outline = [NSBezierPath
-    bezierPathWithRoundedRect: NSInsetRect(strip, 0.5, 0.5) xRadius: 4 yRadius: 4];
+    bezierPathWithRoundedRect: NSInsetRect(strip, MIN(0.5, width / 2), 0.5)
+    xRadius: 4 yRadius: 4];
   NSColor *edge = [paper blendedColorWithFraction: 0.2 ofColor: ink];
   NSGraphicsContext *ctxt = GSCurrentContext();
   DPSgsave(ctxt);
@@ -148,7 +161,7 @@ static void drawCenteredTopTabs(NSTabView *view, NSArray *items, NSTabViewItem *
   for (NSTabViewItem *item in items)
     {
       NSRect segment = NSMakeRect(x, NSMinY(row),
-        [item sizeOfLabel: truncate].width + 2 * padding, NSHeight(row));
+        [item sizeOfLabel: truncate].width * scale + 2 * padding, NSHeight(row));
       if (item == selected)
         {
           [[paper blendedColorWithFraction: 0.12 ofColor: ink] set];
