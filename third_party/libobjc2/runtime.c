@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <assert.h>
+#include <limits.h>
 
 #define CHECK_ARG(arg) if (0 == arg) { return 0; }
 
@@ -101,6 +102,11 @@ BOOL class_addIvar(Class cls, const char *name, size_t size, uint8_t alignment,
 	CHECK_ARG(cls);
 	CHECK_ARG(name);
 	CHECK_ARG(types);
+	// The ABI stores a 32-bit size and a signed int offset.
+	if (size > UINT32_MAX || alignment >= sizeof(int) * CHAR_BIT - 1)
+	{
+		return NO;
+	}
 	// You can't add ivars to initialized classes.  Note: We can't use the
 	// resolved flag here because class_getInstanceVariable() sets it.
 	if (objc_test_class_flag(cls, objc_class_flag_initialized))
@@ -113,40 +119,44 @@ BOOL class_addIvar(Class cls, const char *name, size_t size, uint8_t alignment,
 		return NO;
 	}
 
-	struct objc_ivar_list *ivarlist = cls->ivars;
-
-	if (NULL == ivarlist)
+	const size_t mask = ((size_t)1 << alignment) - 1;
+	const size_t start = cls->instance_size;
+	if (start > INT_MAX - mask)
 	{
-		cls->ivars = malloc(sizeof(struct objc_ivar_list) + sizeof(struct objc_ivar));
-		cls->ivars->size = sizeof(struct objc_ivar);
-		cls->ivars->count = 1;
+		return NO;
 	}
-	else
+	const size_t offset = (start + mask) & ~mask;
+	const size_t count = cls->ivars ? cls->ivars->count : 0;
+	if (size > LONG_MAX - offset || count >= INT_MAX ||
+	    count >= (SIZE_MAX - sizeof(struct objc_ivar_list)) / sizeof(struct objc_ivar))
 	{
-		ivarlist->count++;
-		// objc_ivar_list contains one ivar.  Others follow it.
-		cls->ivars = realloc(ivarlist, sizeof(struct objc_ivar_list) +
-				(ivarlist->count) * sizeof(struct objc_ivar));
-	}
-	Ivar ivar = ivar_at_index(cls->ivars, cls->ivars->count - 1);
-	ivar->name = strdup(name);
-	ivar->type = strdup(types);
-	ivarSetAlign(ivar, alignment);
-	// Round up the offset of the ivar so it is correctly aligned.
-	long offset = cls->instance_size;
-	if (alignment != 0)
-	{
-		offset >>= alignment;
-
-		if (offset << alignment != cls->instance_size)
-		{
-			offset++;
-		}
-		offset <<= alignment;
+		return NO;
 	}
 
-	ivar->offset = (int*)(uintptr_t)offset;
-	// Increase the instance size to make space for this.
+	char *ivar_name = strdup(name);
+	char *ivar_type = strdup(types);
+	struct objc_ivar_list *list = NULL;
+	if (ivar_name && ivar_type)
+	{
+		list = realloc(cls->ivars, sizeof(*list) + (count + 1) * sizeof(struct objc_ivar));
+	}
+	if (NULL == list)
+	{
+		free(ivar_name);
+		free(ivar_type);
+		return NO;
+	}
+	list->size = sizeof(struct objc_ivar);
+	list->ivar_list[count] = (struct objc_ivar){
+		.name = ivar_name,
+		.type = ivar_type,
+		.offset = (int*)(uintptr_t)offset,
+		.size = (uint32_t)size,
+		// The API supplies log2(alignment), but no ownership or extended-type flags.
+		.flags = (uint32_t)alignment << ivar_align_shift
+	};
+	list->count = (int)count + 1;
+	cls->ivars = list;
 	cls->instance_size = offset + size;
 	return YES;
 }

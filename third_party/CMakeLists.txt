@@ -74,6 +74,11 @@ if(LOGIC_GNUSTEP)
             -DCMAKE_DISABLE_FIND_PACKAGE_tsl-robin-map=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON
             -DFETCHCONTENT_SOURCE_DIR_ROBINMAP=${CMAKE_CURRENT_SOURCE_DIR}/robin-map
         BUILD_BYPRODUCTS "${gnustep_objc}")
+    ExternalProject_Add_Step(vendored_libobjc2 track_local_patches
+        COMMAND ${CMAKE_COMMAND} -E true
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/runtime.c")
 
     set(gnustep_dispatch "${gnustep_prefix}/lib/libdispatch.so")
     set(dispatch_sanitizer "")

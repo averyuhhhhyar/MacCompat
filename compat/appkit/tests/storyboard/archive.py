@@ -62,8 +62,12 @@ def create(directory, mode):
     menu = Nib()
     delegate = menu.object("NSClassSwapper", NSInitializeWithInit=True,
                            NSOriginalClassName=menu.add("NSObject"), NSClassName=menu.add("SceneDelegate"))
-    menu.children = [(delegate, menu.root)]
+    about = menu.object("NSMenuItem", NSTitle=menu.add("About Fixture"), NSKeyEquiv=menu.add(""))
+    fixture_menu = menu.object("NSMenu", NSTitle=menu.add("Fixture"), NSMenuItems=menu.array([about]))
+    menu.children = [(delegate, menu.root), (fixture_menu, menu.root), (about, fixture_menu)]
     menu.outlet(menu.root, "delegate", delegate)
+    menu.outlet(delegate, "fixtureMenu", fixture_menu)
+    menu.outlet(delegate, "aboutMenuItem", about)
     menu.write(directory / "Menu.nib")
 
     scene = Nib()

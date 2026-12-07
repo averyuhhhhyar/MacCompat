@@ -32,6 +32,15 @@ __attribute__((objc_root_class))
 - (void)viewDidLoad;
 @end
 
+@interface NSMenuItem : NSObject
+- (void)setTag:(long)tag;
+- (long)tag;
+@end
+
+@interface NSMenu : NSObject
+- (NSMenuItem*)itemWithTitle:(NSString*)title;
+@end
+
 extern int NSApplicationMain(int argc, const char** argv);
 extern void exit(int status) __attribute__((noreturn));
 
@@ -70,11 +79,25 @@ static unsigned did_appear;
 @end
 
 @interface SceneDelegate : NSObject
+{
+    __unsafe_unretained NSMenuItem* aboutMenuItem;
+}
+@property(nonatomic, strong) NSMenu* fixtureMenu;
 @end
 @implementation SceneDelegate
 - (void)applicationDidFinishLaunching:(id)notification
 {
     (void)notification;
+    NSMenuItem* item = [self.fixtureMenu itemWithTitle:@"About Fixture"];
+    if (!item || item != aboutMenuItem)
+    {
+        exit(15);
+    }
+    [aboutMenuItem setTag:73];
+    if ([item tag] != 73)
+    {
+        exit(16);
+    }
     NSWindow* window = [loaded window];
     if (did_load != 1 || did_appear != 1 || ![window isVisible] ||
         [NSStoryboard mainStoryboard] != loading_board)
