@@ -2,15 +2,26 @@
 #include "../exit_handlers.hpp"
 #include "../pthread_keys.hpp"
 
+#include <array>
 #include <cerrno>
+#include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <latch>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <pthread.h>
+#include <sched.h>
+#include <signal.h>
 #include <string>
+#include <string_view>
+#include <sys/mount.h>
+#include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -18,10 +29,22 @@
 
 #include <gtest/gtest.h>
 
+extern "C" void __lsan_do_leak_check() __attribute__((weak));
+
 namespace logic_compat::runtime
 {
 namespace
 {
+bool ancestor_procfs = false;
+
+TEST(PthreadIdentity, MissingTidAddressUsesOnlyVerifiedKernelJoinOrdering)
+{
+    EXPECT_EQ(nptl::initial_join_word("2.39", nullptr).value(), nullptr);
+    EXPECT_EQ(nptl::initial_join_word("2.43", nullptr), std::unexpected(ENOTSUP));
+    EXPECT_EQ(nptl::initial_join_word("unknown", nullptr), std::unexpected(ENOTSUP));
+    u32 word = 2;
+    EXPECT_EQ(nptl::initial_join_word("2.43", &word).value(), &word);
+}
 
 void* self_at_fd_limit()
 {
@@ -161,25 +184,34 @@ TEST(PthreadIdentity, JoiningWithoutLookingUpRetiredHandlesDoesNotAccumulateTime
     EXPECT_EQ(process_timer_count(), before);
 }
 
+void wait_for_stop(std::stop_token stop)
+{
+    std::latch release(1);
+    std::stop_callback on_stop(stop,
+                               [&]
+                               {
+                                   release.count_down();
+                               });
+    release.wait();
+}
+
 TEST(PthreadIdentity, JoinedBatchReleasesTimerQuotaWithoutFurtherIdentityCalls)
 {
     GuestThreadKeys keys;
     const int before = process_timer_count();
-    std::latch release(1);
+    std::array publications{std::latch{1}, std::latch{1}, std::latch{1}, std::latch{1}};
     std::vector<std::jthread> workers;
-    for (int i = 0; i < 4; ++i)
+    for (auto& published : publications)
     {
-        std::latch published(1);
         workers.emplace_back(
-            [&]
+            [&](std::stop_token stop)
             {
                 EXPECT_NE(self_at_fd_limit(), nullptr);
                 published.count_down();
-                release.wait();
+                wait_for_stop(stop);
             });
         published.wait();
     }
-    release.count_down();
     workers.clear();
     EXPECT_EQ(process_timer_count(), before);
 }
@@ -190,25 +222,108 @@ int process_fd_count()
                          std::filesystem::directory_iterator{});
 }
 
+TEST(PthreadIdentity, ProcfsResolvesPeerWithoutThreadPidfdOrTimerQuota)
+{
+    GuestThreadKeys keys;
+    std::latch published(1);
+    void* handle = nullptr;
+    u32 name = 0;
+    std::jthread peer(
+        [&](std::stop_token stop)
+        {
+            if (ancestor_procfs)
+            {
+                EXPECT_NE(std::filesystem::read_symlink("/proc/thread-self").filename(),
+                          std::to_string(::gettid()));
+            }
+            handle = GuestThreadKeys::self();
+            name = GuestThreadKeys::mach_thread(handle);
+            published.count_down();
+            wait_for_stop(stop);
+        });
+    published.wait();
+    const int fds = process_fd_count(), timers = process_timer_count();
+    std::jthread observer(
+        [&]
+        {
+#ifdef SYS_pidfd_open
+            // Model the old kernel's EINVAL in this thread only, not in the test runner.
+            sock_filter filter[]{BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+                                 BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_open, 0, 1),
+                                 BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EINVAL),
+                                 BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+            sock_fprog program{std::size(filter), filter};
+            ASSERT_EQ(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+            ASSERT_EQ(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program), 0);
+#endif
+            rlimit fd_limit{}, saved{};
+            ASSERT_EQ(::getrlimit(RLIMIT_NOFILE, &fd_limit), 0);
+            const int first_free = ::open("/dev/null", O_RDONLY | O_CLOEXEC);
+            ASSERT_GE(first_free, 0);
+            ASSERT_EQ(::close(first_free), 0);
+            ASSERT_EQ(::getrlimit(RLIMIT_SIGPENDING, &saved), 0);
+            const rlimit none{0, saved.rlim_max};
+            ASSERT_EQ(::setrlimit(RLIMIT_SIGPENDING, &none), 0);
+            sigevent event{};
+            event.sigev_notify = SIGEV_NONE;
+            timer_t timer;
+            if (::timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &timer) == 0)
+            {
+                ADD_FAILURE() << "timer quota was not exhausted";
+                EXPECT_EQ(::timer_delete(timer), 0);
+            }
+            else
+            {
+                EXPECT_EQ(errno, EAGAIN);
+            }
+            EXPECT_NE(name, 0U);
+            const rlimit one_fd{static_cast<rlim_t>(first_free) + 1, fd_limit.rlim_max};
+            if (::setrlimit(RLIMIT_NOFILE, &one_fd) != 0)
+            {
+                std::abort();
+            }
+            void* resolved = GuestThreadKeys::from_mach_thread(name);
+            const auto reverse = GuestThreadKeys::mach_thread(handle);
+            if (::setrlimit(RLIMIT_NOFILE, &fd_limit) != 0)
+            {
+                std::abort();
+            }
+            EXPECT_EQ(resolved, handle);
+            EXPECT_EQ(reverse, name);
+            EXPECT_EQ(process_fd_count(), fds);
+            EXPECT_EQ(process_timer_count(), timers);
+            peer.request_stop();
+            peer.join();
+            EXPECT_EQ(GuestThreadKeys::from_mach_thread(name), nullptr);
+            EXPECT_EQ(GuestThreadKeys::mach_thread(handle), 0U);
+            if (::setrlimit(RLIMIT_SIGPENDING, &saved) != 0)
+            {
+                std::abort();
+            }
+        });
+    observer.join();
+    EXPECT_EQ(process_fd_count(), fds);
+    EXPECT_EQ(process_timer_count(), timers);
+}
+
 TEST(PthreadIdentity, JoinedBatchReleasesFdsWithoutFurtherIdentityCalls)
 {
     GuestThreadKeys keys;
     const int before = process_fd_count();
     constexpr int count = 8;
-    std::latch published(count), release(1);
+    std::latch published(count);
     std::vector<std::jthread> workers;
     for (int i = 0; i < count; ++i)
     {
         workers.emplace_back(
-            [&]
+            [&](std::stop_token stop)
             {
                 GuestThreadKeys::self();
                 published.count_down();
-                release.wait();
+                wait_for_stop(stop);
             });
     }
     published.wait();
-    release.count_down();
     workers.clear();
     EXPECT_EQ(process_fd_count(), before);
 }
@@ -317,5 +432,27 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
     ::testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
+    logic_compat::runtime::ancestor_procfs =
+        argc == 2 && std::string_view(argv[1]) == "--ancestor-procfs";
+    const int result = RUN_ALL_TESTS();
+    if (logic_compat::runtime::ancestor_procfs)
+    {
+        // Only teardown needs a matching /proc: LSan enumerates /proc/<local-pid>/task at exit.
+        if (::unshare(CLONE_NEWNS) != 0 ||
+            ::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0 ||
+            ::mount("proc", "/proc", "proc", MS_RDONLY | MS_NODEV | MS_NOEXEC | MS_NOSUID,
+                    nullptr) != 0)
+        {
+            const bool denied = errno == EPERM || errno == EACCES;
+            std::perror("mount private teardown procfs");
+            // Only an uninstrumented run can finish without a matching mount on a restricted host.
+            return denied && !__lsan_do_leak_check ? result : EXIT_FAILURE;
+        }
+        if (std::filesystem::read_symlink("/proc/self") != std::to_string(::getpid()))
+        {
+            std::fputs("teardown procfs does not match local PID\n", stderr);
+            return EXIT_FAILURE;
+        }
+    }
+    return result;
 }

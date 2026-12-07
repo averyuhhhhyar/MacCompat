@@ -8,12 +8,20 @@
 #include <cstddef>
 #include <expected>
 #include <map>
+#include <string_view>
 #include <sys/types.h>
 
 namespace logic_compat::runtime
 {
 
 using KeyDestructor = void (*)(void*);
+
+namespace nptl
+{
+// A successful null word means the kernel retires the robust registration before join.
+auto initial_join_word(std::string_view libc_version, const u32* registered) noexcept
+    -> std::expected<const u32*, int>;
+} // namespace nptl
 
 class GuestThreadKeys
 {
@@ -28,6 +36,7 @@ class GuestThreadKeys
     static void* get(u64 key) noexcept;
     static int set(u64 key, const void* value) noexcept;
 
+    [[nodiscard]] static bool identity_available() noexcept;
     static void* self() noexcept;
     static u32 mach_thread(const void* pthread) noexcept;
     static void* from_mach_thread(u32 name) noexcept;
@@ -78,6 +87,7 @@ class GuestThreadKeys
         pid_t owner_tid = 0;
         void* owner_robust_head = nullptr;
         u32* owner_tls_name = nullptr;
+        const u32* owner_clear_word = nullptr;
         bool keys_armed = false;
 
         Thread() = default;
