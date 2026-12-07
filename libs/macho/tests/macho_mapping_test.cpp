@@ -1065,6 +1065,27 @@ TEST_F(MachOGraph, RejectsWeakUseWithAbsentExportOrUnsupportedWinner)
         << unsupported.error().message;
 }
 
+TEST_F(MachOGraph, ValidatesOnlyTheWinningWeakExportKind)
+{
+    auto entry = classic_weak_image(WeakRecord::use, {"@loader_path/later"});
+    write("entry", entry);
+    auto later = classic_weak_image(WeakRecord::declaration);
+    later[first_export_flags] = std::byte{0x05}; // weak thread-local export
+    write("later", later);
+    const auto first = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(first) << first.error().message;
+    const auto* base = first->mappings()[0].host_base();
+    EXPECT_EQ(pointer_at(base + weak_slot), reinterpret_cast<uptr>(base + weak_export - 1));
+
+    entry[first_export_flags] = std::byte{0x05};
+    write("entry", entry);
+    write("later", classic_weak_image(WeakRecord::strong_marker));
+    const auto strong = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(strong) << strong.error().message;
+    EXPECT_EQ(pointer_at(strong->mappings()[0].host_base() + weak_slot),
+              reinterpret_cast<uptr>(strong->mappings()[1].host_base() + weak_export - 1));
+}
+
 TEST_F(MachOGraph, ChecksWeakUseAddendAgainstWinningSegment)
 {
     write("entry", classic_weak_image(WeakRecord::use, {"@loader_path/strong"}));

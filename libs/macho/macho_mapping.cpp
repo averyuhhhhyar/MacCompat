@@ -847,7 +847,6 @@ struct BindTarget
     u64 begin;
     u64 end;
     usize provider_index;
-    bool weak_definition = false;
 };
 
 class LegacyLookup
@@ -900,7 +899,7 @@ class LegacyLookup
 
     auto probe(usize index, const LegacyTables& tables, const std::string& name,
                u64 consumer_offset, usize& remaining_probes)
-        -> std::expected<std::optional<BindTarget>, ParseError>;
+        -> std::expected<std::optional<Export>, ParseError>;
 
   private:
     auto get(usize index, const LegacyTables& tables) -> std::expected<Bytes, ParseError>
@@ -988,7 +987,7 @@ struct RetainedExportTrie
 
 auto LegacyLookup::probe(usize provider, const LegacyTables& tables, const std::string& name,
                          u64 consumer_offset, usize& remaining_probes)
-    -> std::expected<std::optional<BindTarget>, ParseError>
+    -> std::expected<std::optional<Export>, ParseError>
 {
     if (tables.symbols.size == 0)
     {
@@ -1046,15 +1045,52 @@ auto LegacyLookup::probe(usize provider, const LegacyTables& tables, const std::
     return std::nullopt;
 }
 
+auto guest_export(const BindProvider& candidate, const std::string& name, u64 consumer_offset,
+                  LegacyLookup* legacy, usize& remaining_probes)
+    -> std::expected<std::optional<Export>, ParseError>
+{
+    const auto& provider = *candidate.view;
+    const auto& trie = provider.inspection.exports_trie;
+    if (legacy && (!trie || trie->size == 0))
+    {
+        return legacy->probe(candidate.search_order.front(), provider.tables, name, consumer_offset,
+                             remaining_probes);
+    }
+    if (!trie || trie->size > max_provider_trie_size)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_binding, consumer_offset,
+                                          "provider needs a bounded export trie for " + name});
+    }
+    const auto file_offset = provider.inspection.slice_offset + trie->file_offset;
+    return detail::lookup_export_in_trie(provider.trie, name, provider.dependency_count,
+                                         file_offset);
+}
+
+auto export_target(const BindProvider& candidate, const Export& symbol, const std::string& name,
+                   u64 consumer_offset) -> std::expected<BindTarget, ParseError>
+{
+    const auto& provider = *candidate.view;
+    if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_binding, consumer_offset,
+                                          "unsupported export kind for " + name});
+    }
+    const auto* segment = export_segment(provider.mapping, provider.inspection, symbol.value);
+    if (!segment)
+    {
+        return std::unexpected(
+            ParseError{ErrorCode::unsupported_binding, consumer_offset,
+                       "export is outside accessible provider segments: " + name});
+    }
+    const auto begin = segment->virtual_address - provider.mapping.guest_base();
+    return BindTarget{provider.mapping.host_base(), symbol.value, begin,
+                      begin + segment->virtual_size, candidate.search_order.front()};
+}
+
 auto direct_target(const BindProvider& candidate, const std::string& name, u64 consumer_offset,
                    LegacyLookup* legacy, usize& remaining_reexport_probes)
     -> std::expected<std::optional<BindTarget>, ParseError>
 {
-    const auto unsupported = [&](std::string message)
-    {
-        return std::unexpected(
-            ParseError{ErrorCode::unsupported_binding, consumer_offset, std::move(message)});
-    };
     const auto index = candidate.search_order.front();
     const auto& provider = *candidate.view;
     if (provider.host)
@@ -1078,40 +1114,16 @@ auto direct_target(const BindProvider& candidate, const std::string& name, u64 c
         }
         return std::nullopt;
     }
-    const auto& trie = provider.inspection.exports_trie;
-    if (legacy && (!trie || trie->size == 0))
+    auto symbol = guest_export(candidate, name, consumer_offset, legacy, remaining_reexport_probes);
+    if (!symbol)
     {
-        return legacy->probe(index, provider.tables, name, consumer_offset,
-                             remaining_reexport_probes);
+        return std::unexpected(std::move(symbol.error()));
     }
-    if (!trie || trie->size > max_provider_trie_size)
-    {
-        return unsupported("provider needs a bounded export trie for " + name);
-    }
-    const auto file_offset = provider.inspection.slice_offset + trie->file_offset;
-    auto exported =
-        detail::lookup_export_in_trie(provider.trie, name, provider.dependency_count, file_offset);
-    if (!exported)
-    {
-        return std::unexpected(std::move(exported.error()));
-    }
-    if (!*exported)
+    if (!*symbol)
     {
         return std::nullopt;
     }
-    const auto& symbol = **exported;
-    if (symbol.kind != ExportKind::regular || symbol.resolver_offset)
-    {
-        return unsupported("unsupported export kind for " + name);
-    }
-    const auto* segment = export_segment(provider.mapping, provider.inspection, symbol.value);
-    if (!segment)
-    {
-        return unsupported("export is outside accessible provider segments: " + name);
-    }
-    const auto begin = segment->virtual_address - provider.mapping.guest_base();
-    return BindTarget{provider.mapping.host_base(),  symbol.value, begin,
-                      begin + segment->virtual_size, index,        symbol.weak_definition};
+    return export_target(candidate, **symbol, name, consumer_offset);
 }
 
 auto bound_pointer(const BindTarget& target, i64 addend, u8 inline_addend, const std::string& name,
@@ -1256,6 +1268,8 @@ auto apply_weak_uses(WeakUses& uses, const MappedImage& mapping, std::span<const
 {
     for (auto& import : uses.imports)
     {
+        std::optional<Export> winner;
+        usize provider = 0;
         for (const auto index : order)
         {
             if (!probes)
@@ -1264,26 +1278,32 @@ auto apply_weak_uses(WeakUses& uses, const MappedImage& mapping, std::span<const
                                                   "graph weak lookup limit exceeded"});
             }
             --probes;
-            auto target =
-                direct_target(providers[index], import.name, file_offset, &legacy, probes);
-            if (!target)
+            auto symbol = guest_export(providers[index], import.name, file_offset, &legacy, probes);
+            if (!symbol)
             {
-                return std::unexpected(std::move(target.error()));
+                return std::unexpected(std::move(symbol.error()));
             }
-            if (*target && (!import.winner || !(**target).weak_definition))
+            if (*symbol && (!winner || !(**symbol).weak_definition))
             {
-                import.winner = *target;
-                if (!import.winner->weak_definition)
+                winner = std::move(*symbol);
+                provider = index;
+                if (!winner->weak_definition)
                 {
                     break;
                 }
             }
         }
-        if (!import.winner)
+        if (!winner)
         {
             return std::unexpected(ParseError{ErrorCode::unresolved_symbol, file_offset,
                                               "missing coalesced definition " + import.name});
         }
+        auto target = export_target(providers[provider], *winner, import.name, file_offset);
+        if (!target)
+        {
+            return std::unexpected(std::move(target.error()));
+        }
+        import.winner = *target;
     }
     for (const auto& slot : uses.slots)
     {
