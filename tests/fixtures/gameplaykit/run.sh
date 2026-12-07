@@ -5,10 +5,10 @@ src=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
-mode=${5:-c}
+mode=$5
 case "$mode" in
-    c) label='construction, ownership and nil rejection' ;;
-    m) label='generated spatial model and frame changes' ;;
+    c) expected=73; label='construction, ownership and nil rejection' ;;
+    m) expected=74; label='generated spatial model and frame changes' ;;
     *) exit 2 ;;
 esac
 mkdir "$scratch/stubs"
@@ -23,8 +23,8 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     status=0
     "$1" "$scratch/Client" "$mode" || status=$?
-    if [ "$status" != 73 ]; then
-        echo "GKRTree $fixups: expected 73, got $status" >&2
+    if [ "$status" != "$expected" ]; then
+        echo "GKRTree $fixups $label: expected $expected, got $status" >&2
         exit 1
     fi
     echo "GKRTree $fixups: $label passed"

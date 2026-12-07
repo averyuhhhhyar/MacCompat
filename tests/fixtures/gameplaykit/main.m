@@ -104,14 +104,14 @@ int main(int argc, char** argv)
 {
     @autoreleasepool
     {
-        if (argc != 1 && (argc != 2 || !argv[1][0] || argv[1][1]))
+        if (argc != 2 || !argv[1][0] || argv[1][1])
         {
             return 12;
         }
-        switch (argc == 1 ? 'c' : argv[1][0])
+        switch (argv[1][0])
         {
         case '0': // Same guest image and startup path for leak-control runs.
-            return 73;
+            return 75;
         case 'm':
             return check_spatial_model();
         case 'c':

@@ -241,7 +241,7 @@ static int check_frame_change(void)
         }
         snapshot = (id)0;
     }
-    return observed ? 26 : 73;
+    return observed ? 26 : 74;
 }
 
 int check_spatial_model(void)
