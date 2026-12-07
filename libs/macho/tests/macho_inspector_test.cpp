@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -1069,9 +1070,22 @@ TEST(MachOInspector, OpensFilesAndReportsIoErrors)
 TEST(MachOInspector, SnapshotKeepsHeaderAndReportsAfterSourceReplacement)
 {
     using namespace logic_compat::macho;
+    struct TestDirectory
+    {
+        std::filesystem::path path;
+        ~TestDirectory()
+        {
+            std::error_code error;
+            std::filesystem::remove_all(path, error);
+            EXPECT_FALSE(error) << error.message();
+        }
+    };
+    auto pattern = (std::filesystem::temp_directory_path() / "maccompat-snapshot-XXXXXX").string();
+    const auto* directory = mkdtemp(pattern.data());
+    ASSERT_NE(directory, nullptr);
+    const TestDirectory scratch{directory};
+    const auto path = scratch.path / "image";
     const auto image = make_fat64(with_export_trie({0, 1, 'x', 0, 5, 2, 0, 3, 0}));
-    const auto path = std::filesystem::temp_directory_path() /
-                      ("logic-compat-snapshot-" + std::to_string(getpid()));
     {
         std::ofstream output(path, std::ios::binary);
         output.write(reinterpret_cast<const char*>(image.data()), image.size());
@@ -1082,17 +1096,18 @@ TEST(MachOInspector, SnapshotKeepsHeaderAndReportsAfterSourceReplacement)
     EXPECT_EQ(limited.error().code, ErrorCode::io);
     const auto snapshot = InspectionSnapshot::read(
         path, {.collect_symbols = true, .maximum_file_bytes = image.size()});
-    std::filesystem::remove(path);
+    ASSERT_TRUE(std::filesystem::remove(path));
     {
         std::ofstream replacement(path);
         replacement << "replacement";
+        replacement.close();
+        ASSERT_TRUE(replacement);
     }
     ASSERT_TRUE(snapshot) << snapshot.error().message;
     EXPECT_EQ(snapshot->header().slice_offset, 4096u);
     EXPECT_EQ(snapshot->header().symbols.size(), 2u);
     const auto listed = snapshot->exports();
     const auto fixups = snapshot->fixups();
-    std::filesystem::remove(path);
     ASSERT_TRUE(listed) << listed.error().message;
     ASSERT_EQ(listed->size(), 1u);
     EXPECT_EQ(listed->front().name, "x");

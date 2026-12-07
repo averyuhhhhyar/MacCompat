@@ -40,9 +40,11 @@ struct NamedExport
 lookup_export(const std::vector<std::byte>& bytes, std::string_view symbol);
 
 // Lists every export in ascending byte order of its name after validating the
-// whole trie. Record capacity (including during growth) and both owned names
-// share a 64 MiB output budget. Each listed name is unique. Unless a walk
-// exceeds its traversal limit, lookup_export finds every listed name and no other.
+// whole trie. A 64 MiB budget covers retained names and record capacity,
+// including both allocations during vector growth. Before admission, one
+// candidate may also own its export and re-export names (up to 4096 bytes
+// of text each). Unless a walk exceeds its traversal limit, lookup_export
+// finds every listed name and no other. Listed names are unique.
 [[nodiscard]] std::expected<std::vector<NamedExport>, ParseError>
 list_exports(const std::vector<std::byte>& bytes);
 
