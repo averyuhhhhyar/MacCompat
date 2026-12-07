@@ -62,7 +62,9 @@ constinit thread_local bool keys_retired = false;
 auto registered_clear_word() noexcept -> const u32*
 {
     u32* word = nullptr;
-    return ::prctl(PR_GET_TID_ADDRESS, &word) == 0 ? word : nullptr;
+    return ::prctl(PR_GET_TID_ADDRESS, reinterpret_cast<unsigned long>(&word), 0UL, 0UL, 0UL) == 0
+               ? word
+               : nullptr;
 }
 
 // _Fork may replace the initial thread's clear_child_tid with &pd->tid. Keep the
