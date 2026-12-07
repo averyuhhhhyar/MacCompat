@@ -4,6 +4,8 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <climits>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -57,15 +59,15 @@ struct Worker
 void* run_worker(void* argument) noexcept
 {
     auto& worker = *static_cast<Worker*>(argument);
-    check("prepare failed at main.c line", worker.prepare(worker.index));
+    check("worker prepare failed at guest line", worker.prepare(worker.index));
     worker.ready.release();
-    check("timed out waiting for replacement key", !worker.resume.try_acquire_for(timeout));
-    check("finish failed at main.c line", worker.finish(worker.index));
+    check("timed out waiting to resume worker", !worker.resume.try_acquire_for(timeout));
+    check("worker finish failed at guest line", worker.finish(worker.index));
     exiting_index = worker.index;
     return nullptr;
 }
 
-extern "C" void run_workers(int (*prepare)(int), int (*replace_key)(), int (*finish)(int)) noexcept
+extern "C" void run_workers(int (*prepare)(int), int (*while_parked)(), int (*finish)(int)) noexcept
 {
     std::array<Worker, 2> workers{{{0, prepare, finish}, {1, prepare, finish}}};
     for (auto& worker : workers)
@@ -76,7 +78,7 @@ extern "C" void run_workers(int (*prepare)(int), int (*replace_key)(), int (*fin
     {
         check("timed out waiting for worker", !worker.ready.try_acquire_for(timeout));
     }
-    check("replace_key failed at main.c line", replace_key());
+    check("parked-worker check failed at guest line", while_parked());
     for (auto& worker : workers)
     {
         worker.resume.release();
@@ -87,6 +89,65 @@ extern "C" void run_workers(int (*prepare)(int), int (*replace_key)(), int (*fin
     {
         check("pthread_timedjoin_np", pthread_timedjoin_np(worker.thread, nullptr, &deadline));
     }
+}
+
+// ThreadSanitizer retires a worker's runtime state in its own key on the final pass and
+// crashes in any destructor that follows, so that build observes one pass earlier.
+#ifdef __SANITIZE_THREAD__
+constexpr int observed_pass = PTHREAD_DESTRUCTOR_ITERATIONS - 1;
+#else
+constexpr int observed_pass = PTHREAD_DESTRUCTOR_ITERATIONS;
+#endif
+
+extern "C" void run_final_pass_worker(int (*observe)()) noexcept
+{
+    struct FinalPass
+    {
+        int (*observe)();
+        pthread_key_t key{};
+        int passes{};
+    } worker{observe};
+
+    const auto destroy = [](void* context)
+    {
+        auto& worker = *static_cast<FinalPass*>(context);
+        if (++worker.passes < observed_pass)
+        {
+            check("rearm final-pass key", pthread_setspecific(worker.key, context));
+            return;
+        }
+        check("final-pass observation failed at guest line", worker.observe());
+    };
+
+    // glibc scans keys in ascending order. Hold lower free slots until we own the last
+    // slot, so the runtime's already-allocated observer key has been passed on this scan.
+    std::vector<pthread_key_t> held;
+    for (;;)
+    {
+        check("allocate final-pass key", pthread_key_create(&worker.key, destroy));
+        if (worker.key == PTHREAD_KEYS_MAX - 1)
+        {
+            break;
+        }
+        held.push_back(worker.key);
+    }
+    for (const auto key : held)
+    {
+        check("release lower key slot", pthread_key_delete(key));
+    }
+
+    const auto start = [](void* context) -> void*
+    {
+        auto& worker = *static_cast<FinalPass*>(context);
+        check("arm final-pass key", pthread_setspecific(worker.key, context));
+        return nullptr;
+    };
+    pthread_t thread;
+    check("create final-pass worker", pthread_create(&thread, nullptr, start, &worker));
+    const auto deadline = join_deadline(timeout);
+    check("join final-pass worker", pthread_timedjoin_np(thread, nullptr, &deadline));
+    check("missing final native destructor pass", worker.passes != observed_pass);
+    check("delete final-pass key", pthread_key_delete(worker.key));
 }
 
 struct ShutdownWorker
@@ -146,6 +207,8 @@ class PthreadKey : public ::testing::TestWithParam<const char*>
 {
   protected:
     void run_guest(const char* scenario, int expected_status, ShutdownWorker* worker = nullptr);
+
+    std::array<std::uint32_t, 3> previous_identity_names{};
 };
 
 void PthreadKey::run_guest(const char* scenario, int expected_status, ShutdownWorker* worker)
@@ -157,10 +220,14 @@ void PthreadKey::run_guest(const char* scenario, int expected_status, ShutdownWo
     const auto system = runtime::host_images();
     std::vector<macho::HostImage> hosts(system.begin(), system.end());
     const std::array hooks{macho::host_function("_run_workers", run_workers),
+                           macho::host_function("_run_final_pass_worker", run_final_pass_worker),
                            macho::host_function("_exiting_worker", exiting_worker),
                            macho::host_function("_start_shutdown_worker", start_shutdown_worker),
                            macho::host_function("_await_exit_handler", await_exit_handler),
-                           macho::host_function("_signal_exit_handler", signal_exit_handler)};
+                           macho::host_function("_signal_exit_handler", signal_exit_handler),
+                           macho::HostSymbol{"_previous_identity_names",
+                                             reinterpret_cast<uptr>(previous_identity_names.data()),
+                                             sizeof(previous_identity_names)}};
     hosts.push_back({"/usr/lib/libKeyFixture.dylib", hooks});
 
     const auto graph = macho::bind_graph(guest, guest.parent_path(),
@@ -200,6 +267,24 @@ TEST_P(PthreadKey, DrainsProcessExitHandlersWhileKeyDestructorWaits)
 {
     ShutdownWorker worker;
     run_guest("shutdown", 0, &worker);
+}
+
+TEST_P(PthreadKey, MapsLiveThreadIdentitiesAndRetiresTheirNames)
+{
+    for (int launch = 0; launch < 2; ++launch)
+    {
+        SCOPED_TRACE(launch);
+        ASSERT_NO_FATAL_FAILURE(run_guest("identity", 0));
+        for (const auto name : previous_identity_names)
+        {
+            ASSERT_NE(name, 0U);
+        }
+    }
+}
+
+TEST_P(PthreadKey, RetiresIdentityFirstObservedOnFinalNativeDestructorPass)
+{
+    run_guest("final-pass", 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Fixups, PthreadKey, ::testing::Values("classic", "chained"));

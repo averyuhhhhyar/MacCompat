@@ -5,6 +5,8 @@
 #include <logic_compat/types.hpp>
 
 #include <array>
+#include <cstddef>
+#include <expected>
 #include <map>
 
 namespace logic_compat::runtime
@@ -25,8 +27,15 @@ class GuestThreadKeys
     static void* get(u64 key) noexcept;
     static int set(u64 key, const void* value) noexcept;
 
+    // Publishing an identity requires a readable Linux /proc/thread-self/stat in the
+    // shared FD table. Failure to establish or verify task liveness is fatal.
+    static void* self() noexcept;
+    static u32 mach_thread(const void* pthread) noexcept;
+    static void* from_mach_thread(u32 name) noexcept;
+
   private:
     static void thread_exit() noexcept;
+    static void drain_values() noexcept;
     static bool allocated(u64 key) noexcept;
 
     struct Slot
@@ -36,8 +45,52 @@ class GuestThreadKeys
     };
     static constexpr u64 first_key = 256;
     std::array<Slot, 512> keys_{};
-    using Values = std::array<const void*, 512>;
-    std::map<u64, Values> values_;
+
+    // Intel LP64: darling-libpthread a19a89d, _pthread_types.h, types_internal.h and
+    // tsd_private.h. The rest of the guest pthread is opaque.
+    struct CleanupHandler;
+    struct alignas(16) Pthread
+    {
+        long signature = reinterpret_cast<long>(this); // Darling's zero munge token case.
+        CleanupHandler* cleanup_stack = nullptr;
+        std::array<std::byte, 208> reserved{};
+        Pthread* self = this;
+        std::array<std::byte, 16> reserved_slots{};
+        u32 name{};
+        std::array<std::byte, 4> slot_padding{};
+        std::array<const void*, 252> reserved_tsd{};
+        std::array<const void*, 512> values{};
+        std::array<std::byte, 8192 - (224 + 768 * sizeof(void*))> opaque{};
+
+        void validate_signature() const noexcept;
+    };
+    static_assert(sizeof(long) == 8 && sizeof(void*) == 8 && sizeof(Pthread) == 8192);
+    static_assert(offsetof(Pthread, signature) == 0 && offsetof(Pthread, cleanup_stack) == 8);
+    static_assert(offsetof(Pthread, self) == 224 && offsetof(Pthread, name) == 248);
+    static_assert(offsetof(Pthread, values) == 224 + first_key * sizeof(void*));
+    struct Thread
+    {
+        Pthread pthread;
+        int stat_fd = -1;
+        bool keys_armed = false;
+
+        Thread() = default;
+        Thread(const Thread&) = delete;
+        Thread& operator=(const Thread&) = delete;
+        ~Thread();
+        bool exited() const noexcept;
+        void publish_identity() noexcept;
+    };
+    enum class Registration
+    {
+        keys,
+        identity
+    };
+    using Threads = std::map<u32, Thread>;
+    auto ensure_current(Registration use) noexcept -> std::expected<Pthread*, int>;
+    Pthread* live_pthread(Threads::iterator entry) noexcept;
+    Threads threads_;
+    bool closing_ = false;
     macho::ThreadExitObserver observer_;
 };
 
