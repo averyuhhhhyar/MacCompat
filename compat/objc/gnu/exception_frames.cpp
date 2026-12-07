@@ -230,25 +230,20 @@ struct ImageTables
         }
         const Bytes table(header + *record.lsda_offset,
                           std::min<usize>(65536, exceptions.size - offset));
-        const auto length = detail::single_type_table_size(table, size);
-        if (!length)
+        const auto layout = detail::single_type_table(table, size);
+        if (!layout.size)
         {
             return {};
         }
-        const auto bytes = table.first(length);
-        if (bytes[1] == std::byte{0xff})
-        {
-            return {bytes};
-        }
-        const auto displacement = decode_integer<u32>(bytes.last<4>(), std::endian::little);
-        if (!displacement)
+        const auto bytes = table.first(layout.size);
+        if (!layout.slot_displacement)
         {
             return {bytes};
         }
         u64 field;
         const auto type = ns_exception_type_symbol().address;
-        if (add_overflows(text.virtual_address, *record.lsda_offset + length - 4, field) ||
-            __builtin_add_overflow(field, std::bit_cast<i32>(displacement), &slot) ||
+        if (add_overflows(text.virtual_address, *record.lsda_offset + layout.size - 4, field) ||
+            __builtin_add_overflow(field, layout.slot_displacement, &slot) ||
             slot % alignof(uptr) || !slot_contains(mapping, image, slot, type))
         {
             return {};

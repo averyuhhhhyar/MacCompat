@@ -18,9 +18,10 @@ void catch_and_rethrow(id object, id name, volatile unsigned* matches, volatile 
     }
     @catch (NSException* caught)
     {
-        if (caught == object && [caught name] == name && [caught retainCount] == initial_count + 1)
+        ++*matches;
+        if (caught != object || [caught name] != name || [caught retainCount] != initial_count + 1)
         {
-            ++*matches;
+            return;
         }
         @throw;
     }

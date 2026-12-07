@@ -53,49 +53,51 @@ bool supported_action(Bytes records, usize offset, bool allow_cleanup_chain)
             records[offset - 2] == std::byte{0} && records[offset - 1] == std::byte{0});
 }
 
-usize table_size(Bytes bytes, u32 code_size, bool allow_nonnull)
+SingleTypeTable read_table(Bytes bytes, u32 code_size, bool allow_nonnull)
 {
     if (bytes.size() < 4 || bytes[0] != std::byte{0xff})
     {
-        return 0;
+        return {};
     }
     const bool typed = bytes[1] == std::byte{0x9b};
     if (!typed && bytes[1] != std::byte{0xff})
     {
-        return 0;
+        return {};
     }
     usize pos = 2;
     u32 length = 0;
     usize types_end = 0;
-    bool nonnull = false;
+    i32 displacement = 0;
     if (typed)
     {
         if (!uleb(bytes, pos, length) || !byte_range_fits(bytes.size(), pos, length) || length < 4)
         {
-            return 0;
+            return {};
         }
         types_end = pos + length;
-        nonnull = decode_integer<u32>(bytes.first(types_end).last<4>(), std::endian::little) != 0;
+        displacement = std::bit_cast<i32>(
+            decode_integer<u32>(bytes.first(types_end).last<4>(), std::endian::little));
     }
     if (pos >= bytes.size())
     {
-        return 0;
+        return {};
     }
     const auto encoding = bytes[pos++];
-    const bool typed_handler = allow_nonnull && nonnull;
+    const bool typed_handler = allow_nonnull && displacement != 0;
     if ((encoding != std::byte{1} && !(typed_handler && encoding == std::byte{3})) ||
         !uleb(bytes, pos, length) || !byte_range_fits(bytes.size(), pos, length))
     {
-        return 0;
+        return {};
     }
     const usize actions = pos + length;
     if (typed && types_end - 4 < actions)
     {
-        return 0;
+        return {};
     }
     const auto calls = bytes.first(actions);
     const auto field = encoding == std::byte{1} ? uleb : fixed32;
     u32 previous_end = 0;
+    bool has_handler = false;
     while (pos < actions)
     {
         u32 start, size, pad, action;
@@ -103,30 +105,31 @@ usize table_size(Bytes bytes, u32 code_size, bool allow_nonnull)
             !uleb(calls, pos, action) || start < previous_end ||
             !byte_range_fits(code_size, start, size) || pad >= code_size)
         {
-            return 0;
+            return {};
         }
         previous_end = start + size;
         if (action)
         {
-            if (!typed || !pad || (nonnull && !allow_nonnull) ||
+            if (!typed || !pad || (displacement && !allow_nonnull) ||
                 !supported_action(bytes.subspan(actions, types_end - 4 - actions), action - 1,
                                   typed_handler))
             {
-                return 0;
+                return {};
             }
+            has_handler = true;
         }
     }
-    return typed ? types_end : actions;
+    return {typed ? types_end : actions, has_handler ? displacement : 0};
 }
 } // namespace
 
-usize single_type_table_size(Bytes bytes, u32 code_size)
+SingleTypeTable single_type_table(Bytes bytes, u32 code_size)
 {
-    return table_size(bytes, code_size, true);
+    return read_table(bytes, code_size, true);
 }
 
 usize catchall_table_size(Bytes bytes, u32 code_size)
 {
-    return table_size(bytes, code_size, false);
+    return read_table(bytes, code_size, false).size;
 }
 } // namespace logic_compat::objc::darwin::detail
