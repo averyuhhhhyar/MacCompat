@@ -622,6 +622,8 @@ static int check_integer_division(void)
     const i128 minimum = wide(0x8000000000000000, 0);
     CHECK(check_division(minimum, 2, wide(0xc000000000000000, 0), 0) == 0);
     CHECK(check_division(minimum, 3, wide(0xd555555555555555, 0x5555555555555556), -2) == 0);
+    // The quotient 2^127 does not fit; compiler-rt's magnitude division wraps it.
+    CHECK(check_division(minimum, -1, minimum, 0) == 0);
 
     const u128 maximum = ~(u128)0;
     const u128 fives = (u128)wide(0x5555555555555555, 0x5555555555555555);
@@ -644,7 +646,10 @@ static u16 compiler_conversion(float value)
 {
     // Clang lowers this narrowing to a ___truncsfhf2 call and reads AX.
     volatile __fp16 half = value;
-    return *(volatile u16*)&half;
+    const volatile unsigned char* const bytes = (const volatile unsigned char*)&half;
+    const unsigned low = bytes[0];
+    const unsigned high = bytes[1];
+    return (u16)(low | (high << 8));
 }
 
 static int check_half(u32 single_bits, u16 half_bits)

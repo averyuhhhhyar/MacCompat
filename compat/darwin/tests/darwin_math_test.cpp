@@ -165,6 +165,15 @@ TEST(DarwinMath, SignedWideDivisionTruncatesAndKeepsTheDividendSign)
     expect_division(5, dividend, 0, 5);
     constexpr auto minimum = wide(0x8000000000000000, 0);
     expect_division(minimum, 3, wide(0xd555555555555555, 0x5555555555555556), -2);
+    expect_division(minimum, minimum, 1, 0);
+    expect_division(minimum + 1, -1, ~minimum, 0);
+}
+
+// The quotient 2^127 is unrepresentable; compiler-rt's magnitude division wraps it.
+TEST(DarwinMath, SignedWideMinimumDividedByMinusOneWraps)
+{
+    constexpr auto minimum = wide(0x8000000000000000, 0);
+    expect_division(minimum, -1, minimum, 0);
 }
 
 TEST(DarwinMath, UnsignedWideDivisionUsesAllBits)

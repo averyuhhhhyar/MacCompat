@@ -20,13 +20,14 @@ struct HostMath<Result(Arguments...), host_function>
 {
     static auto call(Arguments... arguments) noexcept -> Result
     {
-        // GCC models some of these functions, cos and sin among them, as never
-        // writing errno and would drop a plain restoring store; glibc does set
-        // it for them. A volatile access is always performed.
-        volatile int& host_errno = errno;
-        const int previous_errno = host_errno;
-        const Result result = host_function(arguments...);
-        host_errno = previous_errno;
+        // GCC knows these functions as builtins: it expands some inline (x87
+        // fprem1 for remainder) and models others (cos, sin) as never writing
+        // errno, which drops the restoring store. A call through a volatile
+        // pointer always reaches the host library and may write errno.
+        Result (*volatile opaque_host)(Arguments...) = host_function;
+        const int previous_errno = errno;
+        const Result result = opaque_host(arguments...);
+        errno = previous_errno;
         return result;
     }
 };
@@ -34,7 +35,10 @@ struct HostMath<Result(Arguments...), host_function>
 [[nodiscard]] auto power(f64 base, f64 exponent) noexcept -> f64;
 [[nodiscard]] auto classify_double(f64 value) noexcept -> int;
 
-// compiler-rt's 128-bit division entry points: C's truncating division.
+// compiler-rt's 128-bit division entry points: C's truncating division. Like
+// compiler-rt, the signed pair divides magnitudes, so the minimum divided by
+// -1 wraps to the minimum with remainder 0 where the C operators are undefined.
+// A zero divisor stays undefined, as in compiler-rt's source.
 [[nodiscard]] auto divide_i128(i128 dividend, i128 divisor) noexcept -> i128;
 [[nodiscard]] auto remainder_i128(i128 dividend, i128 divisor) noexcept -> i128;
 [[nodiscard]] auto divide_u128(u128 dividend, u128 divisor) noexcept -> u128;

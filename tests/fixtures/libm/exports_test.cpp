@@ -65,7 +65,9 @@ void expect_forwarded(std::string_view name, Value (*host)(Arguments...), Argume
     auto* const guest = exported<Value(Arguments...)>(name);
     ASSERT_NE(guest, nullptr) << name;
     ASSERT_EQ(std::feclearexcept(FE_ALL_EXCEPT), 0);
-    const Value expected = host(arguments...);
+    // A visible callee could be expanded inline as a builtin instead of calling glibc.
+    Value (*volatile reference)(Arguments...) = host;
+    const Value expected = reference(arguments...);
     const int expected_exceptions = std::fetestexcept(FE_ALL_EXCEPT);
     for (const int previous : {0, 77})
     {
@@ -205,6 +207,9 @@ TEST_F(LibmExports, CompilerRuntimeEntriesUseDarwinReturnRegisters)
     const auto wide = (static_cast<i128>(0x0123456789abcdef) << 64) | 0xfedcba9876543210;
     EXPECT_TRUE(divide(-wide, 3) * 3 + modulo(-wide, 3) == -wide);
     EXPECT_TRUE(modulo(-wide, 3) <= 0 && modulo(-wide, 3) > -3);
+    const auto minimum = static_cast<i128>(u128{1} << 127);
+    EXPECT_TRUE(divide(minimum, -1) == minimum);
+    EXPECT_TRUE(modulo(minimum, -1) == 0);
     const auto all_ones = ~u128{0};
     EXPECT_TRUE(divide_unsigned(all_ones, 10) * 10 + 5 == all_ones);
     EXPECT_TRUE(modulo_unsigned(all_ones, 10) == 5);
