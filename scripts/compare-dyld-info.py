@@ -128,6 +128,29 @@ def decoded(inspect, path):
     return rebases, binds, sorted(markers)
 
 
+def lazy_pointer_sections(headers):
+    extents = []
+    for command in re.split(r"^Load command \d+\n", headers, flags=re.MULTILINE):
+        segment, *sections = command.split("\nSection\n")
+        if not sections:
+            continue
+        owner = re.search(r"^\s*segname (.+)$", segment, re.MULTILINE)[1]
+        for section in sections:
+            fields = dict(re.findall(r"^\s*(sectname|addr|size|type) (.*)$", section, re.MULTILINE))
+            start, size = int(fields["addr"], 16), int(fields["size"], 16)
+            if size:
+                end = start + size
+                lazy = fields["sectname"] == "__la_symbol_ptr" and fields["type"] == "S_LAZY_SYMBOL_POINTERS"
+                extents.append((start, end, owner, lazy and end < 1 << 64))
+
+    extents.sort()
+    previous_end = 0
+    for index, (start, end, owner, lazy) in enumerate(extents):
+        if lazy and previous_end <= start and (index + 1 == len(extents) or end <= extents[index + 1][0]):
+            yield owner, start, end
+        previous_end = max(previous_end, end)
+
+
 def reference(objdump, path):
     directory, name = os.path.split(objdump)
     nm = os.path.join(directory, name.replace("objdump", "nm"))
@@ -141,14 +164,7 @@ def reference(objdump, path):
     tables = run(
         objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
     )
-    lazy_sections = [
-        (int(address, 16) - base, int(size, 16))
-        for address, size in re.findall(
-            r"addr (0x[0-9a-f]+)\n\s+size (0x[0-9a-f]+)\n(?:(?!Section\n).*\n)*?"
-            r"\s+type S_LAZY_SYMBOL_POINTERS\n",
-            headers,
-        )
-    ]
+    lazy_sections = list(lazy_pointer_sections(headers))
     dependencies = [
         name
         for command, name in re.findall(
@@ -168,23 +184,26 @@ def reference(objdump, path):
         fields = line.split()
         if len(fields) < 4 or not fields[2].startswith("0x"):
             continue
-        location = int(fields[2], 16) - base
+        address = int(fields[2], 16)
+        location = address - base
         if table == "rebase":
             rebases.add(location)
         elif table == "bind":
             # segment section address type addend dylib symbol [(weak_import)]
             weak = fields[-1] == "(weak_import)"
-            symbol = fields[-2] if weak else fields[-1]
+            tail = line.split(maxsplit=5)[5].removesuffix(" (weak_import)")
+            provider, symbol = tail.rsplit(maxsplit=1)
             binding = ("bind", symbol, int(fields[4]), weak)
-            record_write(binds, writes, location, binding, fields[5], False, path, dependencies)
+            record_write(binds, writes, location, binding, provider, False, path, dependencies)
         elif table == "lazy":
             # segment section address dylib symbol
-            symbol = fields[-1]
+            provider, symbol = line.split(maxsplit=3)[3].rsplit(maxsplit=1)
             lazy = any(
-                start <= location and location + 8 <= start + size for start, size in lazy_sections
+                owner == fields[0] and start <= address and address + 8 <= end
+                for owner, start, end in lazy_sections
             )
             binding = ("bind", symbol, 0, symbol in weak_undefined)
-            record_write(binds, writes, location, binding, fields[3], lazy, path, dependencies)
+            record_write(binds, writes, location, binding, provider, lazy, path, dependencies)
         elif table == "weak":
             # segment section address type addend symbol
             if fields[3] != "pointer":

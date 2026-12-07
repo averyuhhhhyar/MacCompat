@@ -137,6 +137,12 @@ cat >"$fake/headers" <<'TEXT'
           cmd LC_LOAD_DYLIB
       cmdsize 48
          name @rpath/libFoo.é.dylib (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 56
+         name @loader_path/libFoo  Bar.dylib (offset 24)
+Load command 9
+      cmd LC_SEGMENT_64
+  segname __DATA
 Section
   sectname __la_symbol_ptr
    segname __DATA
@@ -203,3 +209,38 @@ ROWS
 sed 's/0x00002000/0x00001000/' "$fake/rows" >"$fake/moved"
 mv "$fake/moved" "$fake/rows"
 repeated MATCH 'bind 0x1000 ordinal 1 _f addend 0'
+
+# Both tables retain the full short name, including its internal whitespace.
+sed 's/libA/libFoo  Bar/g' "$fake/rows" >"$fake/moved"
+mv "$fake/moved" "$fake/rows"
+repeated MATCH 'bind 0x1000 ordinal 8 _f addend 0'
+cat >>"$fake/headers" <<'TEXT'
+Load command 10
+          cmd LC_LOAD_DYLIB
+      cmdsize 56
+         name @rpath/libFoo  Bar.1.dylib (offset 24)
+TEXT
+repeated 'repeated bind' 'bind 0x1000 ordinal 8 _f addend 0'
+
+cat >"$fake/rows" <<'ROWS'
+B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
+L __DATA __la_symbol_ptr 0x00002000 libA _f
+ROWS
+for replacement in 's/sectname __la_symbol_ptr/sectname __objc_classrefs/' 's/^  segname __DATA/  segname __TEXT/'; do
+    cp "$fake/headers" "$fake/original"
+    sed "$replacement" "$fake/original" >"$fake/headers"
+    repeated MATCH 'bind 0x2000 ordinal 1 _f addend 0'
+    mv "$fake/original" "$fake/headers"
+done
+cat >>"$fake/headers" <<'TEXT'
+Load command 11
+      cmd LC_SEGMENT_64
+  segname __DATA_CONST
+Section
+  sectname __got
+   segname __DATA_CONST
+      addr 0x0000000000002007
+      size 0x0000000000000008
+      type S_NON_LAZY_SYMBOL_POINTERS
+TEXT
+repeated MATCH 'bind 0x2000 ordinal 1 _f addend 0'

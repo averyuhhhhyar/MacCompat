@@ -373,27 +373,27 @@ TEST(MachODyldInfo, LazyStreamSlotsNeedALazyPointerSectionOfTheirOwnSegment)
     LegacyImage image;
     image.dependencies = {"@loader_path/a"};
     image.lazy_bind = lazy_binds({0, 120});
-    const auto lazy = [&]
+    const auto expect_lazy = [&](bool expected)
     {
         const auto fixups = inspect_fixups(image.build());
-        EXPECT_TRUE(fixups) << fixups.error().message;
-        return fixups && fixups->binds.size() == 2
-                   ? std::pair{fixups->binds[0].lazy, fixups->binds[1].lazy}
-                   : std::pair{true, true};
+        ASSERT_TRUE(fixups) << fixups.error().message;
+        ASSERT_EQ(fixups->binds.size(), 2);
+        EXPECT_EQ(fixups->binds[0].lazy, expected);
+        EXPECT_EQ(fixups->binds[1].lazy, expected);
     };
-    EXPECT_EQ(lazy(), std::pair(false, false));
+    expect_lazy(false);
     image.data_section = lazy_pointers(0, 16);
-    EXPECT_EQ(lazy(), std::pair(true, true));
+    expect_lazy(true);
     image.data_section->flags = non_lazy_symbol_pointers;
-    EXPECT_EQ(lazy(), std::pair(false, false));
+    expect_lazy(false);
     // Attribute bits above the section type do not change it.
     image.data_section->flags = 0x8000'0000 | lazy_symbol_pointers;
-    EXPECT_EQ(lazy(), std::pair(true, true));
+    expect_lazy(true);
     // An extent wrapping the address space covers no slot.
     image.data_section = DataSection{~std::uint64_t{0} - 7, 16, lazy_symbol_pointers};
-    EXPECT_EQ(lazy(), std::pair(false, false));
+    expect_lazy(false);
     image.data_section = DataSection{0, data_file_size, lazy_symbol_pointers};
-    EXPECT_EQ(lazy(), std::pair(false, false));
+    expect_lazy(false);
 }
 
 // Whether lazy binds of slots 0 to 3 are marked lazy.
