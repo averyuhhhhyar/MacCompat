@@ -6,6 +6,7 @@ writer=$2
 clang=$3
 ld=$4
 context_runner=$5
+install_runner=$6
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -27,11 +28,12 @@ for frame in cleanup catch main; do
         -fobjc-exceptions -Wall -Wextra -Wpedantic -Werror \
         -c "$fixtures/macho_unwind_$frame.m" -o "$scratch/$frame.o"
 done
-for frame in context raise; do
+for frame in context raise install; do
     "$clang" -target x86_64-apple-macos13 -O1 -ffreestanding -fno-omit-frame-pointer -fexceptions \
         -fobjc-exceptions -Wall -Wextra -Wpedantic -Werror \
         -c "$fixtures/macho_unwind_$frame.m" -o "$scratch/$frame.o"
 done
+"$clang" -target x86_64-apple-macos13 -c "$fixtures/macho_unwind_install.s" -o "$scratch/install_pad.o"
 "$clang" -target x86_64-apple-macos13 -ffreestanding -nostdlibinc -std=c11 -O1 \
     -Wall -Wextra -Wpedantic -Werror -c "$fixtures/macho_unwind_delete.c" -o "$scratch/delete.o"
 for fixups in fixup_chains no_fixup_chains; do
@@ -59,4 +61,15 @@ for fixups in fixup_chains no_fixup_chains; do
     status=0
     "$launcher" "$scratch/RaiseException" || status=$?
     test "$status" -eq 73 || { echo "$fixups: RaiseException returned $status" >&2; exit 1; }
+    "$ld" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "-$fixups" \
+        -exported_symbol _main -exported_symbol _raise_to_landing_pad -exported_symbol _install_context \
+        -o "$scratch/InstallContext" "$scratch/install.o" "$scratch/install_pad.o" \
+        "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
+    status=0
+    "$install_runner" "$scratch/InstallContext" || status=$?
+    test "$status" -eq 73 || { echo "$fixups: InstallContext returned $status" >&2; exit 1; }
+    status=0
+    "$install_runner" "$scratch/InstallContext" wrong-selector || status=$?
+    test "$status" -eq 74 || { echo "$fixups: wrong selector returned $status" >&2; exit 1; }
+    echo "$fixups: landing pad received the exception; selectors 1 and 2 returned 73 and 74"
 done

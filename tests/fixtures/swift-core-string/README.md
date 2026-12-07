@@ -90,6 +90,9 @@ the loader prepares local descriptors before running initializers. The Linux
 storage and [Intel accessor](../../../libs/macho/intel_tlv.S) are project code. The [Intel
 TLS fixture](../intel-tlv/) and its [layout checks](../intel-tlv-negative/) run with
 `ctest --test-dir "$BUILD" -R 'intel-tlv' --output-on-failure`.
+`macho-inspector.tlv-module-lifetime` also unloads a client of the loader while
+a worker is still alive. Even with a static `MacCompat::macho`, the binder needs
+`liblogic_macho_tlv_storage.so` for cleanup after native thread-local destructors.
 Both original Swift guests next needed `__Unwind_DeleteException`. For this
 operation the host unwinder matches [Darling's pinned libunwind](https://github.com/darlinghq/darling-libunwind/blob/25178d1991d1cf022daf27ea1e58e38783343036/libunwind/src/UnwindLevel1.c#L468-L479):
 it calls a non-null cleanup function with reason 1 and the original exception
@@ -104,8 +107,14 @@ frame is registered. Guest C++ personalities are not registered.
 guest](../macho_unwind_raise.m) raises through a registered catch-all, checks
 the cleanup callback, then raises without a registered handler and checks
 the returned end-of-stack reason.
+For `__Unwind_SetGR` and `__Unwind_SetIP`, a test runner lets the host personality
+select a handler, clears the register and PC writes, then calls the [guest's
+installer](../macho_unwind_install.m) on the same live phase-two context. The
+[Intel landing pad](../macho_unwind_install.s) receives the original exception
+in RAX and the selector in RDX. Changing only the selector changes the guest
+exit from 73 to 74. This uses the existing Objective-C catch-all frame registration.
 Both unchanged Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import __Unwind_SetGR from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import ___cxa_atexit from host image /usr/lib/libSystem.B.dylib`.
 Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
 
 ## Runtime layout

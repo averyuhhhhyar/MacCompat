@@ -378,6 +378,8 @@ struct Tables
         system.push_back(function("__Unwind_DeleteException", &_Unwind_DeleteException));
         // Registered guest frames use contexts created and interpreted by the host unwinder.
         system.push_back(function("__Unwind_GetIP", &_Unwind_GetIP));
+        system.push_back(function("__Unwind_SetIP", &_Unwind_SetIP));
+        system.push_back(function("__Unwind_SetGR", &_Unwind_SetGR));
         system.push_back(function("__Unwind_GetRegionStart", &_Unwind_GetRegionStart));
         system.push_back(
             function("__Unwind_GetLanguageSpecificData", &_Unwind_GetLanguageSpecificData));

@@ -64,7 +64,11 @@ if(LOGIC_FIXTURE_OBJDUMP)
 endif()
 add_executable(unwind-context-fixture-test integration/macho_unwind_context_fixture.cpp)
 target_link_libraries(unwind-context-fixture-test PRIVATE logic_warnings logic_options MacCompat::runtime)
-add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh "$<TARGET_FILE:unwind-context-fixture-test>")
+add_executable(unwind-install-fixture-test integration/macho_unwind_install_fixture.cpp)
+target_link_libraries(unwind-install-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime MacCompat::elf)
+add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
+    "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)

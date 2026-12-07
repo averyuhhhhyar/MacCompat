@@ -26,7 +26,7 @@ static int check_frame(struct _Unwind_Context* context, uintptr_t return_address
     {
         return 3;
     }
-    const unsigned char* table = _Unwind_GetLanguageSpecificData(context);
+    const unsigned char* table = (const unsigned char*)_Unwind_GetLanguageSpecificData(context);
     // This image has one small catch-all table with a one-byte offset to the type table end.
     if (!table || guest_lsda[0] != 0xff || guest_lsda[1] != 0x9b || guest_lsda[2] >= 128)
     {
