@@ -35,6 +35,21 @@ for fixups in -fixup_chains -no_fixup_chains; do
         if [ "$level" = trace ]; then
             echo '[debug] os_log fixture.sparkle/updates: DISABLED DEBUG' >>"$scratch/expected"
         fi
+        if [ "$level" != off ]; then
+            echo '[error] os_log default: disabled operation' >>"$scratch/expected"
+        fi
+        if [ "$level" = info ] || [ "$level" = trace ]; then
+            echo '[info] os_log default: date format selected' >>"$scratch/expected"
+            echo '[info] os_log default: load: 100%' >>"$scratch/expected"
+            echo '[info] os_log default: % range 25% 000A %' >>"$scratch/expected"
+            echo '[info] os_log default: range -2147483648 -4 0 1 4 2147483647 00AF ABCD1234' >>"$scratch/expected"
+        fi
+        if [ "$level" = trace ]; then
+            echo '[debug] os_log default: default debug' >>"$scratch/expected"
+        fi
+        if [ "$level" != off ]; then
+            echo '[critical] os_log default: default fault' >>"$scratch/expected"
+        fi
         diff -u "$scratch/expected" "$scratch/actual"
         python3 -I - "$scratch/stderr" "$level" <<'PY'
 import re
@@ -43,10 +58,12 @@ from pathlib import Path
 
 log = Path(sys.argv[1]).read_text()
 assert "PRIVATE TYPE NAME" not in log and "123456789abcdef0" not in log.lower()
+assert "DEFAULT SECRET" not in log
 rows = [line.split("] os_signpost ", 1)[1] for line in log.splitlines() if "] os_signpost " in line]
 if sys.argv[2] != "trace":
     assert not rows, rows
 else:
+    assert rows and re.fullmatch(r"default event default_event id=[0-9a-f]{32} ready", rows.pop()), rows
     pattern = r"com\.apple\.swift/(\w+) (begin|end|event) section_scan id=([0-9a-f]{32}) (.+)"
     records = []
     for row in rows:

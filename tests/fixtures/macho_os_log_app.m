@@ -9,6 +9,8 @@ __attribute__((objc_root_class))
 
 extern id os_log_create(const char* subsystem, const char* category)
     __attribute__((ns_returns_retained));
+extern struct os_log_s _os_log_default;
+#define DEFAULT_LOG ((__bridge id) & _os_log_default)
 extern _Bool os_log_type_enabled(id log, unsigned char type);
 extern void _os_log_impl(const void*, id, unsigned char, const char*, unsigned char*, unsigned);
 extern void _os_log_error_impl(const void*, id, unsigned char, const char*, unsigned char*,
@@ -21,11 +23,11 @@ extern void _os_signpost_emit_with_name_impl(const void*, id, unsigned char, Sig
 
 static const char image;
 
-#define EMIT(function, log, type, format, value)                                                   \
+#define EMIT(function, log, type, format, ...)                                                     \
     do                                                                                             \
     {                                                                                              \
-        unsigned char data[__builtin_os_log_format_buffer_size(format, value)];                    \
-        __builtin_os_log_format(data, format, value);                                              \
+        unsigned char data[__builtin_os_log_format_buffer_size(format, __VA_ARGS__)];              \
+        __builtin_os_log_format(data, format, __VA_ARGS__);                                        \
         function(&image, log, type, format, data, sizeof(data));                                   \
     } while (0)
 
@@ -91,6 +93,63 @@ static int check_signposts(id foreign, _Bool tracing)
     return 0;
 }
 
+static _Bool levels_match(id log, char mode)
+{
+    const _Bool info = mode == 'i' || mode == 't';
+    return os_log_type_enabled(log, 0x00) == info && os_log_type_enabled(log, 0x01) == info &&
+           os_log_type_enabled(log, 0x02) == (mode == 't') &&
+           os_log_type_enabled(log, 0x10) == (mode != 'o') &&
+           os_log_type_enabled(log, 0x11) == (mode != 'o') && !os_log_type_enabled(log, 0x03);
+}
+
+static int check_default(char mode)
+{
+    __weak id weak;
+    @autoreleasepool
+    {
+        __attribute__((objc_precise_lifetime)) id strong = DEFAULT_LOG;
+        weak = strong;
+    }
+    id log = weak;
+    id empty_pair = os_log_create("", "");
+    id default_pair = os_log_create("default", "default");
+    if (!log || log != DEFAULT_LOG || !empty_pair || !default_pair || log == empty_pair ||
+        log == default_pair || !levels_match(log, mode))
+    {
+        return 6;
+    }
+    unsigned char empty[] = {0, 0};
+    _os_log_error_impl(&image, log, 0x10, "disabled operation", empty, sizeof(empty));
+    _os_log_impl(&image, log, 0x00, "date format selected", empty, sizeof(empty));
+    unsigned char percent[__builtin_os_log_format_buffer_size("load: 100%%")];
+    __builtin_os_log_format(percent, "load: 100%%");
+    _os_log_impl(&image, log, 0x01, "load: 100%%", percent, sizeof(percent));
+    EMIT(_os_log_impl, log, 0x01, "%% range %d%% %04X %%", 25, 0xA);
+    EMIT(_os_log_impl, log, 0x00, "range %d %d %d %d %d %d %04X %04X", -2147483647 - 1, -4, 0, 1, 4,
+         2147483647, 0xAF, 0xABCD1234U);
+    EMIT(_os_log_impl, log, 0x02, "%{public}@", @"default debug");
+    EMIT(_os_log_impl, log, 0x11, "%{public}@", @"default fault");
+    EMIT(_os_log_impl, log, 0x10, "%{private}@", @"DEFAULT SECRET");
+    EMIT(_os_log_impl, log, 0x10, "%{private}d", 314159);
+    unsigned char scalar[] = {0, 1, 0, 4, 1, 0, 0, 0};
+    _os_log_impl(&image, log, 0x10, "truncated %d", scalar, sizeof(scalar) - 1);
+    _os_log_impl(&image, log, 0x10, "extra argument", scalar, sizeof(scalar));
+    _os_log_impl(&image, log, 0x10, "escaped %% extra", scalar, sizeof(scalar));
+    _os_log_impl(&image, log, 0x10, "trailing %", empty, sizeof(empty));
+    _os_log_impl(&image, log, 0x10, "missing %d %04X", scalar, sizeof(scalar));
+    scalar[2] = 1;
+    _os_log_impl(&image, log, 0x10, "private descriptor %d", scalar, sizeof(scalar));
+
+    const SignpostID id = os_signpost_id_generate(log);
+    if (!id || id == ~0ULL || os_signpost_enabled(log) != (mode == 't'))
+    {
+        return 7;
+    }
+    _os_signpost_emit_with_name_impl(&image, log, 0, id, "default_event", "ready", empty,
+                                     sizeof(empty));
+    return 0;
+}
+
 int main(int argc, char** argv)
 {
     if (argc != 2)
@@ -118,12 +177,8 @@ int main(int argc, char** argv)
         return 3;
     }
     id foreign = [NSObject new];
-    const _Bool info = mode == 'i' || mode == 't';
-    if (os_log_type_enabled(log, 0x00) != info || os_log_type_enabled(log, 0x01) != info ||
-        os_log_type_enabled(log, 0x10) != (mode != 'o') ||
-        os_log_type_enabled(log, 0x11) != (mode != 'o') ||
-        os_log_type_enabled(log, 0x02) != (mode == 't') || os_log_type_enabled(log, 0x03) ||
-        os_log_type_enabled(foreign, 0x10) || os_log_type_enabled(0, 0x10))
+    if (!levels_match(log, mode) || os_log_type_enabled(foreign, 0x10) ||
+        os_log_type_enabled(0, 0x10))
     {
         return 4;
     }
@@ -142,5 +197,6 @@ int main(int argc, char** argv)
     _os_log_error_impl(&image, log, 0x10, "%{public}@", truncated, sizeof(truncated));
     unsigned char wrong_item[12] = {0x02, 0x01, 0x41, 0x08};
     _os_log_error_impl(&image, log, 0x10, "%{public}@", wrong_item, sizeof(wrong_item));
-    return check_signposts(foreign, mode == 't');
+    const int result = check_signposts(foreign, mode == 't');
+    return result ? result : check_default(mode);
 }

@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -25,6 +26,8 @@
 #include <sys/mman.h>
 #include <type_traits>
 #include <utility>
+
+extern "C" id logic_compat_default_log();
 
 namespace logic_compat::os_log
 {
@@ -92,8 +95,19 @@ LogRegistry& registry()
     }
 }
 
+const LogName default_name;
+
+std::string log_label(const LogName& name)
+{
+    return &name == &default_name ? "default" : name.first + "/" + name.second;
+}
+
 const LogName* find_log(::id handle)
 {
+    if (handle == logic_compat_default_log())
+    {
+        return &default_name;
+    }
     auto& logs = registry();
     const std::scoped_lock lock(logs.mutex);
     for (const auto& [name, object] : logs.handles)
@@ -164,6 +178,77 @@ const char* public_string(const char* format, const std::uint8_t* data, std::uin
     return objc::gnu::message<const char*>(object, "UTF8String");
 }
 
+// Intel Clang emits a two-byte summary/count, then a descriptor, width and
+// unaligned payload per argument. ICU's numeric records use only 32-bit scalars.
+auto log_message(const char* format, const std::uint8_t* data, std::uint32_t size)
+    -> std::optional<std::string>
+{
+    if (!format || !data || size < 2)
+    {
+        return std::nullopt;
+    }
+    if (data[0] != 0)
+    {
+        if (const auto* text = public_string(format, data, size))
+        {
+            return std::string{text};
+        }
+        return std::nullopt;
+    }
+    const unsigned count = data[1];
+    if (size != 2 + count * 6)
+    {
+        return std::nullopt;
+    }
+    std::string message;
+    std::string_view pattern{format};
+    unsigned index = 0;
+    for (auto conversion = pattern.find('%'); conversion != pattern.npos;
+         conversion = pattern.find('%'))
+    {
+        message.append(pattern.substr(0, conversion));
+        pattern.remove_prefix(conversion + 1);
+        if (pattern.starts_with('%'))
+        {
+            message += '%';
+            pattern.remove_prefix(1);
+            continue;
+        }
+        if (index == count)
+        {
+            return std::nullopt;
+        }
+        const auto* item = data + 2 + index * 6;
+        if (item[0] != 0 || item[1] != 4)
+        {
+            return std::nullopt;
+        }
+        std::uint32_t value;
+        std::memcpy(&value, item + 2, sizeof(value));
+        if (pattern.starts_with('d'))
+        {
+            message += std::to_string(std::bit_cast<std::int32_t>(value));
+            pattern.remove_prefix(1);
+        }
+        else if (pattern.starts_with("04X"))
+        {
+            message += spdlog::fmt_lib::format("{:04X}", value);
+            pattern.remove_prefix(3);
+        }
+        else
+        {
+            return std::nullopt;
+        }
+        ++index;
+    }
+    if (index != count)
+    {
+        return std::nullopt;
+    }
+    message.append(pattern);
+    return message;
+}
+
 void emit_log(const void*, ::id handle, std::uint8_t type, const char* format,
               const std::uint8_t* data, std::uint32_t size) noexcept
 {
@@ -177,9 +262,9 @@ void emit_log(const void*, ::id handle, std::uint8_t type, const char* format,
         const auto* name = find_log(handle);
         if (name)
         {
-            if (const char* text = public_string(format, data, size))
+            if (const auto text = log_message(format, data, size))
             {
-                log_runtime(level, "os_log {}/{}: {}", name->first, name->second, text);
+                log_runtime(level, "os_log {}: {}", log_label(*name), *text);
             }
         }
     }
@@ -365,9 +450,9 @@ void emit_signpost(const void*, ::id handle, std::uint8_t type, std::uint64_t id
         {
             if (const auto label = signpost_label(handle, id))
             {
-                log_runtime(LogLevel::trace, "os_signpost {}/{} {} {} id={:016x}{:016x} {}",
-                            log->first, log->second, phases[type], interval, (*label)[0],
-                            (*label)[1], *text);
+                log_runtime(LogLevel::trace, "os_signpost {} {} {} id={:016x}{:016x} {}",
+                            log_label(*log), phases[type], interval, (*label)[0], (*label)[1],
+                            *text);
             }
         }
     }
@@ -381,6 +466,9 @@ void emit_signpost(const void*, ::id handle, std::uint8_t type, std::uint64_t id
 auto exports() noexcept -> std::span<const macho::HostSymbol>
 {
     static const std::array symbols{
+        // OS_LOG_DEFAULT takes the address of an opaque struct, with no indirection or addend.
+        macho::HostSymbol{"__os_log_default",
+                          reinterpret_cast<std::uintptr_t>(logic_compat_default_log())},
         macho::host_function("_os_log_create", &create_log),
         macho::host_function("_os_log_type_enabled", &log_type_enabled),
         macho::host_function("__os_log_impl", &emit_log),
