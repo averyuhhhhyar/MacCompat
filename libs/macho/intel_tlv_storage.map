@@ -3,7 +3,7 @@
     global:
         extern "C++" {
             logic_compat::macho::detail::IntelTlvStorage::IntelTlvStorage*;
-            logic_compat::macho::detail::IntelTlvStorage::~IntelTlvStorage*;
+            "logic_compat::macho::detail::IntelTlvStorage::~IntelTlvStorage()";
             logic_compat::macho::detail::IntelTlvStorage::address*;
         };
     local: *;
