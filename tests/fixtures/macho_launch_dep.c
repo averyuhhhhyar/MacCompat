@@ -17,7 +17,7 @@ __attribute__((constructor)) static void initialize(int argc, char** argv, char*
     // The executable's initializer plan is invalid, so nothing may run.
     __builtin_trap();
 #endif
-    if (argv && argv[0] && envp && !*envp && apple && !*apple && !vars)
+    if (argv && argv[0] && envp && !*envp && apple && *apple && !apple[1] && vars)
     {
         launch_dep_argument_count = argc;
     }

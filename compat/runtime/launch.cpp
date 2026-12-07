@@ -3,6 +3,7 @@
 
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
 #include <logic_compat/logging.hpp>
@@ -25,9 +26,8 @@ namespace logic_compat::runtime
 namespace
 {
 
-struct ProgramVars;
-using Entry = int (*)(int, char**, const char**, const char**);
-using Initializer = void (*)(int, const char* const*, const char**, const char**,
+using Entry = int (*)(int, char**, char**, char**);
+using Initializer = void (*)(int, const char* const*, const char* const*, const char* const*,
                              const ProgramVars*);
 
 class ExportScope;
@@ -236,6 +236,25 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
     }
 }
 
+const std::byte* executable_header(const macho::BoundGraph& bound)
+{
+    const auto& segments = bound.inspections().front().segments;
+    const auto text = std::ranges::find(segments, "__TEXT", &macho::Segment::name);
+    constexpr usize header_size = 32;
+    constexpr u32 vm_read = 1;
+    if (text == segments.end() || !(text->initial_protection & vm_read) || text->file_offset != 0 ||
+        text->file_size < header_size)
+    {
+        return nullptr;
+    }
+    // Staging bounded every non-empty segment within this mapping (which excludes __PAGEZERO).
+    const auto& mapping = bound.mappings().front();
+    const auto* header = mapping.host_base() + (text->virtual_address - mapping.guest_base());
+    u32 command_bytes;
+    std::memcpy(&command_bytes, header + 20, sizeof(command_bytes));
+    return command_bytes <= text->file_size - header_size ? header : nullptr;
+}
+
 } // namespace
 
 void* guest_dlopen(const char* path, int mode) noexcept
@@ -365,6 +384,23 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
             macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
                               "expected an executable with LC_MAIN and the default stack size"});
     }
+    if (argc < 1 || !argv)
+    {
+        return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
+                                                 "expected a guest argument vector with argv[0]"});
+    }
+    const std::span arguments(argv, static_cast<usize>(argc));
+    if (std::ranges::contains(arguments, nullptr))
+    {
+        return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
+                                                 "null guest argument before argc"});
+    }
+    const auto* header = executable_header(bound);
+    if (!header)
+    {
+        return std::unexpected(macho::ParseError{
+            macho::ErrorCode::malformed, 0, "missing mapped executable header or load commands"});
+    }
     const auto& graph = bound.graph();
     std::vector<bool> visited(graph.images.size());
     std::vector<std::size_t> order;
@@ -385,9 +421,8 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         }
         log_warn("guest exception frames unavailable: {}", installed.error().message);
     }
-    prepare_guest_process(argc, argv);
-    // Guest deallocators can still consult envp and apple while the pool drains.
-    const char* empty[] = {nullptr};
+    GuestProcessVars process(header, graph.images.front().path, arguments);
+    prepare_guest_process(argc, process.argv);
     const AutoreleasePool pool;
     set_main_executable(graph.images.front().path);
     for (const auto index : order)
@@ -411,13 +446,14 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
             {
                 auto* const target =
                     bound.mappings()[index].host_base() + initializer.target_offset;
-                reinterpret_cast<Initializer>(target)(argc, argv, empty, empty, nullptr);
+                reinterpret_cast<Initializer>(target)(argc, process.argv, process.envp,
+                                                      process.apple, &process.variables);
             }
         }
     }
     auto* const target = bound.mappings().front().host_base() + (*entry)->target_offset;
     log_info("starting {} at LC_MAIN", graph.images.front().path.string());
-    return reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
+    return reinterpret_cast<Entry>(target)(argc, process.argv, process.envp, process.apple);
 }
 
 } // namespace logic_compat::runtime

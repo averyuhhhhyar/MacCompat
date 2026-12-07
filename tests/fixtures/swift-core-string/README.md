@@ -177,6 +177,8 @@ guests exited 1 at `libc++.1.dylib: missing strong import ___stdinp from host im
 LLVM's Intel bind table places this ordinary pointer bind in `__DATA,__got`.
 With the [standard streams](../run_stderr_fixture.sh) registered, both exited 1
 binding `libswiftCore.dylib`'s strong `__NSGetArgc` import from `/usr/lib/libSystem.B.dylib`.
+After [guest process variables](../process-vars/) supplied that import, both exited 1
+binding `libswiftCore.dylib`'s `__objc_realizeClassFromSwift` from `/usr/lib/libobjc.A.dylib`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout
