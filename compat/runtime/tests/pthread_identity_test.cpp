@@ -5,6 +5,7 @@
 #include <array>
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
@@ -13,8 +14,11 @@
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 #include <pthread.h>
+#include <sched.h>
 #include <signal.h>
 #include <string>
+#include <string_view>
+#include <sys/mount.h>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -29,6 +33,7 @@ namespace logic_compat::runtime
 {
 namespace
 {
+bool ancestor_procfs = false;
 
 void* self_at_fd_limit()
 {
@@ -215,6 +220,11 @@ TEST(PthreadIdentity, ProcfsResolvesPeerWithoutThreadPidfdOrTimerQuota)
     std::jthread peer(
         [&](std::stop_token stop)
         {
+            if (ancestor_procfs)
+            {
+                EXPECT_NE(std::filesystem::read_symlink("/proc/thread-self").filename(),
+                          std::to_string(::gettid()));
+            }
             handle = GuestThreadKeys::self();
             name = GuestThreadKeys::mach_thread(handle);
             published.count_down();
@@ -411,5 +421,25 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
     ::testing::InitGoogleTest(&argc, argv);
-    return RUN_ALL_TESTS();
+    logic_compat::runtime::ancestor_procfs =
+        argc == 2 && std::string_view(argv[1]) == "--ancestor-procfs";
+    const int result = RUN_ALL_TESTS();
+    if (logic_compat::runtime::ancestor_procfs)
+    {
+        // Only teardown needs a matching /proc: LSan enumerates /proc/<local-pid>/task at exit.
+        if (::unshare(CLONE_NEWNS) != 0 ||
+            ::mount(nullptr, "/", nullptr, MS_REC | MS_PRIVATE, nullptr) != 0 ||
+            ::mount("proc", "/proc", "proc", MS_RDONLY | MS_NODEV | MS_NOEXEC | MS_NOSUID,
+                    nullptr) != 0)
+        {
+            std::perror("mount private teardown procfs");
+            return EXIT_FAILURE;
+        }
+        if (std::filesystem::read_symlink("/proc/self") != std::to_string(::getpid()))
+        {
+            std::fputs("teardown procfs does not match local PID\n", stderr);
+            return EXIT_FAILURE;
+        }
+    }
+    return result;
 }
