@@ -3,6 +3,8 @@
 
 #include "exit_handlers.hpp"
 
+#include <logic_compat/logging.hpp>
+
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
@@ -10,6 +12,7 @@
 #include <ctime>
 #include <fcntl.h>
 #include <glob.h>
+#include <gnu/libc-version.h>
 #include <limits>
 #include <linux/futex.h>
 #include <linux/magic.h>
@@ -27,6 +30,18 @@
 
 namespace logic_compat::runtime
 {
+auto nptl::leader_join_word(std::string_view libc_version, bool initial,
+                            const u32* registered) noexcept -> std::expected<const u32*, int>
+{
+    // 2.39 waits for the kernel to clear pd->tid. In 2.43 start_thread also leaves
+    // the final clear to the kernel, but libc_start_call_main publishes EXITED in userspace.
+    if (registered || libc_version == "2.39" || (!initial && libc_version == "2.43"))
+    {
+        return registered;
+    }
+    return std::unexpected(ENOTSUP);
+}
+
 namespace
 {
 constinit std::mutex keys_mutex;
@@ -53,7 +68,8 @@ auto registered_clear_word() noexcept -> const u32*
 // _Fork may replace the initial thread's clear_child_tid with &pd->tid. Keep the
 // original registration even if this thread first publishes in the child.
 const u32* const initial_name = &current_name;
-const u32* const initial_clear_word = registered_clear_word();
+const auto initial_join_word =
+    nptl::leader_join_word(::gnu_get_libc_version(), true, registered_clear_word());
 
 auto word_equals(const u32* address, u32 value) noexcept -> std::expected<bool, int>
 {
@@ -174,6 +190,11 @@ auto pin_proc_task(pid_t tid) noexcept -> TaskStatus
 
 GuestThreadKeys::GuestThreadKeys() : observer_(thread_exit)
 {
+    if (!initial_join_word)
+    {
+        log_warn("initial pthread identity unavailable on glibc {}: PR_GET_TID_ADDRESS required",
+                 ::gnu_get_libc_version());
+    }
     const std::scoped_lock lock(keys_mutex);
     active = this; // run_main already holds the exclusive guest launch scope.
 }
@@ -311,8 +332,12 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
     {
         // glibc 2.43 libc_start_call_main.h clears joinstate and wakes joiners
         // after the last TSD destructor, before SYS_exit clears the robust head.
-        if (leader_match && owner_clear_word)
+        if (leader_match)
         {
+            if (!owner_clear_word)
+            {
+                return false;
+            }
             if (const auto joined = word_equals(owner_clear_word, 0))
             {
                 return *joined;
@@ -437,8 +462,17 @@ void GuestThreadKeys::Thread::publish_identity() noexcept
 {
     owner_tid = ::gettid();
     owner_tls_name = &current_name;
-    owner_clear_word =
-        owner_tls_name == initial_name ? initial_clear_word : registered_clear_word();
+    const auto word =
+        owner_tls_name == initial_name
+            ? initial_join_word
+            : nptl::leader_join_word(::gnu_get_libc_version(), false, registered_clear_word());
+    if (!word)
+    {
+        log_critical("cannot publish pthread identity on glibc {}: PR_GET_TID_ADDRESS required",
+                     ::gnu_get_libc_version());
+        std::abort();
+    }
+    owner_clear_word = *word;
     owner_robust_head = robust_list_head(0).value_or(nullptr);
     if (!owner_robust_head)
     {

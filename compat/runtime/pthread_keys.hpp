@@ -8,12 +8,20 @@
 #include <cstddef>
 #include <expected>
 #include <map>
+#include <string_view>
 #include <sys/types.h>
 
 namespace logic_compat::runtime
 {
 
 using KeyDestructor = void (*)(void*);
+
+namespace nptl
+{
+// A successful null word means the kernel retires the robust registration before join.
+auto leader_join_word(std::string_view libc_version, bool initial, const u32* registered) noexcept
+    -> std::expected<const u32*, int>;
+} // namespace nptl
 
 class GuestThreadKeys
 {
