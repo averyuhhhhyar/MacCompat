@@ -19,6 +19,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <string_view>
+#include <sys/prctl.h>
 #include <sys/syscall.h>
 #include <sys/vfs.h>
 #include <unistd.h>
@@ -42,6 +43,34 @@ constexpr u32 name_step = 0x100;
 // including when glibc reuses a descriptor for a thread that never enters the runtime.
 [[gnu::tls_model("initial-exec")]] constinit thread_local u32 current_name = 0;
 constinit thread_local bool keys_retired = false;
+
+auto registered_clear_word() noexcept -> const u32*
+{
+    u32* word = nullptr;
+    return ::prctl(PR_GET_TID_ADDRESS, &word) == 0 ? word : nullptr;
+}
+
+// _Fork may replace the initial thread's clear_child_tid with &pd->tid. Keep the
+// original registration even if this thread first publishes in the child.
+const u32* const initial_name = &current_name;
+const u32* const initial_clear_word = registered_clear_word();
+
+auto word_equals(const u32* address, u32 value) noexcept -> std::expected<bool, int>
+{
+    // With both counts zero CMP_REQUEUE compares without sleeping or moving waiters.
+    u32 unused_target = 0;
+    long result;
+    do
+    {
+        result =
+            ::syscall(SYS_futex, address, FUTEX_CMP_REQUEUE_PRIVATE, 0, 0, &unused_target, value);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0 || errno == EAGAIN)
+    {
+        return result == 0;
+    }
+    return std::unexpected(errno);
+}
 
 // Read the kernel's registration, never the glibc list or any of its mutexes. Linux
 // exit_mm_release clears this head in futex_exit_release before waking CLONE_CHILD_CLEARTID.
@@ -250,16 +279,8 @@ auto GuestThreadKeys::Thread::matches_nptl_owner(pid_t tid, u32 registered_name)
     {
         return false;
     }
-    // A concurrent exit may unmap the TLS. With both counts zero CMP_REQUEUE
-    // only compares the word: no waiter sleeps, wakes or moves to the unused target.
-    u32 unused_target = 0;
-    long result;
-    do
-    {
-        result = ::syscall(SYS_futex, owner_tls_name, FUTEX_CMP_REQUEUE_PRIVATE, 0, 0,
-                           &unused_target, registered_name);
-    } while (result < 0 && errno == EINTR);
-    if (result == 0)
+    const auto name_matches = word_equals(owner_tls_name, registered_name);
+    if (name_matches.value_or(false))
     {
         // Don't authenticate bytes from a stack repurposed during this comparison.
         const auto after = robust_list_head(tid);
@@ -269,11 +290,11 @@ auto GuestThreadKeys::Thread::matches_nptl_owner(pid_t tid, u32 registered_name)
         }
         return *after == owner_robust_head;
     }
-    if (errno == EAGAIN || errno == EFAULT)
+    if (!name_matches && name_matches.error() == EFAULT)
     {
         return false;
     }
-    return std::unexpected(errno);
+    return name_matches;
 }
 
 bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) const noexcept
@@ -286,17 +307,22 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
     // The group leader's TID cannot be recycled within this process.
     const pid_t leader = ::getpid();
     const auto leader_match = matches_nptl_owner(leader, registered_name);
-    if (!leader_match)
+    if (!leader_match || *leader_match)
     {
+        // glibc 2.43 libc_start_call_main.h clears joinstate and wakes joiners
+        // after the last TSD destructor, before SYS_exit clears the robust head.
+        if (leader_match && owner_clear_word)
+        {
+            if (const auto joined = word_equals(owner_clear_word, 0))
+            {
+                return *joined;
+            }
+        }
         if (check == LivenessCheck::reclaim)
         {
             return false;
         }
         std::abort();
-    }
-    if (*leader_match)
-    {
-        return false;
     }
     if (owner_tid == leader)
     {
@@ -411,6 +437,8 @@ void GuestThreadKeys::Thread::publish_identity() noexcept
 {
     owner_tid = ::gettid();
     owner_tls_name = &current_name;
+    owner_clear_word =
+        owner_tls_name == initial_name ? initial_clear_word : registered_clear_word();
     owner_robust_head = robust_list_head(0).value_or(nullptr);
     if (!owner_robust_head)
     {

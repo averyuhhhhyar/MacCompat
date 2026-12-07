@@ -78,6 +78,7 @@ class GuestThreadKeys
         pid_t owner_tid = 0;
         void* owner_robust_head = nullptr;
         u32* owner_tls_name = nullptr;
+        const u32* owner_clear_word = nullptr;
         bool keys_armed = false;
 
         Thread() = default;
