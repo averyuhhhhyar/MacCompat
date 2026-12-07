@@ -340,6 +340,13 @@ TEST(ForeignIsa, RejectsReplacingAnInstanceIsaOrInstallingAHiddenClass)
             {
                 std::_Exit(1);
             }
+            objc_release(obj);
+            std::_Exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
+    EXPECT_EXIT(
+        {
+            const auto obj = objc_alloc_init(registered());
             objc_sync_enter(obj);
         },
         ::testing::KilledBySignal(SIGABRT), "");
