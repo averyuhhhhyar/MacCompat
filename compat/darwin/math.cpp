@@ -8,6 +8,17 @@
 namespace logic_compat::darwin
 {
 
+namespace
+{
+
+auto magnitude(i128 value) noexcept -> u128
+{
+    const auto bits = static_cast<u128>(value);
+    return value < 0 ? -bits : bits;
+}
+
+} // namespace
+
 auto power(f64 base, f64 exponent) noexcept -> f64
 {
     // Darwin's Intel pow signals floating-point exceptions without reporting
@@ -47,12 +58,14 @@ auto classify_double(f64 value) noexcept -> int
 
 auto divide_i128(i128 dividend, i128 divisor) noexcept -> i128
 {
-    return dividend / divisor;
+    const u128 quotient = magnitude(dividend) / magnitude(divisor);
+    return static_cast<i128>((dividend < 0) != (divisor < 0) ? -quotient : quotient);
 }
 
 auto remainder_i128(i128 dividend, i128 divisor) noexcept -> i128
 {
-    return dividend % divisor;
+    const u128 remainder = magnitude(dividend) % magnitude(divisor);
+    return static_cast<i128>(dividend < 0 ? -remainder : remainder);
 }
 
 auto divide_u128(u128 dividend, u128 divisor) noexcept -> u128
