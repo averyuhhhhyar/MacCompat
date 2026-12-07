@@ -1,4 +1,4 @@
-add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp guest_mappings.cpp image_queries.cpp launch.cpp
+add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp guest_mappings.cpp image_queries.cpp launch.cpp libsystem_forwards.cpp
     process_vars.cpp pthread_keys.cpp unfair_lock.cpp timezone.cpp timezone_rules.c)
 add_library(MacCompat::runtime ALIAS logic_runtime)
 target_include_directories(logic_runtime PUBLIC include)
@@ -39,6 +39,12 @@ if(BZip2_FOUND AND TARGET BZip2::BZip2 AND EXISTS "${BZIP2_INCLUDE_DIR}/bzlib.h"
 endif()
 
 if(BUILD_TESTING)
+    add_executable(libsystem-forwards-tests tests/libsystem_forwards_test.cpp)
+    target_link_libraries(libsystem-forwards-tests PRIVATE logic_warnings logic_options
+        MacCompat::runtime GTest::gtest_main)
+    add_test(NAME runtime.libsystem-forwards COMMAND libsystem-forwards-tests)
+    set_tests_properties(runtime.libsystem-forwards PROPERTIES LABELS "fast;unit")
+
     find_package(Threads REQUIRED)
     add_executable(runtime-exit-unit-tests tests/exit_handlers_test.cpp)
     target_link_libraries(runtime-exit-unit-tests PRIVATE logic_warnings logic_options

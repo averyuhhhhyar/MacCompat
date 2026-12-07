@@ -49,7 +49,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <cwchar>
 #include <limits>
 #include <optional>
 
@@ -192,64 +191,6 @@ void darwin_memset_pattern16(void* destination, const void* pattern, std::size_t
     {
         std::memmove(out, pattern, length);
     }
-}
-
-// C library functions with the same types, calling convention and contract
-// on Darwin and Linux x86_64. Anything that differs gets its own adapter.
-void append_shared_c_library(std::vector<macho::HostSymbol>& system)
-{
-    using Size = std::size_t;
-    static_assert(sizeof(wchar_t) == 4 && alignof(wchar_t) == 4 &&
-                  std::numeric_limits<wchar_t>::is_signed);
-    system.insert(
-        system.end(),
-        {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
-         function("_memmove", static_cast<void* (*)(void*, const void*, Size)>(&std::memmove)),
-         function("_memset", static_cast<void* (*)(void*, int, Size)>(&std::memset)),
-         function("_memset_pattern16", &darwin_memset_pattern16),
-         function("_bzero", &darwin_bzero),
-         function("___bzero", &darwin_bzero),
-         function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
-         function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
-         function("_wmemchr",
-                  static_cast<const wchar_t* (*)(const wchar_t*, wchar_t, Size)>(&std::wmemchr)),
-         function("_wmemcmp", &std::wmemcmp),
-         function("_strlen", static_cast<Size (*)(const char*)>(&std::strlen)),
-         function("_strnlen", static_cast<Size (*)(const char*, Size)>(&::strnlen)),
-         function("_wcslen", static_cast<Size (*)(const wchar_t*)>(&std::wcslen)),
-         function("_strcmp", static_cast<int (*)(const char*, const char*)>(&std::strcmp)),
-         function("_strncmp", static_cast<int (*)(const char*, const char*, Size)>(&std::strncmp)),
-         function("_strchr", static_cast<char* (*)(char*, int)>(&std::strchr)),
-         function("_strrchr", static_cast<char* (*)(char*, int)>(&std::strrchr)),
-         function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
-         function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
-         function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
-         function("_strcat", static_cast<char* (*)(char*, const char*)>(&std::strcat)),
-         function("_strncat", static_cast<char* (*)(char*, const char*, Size)>(&std::strncat)),
-         function("_atoi", &darwin::decimal_int),
-         function("_atol", &darwin::decimal_long),
-         function("_strtonum", &darwin::parse_bounded_integer),
-         function("_wcstol", &darwin::parse_wide_long),
-         function("_wcstoll", &darwin::parse_wide_long_long),
-         function("_wcstoul", &darwin::parse_wide_unsigned_long),
-         function("_wcstoull", &darwin::parse_wide_unsigned_long_long),
-         function("_arc4random", static_cast<u32 (*)()>(&::arc4random)),
-         function("_strtol", &darwin::parse_long),
-         function("_strtoll", &darwin::parse_long_long),
-         function("_strtoul", &darwin::parse_unsigned_long),
-         function("_strtoull", &darwin::parse_unsigned_long_long),
-         function("_newlocale", &darwin::create_numeric_locale),
-         function("_freelocale", &darwin::free_numeric_locale),
-         function("_strtof_l", &darwin::parse_locale_float),
-         function("_strtod_l", &darwin::parse_locale_double),
-         function("_strtold_l", &darwin::parse_locale_long_double),
-         function("_malloc", &darwin::allocate),
-         function("_aligned_alloc", &darwin_aligned_alloc),
-         function("_calloc", &darwin::allocate_zeroed),
-         function("_realloc", &darwin::resize_allocation),
-         function("_free", static_cast<void (*)(void*)>(&std::free)),
-         function("_arc4random_buf", &::arc4random_buf),
-         function("_arc4random_uniform", &::arc4random_uniform)});
 }
 
 // What clang emits for an @"…" literal: static storage whose isa is bound to
@@ -477,9 +418,6 @@ struct Tables
         system.push_back(function("__Unwind_GetRegionStart", &_Unwind_GetRegionStart));
         system.push_back(
             function("__Unwind_GetLanguageSpecificData", &_Unwind_GetLanguageSpecificData));
-        // The process and descriptors are the host's; errno is Darwin's.
-        system.push_back(function("_getpid", &logic_compat_darwin_getpid));
-        system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
         system.push_back(function("_os_unfair_lock_lock", &unfair_lock_lock));
@@ -581,8 +519,6 @@ struct Tables
         system.push_back(function("_vasprintf", &darwin::vprint_allocated_string));
         system.push_back(function("_syslog$DARWIN_EXTSN", &darwin::syslog_ext));
         system.push_back(function("_vfprintf", &darwin::vprint_stream));
-        system.push_back(function("_vsnprintf", &darwin::vprint_string));
-        system.push_back(function("_asprintf", &darwin::print_allocated_string));
         system.push_back(function("_putc", &darwin::put_character));
         system.push_back(function("_ferror", &darwin::stream_error));
         system.push_back(function("_clearerr", &darwin::clear_stream_error));
@@ -650,7 +586,30 @@ struct Tables
              function("_dispatch_source_set_timer", &logic_compat_dispatch_source_set_timer),
              function("_dispatch_source_cancel", &logic_compat_dispatch_source_cancel),
              function("_dispatch_resume", &logic_compat_dispatch_resume)});
-        append_shared_c_library(system);
+        system.insert(system.end(),
+                      {function("_memset_pattern16", &darwin_memset_pattern16),
+                       function("_bzero", &darwin_bzero),
+                       function("___bzero", &darwin_bzero),
+                       function("_atoi", &darwin::decimal_int),
+                       function("_atol", &darwin::decimal_long),
+                       function("_strtonum", &darwin::parse_bounded_integer),
+                       function("_wcstol", &darwin::parse_wide_long),
+                       function("_wcstoll", &darwin::parse_wide_long_long),
+                       function("_wcstoul", &darwin::parse_wide_unsigned_long),
+                       function("_wcstoull", &darwin::parse_wide_unsigned_long_long),
+                       function("_strtol", &darwin::parse_long),
+                       function("_strtoll", &darwin::parse_long_long),
+                       function("_strtoul", &darwin::parse_unsigned_long),
+                       function("_strtoull", &darwin::parse_unsigned_long_long),
+                       function("_newlocale", &darwin::create_numeric_locale),
+                       function("_freelocale", &darwin::free_numeric_locale),
+                       function("_strtof_l", &darwin::parse_locale_float),
+                       function("_strtod_l", &darwin::parse_locale_double),
+                       function("_strtold_l", &darwin::parse_locale_long_double),
+                       function("_malloc", &darwin::allocate),
+                       function("_aligned_alloc", &darwin_aligned_alloc),
+                       function("_calloc", &darwin::allocate_zeroed),
+                       function("_realloc", &darwin::resize_allocation)});
         const auto log_exports = os_log::exports();
         system.insert(system.end(), log_exports.begin(), log_exports.end());
         // libobjc2's block runtime and classes follow the Apple block ABI.
@@ -717,6 +676,7 @@ struct Tables
              function("_CFPreferencesCopyAppValue", &logic_compat_preferences_copy_app_value),
              function("_CFPreferencesSetValue", &logic_compat_preferences_set_value),
              function("_CFPreferencesSynchronize", &logic_compat_preferences_synchronize)});
+        append_libsystem_forwards(system);
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},

@@ -2,7 +2,7 @@
 
 `ctest -R '^libsystem\.wide-memory$' -V` runs `wide_memory.cpp` in classic and
 chained modes. It checks the `___bzero` return register and byte bounds, and
-the pointer, length and ordering contracts of `_wmemchr` and `_wmemcmp`.
+the pointer, length and ordering contracts of `_wmemchr`, `_wmemcmp` and `_wcslen`.
 This test uses only libSystem and needs no macOS SDK or C++ runtime.
 
 `wide_string.cpp` is a manual client for the same operations through libc++.
