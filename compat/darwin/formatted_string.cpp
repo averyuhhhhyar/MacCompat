@@ -52,6 +52,7 @@ using DarwinUintmax = unsigned long;
 using DarwinSize = unsigned long;
 using DarwinSsize = long;
 using DarwinPtrdiff = long;
+using DarwinUnsignedPtrdiff = unsigned long;
 static_assert(sizeof(long) == 8 && sizeof(long long) == 8);
 
 struct Conversion
@@ -407,8 +408,7 @@ auto unsigned_argument(std::va_list* arguments, Length length) noexcept -> u64
     case Length::size:
         return va_arg(*arguments, DarwinSize);
     case Length::pointer_difference:
-        // Libc reads the signed type here too and converts it.
-        return static_cast<unsigned long>(va_arg(*arguments, DarwinPtrdiff));
+        return va_arg(*arguments, DarwinUnsignedPtrdiff);
     case Length::none:
     case Length::long_double:
         break;
@@ -776,7 +776,9 @@ auto render(Output& output, std::string_view format, std::va_list* arguments) no
         }
         else if (specifier == 's')
         {
-            const char* text = va_arg(*arguments, char*);
+            // ISO C lets va_arg read a pointer to any character type as a pointer to void,
+            // which covers char*, const char* and the unsigned and signed variants alike.
+            const auto* text = static_cast<const char*>(va_arg(*arguments, void*));
             text = text ? text : "(null)";
             const auto size = conversion.precision < 0
                                   ? std::strlen(text)

@@ -155,7 +155,7 @@ static int bounded(void)
     // Each length modifier with the Darwin type it names; most are passed on the stack.
     if (!matches(snprintf(buffer, sizeof(buffer), "%ld %lld %jd %zd %td|%lu %llu %ju %zu %tx", -1L,
                           -2LL, (__INTMAX_TYPE__)-3, (long)-4, (__PTRDIFF_TYPE__)-5, 1UL, 2ULL,
-                          (__UINTMAX_TYPE__)3, (__SIZE_TYPE__)4, (__PTRDIFF_TYPE__)14),
+                          (__UINTMAX_TYPE__)3, (__SIZE_TYPE__)4, (unsigned __PTRDIFF_TYPE__)14),
                  buffer, "-1 -2 -3 -4 -5|1 2 3 4 e"))
     {
         return __LINE__;
