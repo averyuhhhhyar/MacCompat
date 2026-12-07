@@ -38,7 +38,7 @@ def plist(path, value, fmt=plistlib.FMT_XML):
 
 plist("Example.app/Info.plist", {"CFBundleVersion": "wrong layout"})
 plist("Example.app/Contents/Info.plist",
-      {"CFBundleVersion": "first", "Nested": ["café & strings"]})
+      {"CFBundleExecutable": "Test Binary", "CFBundleVersion": "first", "Nested": ["café & strings"]})
 plist("Replacement.app/Contents/Info.plist",
       {"CFBundleVersion": "replacement", "Nested": [True, 42]}, plistlib.FMT_BINARY)
 flat = root / "Flat.bundle/Info.plist"

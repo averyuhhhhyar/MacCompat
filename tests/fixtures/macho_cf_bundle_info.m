@@ -35,6 +35,7 @@ __attribute__((objc_root_class))
 
 extern const void* CFBundleCopyInfoDictionaryInDirectory(const void* url);
 extern void CFRelease(const void* object);
+extern NSString* const kCFBundleExecutableKey;
 extern NSString* const kCFBundleVersionKey;
 
 static NSDictionary* read_bundle(NSString* root, NSString* name)
@@ -60,6 +61,7 @@ static int verify_fresh_snapshot(NSString* root)
     }
     NSDictionary* before = (__bridge NSDictionary*)owned;
     if (!has_version(before, @"first") || [before isKindOfClass:[NSMutableDictionary class]] ||
+        ![[before objectForKey:kCFBundleExecutableKey] isEqualToString:@"Test Binary"] ||
         ![[[before objectForKey:@"Nested"] objectAtIndex:0] isEqualToString:@"café & strings"])
     {
         if (owned)
@@ -82,7 +84,8 @@ static int verify_fresh_snapshot(NSString* root)
     }
     NSDictionary* after = (__bridge_transfer NSDictionary*)CFBundleCopyInfoDictionaryInDirectory(
         (__bridge const void*)url);
-    const int fresh = has_version(after, @"replacement") && has_version(before, @"first");
+    const int fresh = has_version(after, @"replacement") && has_version(before, @"first") &&
+                      ![after objectForKey:kCFBundleExecutableKey];
     CFRelease(owned);
     return fresh ? 0 : 3;
 }

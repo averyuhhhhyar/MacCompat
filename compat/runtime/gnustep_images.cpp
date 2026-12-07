@@ -773,10 +773,13 @@ struct Tables
     // The exported symbols name pointer slots, owned for the lifetime of the host images.
     ::id const empty_array = message<::id>(class_object("NSArray"), "new");
     ::id const empty_dictionary = message<::id>(class_object("NSDictionary"), "new");
+    ::id const bundle_executable_key = retained_string("CFBundleExecutable");
     ::id const bundle_identifier_key = retained_string("CFBundleIdentifier");
     ::id const bundle_name_key = retained_string("CFBundleName");
     ::id const bundle_version_key = retained_string("CFBundleVersion");
-    const std::array<macho::HostSymbol, 3> cf_bundle_keys{
+    const std::array<macho::HostSymbol, 4> cf_bundle_keys{
+        macho::HostSymbol{"_kCFBundleExecutableKey",
+                          reinterpret_cast<std::uintptr_t>(&bundle_executable_key), sizeof(::id)},
         macho::HostSymbol{"_kCFBundleIdentifierKey",
                           reinterpret_cast<std::uintptr_t>(&bundle_identifier_key), sizeof(::id)},
         macho::HostSymbol{"_kCFBundleNameKey", reinterpret_cast<std::uintptr_t>(&bundle_name_key),
