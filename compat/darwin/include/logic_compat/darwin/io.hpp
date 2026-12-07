@@ -53,6 +53,17 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
 [[nodiscard]] auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept
     -> i32;
+// Bounded and allocating formatting for the conversions whose Darwin output is reproduced.
+// Any other format fails with Darwin EINVAL before an argument is read: the bounded forms then
+// hold an empty string when size is nonzero, and the allocating forms store a null pointer.
+// A null format, result pointer or sized buffer fails with Darwin EFAULT where Libc would fault.
+[[nodiscard]] auto print_string(char* buffer, usize size, const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_string(char* buffer, usize size, const char* format,
+                                 std::va_list arguments) noexcept -> i32;
+// The result is released with free.
+[[nodiscard]] auto print_allocated_string(char** result, const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_allocated_string(char** result, const char* format,
+                                           std::va_list arguments) noexcept -> i32;
 [[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
 void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;
