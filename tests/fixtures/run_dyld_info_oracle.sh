@@ -158,21 +158,14 @@ PY
     END { exit !(n == 3 && !bad) }
 '
 "$inspector" --fixups "$scratch/equal" >"$fake/decoded"
-llvm_companion() (
-    target=$(realpath "$objdump")
-    name=${target##*/}
-    case $name in
-        *llvm-objdump*) ;;
-        *) name=${objdump##*/} ;;
-    esac
-    sibling=${target%/*}/$(printf '%s\n' "$name" | sed "s/llvm-objdump/$1/")
-    if [ ! -x "$sibling" ]; then
-        name=${objdump##*/}
-        sibling=${objdump%/*}/$(printf '%s\n' "$name" | sed "s/llvm-objdump/$1/")
-    fi
-    test -x "$sibling" || exit 1
-    echo "$sibling"
-)
+llvm_companion() {
+    "$python" - "$fixtures/../../scripts/compare-dyld-info.py" "$objdump" "$1" <<'PY'
+import runpy
+import sys
+
+print(runpy.run_path(sys.argv[1])["llvm_companion"](sys.argv[2], sys.argv[3]))
+PY
+}
 nm=$(llvm_companion llvm-nm)
 for image in equal mixed; do
     "$objdump" --macho --lazy-bind "$scratch/$image" | sed -n '/Lazy bind table:/,$p' >"$scratch/$image.rows"
@@ -407,3 +400,21 @@ ln -s "../llvm-21/$prefix-llvm-objdump-21" "$fake/bin/llvm-objdump-21"
 objdump=$fake/bin/llvm-objdump-21
 test "$(llvm_companion llvm-nm)" = "$fake/llvm-21/$prefix-llvm-nm-21"
 "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal"
+
+objdump=$fake/objdump-wrapper
+cat >"$objdump" <<'SH'
+#!/bin/sh
+exec "$ORACLE_OBJDUMP" "$@"
+SH
+chmod +x "$objdump"
+if llvm_companion llvm-nm >"$fake/log" 2>&1; then
+    echo 'selected objdump itself as llvm-nm' >&2
+    exit 1
+fi
+grep -F "cannot infer llvm-nm from $objdump" "$fake/log"
+if "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal" \
+    >"$fake/log" 2>&1; then
+    echo 'selected objdump itself as obj2yaml' >&2
+    exit 1
+fi
+grep -F "cannot infer obj2yaml from $objdump" "$fake/log"

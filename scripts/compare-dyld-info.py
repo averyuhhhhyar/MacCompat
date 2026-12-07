@@ -132,16 +132,27 @@ def lazy_pointer(ranges, segment, section, address, path):
     return False
 
 
+def llvm_companion(objdump, companion):
+    launcher_dir, launcher = os.path.split(os.path.abspath(objdump))
+    target_dir, target = os.path.split(os.path.realpath(objdump))
+    if "llvm-objdump" not in target:
+        target = launcher  # A multicall executable gets the tool name from its launcher.
+    missing = []
+    for directory, name in ((target_dir, target), (launcher_dir, launcher)):
+        if "llvm-objdump" not in name:
+            continue
+        tool = os.path.join(directory, name.replace("llvm-objdump", companion, 1))
+        if shutil.which(tool):
+            return tool
+        if tool not in missing:
+            missing.append(tool)
+    if missing:
+        sys.exit(f"missing {' or '.join(missing)} for {objdump}")
+    sys.exit(f"cannot infer {companion} from {objdump}")
+
+
 def lazy_write_flags(objdump, path):
-    directory, name = os.path.split(os.path.realpath(objdump))
-    if "llvm-objdump" not in name:
-        name = os.path.basename(objdump)  # Preserve the tool name for a multicall executable.
-    tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
-    if not shutil.which(tool):
-        directory, name = os.path.split(objdump)
-        tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
-        if not shutil.which(tool):
-            sys.exit(f"{path}: missing {tool} to verify lazy weak-import flags")
+    tool = llvm_companion(objdump, "obj2yaml")
     flags = []
     with subprocess.Popen([tool, path], stdout=subprocess.PIPE, text=True) as dump:
         intel = False
