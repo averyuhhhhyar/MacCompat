@@ -12,4 +12,10 @@ if(BUILD_TESTING)
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
     add_test(NAME darwin-io.unit COMMAND darwin-io-unit-tests)
     set_tests_properties(darwin-io.unit PROPERTIES LABELS "fast;unit")
+
+    add_executable(darwin-math-unit-tests tests/darwin_math_test.cpp)
+    target_link_libraries(darwin-math-unit-tests
+        PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
+    add_test(NAME darwin-math.unit COMMAND darwin-math-unit-tests)
+    set_tests_properties(darwin-math.unit PROPERTIES LABELS "fast;unit")
 endif()
