@@ -46,6 +46,7 @@ constexpr u32 cpu_type_x86_64 = 0x01000007;
 constexpr u32 max_graph_architectures = 256;
 constexpr u32 lc_segment_64 = 0x19;
 constexpr u32 lc_symtab = 0x02;
+constexpr u32 lc_dysymtab = 0x0b;
 constexpr u32 lc_unixthread = 0x05;
 constexpr u32 lc_load_dylib = 0x0c;
 constexpr u32 lc_id_dylib = 0x0d;
@@ -426,6 +427,8 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
     }
 
     const auto strings = slice.subspan(table.string_offset, table.string_size);
+    // Suffixes may share a terminator. Validating them need not rescan the pool per nlist.
+    const auto terminated = std::find(strings.rbegin(), strings.rend(), std::byte{0}).base();
     inspection.symbol_count = table.symbol_count;
     if (options.collect_symbols)
     {
@@ -456,8 +459,7 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
         if (string_index != 0)
         {
             const auto first = strings.begin() + string_index;
-            const auto end = std::find(first, strings.end(), std::byte{0});
-            if (end == strings.end())
+            if (first >= terminated)
             {
                 return std::unexpected(
                     malformed("symbol name is not NUL-terminated",
@@ -465,6 +467,7 @@ std::expected<void, ParseError> parse_symbols(Bytes slice, u64 slice_file_offset
             }
             if (store_symbol)
             {
+                const auto end = std::find(first, terminated, std::byte{0});
                 name = fixed_string(Bytes(first, end));
             }
         }
@@ -547,6 +550,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
     inspection.slices = std::move(selected.slices);
 
     std::optional<detail::SymbolTable> symbol_table;
+    std::optional<detail::SymbolGroups> groups;
     const auto command_end = u64{32} + command_bytes;
     u64 command_offset = 32;
     for (u32 index = 0; index < command_count; ++index)
@@ -668,6 +672,20 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
                 read_u32(command_view, 16, ByteOrder::little),
                 read_u32(command_view, 20, ByteOrder::little),
             };
+            break;
+        case lc_dysymtab:
+            if (command_size == 80 && !groups)
+            {
+                groups = detail::SymbolGroups{read_u32(command_view, 8, ByteOrder::little),
+                                              read_u32(command_view, 12, ByteOrder::little),
+                                              read_u32(command_view, 16, ByteOrder::little),
+                                              read_u32(command_view, 20, ByteOrder::little)};
+            }
+            else
+            {
+                // No address symbolization from an ambiguous or malformed partition.
+                groups.emplace();
+            }
             break;
         case lc_load_dylib:
         case lc_id_dylib:
@@ -928,6 +946,7 @@ std::expected<Inspection, ParseError> parse_thin(Bytes slice, SelectedSlice sele
         if (validated_symbols)
         {
             *validated_symbols = *symbol_table;
+            validated_symbols->groups = groups.value_or(detail::SymbolGroups{});
         }
     }
     return inspection;

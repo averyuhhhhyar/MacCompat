@@ -6,7 +6,7 @@ target_link_libraries(logic_macho_host INTERFACE MacCompat::utils)
 add_library(logic_macho
     intel_tlv.S intel_tlv_layout.cpp macho_tlv.cpp
     macho_compact_unwind.cpp macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
-    macho_initializers.cpp macho_inspector.cpp macho_lazy_traps.cpp macho_mapping.cpp
+    macho_image_queries.cpp macho_initializers.cpp macho_inspector.cpp macho_lazy_traps.cpp macho_mapping.cpp
     macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 set_target_properties(logic_macho PROPERTIES POSITION_INDEPENDENT_CODE ON)

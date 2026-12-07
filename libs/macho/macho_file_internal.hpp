@@ -29,12 +29,21 @@ class FileDescriptor
     int fd_;
 };
 
+struct SymbolGroups
+{
+    u32 local_start;
+    u32 local_count;
+    u32 external_start;
+    u32 external_count;
+};
+
 struct SymbolTable
 {
     u32 symbol_offset;
     u32 symbol_count;
     u32 string_offset;
     u32 string_size;
+    SymbolGroups groups{};
 };
 
 // Source budgets count available byte elements; a fixed array has no spare capacity.
