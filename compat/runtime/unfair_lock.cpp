@@ -12,7 +12,6 @@
 #include <mutex>
 
 #include <gnu/libc-version.h>
-#include <unistd.h>
 
 // These checks are terminal in Release builds too. The loaded libc owns
 // abnormal termination, including its handling of concurrent host fork.
@@ -38,7 +37,11 @@ void abort_if_assert_locks_stderr(const char* diagnostic) noexcept
     // by the loaded libc, including when the binary was built on a newer host.
     if (::strverscmp(::gnu_get_libc_version(), "2.43") < 0)
     {
-        ::dprintf(STDERR_FILENO, "%s\n", diagnostic);
+        const int descriptor = stderr ? ::fileno_unlocked(stderr) : -1;
+        if (descriptor >= 0)
+        {
+            ::dprintf(descriptor, "%s\n", diagnostic);
+        }
         std::abort();
     }
 }

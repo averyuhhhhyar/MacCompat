@@ -7,11 +7,13 @@
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
 
+#include <gnu/libc-version.h>
 #include <gtest/gtest.h>
 #include <pthread.h>
 #include <sys/prctl.h>
@@ -26,6 +28,35 @@ std::atomic<int> cleanups{0};
 int protected_count = 0;
 bool barged = false;
 volatile std::sig_atomic_t caught_abort = 0;
+volatile std::sig_atomic_t handler_output = STDERR_FILENO;
+
+void hold_error_stream()
+{
+    if (::strverscmp(::gnu_get_libc_version(), "2.43") < 0)
+    {
+        // Only the older fallback reports to the host stderr stream. Keep the
+        // death-test capture there and make a write to descriptor 2 fail.
+        const int capture = ::dup(STDERR_FILENO);
+        if (capture < 0)
+        {
+            std::_Exit(1);
+        }
+        FILE* redirected = ::fdopen(capture, "w");
+        if (!redirected)
+        {
+            std::_Exit(1);
+        }
+        stderr = redirected;
+        handler_output = capture;
+        int broken_pipe[2];
+        if (::pipe(broken_pipe) != 0 || ::close(broken_pipe[0]) != 0 ||
+            ::dup2(broken_pipe[1], STDERR_FILENO) != STDERR_FILENO || ::close(broken_pipe[1]) != 0)
+        {
+            std::_Exit(1);
+        }
+    }
+    ::flockfile(stderr);
+}
 
 void record_abort(int)
 {
@@ -35,7 +66,7 @@ void record_abort(int)
     }
     caught_abort = 1;
     constexpr char marker[] = "fixture: SIGABRT handler returned\n";
-    if (::write(STDERR_FILENO, marker, sizeof(marker) - 1) != sizeof(marker) - 1)
+    if (::write(handler_output, marker, sizeof(marker) - 1) != sizeof(marker) - 1)
     {
         std::_Exit(3);
     }
@@ -149,7 +180,7 @@ TEST_P(UnfairLock, RejectsInvalidOperations)
     EXPECT_EXIT(run_invalid("peer"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
     EXPECT_EXIT(
         {
-            ::flockfile(stderr);
+            hold_error_stream();
             struct sigaction observer{};
             observer.sa_handler = record_abort;
             ::sigemptyset(&observer.sa_mask);
