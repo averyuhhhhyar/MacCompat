@@ -11,6 +11,7 @@
 #include <cstdarg>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <string>
@@ -608,6 +609,54 @@ auto forward(char* buffer, std::size_t size, const char* pattern, ...) -> int
     const auto length = darwin::vprint_string(buffer, size, pattern, arguments);
     va_end(arguments);
     return length;
+}
+
+auto allocate(char** result, const char* pattern, ...) -> int
+{
+    std::va_list arguments;
+    va_start(arguments, pattern);
+    const auto length = darwin::vprint_allocated_string(result, pattern, arguments);
+    va_end(arguments);
+    return length;
+}
+
+TEST(DarwinFormat, AllocatingFormatRejectsUnsupportedConversionsAndNullPointers)
+{
+    char sentinel{};
+    char* text = &sentinel;
+    int untouched = 37;
+    EXPECT_EQ(allocate(&text, "body%n", &untouched), -1);
+    EXPECT_EQ(text, nullptr);
+    EXPECT_EQ(untouched, 37);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_einval);
+
+    text = &sentinel;
+    EXPECT_EQ(allocate(&text, nullptr), -1);
+    EXPECT_EQ(text, nullptr);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_efault);
+    EXPECT_EQ(allocate(nullptr, "body"), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_efault);
+}
+
+void check_reuse(const char* pattern, ...)
+{
+    std::va_list arguments;
+    va_start(arguments, pattern);
+    char* allocated = nullptr;
+    const auto length = darwin::vprint_allocated_string(&allocated, pattern, arguments);
+    std::array<char, 32> repeated{};
+    const auto again = darwin::vprint_string(repeated.data(), repeated.size(), pattern, arguments);
+    va_end(arguments);
+    EXPECT_EQ(length, 11);
+    EXPECT_EQ(again, length);
+    EXPECT_STREQ(allocated, "1:2:3:4:5:6");
+    EXPECT_STREQ(repeated.data(), "1:2:3:4:5:6");
+    std::free(allocated);
+}
+
+TEST(DarwinFormat, AllocatingRendererUsesItsOwnCopyOfTheList)
+{
+    check_reuse("%d:%d:%d:%d:%d:%d", 1, 2, 3, 4, 5, 6);
 }
 
 TEST(DarwinFormat, ArgumentListsCrossRegistersAndTheStack)

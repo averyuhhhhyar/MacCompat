@@ -235,6 +235,18 @@ class Output
     Output(char* data, usize capacity) noexcept : data_(data), capacity_(capacity)
     {
     }
+    Output() noexcept : growable_(true)
+    {
+    }
+    Output(const Output&) = delete;
+    Output& operator=(const Output&) = delete;
+    ~Output()
+    {
+        if (growable_)
+        {
+            std::free(data_);
+        }
+    }
 
     void append(std::string_view text) noexcept
     {
@@ -261,15 +273,49 @@ class Output
         return stored_;
     }
 
-  private:
-    auto room(usize size) const noexcept -> usize
+    auto release_string() noexcept -> char*
     {
-        return std::min(size, capacity_ - stored_);
+        room(0); // Even the empty string needs storage for its terminator.
+        if (failed_)
+        {
+            return nullptr;
+        }
+        data_[stored_] = '\0';
+        growable_ = false;
+        return data_;
+    }
+
+  private:
+    auto room(usize size) noexcept -> usize
+    {
+        if (!growable_)
+        {
+            return std::min(size, capacity_ - stored_);
+        }
+        if (failed_)
+        {
+            return 0;
+        }
+        if (size > capacity_ - stored_ || !data_)
+        {
+            const auto capacity = std::max({capacity_ * 2, stored_ + size, usize{127}});
+            auto* data = static_cast<char*>(std::realloc(data_, capacity + 1));
+            if (!data)
+            {
+                failed_ = true;
+                return 0;
+            }
+            data_ = data;
+            capacity_ = capacity;
+        }
+        return size;
     }
 
     char* data_{};
     usize capacity_{};
     usize stored_{};
+    bool growable_{};
+    bool failed_{};
 };
 
 struct Field
@@ -806,6 +852,38 @@ auto print_string(char* buffer, usize size, const char* format, ...) noexcept ->
     const auto result = vprint_string(buffer, size, format, arguments);
     va_end(arguments);
     return result;
+}
+
+auto vprint_allocated_string(char** result, const char* format, std::va_list arguments) noexcept
+    -> i32
+{
+    if (result)
+    {
+        *result = nullptr;
+    }
+    if (!result || !format)
+    {
+        *logic_compat_darwin_error() = darwin_efault;
+        return -1;
+    }
+    if (!supports_format(format))
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return -1;
+    }
+    Output output;
+    std::va_list consumed;
+    va_copy(consumed, arguments);
+    const auto length = render(output, format, &consumed);
+    va_end(consumed);
+    // Darwin's allocating form maps rendering errors (including overflow) to ENOMEM.
+    *result = length ? output.release_string() : nullptr;
+    if (!*result)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+        return -1;
+    }
+    return *length;
 }
 
 } // namespace logic_compat::darwin
