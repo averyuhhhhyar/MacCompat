@@ -170,6 +170,22 @@ void close_preserving_errno(int fd) noexcept
     errno = error;
 }
 
+bool verify_mapped_owner(int fd) noexcept
+{
+    const int flags = ::fcntl(fd, F_GETFL);
+    if (flags < 0)
+    {
+        return false;
+    }
+    // Only an off-to-on transition checks ownership in the mount's ID mapping.
+    // Keep the probe out of the open flags forwarded to a backing filesystem.
+    if ((flags & O_NOATIME) && ::fcntl(fd, F_SETFL, flags & ~O_NOATIME) < 0)
+    {
+        return false;
+    }
+    return ::fcntl(fd, F_SETFL, flags | O_NOATIME) == 0 && ::fcntl(fd, F_SETFL, flags) == 0;
+}
+
 int open_regular_reference(int fd, int flags) noexcept
 {
     struct stat original{};
@@ -197,10 +213,7 @@ int open_regular_reference(int fd, int flags) noexcept
     char path[64];
     std::snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
     const int reopened_flags = flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_TRUNC);
-    // An unmapped inode can stat as the namespace's overflow UID. O_NOATIME
-    // additionally requires a kernel-recognized owner or a mapped, capable owner.
-    const int open_flags_host = check_owner ? reopened_flags | O_NOATIME : reopened_flags;
-    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, open_flags_host, 0));
+    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, reopened_flags, 0));
     if (opened < 0)
     {
         return -1;
@@ -216,7 +229,7 @@ int open_regular_reference(int fd, int flags) noexcept
         {
             errno = EACCES;
         }
-        else if (!check_owner || ::fcntl(opened, F_SETFL, reopened_flags) == 0)
+        else if (!check_owner || verify_mapped_owner(opened))
         {
             return opened;
         }

@@ -25,6 +25,7 @@ using logic_compat::darwin::open_path;
 constexpr int shared = 0x10;
 constexpr int exclusive = 0x20;
 constexpr int nonblock = 0x4;
+constexpr int append = 0x8;
 constexpr int truncate_file = 0x400;
 constexpr int create = 0x200;
 constexpr int cloexec = 0x1000000;
@@ -107,11 +108,13 @@ TEST_F(LockedOpen, ConflictPreservesDataAndErrnoAndDoesNotLeakDescriptors)
     EXPECT_EQ(std::string(data.data(), data.size()), "data");
     ASSERT_EQ(::flock(fd, LOCK_UN), 0);
 
-    const int writer =
-        open_path(path.c_str(), O_WRONLY | exclusive | create | truncate_file | nonblock, 0644);
+    const int writer = open_path(
+        path.c_str(), O_WRONLY | exclusive | create | truncate_file | nonblock | append | cloexec,
+        0644);
     ASSERT_GE(writer, 0);
-    EXPECT_NE(::fcntl(writer, F_GETFL) & O_NONBLOCK, 0);
-    EXPECT_EQ(::fcntl(writer, F_GETFL) & O_NOATIME, 0);
+    EXPECT_EQ(::fcntl(writer, F_GETFL) & (O_ACCMODE | O_NONBLOCK | O_APPEND | O_NOATIME),
+              O_WRONLY | O_NONBLOCK | O_APPEND);
+    EXPECT_EQ(::fcntl(writer, F_GETFD), FD_CLOEXEC);
     EXPECT_EQ(::pread(fd, data.data(), data.size(), 0), 0);
     EXPECT_EQ(::close(writer), 0);
 }
