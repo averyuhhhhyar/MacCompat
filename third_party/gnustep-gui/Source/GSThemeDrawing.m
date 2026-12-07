@@ -109,6 +109,21 @@ static NSRect centeredTabRow(NSRect bounds, NSControlSize size)
   return NSMakeRect(NSMinX(bounds), NSMinY(bounds) + top, NSWidth(bounds), height);
 }
 
+static CGFloat tabLabelWidthLimit(NSArray *widths, CGFloat available)
+{
+  NSUInteger remaining = [widths count];
+  CGFloat share = 0;
+  for (NSNumber *width in [widths sortedArrayUsingSelector: @selector(compare:)])
+    {
+      share = available / remaining;
+      if ([width doubleValue] >= share)
+        break;
+      available -= [width doubleValue];
+      remaining--;
+    }
+  return share;
+}
+
 static void drawCenteredTopTabs(NSTabView *view, NSArray *items, NSTabViewItem *selected)
 {
   const NSRect bounds = [view bounds];
@@ -127,20 +142,26 @@ static void drawCenteredTopTabs(NSTabView *view, NSArray *items, NSTabViewItem *
     }
   [[surface blendedColorWithFraction: 0.11 ofColor: ink] set];
   NSFrameRect(bezel);
-  if ([items count] == 0)
+  const NSUInteger count = [items count];
+  if (count == 0)
     return;
 
   const BOOL truncate = [view allowsTruncatedLabels];
   const CGFloat available = NSWidth(bounds);
-  const CGFloat count = [items count];
+  NSMutableArray *widths = [NSMutableArray arrayWithCapacity: count];
   CGFloat textWidth = 0;
   for (NSTabViewItem *item in items)
-    textWidth += [item sizeOfLabel: truncate].width;
-  CGFloat minPadding = MIN(2, available / (4 * count));
-  CGFloat padding = MIN(14, MAX(minPadding, (available - textWidth) / (2 * count)));
+    {
+      CGFloat measured = [item sizeOfLabel: truncate].width;
+      [widths addObject: [NSNumber numberWithDouble: measured]];
+      textWidth += measured;
+    }
+  CGFloat minPadding = MIN(2, available / (4.0 * count));
+  CGFloat padding = MIN(14, MAX(minPadding, (available - textWidth) / (2.0 * count)));
   CGFloat spaceForLabels = MAX(0, available - 2 * padding * count);
-  CGFloat scale = truncate && textWidth > spaceForLabels ? spaceForLabels / textWidth : 1;
-  CGFloat width = textWidth * scale + 2 * padding * count;
+  BOOL compressed = truncate && textWidth > spaceForLabels;
+  CGFloat limit = compressed ? tabLabelWidthLimit(widths, spaceForLabels) : textWidth;
+  CGFloat width = compressed ? available : textWidth + 2 * padding * count;
   if (width <= 0)
     {
       for (NSTabViewItem *item in items)
@@ -158,23 +179,26 @@ static void drawCenteredTopTabs(NSTabView *view, NSArray *items, NSTabViewItem *
   [outline addClip];
   [paper set];
   [outline fill];
-  for (NSTabViewItem *item in items)
+  for (NSUInteger i = 0; i < count; i++)
     {
-      NSRect segment = NSMakeRect(x, NSMinY(row),
-        [item sizeOfLabel: truncate].width * scale + 2 * padding, NSHeight(row));
+      NSTabViewItem *item = [items objectAtIndex: i];
+      CGFloat labelWidth = MIN([[widths objectAtIndex: i] doubleValue], limit);
+      CGFloat right = i + 1 == count ? NSMaxX(strip) : x + labelWidth + 2 * padding;
+      NSRect segment = NSMakeRect(x, NSMinY(row), right - x, NSHeight(row));
       if (item == selected)
         {
           [[paper blendedColorWithFraction: 0.12 ofColor: ink] set];
           NSRectFill(segment);
         }
-      if (item != [items firstObject])
+      if (i != 0)
         {
           [edge set];
           NSRectFill(NSMakeRect(x, NSMinY(row) + 1, 1, NSHeight(row) - 2));
         }
       DPSgsave(ctxt);
       NSRectClip(segment);
-      [item drawLabel: truncate inRect: NSInsetRect(segment, padding, 0)];
+      [item drawLabel: truncate inRect: NSMakeRect(x + padding, NSMinY(row),
+                                                   labelWidth, NSHeight(row))];
       DPSgrestore(ctxt);
       [item _setTabRect: segment];
       x = NSMaxX(segment);

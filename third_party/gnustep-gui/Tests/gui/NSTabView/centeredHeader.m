@@ -137,6 +137,12 @@ int main(void)
         reachable = NO;
     }
   PASS(reachable, "every tab has a visible label and a hit target after narrowing the strip");
+  [first setLabel: @"I"];
+  [second setLabel: @"Two"];
+  [tabs display];
+  PASS(labelIsHittable(tabs, first) && labelIsHittable(tabs, second)
+       && fabs(NSMaxX([[[tabs tabViewItems] lastObject] _tabRect]) - NSMaxX([tabs bounds])) < 0.01,
+       "short labels keep their complete width while longer titles share the remaining space");
   [tabs setAllowsTruncatedLabels: NO];
   [tabs display];
   PASS(NSWidth(first->labelRect) == [first sizeOfLabel: NO].width
