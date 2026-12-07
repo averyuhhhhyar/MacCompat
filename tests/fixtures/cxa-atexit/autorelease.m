@@ -10,6 +10,27 @@ static void write_while_launched(void* byte)
     write_byte(dlsym((void*)-2L, "write_byte") ? byte : "?");
 }
 
+@interface LateExitProbe : NSObject
+@end
+
+@implementation LateExitProbe
+- (void)dealloc
+{
+    write_byte("e");
+    if (__cxa_atexit(write_while_launched, "f", &__dso_handle) != 0)
+    {
+        write_byte("!");
+    }
+    [super dealloc];
+}
+@end
+
+static void autorelease_late_probe(void* byte)
+{
+    write_while_launched(byte);
+    [[LateExitProbe new] autorelease];
+}
+
 @interface ExitProbe : NSObject
 @end
 
@@ -17,7 +38,7 @@ static void write_while_launched(void* byte)
 - (void)dealloc
 {
     write_byte("d");
-    if (__cxa_atexit(write_while_launched, "c", &__dso_handle) != 0)
+    if (__cxa_atexit(autorelease_late_probe, "c", &__dso_handle) != 0)
     {
         write_byte("!");
     }

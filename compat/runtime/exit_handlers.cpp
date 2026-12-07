@@ -45,6 +45,17 @@ void GuestExitScope::drain_before_pool_pop() noexcept
     drain(nullptr, Drain::before_pool_pop);
 }
 
+bool GuestExitScope::close_if_idle() noexcept
+{
+    const std::scoped_lock lock(handlers_mutex);
+    if (!pending_.empty() || running_ != 0)
+    {
+        return false;
+    }
+    active_scope = nullptr;
+    return true;
+}
+
 int guest_cxa_atexit(void (*function)(void*), void* argument, void* dso) noexcept
 {
     const std::scoped_lock lock(handlers_mutex);

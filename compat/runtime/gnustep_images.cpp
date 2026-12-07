@@ -433,6 +433,9 @@ struct Tables
         system.push_back(function("_fread", &darwin::read_stream));
         system.push_back(function("_fwrite", &darwin::write_stream));
         system.push_back(function("_fputc", &darwin::put_character));
+        system.push_back(function("_fputs", &darwin::put_string));
+        system.push_back(function("_fprintf", &darwin::print_stream));
+        system.push_back(function("_vfprintf", &darwin::vprint_stream));
         system.push_back(function("_putc", &darwin::put_character));
         system.push_back(function("_ferror", &darwin::stream_error));
         system.push_back(function("_clearerr", &darwin::clear_stream_error));
@@ -443,6 +446,9 @@ struct Tables
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));
         system.push_back(function("_sscanf", &darwin::scan_string));
+        system.push_back(function("_dlopen", &guest_dlopen));
+        system.push_back(function("_dlclose", &guest_dlclose));
+        system.push_back(function("_dlerror", &guest_dlerror));
         system.push_back(function("_dlsym", &guest_dlsym));
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("___cxa_atexit", &guest_cxa_atexit));

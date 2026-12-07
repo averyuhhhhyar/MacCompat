@@ -46,6 +46,6 @@ for fixups in -no_fixup_chains -fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/AutoreleaseApp" "$scratch/autorelease.o" "$dylib" "$system" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/Foundation.tbd"
-    check_guest 'Rmidc' "$scratch/AutoreleaseApp"
+    check_guest 'Rmidcef' "$scratch/AutoreleaseApp"
 done
 exit "$failed"

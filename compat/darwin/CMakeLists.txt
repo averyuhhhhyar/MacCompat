@@ -1,4 +1,4 @@
-add_library(logic_darwin assert.cpp io.cpp math.cpp process.cpp rune_locale.cpp standard_error.cpp statfs.cpp)
+add_library(logic_darwin assert.cpp formatted_output.cpp io.cpp math.cpp process.cpp rune_locale.cpp standard_error.cpp statfs.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
 target_include_directories(logic_darwin
     PUBLIC include

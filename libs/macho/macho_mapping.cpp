@@ -1224,12 +1224,11 @@ auto collect_weak_uses(const ChainedFixups& fixups, u64& budget, u64 file_offset
     return result;
 }
 
-auto weak_provider_order(const DependencyGraph& graph, std::span<const Inspection> inspections)
-    -> std::vector<usize>
+auto dependency_search_order(const DependencyGraph& graph, usize root_image) -> std::vector<usize>
 {
-    std::vector<usize> order{0};
+    std::vector<usize> order{root_image};
     std::vector<bool> registered(graph.images.size()), expanded(graph.images.size());
-    registered[0] = true;
+    registered[root_image] = true;
     const auto expand = [&](auto& self, usize index) -> void
     {
         if (expanded[index])
@@ -1255,7 +1254,14 @@ auto weak_provider_order(const DependencyGraph& graph, std::span<const Inspectio
             }
         }
     };
-    expand(expand, 0);
+    expand(expand, root_image);
+    return order;
+}
+
+auto weak_provider_order(const DependencyGraph& graph, std::span<const Inspection> inspections)
+    -> std::vector<usize>
+{
+    auto order = dependency_search_order(graph, 0);
     std::erase_if(order,
                   [&](usize index)
                   {
@@ -1604,14 +1610,22 @@ std::expected<std::optional<Export>, ParseError> mapped_export(const MappedImage
         return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
                                           std::string(name) + ": " + std::string(reason)});
     };
-    const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
-    if (!image.exports_trie || linkedit == image.segments.end() ||
-        !(linkedit->initial_protection & vm_read) ||
-        linkedit->virtual_address < mapping.guest_base())
+    if (!image.exports_trie)
     {
         return failure("missing readable export trie");
     }
     const auto [offset, size] = *image.exports_trie;
+    const auto file_offset = image.slice_offset + offset;
+    if (size == 0)
+    {
+        return detail::lookup_export_in_trie({}, name, dependency_count, file_offset);
+    }
+    const auto linkedit = std::ranges::find(image.segments, "__LINKEDIT", &Segment::name);
+    if (linkedit == image.segments.end() || !(linkedit->initial_protection & vm_read) ||
+        linkedit->virtual_address < mapping.guest_base())
+    {
+        return failure("missing readable export trie");
+    }
     if (size > max_provider_trie_size || offset < linkedit->file_offset ||
         !byte_range_fits(linkedit->file_size, offset - linkedit->file_offset, size))
     {
@@ -1624,7 +1638,7 @@ std::expected<std::optional<Export>, ParseError> mapped_export(const MappedImage
         return failure("export trie exceeds mapping");
     }
     return detail::lookup_export_in_trie(Bytes(mapping.host_base() + trie_offset, size), name,
-                                         dependency_count, image.slice_offset + offset);
+                                         dependency_count, file_offset);
 }
 
 } // namespace
@@ -1753,43 +1767,68 @@ BoundGraph::writable_export(usize image_index, std::string_view name, usize widt
     return failure("provider slot does not fit in writable data");
 }
 
+auto BoundGraph::find_direct_export(usize index, std::string_view name) const
+    -> std::expected<uptr, ParseError>
+{
+    const auto& node = graph_.images[index];
+    if (node.host_provided)
+    {
+        const auto& exports = host_exports_[index];
+        const auto found = std::ranges::find(exports, name, &HostExports::value_type::first);
+        return found != exports.end() ? found->second : 0;
+    }
+    const auto& image = inspections_[index];
+    if (!image.exports_trie)
+    {
+        return 0;
+    }
+    const auto& mapping = mappings_[index];
+    auto symbol = mapped_export(mapping, image, node.dependencies.size(), name);
+    if (!symbol)
+    {
+        return std::unexpected(std::move(symbol.error()));
+    }
+    if (!*symbol)
+    {
+        return 0;
+    }
+    const auto& entry = **symbol;
+    if (entry.kind != ExportKind::regular || entry.resolver_offset ||
+        !export_segment(mapping, image, entry.value))
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_binding, image.slice_offset,
+                                          "unsupported mapped export: " + std::string(name)});
+    }
+    return reinterpret_cast<uptr>(mapping.host_base() + entry.value);
+}
+
 auto BoundGraph::find_export(std::string_view name) const -> std::expected<uptr, ParseError>
 {
     for (usize index = 0; index < graph_.images.size(); ++index)
     {
-        const auto& node = graph_.images[index];
-        if (node.host_provided)
+        auto address = find_direct_export(index, name);
+        if (!address || *address != 0)
         {
-            const auto& exports = host_exports_[index];
-            const auto found = std::ranges::find(exports, name, &HostExports::value_type::first);
-            if (found != exports.end())
-            {
-                return found->second;
-            }
-            continue;
+            return address;
         }
-        const auto& image = inspections_[index];
-        if (!image.exports_trie)
+    }
+    return 0;
+}
+
+auto BoundGraph::find_export(usize root_image, std::string_view name) const
+    -> std::expected<uptr, ParseError>
+{
+    if (root_image >= graph_.images.size())
+    {
+        return std::unexpected(
+            ParseError{ErrorCode::unsupported_binding, 0, "invalid root image index"});
+    }
+    for (const auto index : dependency_search_order(graph_, root_image))
+    {
+        auto address = find_direct_export(index, name);
+        if (!address || *address != 0)
         {
-            continue;
-        }
-        const auto& mapping = mappings_[index];
-        auto symbol = mapped_export(mapping, image, node.dependencies.size(), name);
-        if (!symbol)
-        {
-            return std::unexpected(std::move(symbol.error()));
-        }
-        if (*symbol)
-        {
-            const auto& entry = **symbol;
-            if (entry.kind != ExportKind::regular || entry.resolver_offset ||
-                !export_segment(mapping, image, entry.value))
-            {
-                return std::unexpected(
-                    ParseError{ErrorCode::unsupported_binding, image.slice_offset,
-                               "unsupported mapped export: " + std::string(name)});
-            }
-            return reinterpret_cast<uptr>(mapping.host_base() + entry.value);
+            return address;
         }
     }
     return 0;

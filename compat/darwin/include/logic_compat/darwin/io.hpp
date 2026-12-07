@@ -3,6 +3,8 @@
 
 #include <logic_compat/types.hpp>
 
+#include <cstdarg>
+
 // The returned Darwin errno slot belongs to the calling host thread.
 extern "C" [[nodiscard]] auto logic_compat_darwin_error() noexcept -> i32*;
 
@@ -46,6 +48,11 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto write_stream(const void* data, usize size, usize count, void* stream) noexcept
     -> usize;
 [[nodiscard]] auto put_character(i32 character, void* stream) noexcept -> i32;
+[[nodiscard]] auto put_string(const char* text, void* stream) noexcept -> i32;
+// Narrow character, string and integer diagnostics using the Intel variadic ABI.
+[[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept
+    -> i32;
 [[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
 void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;

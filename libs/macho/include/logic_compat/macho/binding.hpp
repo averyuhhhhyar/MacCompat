@@ -132,6 +132,12 @@ class BoundGraph
     // means absent. Includes regular mapped and explicitly supplied host exports.
     [[nodiscard]] auto find_export(std::string_view name) const -> std::expected<uptr, ParseError>;
 
+    // Ordinary Intel dyld2 handle: search the root, then each image's direct
+    // dependencies before descending by branch in load-command order. Whole-library
+    // reexports are visited as dependencies. Zero means absent.
+    [[nodiscard]] auto find_export(usize root_image, std::string_view name) const
+        -> std::expected<uptr, ParseError>;
+
     // Finds the image containing a host instruction address in file-backed
     // executable bytes. The caller adjusts return addresses if appropriate.
     // Empty spans mean absent sections. Section contents are not decoded.
@@ -141,6 +147,9 @@ class BoundGraph
 
   private:
     using HostExports = std::vector<std::pair<std::string, uptr>>;
+
+    auto find_direct_export(usize index, std::string_view name) const
+        -> std::expected<uptr, ParseError>;
 
     friend class detail::GraphBinder;
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,

@@ -7,6 +7,7 @@
 #include <array>
 #include <cerrno>
 #include <cstddef>
+#include <cstdio>
 #include <limits>
 #include <mutex>
 
@@ -162,6 +163,28 @@ auto standard_error::write(const void* buffer, usize bytes) noexcept -> usize
         written += static_cast<usize>(result);
     }
     return written;
+}
+
+auto standard_error::print(const char* format, std::va_list arguments) noexcept -> i32
+{
+    const std::scoped_lock lock(file_mutex);
+    if (file.fd < 0)
+    {
+        file.flags |= stream_failed;
+        *logic_compat_darwin_error() = darwin_ebadf;
+        return -1;
+    }
+    file.buffer = {&file.unbuffered_byte, 1};
+    file.next = file.buffer.base;
+    file.write_space = 0;
+    const auto saved_errno = errno;
+    const auto result = ::vdprintf(file.fd, format, arguments);
+    finish_io_call(saved_errno, result < 0);
+    if (result < 0)
+    {
+        file.flags |= stream_failed;
+    }
+    return result;
 }
 
 auto standard_error::seek(i64 offset, i32 origin) noexcept -> i32
