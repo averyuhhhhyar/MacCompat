@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/runtime/launch.hpp>
+
+#include <array>
+#include <atomic>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <string>
+#include <thread>
+#include <vector>
+
+#include <gtest/gtest.h>
+#include <unistd.h>
+
+namespace
+{
+using namespace logic_compat;
+
+std::vector<std::jthread> workers;
+std::atomic<int> cleanups{0};
+int protected_count = 0;
+bool barged = false;
+
+void start_worker(int (*callback)())
+{
+    workers.emplace_back(
+        [callback]
+        {
+            if (const int error = callback())
+            {
+                std::fprintf(stderr, "unfair-lock worker failed: %d\n", error);
+                std::_Exit(EXIT_FAILURE);
+            }
+        });
+}
+
+void join_workers()
+{
+    workers.clear();
+}
+
+void finished_cleanup()
+{
+    ++cleanups;
+}
+
+void increment_payload()
+{
+    // This write inside the guest's critical section is instrumented in the host TSan build.
+    ++protected_count;
+}
+
+void observed_barge()
+{
+    barged = true;
+}
+
+class UnfairLock : public ::testing::TestWithParam<const char*>
+{
+  protected:
+    void run(std::string mode)
+    {
+        const char* root = std::getenv("MACCOMPAT_UNFAIR_LOCK_FIXTURES");
+        ASSERT_NE(root, nullptr);
+        const auto path = std::filesystem::path(root) / GetParam();
+        const std::array hooks{macho::host_function("_start_worker", start_worker),
+                               macho::host_function("_join_workers", join_workers),
+                               macho::host_function("_finished_cleanup", finished_cleanup),
+                               macho::host_function("_increment_payload", increment_payload),
+                               macho::host_function("_observed_barge", observed_barge)};
+        const auto system = runtime::host_images();
+        std::vector<macho::HostImage> hosts(system.begin(), system.end());
+        hosts.push_back({"/usr/lib/libUnfairLockFixture.dylib", hooks});
+        const auto graph = macho::bind_graph(
+            path, path.parent_path(), macho::AbsoluteInstallNames::under_provider_root, hosts);
+        ASSERT_TRUE(graph) << graph.error().message;
+        char name[] = "unfair-lock";
+        char* args[] = {name, mode.data(), nullptr};
+        ::alarm(8);
+        const auto result = runtime::run_main(*graph, 2, args);
+        EXPECT_TRUE(result) << result.error().message;
+        if (result)
+        {
+            EXPECT_EQ(*result, 0) << "unfair-lock/main.c:" << *result;
+        }
+        if (mode == "close")
+        {
+            EXPECT_EQ(cleanups.load(), 1) << "worker destructor did not finish during launch close";
+        }
+        join_workers();
+        ::alarm(0);
+    }
+};
+
+TEST_P(UnfairLock, PublishesOwnerAndProtectedDataAcrossWaitAndWake)
+{
+    protected_count = 0;
+    barged = false;
+    run("normal");
+    EXPECT_EQ(protected_count, 600);
+    RecordProperty("unlocker_reacquired_before_waiter", barged);
+}
+
+TEST_P(UnfairLock, ExitHandlerReleasesWaiterInWorkerKeyDestructor)
+{
+    for (int launch = 0; launch < 2; ++launch)
+    {
+        cleanups = 0;
+        ASSERT_NO_FATAL_FAILURE(run("close"));
+    }
+}
+
+TEST_P(UnfairLock, RejectsInvalidOperations)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(run("recursive"), ::testing::KilledBySignal(SIGABRT), "recursive lock");
+    EXPECT_EXIT(run("peer"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
+    EXPECT_EXIT(run("empty"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
+    EXPECT_EXIT(run("zero-pointer"), ::testing::KilledBySignal(SIGABRT), "aligned four-byte lock");
+    EXPECT_EXIT(run("misaligned"), ::testing::KilledBySignal(SIGABRT), "aligned four-byte lock");
+    EXPECT_EXIT(run("bad-tag"), ::testing::KilledBySignal(SIGABRT), "invalid owner tag");
+    EXPECT_EXIT(run("abandon"), ::testing::KilledBySignal(SIGABRT), "not a live guest thread");
+}
+
+INSTANTIATE_TEST_SUITE_P(Fixups, UnfairLock, ::testing::Values("classic", "chained"));
+
+} // namespace

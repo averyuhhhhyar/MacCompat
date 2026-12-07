@@ -76,6 +76,16 @@ add_test(NAME libsystem.pthread-key
 set_tests_properties(libsystem.pthread-key PROPERTIES LABELS "integration" TIMEOUT 60
     ENVIRONMENT "${gnustep_test_environment}")
 
+add_executable(unfair-lock-fixture-test fixtures/unfair-lock/fixture_test.cpp)
+target_link_libraries(unfair-lock-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main Threads::Threads)
+add_test(NAME libsystem.unfair-lock
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/unfair-lock/run.sh"
+        "$<TARGET_FILE:unfair-lock-fixture-test>" "$<TARGET_FILE:objc-fixture-test>"
+        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+set_tests_properties(libsystem.unfair-lock PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
 add_executable(libm-exports-test fixtures/libm/exports_test.cpp)
 target_link_libraries(libm-exports-test PRIVATE logic_warnings logic_options
     MacCompat::runtime GTest::gtest_main)

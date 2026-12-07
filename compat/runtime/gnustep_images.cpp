@@ -3,6 +3,7 @@
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
 #include "pthread_keys.hpp"
+#include "unfair_lock.hpp"
 
 #include <logic_compat/application_services/image.hpp>
 #include <logic_compat/coredata/descriptors.h>
@@ -423,6 +424,8 @@ struct Tables
         system.push_back(function("_pthread_mach_thread_np", &GuestThreadKeys::mach_thread));
         system.push_back(
             function("_pthread_from_mach_thread_np", &GuestThreadKeys::from_mach_thread));
+        system.push_back(function("_os_unfair_lock_lock", &unfair_lock_lock));
+        system.push_back(function("_os_unfair_lock_unlock", &unfair_lock_unlock));
         system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
         system.push_back(function("_pthread_key_create", &GuestThreadKeys::create));
         system.push_back(function("_pthread_key_delete", &GuestThreadKeys::remove));

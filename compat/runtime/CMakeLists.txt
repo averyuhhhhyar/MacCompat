@@ -1,4 +1,4 @@
-add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp launch.cpp pthread_keys.cpp)
+add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp launch.cpp pthread_keys.cpp unfair_lock.cpp)
 add_library(MacCompat::runtime ALIAS logic_runtime)
 target_include_directories(logic_runtime PUBLIC include)
 target_link_libraries(logic_runtime
