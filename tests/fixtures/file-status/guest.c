@@ -24,9 +24,8 @@ static void fill_status(struct guarded* record)
 
 static int emit(int status, struct guarded* record)
 {
-    const int result[2] = {status, *__error()};
-    if (record->before != 0x1234feed || record->after != 0xcafe9876 ||
-        write(9, result, sizeof(result)) != sizeof(result) ||
+    if (status != 0 || *__error() != 123 || record->before != 0x1234feed ||
+        record->after != 0xcafe9876 ||
         write(9, record->status, sizeof(record->status)) != sizeof(record->status))
     {
         return 0;
@@ -38,14 +37,14 @@ static int emit(int status, struct guarded* record)
 
 int main(int argc, char** argv)
 {
-    if (argc != 7)
+    if (argc != 9)
     {
         return 1;
     }
     struct guarded record = {0x1234feed, {0}, 0xcafe9876};
     int* error = __error();
     *error = 123;
-    // Exercise both link policies even if the scratch filesystem's device ID overflows.
+    // /proc/mounts is a symbolic link to the process's mount table.
     if (stat_path("/proc/mounts", record.status) || (record.status[5] & 0xf0) != 0x80 ||
         stat_link("/proc/mounts", record.status) || (record.status[5] & 0xf0) != 0xa0 ||
         *error != 123)
@@ -79,6 +78,14 @@ int main(int argc, char** argv)
     if (device < 0 || !emit(stat_fd(device, record.status), &record) || close(device))
     {
         return 11;
+    }
+    if (!emit(stat_path(argv[1], record.status), &record) ||
+        !emit(stat_link(argv[7], record.status), &record) ||
+        !emit(stat_path(argv[8], record.status), &record) ||
+        !emit(stat_link(argv[8], record.status), &record) ||
+        !emit(stat_fd(8, record.status), &record))
+    {
+        return 12;
     }
     if (stat_path(argv[4], record.status) != -1 || *error != 2 ||
         stat_path(argv[5], record.status) != -1 || *error != 2 ||

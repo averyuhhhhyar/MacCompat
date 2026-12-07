@@ -56,12 +56,13 @@ static_assert(S_ISUID == 04000 && S_ISGID == 02000 && S_ISVTX == 01000 && S_IRWX
 
 bool encode_device(u32 major, u32 minor, i32& result) noexcept
 {
-    if (major > 0xff || minor > 0xffffff)
+    if (major > 0xfff || minor > 0xfffff)
     {
         return false;
     }
-    result = std::bit_cast<i32>((major << 24) | minor);
-    return true;
+    // Put the high four Linux major bits in the space above Linux's 20-bit minor.
+    result = std::bit_cast<i32>(((major & 0xffU) << 24) | ((major >> 8) << 20) | minor);
+    return result != -1; // Darwin NODEV is not a device identity.
 }
 
 auto timestamp(const statx_timestamp& time) noexcept -> Timestamp

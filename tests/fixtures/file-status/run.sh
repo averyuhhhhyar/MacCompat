@@ -24,32 +24,37 @@ ln -s loop loop
 for encoding in fixup_chains no_fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13 13 "-$encoding" -e _main \
         -o "$scratch/FileStatus" "$scratch/guest.o" "$scratch/stubs/libSystem.B.dylib.tbd"
-    status=0
-    "$launcher" "$scratch/FileStatus" target link . absent dangling loop 9>"$scratch/result" || status=$?
-    if [ "$status" != 73 ]; then
-        echo "$encoding: guest returned $status (expected 73)" >&2
-        exit 1
-    fi
-    "$python" - "$scratch/result" <<'PY'
+    "$python" - "$launcher" "$scratch/FileStatus" "$scratch/result" 9>"$scratch/result" <<'PY'
 import os
 import struct
+import subprocess
 import sys
 from pathlib import Path
 
-data = Path(sys.argv[1]).read_bytes()
-paths = ("target", "link", ".", "/dev/null", "target", "link", "dangling", "/dev/null")
-assert len(data) == len(paths) * 152
+# A metadata-only descriptor permits fstat on a block node without opening the disk for I/O.
+node = Path("/dev/block/259:0")
+device = str(node.resolve()) if node.is_block_device() else "/dev/null"
+fd = os.open(device, os.O_PATH)
+os.dup2(fd, 8)
+guest = subprocess.run([*sys.argv[1:3], "target", "link", ".", "absent", "dangling", "loop",
+                        "hardlink", device], pass_fds=(8, 9))
+assert guest.returncode == 73, f"guest returned {guest.returncode} (expected 73)"
+
+def check_device(word, native):
+    major, minor = word >> 24, word & 0xffffff
+    assert ((minor >> 20) << 8) | major == os.major(native)
+    assert minor & 0xfffff == os.minor(native)
+
+data = Path(sys.argv[3]).read_bytes()
+paths = ("target", "link", ".", "/dev/null", "target", "link", "dangling", "/dev/null",
+         "target", "hardlink", device, device, device)
+assert len(data) == len(paths) * 144
 for index, path in enumerate(paths):
     host = os.lstat(path)
-    status, errno = struct.unpack_from("<ii", data, index * 152)
-    record = data[index * 152 + 8:(index + 1) * 152]
-    if any(os.major(d) > 255 or os.minor(d) > 0xffffff for d in (host.st_dev, host.st_rdev)):
-        assert (status, errno) == (-1, 84) and record == b"\xa5" * 144
-        continue
-    assert (status, errno) == (0, 123)
+    record = data[index * 144:(index + 1) * 144]
     dev, mode, links, inode, uid, gid, rdev = struct.unpack_from("<IHHQIII", record)
-    assert dev == (os.major(host.st_dev) << 24) | os.minor(host.st_dev)
-    assert rdev == (os.major(host.st_rdev) << 24) | os.minor(host.st_rdev)
+    check_device(dev, host.st_dev)
+    check_device(rdev, host.st_rdev)
     assert (mode, links, inode, uid, gid) == (
         host.st_mode, min(host.st_nlink, 65535), host.st_ino, host.st_uid, host.st_gid)
     assert struct.unpack_from("<qqi", record, 96) == (host.st_size, host.st_blocks, host.st_blksize)
@@ -57,5 +62,7 @@ for index, path in enumerate(paths):
         for offset, ns in ((32, host.st_atime_ns), (48, host.st_mtime_ns), (64, host.st_ctime_ns)):
             assert struct.unpack_from("<qq", record, offset) == divmod(ns, 10**9)
     assert record[28:32] == bytes(4) and record[120:] == bytes(24)
+print(f"{device}: guest rdev {struct.unpack_from('<I', record, 24)[0]:#010x}, "
+      f"Linux {os.major(host.st_rdev)}:{os.minor(host.st_rdev)}")
 PY
 done

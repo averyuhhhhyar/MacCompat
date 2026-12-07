@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
@@ -29,10 +30,10 @@ TEST(FileStatus, WireWidthsAndMaximumRepresentableValues)
 {
     struct statx host{};
     host.stx_mask = STATX_BASIC_STATS | STATX_BTIME;
-    host.stx_dev_major = 0xff;
-    host.stx_dev_minor = 0xffffff;
-    host.stx_rdev_major = 0x81;
-    host.stx_rdev_minor = 0x765432;
+    host.stx_dev_major = 0xfff;
+    host.stx_dev_minor = 0xffffe;
+    host.stx_rdev_major = 0x781;
+    host.stx_rdev_minor = 0x65432;
     host.stx_mode = S_IFCHR | 07654;
     host.stx_nlink = 65536;
     host.stx_ino = std::numeric_limits<u64>::max();
@@ -51,7 +52,7 @@ TEST(FileStatus, WireWidthsAndMaximumRepresentableValues)
     Record record;
     record.fill(0xa5);
     ASSERT_EQ(copy_file_status(host, record.data()), 0);
-    EXPECT_EQ(field<u32>(record, 0), 0xffffffffu);
+    EXPECT_EQ(field<u32>(record, 0), 0xfffffffeu);
     EXPECT_EQ(field<u16>(record, 4), 0027654);
     EXPECT_EQ(field<u16>(record, 6), 65535);
     EXPECT_EQ(field<u64>(record, 8), host.stx_ino);
@@ -88,6 +89,33 @@ TEST(FileStatus, WireWidthsAndMaximumRepresentableValues)
     EXPECT_EQ(field<i32>(record, 24), 0);
 }
 
+TEST(FileStatus, FilesystemDeviceIdentityIsReversible)
+{
+    struct statx host{};
+    host.stx_mask = STATX_BASIC_STATS;
+    host.stx_mode = S_IFREG;
+    Record output{};
+    for (const u32 major : {0u, 3u, 252u, 255u, 256u, 259u, 0x203u, 0x403u, 0x803u, 0xffeu, 0xfffu})
+    {
+        for (const u32 minor : {0u, 1u, 255u, 256u, 0x80000u, 0xffffeu, 0xfffffu})
+        {
+            if (major == 0xfff && minor == 0xfffff)
+            {
+                continue; // NODEV is checked below.
+            }
+            host.stx_dev_major = major;
+            host.stx_dev_minor = minor;
+            ASSERT_EQ(copy_file_status(host, output.data()), 0);
+            const u32 word = field<u32>(output, 0);
+            const u32 guest_major = word >> 24;
+            const u32 guest_minor = word & 0xffffff;
+            EXPECT_EQ(((guest_minor >> 20) << 8) | guest_major, major);
+            EXPECT_EQ(guest_minor & 0xfffff, minor);
+            EXPECT_EQ(field<u32>(output, 24), 0u);
+        }
+    }
+}
+
 TEST(FileStatus, ErrorsBeforeCopyLeaveOutputAlone)
 {
     struct statx valid{};
@@ -108,6 +136,20 @@ TEST(FileStatus, ErrorsBeforeCopyLeaveOutputAlone)
     {
         auto host = valid;
         host.*member = u64{1} << 63;
+        EXPECT_EQ(copy_file_status(host, output.data()), EOVERFLOW);
+        EXPECT_EQ(output, initial);
+    }
+    for (const auto& [major, minor] :
+         {std::pair{4096u, 0u}, std::pair{0u, 0x100000u}, std::pair{4095u, 0xfffffu}})
+    {
+        auto host = valid;
+        host.stx_dev_major = major;
+        host.stx_dev_minor = minor;
+        EXPECT_EQ(copy_file_status(host, output.data()), EOVERFLOW);
+        EXPECT_EQ(output, initial);
+        host = valid;
+        host.stx_rdev_major = major;
+        host.stx_rdev_minor = minor;
         EXPECT_EQ(copy_file_status(host, output.data()), EOVERFLOW);
         EXPECT_EQ(output, initial);
     }
