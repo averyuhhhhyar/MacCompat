@@ -1043,6 +1043,11 @@ static NSString	*namePrefix = @"NSTypedFilenamesPboardType:";
 
 
 
+@interface NSDistributedNotificationCenter (GSLocalPasteboardStartup)
+- (void) logicCompatWaitForLocalPasteboardPort: (NSString*)name
+                                    untilDate: (NSDate*)deadline;
+@end
+
 @interface NSPasteboard (Private)
 + (void) _localServer: (id<GSPasteboardSvr>)s;
 + (id) _lostServer: (NSNotification*)notification;
@@ -2024,8 +2029,8 @@ static  NSMapTable              *mimeMap = NULL;
 	    }
 	  else
 	    {
-	      NSNotificationCenter *nc;
-	      NSMutableArray *startIndicator;
+	      NSDistributedNotificationCenter *nc;
+	      NSMutableArray *startIndicator = nil;
 	      NSArray *args = nil;
 	      NSDate *timeoutDate;
 
@@ -2051,36 +2056,38 @@ description, [cmd stringByDeletingLastPathComponent]);
 		    nil];
 		}
 
-	      /*
-	      Trick: To avoid having to use global variables or new methods
-	      to track whether the notification has been received or not, we
-	      use a mutable array as an indicator. When the notification is
-	      received, the array is emptied, so we just check the count.
-	      */
-	      startIndicator = [[NSMutableArray alloc] initWithObjects:
-		AUTORELEASE([[NSObject alloc] init]), nil];
-
 	      nc = [NSDistributedNotificationCenter defaultCenter];
-	      [nc addObserver: startIndicator
-		     selector: @selector(removeAllObjects)
-			 name: @"GSStartup-GPBS"
-		       object: nil];
+	      if ([host length] != 0 || ![nc respondsToSelector:
+		@selector(logicCompatWaitForLocalPasteboardPort:untilDate:)])
+		{
+		  startIndicator = [[NSMutableArray alloc] initWithObjects:
+		    AUTORELEASE([[NSObject alloc] init]), nil];
+		  [nc addObserver: startIndicator
+			 selector: @selector(removeAllObjects)
+			     name: @"GSStartup-GPBS" object: nil];
+		}
 
 	      [NSTask launchedTaskWithLaunchPath: cmd arguments: args];
 	      RELEASE(args);
 
 	      timeoutDate = [NSDate dateWithTimeIntervalSinceNow: 5.0];
 
-	      while ([startIndicator count]
-	        && [timeoutDate timeIntervalSinceNow] > 0.0)
+	      if (startIndicator == nil)
 		{
-		  [[NSRunLoop currentRunLoop]
-		       runMode: NSDefaultRunLoopMode
-		    beforeDate: timeoutDate];
+		  [nc logicCompatWaitForLocalPasteboardPort: PBSNAME
+		                                  untilDate: timeoutDate];
 		}
-
-	      [nc removeObserver: startIndicator];
-	      DESTROY(startIndicator);
+	      else
+		{
+		  while ([startIndicator count]
+		    && [timeoutDate timeIntervalSinceNow] > 0.0)
+		    {
+		      [[NSRunLoop currentRunLoop] runMode: NSDefaultRunLoopMode
+		                               beforeDate: timeoutDate];
+		    }
+		  [nc removeObserver: startIndicator];
+		  DESTROY(startIndicator);
+		}
 
 	      recursion = YES;
 	      [self _pbs];

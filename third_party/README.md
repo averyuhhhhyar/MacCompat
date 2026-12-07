@@ -130,6 +130,9 @@ top-level `.gitignore`. The gui copy has these local fixes:
   view from its container before destroying the text storage. The previous
   cleanup required a second call to `dealloc`, which libobjc2's deallocation
   guard prevents. LeakSanitizer traced this to the alert's field editor.
+* `Source/NSPasteboard.m` lets MacCompat's process-local notification center
+  wait for local `gpbs` registration instead of a distributed startup notice.
+  The subsequent GNUstep root-proxy lookup still determines success.
 
 These files carry GNUstep's LGPL notices, retained in place. `gnustep-back` has no patches.
 In `gnustep-gui/Source` and `Headers`, 679 of 684

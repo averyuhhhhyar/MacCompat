@@ -223,6 +223,7 @@ if(LOGIC_GNUSTEP)
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTabViewItem.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSNibLoading.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSLayoutConstraint.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSPasteboard.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTabView.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTextContainer.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTextView.m"

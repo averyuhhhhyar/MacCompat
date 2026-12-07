@@ -12,9 +12,7 @@
 }
 @end
 
-// Distributed notifications normally go through GNUstep's gdnc daemon, which
-// the library starts on demand. A guest has no other processes to talk to, so
-// they are delivered inside this process and no daemon is started.
+// Guest distributed notifications stay within this process.
 @interface LogicCompatProcessNotificationCenter : NSDistributedNotificationCenter
 {
     NSNotificationCenter* _center;
@@ -58,6 +56,26 @@
             [_objects setObject:known forKey:known];
         }
         return known;
+    }
+}
+
+- (void)logicCompatWaitForLocalPasteboardPort:(NSString*)name untilDate:(NSDate*)deadline
+{
+    NSPortNameServer* names = [NSPortNameServer systemDefaultPortNameServer];
+    NSRunLoop* loop = [NSRunLoop currentRunLoop];
+    while ([deadline timeIntervalSinceNow] > 0)
+    {
+        @autoreleasepool
+        {
+            if ([names portForName:name] != nil)
+            {
+                return;
+            }
+            NSDate* next = [deadline earlierDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+            [loop runUntilDate:next];
+            // A run loop with no input sources may return immediately.
+            [NSThread sleepUntilDate:next];
+        }
     }
 }
 

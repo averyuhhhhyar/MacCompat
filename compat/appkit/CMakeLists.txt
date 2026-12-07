@@ -92,6 +92,7 @@ if(BUILD_TESTING)
     add_test(NAME appkit.guest-exports COMMAND appkit-guest-exports-tests)
     set_tests_properties(appkit.guest-exports PROPERTIES LABELS "fast;unit"
         ENVIRONMENT "${gnustep_test_environment}")
+    add_subdirectory(tests/pasteboard)
     if(LOGIC_TEST_GUEST_INITIALIZERS)
         add_subdirectory(tests/tab-header)
         add_test(NAME appkit.compiled-storyboard
