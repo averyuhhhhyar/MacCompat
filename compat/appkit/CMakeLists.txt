@@ -32,7 +32,7 @@ set(appkit_support_flags ${gnustep_support_flags} -DGNU_GUI_LIBRARY=1
     "-I$<TARGET_PROPERTY:MacCompat::x11_keyboard,INTERFACE_INCLUDE_DIRECTORIES>")
 set(appkit_support_objects)
 foreach(name IN ITEMS application_icon coregraphics events imageio keyboard_layout nib policy
-        quartz_composer quartz_core webkit keyboard_observer)
+        quartz_composer quartz_core webkit keyboard_observer storyboard storyboard_plist)
     set(source "${CMAKE_CURRENT_SOURCE_DIR}/gnustep/${name}.m")
     set(object "${CMAKE_CURRENT_BINARY_DIR}/${name}.o")
     set(source_flags)
@@ -41,7 +41,9 @@ foreach(name IN ITEMS application_icon coregraphics events imageio keyboard_layo
             "-I$<TARGET_PROPERTY:MacCompat::corefoundation,INTERFACE_INCLUDE_DIRECTORIES>")
     elseif(name STREQUAL "webkit")
         set(source_flags -fobjc-arc)
-    elseif(name STREQUAL "keyboard_observer")
+    elseif(name STREQUAL "storyboard_plist")
+        set(source_flags ${gnustep_support_sanitizer} -fobjc-arc)
+    elseif(name STREQUAL "keyboard_observer" OR name STREQUAL "storyboard")
         set(source_flags ${gnustep_support_sanitizer})
     endif()
     add_custom_command(OUTPUT "${object}"
@@ -90,4 +92,12 @@ if(BUILD_TESTING)
     add_test(NAME appkit.guest-exports COMMAND appkit-guest-exports-tests)
     set_tests_properties(appkit.guest-exports PROPERTIES LABELS "fast;unit"
         ENVIRONMENT "${gnustep_test_environment}")
+    if(LOGIC_TEST_GUEST_INITIALIZERS)
+        add_test(NAME appkit.compiled-storyboard
+            COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/storyboard/run.sh"
+                "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"
+                "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_PYTHON}")
+        set_tests_properties(appkit.compiled-storyboard PROPERTIES LABELS "integration"
+            ENVIRONMENT "${gnustep_test_environment}" TIMEOUT 60 SKIP_RETURN_CODE 77)
+    endif()
 endif()
