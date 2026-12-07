@@ -40,6 +40,8 @@ for fixups in -fixup_chains -no_fixup_chains; do
         fi
         if [ "$level" = info ] || [ "$level" = trace ]; then
             echo '[info] os_log default: date format selected' >>"$scratch/expected"
+            echo '[info] os_log default: load: 100%' >>"$scratch/expected"
+            echo '[info] os_log default: % range 25% 000A %' >>"$scratch/expected"
             echo '[info] os_log default: range -2147483648 -4 0 1 4 2147483647 00AF ABCD1234' >>"$scratch/expected"
         fi
         if [ "$level" = trace ]; then

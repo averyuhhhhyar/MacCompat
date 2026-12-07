@@ -121,6 +121,10 @@ static int check_default(char mode)
     unsigned char empty[] = {0, 0};
     _os_log_error_impl(&image, log, 0x10, "disabled operation", empty, sizeof(empty));
     _os_log_impl(&image, log, 0x00, "date format selected", empty, sizeof(empty));
+    unsigned char percent[__builtin_os_log_format_buffer_size("load: 100%%")];
+    __builtin_os_log_format(percent, "load: 100%%");
+    _os_log_impl(&image, log, 0x01, "load: 100%%", percent, sizeof(percent));
+    EMIT(_os_log_impl, log, 0x01, "%% range %d%% %04X %%", 25, 0xA);
     EMIT(_os_log_impl, log, 0x00, "range %d %d %d %d %d %d %04X %04X", -2147483647 - 1, -4, 0, 1, 4,
          2147483647, 0xAF, 0xABCD1234U);
     EMIT(_os_log_impl, log, 0x02, "%{public}@", @"default debug");
@@ -130,6 +134,8 @@ static int check_default(char mode)
     unsigned char scalar[] = {0, 1, 0, 4, 1, 0, 0, 0};
     _os_log_impl(&image, log, 0x10, "truncated %d", scalar, sizeof(scalar) - 1);
     _os_log_impl(&image, log, 0x10, "extra argument", scalar, sizeof(scalar));
+    _os_log_impl(&image, log, 0x10, "escaped %% extra", scalar, sizeof(scalar));
+    _os_log_impl(&image, log, 0x10, "trailing %", empty, sizeof(empty));
     _os_log_impl(&image, log, 0x10, "missing %d %04X", scalar, sizeof(scalar));
     scalar[2] = 1;
     _os_log_impl(&image, log, 0x10, "private descriptor %d", scalar, sizeof(scalar));

@@ -181,34 +181,46 @@ auto log_message(const char* format, const std::uint8_t* data, std::uint32_t siz
     }
     std::string message;
     std::string_view pattern{format};
-    for (unsigned index = 0; index < count; ++index)
+    unsigned index = 0;
+    for (auto conversion = pattern.find('%'); conversion != pattern.npos;
+         conversion = pattern.find('%'))
     {
-        const auto* item = data + 2 + index * 6;
-        const auto conversion = pattern.find('%');
-        if (item[0] != 0 || item[1] != 4 || conversion == pattern.npos)
+        message.append(pattern.substr(0, conversion));
+        pattern.remove_prefix(conversion + 1);
+        if (pattern.starts_with('%'))
+        {
+            message += '%';
+            pattern.remove_prefix(1);
+            continue;
+        }
+        if (index == count)
         {
             return std::nullopt;
         }
-        message.append(pattern.substr(0, conversion));
-        pattern.remove_prefix(conversion);
+        const auto* item = data + 2 + index * 6;
+        if (item[0] != 0 || item[1] != 4)
+        {
+            return std::nullopt;
+        }
         std::uint32_t value;
         std::memcpy(&value, item + 2, sizeof(value));
-        if (pattern.starts_with("%d"))
+        if (pattern.starts_with('d'))
         {
             message += std::to_string(std::bit_cast<std::int32_t>(value));
-            pattern.remove_prefix(2);
+            pattern.remove_prefix(1);
         }
-        else if (pattern.starts_with("%04X"))
+        else if (pattern.starts_with("04X"))
         {
             message += spdlog::fmt_lib::format("{:04X}", value);
-            pattern.remove_prefix(4);
+            pattern.remove_prefix(3);
         }
         else
         {
             return std::nullopt;
         }
+        ++index;
     }
-    if (pattern.find('%') != pattern.npos)
+    if (index != count)
     {
         return std::nullopt;
     }
