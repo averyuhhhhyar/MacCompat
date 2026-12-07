@@ -36,6 +36,23 @@ constexpr u32 no_waiters = 1;
 using Word = std::atomic_ref<u32>;
 static_assert(sizeof(u32) == 4 && Word::required_alignment == 4 && Word::is_always_lock_free);
 
+int write_diagnostic_line(int descriptor, std::string_view line) noexcept
+{
+    while (!line.empty())
+    {
+        const ssize_t count = ::write(descriptor, line.data(), line.size());
+        if (count > 0)
+        {
+            line.remove_prefix(static_cast<usize>(count));
+        }
+        else if (count == 0 || errno != EINTR)
+        {
+            return count == 0 ? EIO : errno;
+        }
+    }
+    return 0;
+}
+
 void write_fatal_diagnostic(int descriptor, std::string_view line) noexcept
 {
     sigset_t pipe_signal, previous_mask;
@@ -47,31 +64,20 @@ void write_fatal_diagnostic(int descriptor, std::string_view line) noexcept
     }
 
     sigset_t pending;
-    if (::sigpending(&pending) == 0)
+    // sigpending reports the union of thread and process queues. If either
+    // already has SIGPIPE, leave both untouched rather than generating another.
+    if (::sigpending(&pending) == 0 && ::sigismember(&pending, SIGPIPE) == 0 &&
+        write_diagnostic_line(descriptor, line) == EPIPE)
     {
-        ssize_t count;
+        constexpr timespec no_wait{};
+        int signal;
         do
         {
-            count = ::write(descriptor, line.data(), line.size());
-        } while (count < 0 && errno == EINTR);
-        if (count < 0 && errno == EPIPE)
+            signal = ::sigtimedwait(&pipe_signal, nullptr, &no_wait);
+        } while (signal < 0 && errno == EINTR);
+        if (signal < 0 && errno != EAGAIN)
         {
-            // Standard signals coalesce. Never take a SIGPIPE that was already
-            // pending, or unblock an indistinguishable new one before abort().
-            if (::sigismember(&pending, SIGPIPE) == 1)
-            {
-                return;
-            }
-            constexpr timespec no_wait{};
-            int signal;
-            do
-            {
-                signal = ::sigtimedwait(&pipe_signal, nullptr, &no_wait);
-            } while (signal < 0 && errno == EINTR);
-            if (signal < 0 && errno != EAGAIN)
-            {
-                return; // Cannot safely unblock after EPIPE.
-            }
+            return; // Cannot safely unblock after EPIPE.
         }
     }
     if (::sigismember(&previous_mask, SIGPIPE) == 0)

@@ -35,8 +35,10 @@ enum PipeState : std::sig_atomic_t
     unchecked,
     unblocked,
     blocked,
-    blocked_and_pending
+    thread_pending,
+    process_pending
 };
+constexpr int pending_payload = 0x4358;
 volatile std::sig_atomic_t pipe_at_entry = unchecked;
 volatile std::sig_atomic_t fault_tid = 0;
 
@@ -88,11 +90,28 @@ void check_pipe_at_abort(int signal, siginfo_t*, void* context)
     // can block additional signals for the duration of the callback.
     const sigset_t& mask = static_cast<const ucontext_t*>(context)->uc_sigmask;
     sigset_t pending;
+    const bool had_pending = pipe_at_entry == thread_pending || pipe_at_entry == process_pending;
     if (::gettid() != fault_tid || ::sigpending(&pending) != 0 ||
         ::sigismember(&mask, SIGPIPE) != (pipe_at_entry != unblocked) ||
-        ::sigismember(&pending, SIGPIPE) != (pipe_at_entry == blocked_and_pending))
+        ::sigismember(&pending, SIGPIPE) != had_pending)
     {
         std::_Exit(4);
+    }
+    if (had_pending)
+    {
+        // The observer, after C8 has finished, verifies the original queue entry
+        // and that the diagnostic didn't leave a signal in the other queue.
+        sigset_t pipe_signal;
+        ::sigemptyset(&pipe_signal);
+        ::sigaddset(&pipe_signal, SIGPIPE);
+        siginfo_t info{};
+        constexpr timespec no_wait{};
+        if (::sigtimedwait(&pipe_signal, &info, &no_wait) != SIGPIPE || info.si_code != SI_QUEUE ||
+            info.si_value.sival_int != pending_payload || ::sigpending(&pending) != 0 ||
+            ::sigismember(&pending, SIGPIPE) != 0)
+        {
+            std::_Exit(6);
+        }
     }
     record_abort(signal);
 }
@@ -107,9 +126,13 @@ void prepare_pipe_state()
     sigset_t pipe_signal;
     ::sigemptyset(&pipe_signal);
     ::sigaddset(&pipe_signal, SIGPIPE);
+    sigval payload{};
+    payload.sival_int = pending_payload;
     if (::pthread_sigmask(pipe_at_entry == unblocked ? SIG_UNBLOCK : SIG_BLOCK, &pipe_signal,
                           nullptr) != 0 ||
-        (pipe_at_entry == blocked_and_pending && std::raise(SIGPIPE) != 0))
+        (pipe_at_entry == thread_pending &&
+         ::pthread_sigqueue(::pthread_self(), SIGPIPE, payload) != 0) ||
+        (pipe_at_entry == process_pending && ::sigqueue(::getpid(), SIGPIPE, payload) != 0))
     {
         std::_Exit(5);
     }
@@ -299,7 +322,16 @@ TEST_P(UnfairLock, BrokenHostErrorStreamPreservesFaultThreadPipeState)
             : "os_unfair_lock: unlock by non-owner[^\n]*\nfixture: SIGABRT handler returned";
     EXPECT_EXIT(run_broken_stream(unblocked), ::testing::KilledBySignal(SIGABRT), output);
     EXPECT_EXIT(run_broken_stream(blocked), ::testing::KilledBySignal(SIGABRT), output);
-    EXPECT_EXIT(run_broken_stream(blocked_and_pending), ::testing::KilledBySignal(SIGABRT), output);
+    EXPECT_EXIT(run_broken_stream(thread_pending), ::testing::KilledBySignal(SIGABRT), output);
+
+    // The re-exec'd child and its runtime threads must all inherit a blocked
+    // SIGPIPE so that a process-directed signal really stays pending.
+    sigset_t pipe_signal, saved;
+    ::sigemptyset(&pipe_signal);
+    ::sigaddset(&pipe_signal, SIGPIPE);
+    ASSERT_EQ(::pthread_sigmask(SIG_BLOCK, &pipe_signal, &saved), 0);
+    EXPECT_EXIT(run_broken_stream(process_pending), ::testing::KilledBySignal(SIGABRT), output);
+    ASSERT_EQ(::pthread_sigmask(SIG_SETMASK, &saved, nullptr), 0);
 }
 
 INSTANTIATE_TEST_SUITE_P(Fixups, UnfairLock, ::testing::Values("classic", "chained"));
