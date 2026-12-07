@@ -42,7 +42,8 @@ struct StandardStream
     std::array<u8, 32> reserved_tail{};
 
     static auto lookup(void* stream) noexcept -> StandardStream*;
-    auto mutex() noexcept -> std::recursive_mutex&;
+    void lock() noexcept;
+    void unlock() noexcept;
     auto close() noexcept -> i32;
     auto flush() noexcept -> i32;
     auto read(void* data, usize size) noexcept -> usize;
@@ -54,6 +55,8 @@ struct StandardStream
     auto tell() noexcept -> i64;
 
   private:
+    void flush_prompt(std::unique_lock<std::mutex>& handoff) noexcept;
+    void request_prompt_flush() noexcept;
     void prepare_buffer() noexcept;
     void reset_write_space() noexcept;
     auto refill() noexcept -> bool;

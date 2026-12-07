@@ -350,6 +350,7 @@ TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerm
         {
             int master = -1;
             int slave = -1;
+            ::alarm(10);
             termios mode{};
             if (::openpty(&master, &slave, nullptr, nullptr, nullptr) ||
                 ::fcntl(master, F_SETFL, O_NONBLOCK) < 0 || ::tcgetattr(slave, &mode))
@@ -390,7 +391,34 @@ TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerm
                 std::_Exit(5);
             }
             reader.join();
-            std::_Exit(input == 'x' ? 0 : 6);
+            if (input != 'x')
+            {
+                std::_Exit(6);
+            }
+
+            // Keep stdout locked until a second terminal refill has actually finished.
+            lock_stream(out);
+            lock_stream(out);
+            if (put_character('>', out) != '>' || ::write(master, "y", 1) != 1)
+            {
+                std::_Exit(7);
+            }
+            std::jthread contender(
+                [&]
+                {
+                    input = get_character(standard_input_pointer);
+                });
+            contender.join();
+            unlock_stream(out);
+            if (input != 'y' || ::read(master, bytes, sizeof(bytes)) != -1 || errno != EAGAIN)
+            {
+                std::_Exit(8);
+            }
+            unlock_stream(out);
+            std::_Exit(::poll(&available, 1, 2000) == 1 &&
+                               ::read(master, bytes, sizeof(bytes)) == 1 && bytes[0] == '>'
+                           ? 0
+                           : 9);
         },
         ::testing::ExitedWithCode(0), "");
 }
