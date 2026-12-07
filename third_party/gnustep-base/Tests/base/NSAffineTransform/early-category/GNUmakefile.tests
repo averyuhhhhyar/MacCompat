@@ -8,7 +8,7 @@ all: probe
 probe: $(probe_dir)/buffered-affine-probe
 	mkdir -p obj
 	ln -sf "$(realpath $<)" obj/standalone-affine-probe
-	ln -sf ../run-probe.sh obj/probe
+	ln -sf "$(realpath run-probe.sh)" obj/probe
 
 $(probe_dir)/buffered-affine-probe: probe.m
 	mkdir -p "$(@D)"
