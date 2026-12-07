@@ -1,5 +1,5 @@
 find_package(Threads REQUIRED)
-add_library(logic_darwin assert.cpp formatted_output.cpp formatted_string.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_stream.cpp statfs.cpp)
+add_library(logic_darwin assert.cpp file_status.cpp formatted_output.cpp formatted_string.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_stream.cpp statfs.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
 target_sources(logic_darwin PRIVATE integer_conversion.cpp)
 target_include_directories(logic_darwin
@@ -8,6 +8,12 @@ target_include_directories(logic_darwin
 target_link_libraries(logic_darwin PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options Threads::Threads)
 
 if(BUILD_TESTING)
+    add_executable(darwin-file-status-unit-tests tests/file_status_test.cpp)
+    target_link_libraries(darwin-file-status-unit-tests
+        PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
+    add_test(NAME darwin-file-status.unit COMMAND darwin-file-status-unit-tests)
+    set_tests_properties(darwin-file-status.unit PROPERTIES LABELS "fast;unit")
+
     add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp)
     target_link_libraries(darwin-io-unit-tests
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)

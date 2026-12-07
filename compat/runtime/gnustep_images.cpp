@@ -11,6 +11,7 @@
 #include <logic_compat/corefoundation/cf_preferences.h>
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
+#include <logic_compat/darwin/file_status.hpp>
 #include <logic_compat/darwin/integer_conversion.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
@@ -489,6 +490,9 @@ struct Tables
         system.push_back(function("_close", &darwin::close_descriptor));
         system.push_back(function("_open", &darwin::open_path));
         system.push_back(function("_fchown", &darwin::change_descriptor_owner));
+        system.push_back(function("_stat$INODE64", &darwin::file_status));
+        system.push_back(function("_lstat$INODE64", &darwin::link_status));
+        system.push_back(function("_fstat$INODE64", &darwin::descriptor_status));
         system.push_back(function("_statfs$INODE64", &darwin::filesystem_status));
         system.push_back(function("_getxattr", &darwin::get_extended_attribute));
         system.push_back(function("_removexattr", &darwin::remove_extended_attribute));
