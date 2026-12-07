@@ -568,6 +568,8 @@ struct Tables
         system.push_back(function("_vprintf", &darwin::vprint_stdout));
         system.push_back(function("_fprintf", &darwin::print_stream));
         system.push_back(function("_snprintf", &darwin::print_string));
+        system.push_back(function("_vsnprintf", &darwin::vprint_string));
+        system.push_back(function("_asprintf", &darwin::print_allocated_string));
         system.push_back(function("_vasprintf", &darwin::vprint_allocated_string));
         system.push_back(function("_syslog$DARWIN_EXTSN", &darwin::syslog_ext));
         system.push_back(function("_vfprintf", &darwin::vprint_stream));

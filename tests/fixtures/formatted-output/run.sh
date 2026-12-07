@@ -12,7 +12,10 @@ mkdir "$scratch/stubs"
 "$writer" --stubs "$scratch/stubs"
 "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
     -Wall -Wextra -Wpedantic -Werror -c "$(dirname "$0")/main.c" -o "$scratch/main.o"
-for probe in snprintf vasprintf; do
+probes='snprintf vasprintf printf-wrappers'
+# Transcript of 512 generated cases from the x86_64 Darling 4e7da733 core package.
+wrappers_digest=b0323d7e7d30e6fc22d81fcd49544b8dd45e5666176e573d91d63598dea45918
+for probe in $probes; do
     "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
         -Wall -Wextra -Wpedantic -Werror -c "$(dirname "$0")/$probe.c" -o "$scratch/$probe.o"
 done
@@ -33,11 +36,11 @@ for fixups in -no_fixup_chains -fixup_chains; do
     }
     cmp "$scratch/orig.expected" "$scratch/orig"
     cmp "$scratch/file.expected" "$scratch/file"
-    for probe in snprintf vasprintf; do
+    for probe in $probes; do
         "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
             -o "$scratch/$probe" "$scratch/$probe.o" "$scratch/stubs/libSystem.B.dylib.tbd"
         status=0
-        "$launcher" "$scratch/$probe" || status=$?
+        LOGIC_COMPAT_LOG_LEVEL=error "$launcher" "$scratch/$probe" >"$scratch/$probe.out" || status=$?
         echo "$probe ($fixups): $status"
         test "$status" = 73
     done
@@ -48,4 +51,5 @@ for fixups in -no_fixup_chains -fixup_chains; do
         echo "formatted strings ($fixups): status $? (guest failures report strings.c line)" >&2
         exit 1
     }
+    printf '%s  %s\n' "$wrappers_digest" "$scratch/printf-wrappers.out" | sha256sum --check
 done
