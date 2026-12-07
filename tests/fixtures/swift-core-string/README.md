@@ -166,8 +166,11 @@ lookup](https://github.com/darlinghq/darling-libpthread/blob/a19a89daeb2dcc26bf9
 looking up a name does not acquire a reference. MacCompat supports identity
 and reverse lookup; the names cannot send Mach messages or control a thread.
 
+The pinned libc++abi demangler imports `snprintf` for `%af`, `%a` and `%LaL`.
+The [bounded-format guest](../formatted-output/snprintf.c) checks the promoted `float`,
+`double` and stack-passed Intel `long double`, including the full return length after truncation.
 Both unchanged Swift guests now exit 1 during binding at
-`libc++abi.dylib: missing strong import _snprintf from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import _syslog$DARWIN_EXTSN from host image /usr/lib/libSystem.B.dylib`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout

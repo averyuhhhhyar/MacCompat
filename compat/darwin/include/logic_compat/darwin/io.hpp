@@ -55,6 +55,11 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
 [[nodiscard]] auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept
     -> i32;
+// Bounded formatting returns the untruncated length. Unsupported formats fail with Darwin EINVAL
+// before consuming arguments and leave an empty string when size is nonzero.
+[[nodiscard]] auto print_string(char* buffer, usize size, const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_string(char* buffer, usize size, const char* format,
+                                 std::va_list arguments) noexcept -> i32;
 [[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
 void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;

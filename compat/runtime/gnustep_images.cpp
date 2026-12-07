@@ -457,6 +457,7 @@ struct Tables
         system.push_back(function("_fputc", &darwin::put_character));
         system.push_back(function("_fputs", &darwin::put_string));
         system.push_back(function("_fprintf", &darwin::print_stream));
+        system.push_back(function("_snprintf", &darwin::print_string));
         system.push_back(function("_vfprintf", &darwin::vprint_stream));
         system.push_back(function("_putc", &darwin::put_character));
         system.push_back(function("_ferror", &darwin::stream_error));
