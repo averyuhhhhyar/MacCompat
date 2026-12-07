@@ -284,6 +284,90 @@ TEST(MachOExports, FindsExactSymbolsAndPrefixTerminalsInUniversalSlice)
         ASSERT_TRUE(result) << result.error().message;
         EXPECT_FALSE(*result);
     }
+
+    const auto listed = logic_compat::macho::list_exports(bytes);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->size(), 2);
+    EXPECT_EQ((*listed)[0].name, "_a");
+    EXPECT_TRUE((*listed)[0].symbol.weak_definition);
+    EXPECT_EQ((*listed)[0].symbol.value, 32);
+    EXPECT_EQ((*listed)[1].name, "_ab");
+    EXPECT_EQ((*listed)[1].symbol.value, 128);
+}
+
+// The shape address-ordered ld64 writes when _ab follows _abcd: the node named
+// _ab is not terminal and its last edge, with an empty label, leads to _ab's
+// terminal. _abxy, added later still, hangs below that terminal.
+TEST(MachOExports, FindsPrefixSymbolBehindEmptyEdgeLabel)
+{
+    using logic_compat::macho::lookup_export;
+    const auto bytes = with_export_trie({
+                                            0, 1, '_',  'a', 'b', 0,   7,     // Root.
+                                            0, 2, 'c',  'd', 0,   15,  0, 19, // _ab, not terminal.
+                                            2, 0, 0x30, 0,                    // _abcd.
+                                            2, 4, 0x20, 1,   'x', 'y', 0, 27, // Weak _ab.
+                                            2, 0, 0x40, 0,                    // _abxy.
+                                        })
+                           .bytes;
+    const std::vector<std::pair<std::string_view, std::uint64_t>> expected{
+        {"_ab", 0x20}, {"_abcd", 0x30}, {"_abxy", 0x40}};
+    for (const auto& [name, value] : expected)
+    {
+        const auto found = lookup_export(bytes, name);
+        ASSERT_TRUE(found) << name << ": " << found.error().message;
+        ASSERT_TRUE(*found) << name;
+        EXPECT_EQ((*found)->value, value) << name;
+        EXPECT_EQ((*found)->weak_definition, name == "_ab") << name;
+    }
+    for (const auto absent : {"_a", "_abc", "_abce", "_abcde", "_abx", "_abxz", "_abxyz", "_abz"})
+    {
+        const auto result = lookup_export(bytes, absent);
+        ASSERT_TRUE(result) << absent << ": " << result.error().message;
+        EXPECT_FALSE(*result) << absent;
+    }
+
+    const auto listed = logic_compat::macho::list_exports(bytes);
+    ASSERT_TRUE(listed) << listed.error().message;
+    ASSERT_EQ(listed->size(), expected.size());
+    for (std::size_t index = 0; index < expected.size(); ++index)
+    {
+        EXPECT_EQ((*listed)[index].name, expected[index].first);
+        EXPECT_EQ((*listed)[index].symbol.value, expected[index].second);
+    }
+}
+
+// Apple's sorted writer lays children out before their parents, so nearly every
+// child offset points backwards. The bytes after the last node are padding.
+TEST(MachOExports, ListsEachExportOnceInNameOrderWithBackwardChildOffsets)
+{
+    using logic_compat::macho::lookup_export;
+    const auto bytes = with_export_trie({
+                                            0, 1, '_',  0, 17,          // Root.
+                                            3, 0, 0x80, 1, 0,           // _ab.
+                                            2, 4, 0x20, 1, 'b', 0,   5, // Weak _a, with a child.
+                                            0, 2, 'b',  0, 25,  'a', 0, 10, // _
+                                            2, 0, 0x10, 0,                  // _b.
+                                            0, 0, 0,
+                                        })
+                           .bytes;
+    const auto listed = logic_compat::macho::list_exports(bytes);
+    ASSERT_TRUE(listed) << listed.error().message;
+    const std::vector<std::pair<std::string_view, std::uint64_t>> expected{
+        {"_a", 0x20}, {"_ab", 0x80}, {"_b", 0x10}};
+    ASSERT_EQ(listed->size(), expected.size());
+    for (std::size_t index = 0; index < expected.size(); ++index)
+    {
+        const auto& [name, symbol] = (*listed)[index];
+        EXPECT_EQ(name, expected[index].first);
+        EXPECT_EQ(symbol.value, expected[index].second);
+        const auto found = lookup_export(bytes, name);
+        ASSERT_TRUE(found) << name << ": " << found.error().message;
+        ASSERT_TRUE(*found) << name;
+        EXPECT_EQ((*found)->value, symbol.value) << name;
+    }
+    const auto empty = logic_compat::macho::list_exports(with_export_trie({}).bytes);
+    ASSERT_TRUE(empty) << empty.error().message;
+    EXPECT_TRUE(empty->empty());
 }
 
 TEST(MachOExports, ReportsReexportsResolverAbsoluteAndThreadLocalMetadata)
@@ -331,9 +415,13 @@ TEST(MachOExports, RejectsMalformedTrieNodesAndTerminals)
     using logic_compat::macho::lookup_export;
     const auto rejects = [](std::initializer_list<unsigned char> trie, std::string_view name)
     {
-        const auto result = lookup_export(with_export_trie(trie).bytes, name);
+        const auto bytes = with_export_trie(trie).bytes;
+        const auto result = lookup_export(bytes, name);
         ASSERT_FALSE(result);
         EXPECT_EQ(result.error().code, ErrorCode::malformed) << result.error().message;
+        const auto listed = logic_compat::macho::list_exports(bytes);
+        ASSERT_FALSE(listed);
+        EXPECT_EQ(listed.error().code, ErrorCode::malformed) << listed.error().message;
     };
     rejects({0x80}, "x");
     rejects({0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 2}, "x");
@@ -349,6 +437,105 @@ TEST(MachOExports, RejectsMalformedTrieNodesAndTerminals)
     rejects({0, 1, 'x', 0, 5, 3, 8, 2, 0, 0}, "x");
     rejects({0, 1, 'x', 0, 5, 3, 8, 1, 'y', 0}, "x"); // NUL outside terminal.
     rejects({0, 1, 'x', 0, 5, 3, 0, 7, 8, 0}, "x");
+    rejects({0, 0xff, 'x', 0, 5, 2, 0, 1, 0}, "x"); // 255 edges declared, one present.
+}
+
+TEST(MachOExports, RejectsEmptyEdgeLabelsOutsideTheLd64Shape)
+{
+    using logic_compat::macho::lookup_export;
+    const auto rejects = [](std::initializer_list<unsigned char> trie, std::string_view name)
+    {
+        const auto bytes = with_export_trie(trie).bytes;
+        const auto result = lookup_export(bytes, name);
+        ASSERT_FALSE(result) << name;
+        EXPECT_EQ(result.error().code, ErrorCode::malformed) << result.error().message;
+        EXPECT_EQ(result.error().message, "misplaced empty export edge label");
+        const auto listed = logic_compat::macho::list_exports(bytes);
+        ASSERT_FALSE(listed) << name;
+        EXPECT_EQ(listed.error().code, ErrorCode::malformed) << listed.error().message;
+    };
+    // An edge after the empty label, which dyld's first-match walk never reaches.
+    rejects({0, 1, 'x', 0, 5, 0, 2, 0, 12, 'c', 0, 16, 2, 0, 0x20, 0, 2, 0, 0x30, 0}, "xc");
+    // From a terminal node: both nodes would export x.
+    rejects({0, 1, 'x', 0, 5, 2, 0, 0x10, 1, 0, 11, 2, 0, 0x20, 0}, "x");
+    // To a node without a terminal.
+    rejects({0, 1, 'x', 0, 5, 0, 1, 0, 9, 0, 1, 'y', 0, 14, 2, 0, 0x20, 0}, "xy");
+    // A chain: the second empty edge leaves a terminal node.
+    rejects({0, 1, 'x', 0, 5, 0, 1, 0, 9, 2, 0, 0x10, 1, 0, 15, 2, 0, 0x20, 0}, "x");
+    // A two-node loop.
+    rejects({0, 1, 'x', 0, 5, 0, 1, 0, 9, 0, 1, 0, 5}, "x");
+
+    const auto self_loop = with_export_trie({0, 1, 'x', 0, 5, 0, 1, 0, 5}).bytes;
+    for (const auto name : {"x", "xy"})
+    {
+        const auto result = lookup_export(self_loop, name);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().message, "cyclic or overlapping export nodes");
+    }
+    EXPECT_FALSE(logic_compat::macho::list_exports(self_loop));
+}
+
+TEST(MachOExports, EndsWalksOfCyclicTriesWithinTheNameLength)
+{
+    using logic_compat::macho::lookup_export;
+    // Root -> 5 -> 10 -> 5, every edge labelled "a".
+    const auto loop = with_export_trie({0, 1, 'a', 0, 5, 0, 1, 'a', 0, 10, 0, 1, 'a', 0, 5}).bytes;
+    for (const auto length : {std::size_t{3}, std::size_t{4096}})
+    {
+        const auto result = lookup_export(loop, std::string(length, 'a'));
+        ASSERT_FALSE(result);
+        EXPECT_EQ(result.error().code, ErrorCode::malformed);
+        EXPECT_EQ(result.error().message, "cyclic or overlapping export nodes");
+    }
+    const auto too_long = lookup_export(loop, std::string(4097, 'a'));
+    ASSERT_FALSE(too_long);
+    EXPECT_EQ(too_long.error().code, ErrorCode::unsupported_exports);
+    // The walk leaves the loop before it closes.
+    const auto absent = lookup_export(loop, "ab");
+    ASSERT_TRUE(absent) << absent.error().message;
+    EXPECT_FALSE(*absent);
+    const auto listed = logic_compat::macho::list_exports(loop);
+    ASSERT_FALSE(listed);
+    EXPECT_EQ(listed.error().message, "cyclic or overlapping export nodes");
+}
+
+TEST(MachOExports, ListingRejectsExportsThatLookupCannotReach)
+{
+    using logic_compat::macho::list_exports;
+    using logic_compat::macho::lookup_export;
+    const auto rejects = [](std::initializer_list<unsigned char> trie, std::string_view message)
+    {
+        const auto listed = list_exports(with_export_trie(trie).bytes);
+        ASSERT_FALSE(listed) << message;
+        EXPECT_EQ(listed.error().code, ErrorCode::malformed);
+        EXPECT_EQ(listed.error().message, message);
+    };
+    // Two edges share one node, which would export it under both names.
+    rejects({0, 2, 'x', 0, 8, 'y', 0, 8, 2, 0, 0x20, 0}, "cyclic or overlapping export nodes");
+    // Sibling labels "x" and "xy": the name xy is spelled twice.
+    rejects({0, 2,   'x', 0,  10, 'x', 'y',  0, 18, 2, 0,    0x10,
+             1, 'y', 0,   22, 2,  0,   0x20, 0, 2,  0, 0x30, 0},
+            "ambiguous export edges");
+    rejects({2, 0, 0x20, 0}, "export with an empty name");
+    rejects({0, 1, 0, 4, 2, 0, 0x20, 0}, "export with an empty name");
+
+    // The terminal behind the empty edge repeats its parent's edge "c". Like
+    // dyld, lookup takes the parent's; the second xc can never be found.
+    const auto shadowed = with_export_trie({
+                                               0, 1, 'x',  0, 5,          // Root.
+                                               0, 2, 'c',  0, 12,  0, 16, // x, not terminal.
+                                               2, 0, 0x30, 0,             // xc.
+                                               2, 0, 0x20, 1, 'c', 0, 23, // x.
+                                               2, 0, 0x40, 0,             // xc again.
+                                           })
+                              .bytes;
+    const auto found = lookup_export(shadowed, "xc");
+    ASSERT_TRUE(found) << found.error().message;
+    ASSERT_TRUE(*found);
+    EXPECT_EQ((*found)->value, 0x30);
+    const auto listed = list_exports(shadowed);
+    ASSERT_FALSE(listed);
+    EXPECT_EQ(listed.error().message, "ambiguous export edges");
 }
 
 TEST(MachOInspector, ParsesThinX86_64HeaderCommandsSegmentsSectionsAndSymbols)

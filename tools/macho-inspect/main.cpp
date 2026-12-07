@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/logging.hpp>
+#include <logic_compat/macho/exports.hpp>
 #include <logic_compat/macho/fixups.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/platform.hpp>
@@ -9,6 +10,7 @@
 #include <iomanip>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -19,12 +21,11 @@ namespace
 
 void print_usage()
 {
-    std::cout << "Usage: macho-inspect [--symbols] [--fixups] FILE\n"
+    std::cout << "Usage: macho-inspect [--symbols] [--fixups] [--exports] FILE\n"
               << "Inspect a little-endian Intel x86_64 Mach-O binary without executing it.\n";
 }
 
-// Locations and rebase targets are printed relative to the image base.
-bool print_fixups(const std::string& path)
+std::optional<std::vector<std::byte>> read_file(const std::string& path)
 {
     std::ifstream input(path, std::ios::binary);
     const std::vector<char> contents{std::istreambuf_iterator<char>(input),
@@ -32,10 +33,21 @@ bool print_fixups(const std::string& path)
     if (!input)
     {
         logic_compat::log_error("{}: cannot read file", path);
-        return false;
+        return std::nullopt;
     }
     const auto bytes = std::as_bytes(std::span{contents});
-    const auto fixups = logic_compat::macho::inspect_fixups({bytes.begin(), bytes.end()});
+    return std::vector<std::byte>{bytes.begin(), bytes.end()};
+}
+
+// Locations and rebase targets are printed relative to the image base.
+bool print_fixups(const std::string& path)
+{
+    const auto bytes = read_file(path);
+    if (!bytes)
+    {
+        return false;
+    }
+    const auto fixups = logic_compat::macho::inspect_fixups(*bytes);
     if (!fixups)
     {
         logic_compat::log_error("{} at offset {}: {}", path, fixups.error().offset,
@@ -68,6 +80,48 @@ bool print_fixups(const std::string& path)
         std::cout << "  strong definition " << name << '\n';
     }
     std::cout << std::dec;
+    return true;
+}
+
+// Values are image offsets, except absolute values.
+bool print_exports(const std::string& path)
+{
+    using logic_compat::macho::ExportKind;
+    const auto bytes = read_file(path);
+    if (!bytes)
+    {
+        return false;
+    }
+    const auto exports = logic_compat::macho::list_exports(*bytes);
+    if (!exports)
+    {
+        logic_compat::log_error("{} at offset {}: {}", path, exports.error().offset,
+                                exports.error().message);
+        return false;
+    }
+    std::cout << "Exports: " << exports->size() << '\n';
+    for (const auto& [name, symbol] : *exports)
+    {
+        std::cout << "  " << name;
+        if (symbol.kind == ExportKind::reexport)
+        {
+            std::cout << " re-export " << symbol.imported_name << " ordinal "
+                      << symbol.library_ordinal;
+        }
+        else
+        {
+            std::cout << " 0x" << std::hex << symbol.value;
+            if (symbol.resolver_offset)
+            {
+                std::cout << " resolver 0x" << *symbol.resolver_offset;
+            }
+            std::cout << std::dec
+                      << (symbol.kind == ExportKind::absolute              ? " absolute"
+                          : symbol.kind == ExportKind::thread_local_symbol ? " thread-local"
+                                                                           : "");
+        }
+        std::cout << (symbol.weak_definition ? " weak\n" : "\n");
+    }
     return true;
 }
 
@@ -215,6 +269,7 @@ int main(int argc, char** argv)
     logic_compat::initialize_logging();
     bool include_symbols = false;
     bool include_fixups = false;
+    bool include_exports = false;
     std::string_view file_path;
     for (int index = 1; index < argc; ++index)
     {
@@ -231,6 +286,10 @@ int main(int argc, char** argv)
         else if (argument == "--fixups")
         {
             include_fixups = true;
+        }
+        else if (argument == "--exports")
+        {
+            include_exports = true;
         }
         else if (!argument.empty() && argument.front() == '-')
         {
@@ -266,5 +325,8 @@ int main(int argc, char** argv)
     }
 
     print_inspection(*inspection);
-    return !include_fixups || print_fixups(std::string(file_path)) ? EXIT_SUCCESS : EXIT_FAILURE;
+    const std::string path(file_path);
+    const auto fixups_printed = !include_fixups || print_fixups(path);
+    const auto exports_printed = !include_exports || print_exports(path);
+    return fixups_printed && exports_printed ? EXIT_SUCCESS : EXIT_FAILURE;
 }
