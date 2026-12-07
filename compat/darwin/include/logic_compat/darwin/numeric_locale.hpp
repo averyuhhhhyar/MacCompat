@@ -28,4 +28,8 @@ class NumericLocaleScope
 [[nodiscard]] long double parse_locale_long_double(const char* input, char** end,
                                                    LocaleHandle locale) noexcept;
 
+[[nodiscard]] auto multibyte_max_length(LocaleHandle locale) noexcept -> int;
+[[nodiscard]] auto lowercase_rune(int rune, LocaleHandle locale) noexcept -> int;
+[[nodiscard]] auto uppercase_rune(int rune, LocaleHandle locale) noexcept -> int;
+
 } // namespace logic_compat::darwin

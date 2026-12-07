@@ -4,6 +4,7 @@
 #include "io_internal.hpp"
 
 #include <logic_compat/darwin/io.hpp>
+#include <logic_compat/darwin/rune_locale.hpp>
 
 #include <cerrno>
 #include <cfenv>
@@ -93,6 +94,41 @@ HostLocale acquire_locale(LocaleHandle handle)
     }
     // The guest can release its own reference while another thread is parsing.
     return HostLocale{::duplocale(it->second.get())};
+}
+
+bool builtin_locale(LocaleHandle locale) noexcept
+{
+    return locale == 0 || locale == global_locale;
+}
+
+bool supports_locale(LocaleHandle locale) noexcept
+{
+    if (builtin_locale(locale))
+    {
+        return true;
+    }
+    auto& state = locales();
+    const std::scoped_lock lock(state.mutex);
+    if (state.live.contains(locale))
+    {
+        return true;
+    }
+    *logic_compat_darwin_error() = darwin_einval;
+    return false;
+}
+
+auto map_rune(i32 rune, LocaleHandle locale, const i32 (&table)[256]) noexcept -> i32
+{
+    // Darwin returns negative runes (including EOF) before inspecting the locale.
+    if (rune < 0)
+    {
+        return rune;
+    }
+    if (!supports_locale(locale))
+    {
+        return -1;
+    }
+    return rune < 256 ? table[rune] : rune;
 }
 
 template <typename Float>
@@ -271,6 +307,21 @@ double parse_locale_double(const char* input, char** end, LocaleHandle locale) n
 long double parse_locale_long_double(const char* input, char** end, LocaleHandle locale) noexcept
 {
     return parse(input, end, locale, ::strtold_l);
+}
+
+auto multibyte_max_length(LocaleHandle locale) noexcept -> i32
+{
+    return supports_locale(locale) ? 1 : 0;
+}
+
+auto lowercase_rune(i32 rune, LocaleHandle locale) noexcept -> i32
+{
+    return map_rune(rune, locale, default_rune_locale.map_lower);
+}
+
+auto uppercase_rune(i32 rune, LocaleHandle locale) noexcept -> i32
+{
+    return map_rune(rune, locale, default_rune_locale.map_upper);
 }
 
 } // namespace logic_compat::darwin

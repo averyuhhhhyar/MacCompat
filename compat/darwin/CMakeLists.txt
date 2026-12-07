@@ -21,6 +21,12 @@ if(BUILD_TESTING)
     set_tests_properties(darwin-memory.unit PROPERTIES LABELS "fast;unit"
         ENVIRONMENT_MODIFICATION "ASAN_OPTIONS=string_append::allocator_may_return_null=1")
 
+    add_executable(darwin-locale-unit-tests tests/locale_test.cpp)
+    target_link_libraries(darwin-locale-unit-tests
+        PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main Threads::Threads)
+    add_test(NAME darwin-locale.unit COMMAND darwin-locale-unit-tests)
+    set_tests_properties(darwin-locale.unit PROPERTIES LABELS "fast;unit")
+
     add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp tests/open_lock_test.cpp)
     target_link_libraries(darwin-io-unit-tests
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
