@@ -322,6 +322,11 @@
   return _rect;
 }
 
+- (void) _setTabRect: (NSRect)rect
+{
+  _rect = NSIntersectionRect(rect, [_tabview visibleRect]);
+}
+
 - (void) _setTabState: (NSTabState)tabState
 {
   _state = tabState;

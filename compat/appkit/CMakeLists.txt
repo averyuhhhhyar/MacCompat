@@ -93,6 +93,7 @@ if(BUILD_TESTING)
     set_tests_properties(appkit.guest-exports PROPERTIES LABELS "fast;unit"
         ENVIRONMENT "${gnustep_test_environment}")
     if(LOGIC_TEST_GUEST_INITIALIZERS)
+        add_subdirectory(tests/tab-header)
         add_test(NAME appkit.compiled-storyboard
             COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/storyboard/run.sh"
                 "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:objc-fixture-test>"

@@ -219,6 +219,8 @@ if(LOGIC_GNUSTEP)
         set(gnustep_gui_fixes
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSAutoLayoutEngine.h"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSAutoLayoutEngine.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSThemeDrawing.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTabViewItem.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/GSNibLoading.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSLayoutConstraint.m"
             "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-gui/Source/NSTabView.m"

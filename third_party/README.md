@@ -121,6 +121,11 @@ top-level `.gitignore`. The gui copy has these local fixes:
   from explicit tab-page geometry to a mask. See
   `Tests/gui/NSLayoutConstraint/tabPageMask.m`. Compiled storyboard constraints
   can use top-down edge offsets without changing native GNUstep anchor constants.
+* `Source/GSThemeDrawing.m` and `Source/NSTabViewItem.m` support a centered
+  top strip for storyboard tabs, including the segment hit and tooltip rectangles.
+  [Darling Cocotron's `NSTabView.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/AppKit/NSTabView.m)
+  (MIT) is the behavioral reference for strip placement and control-size metrics.
+  No Cocotron drawing code was imported.
 * `Source/NSTextView.m` and `Source/NSTextContainer.m` disconnect an owning text
   view from its container before destroying the text storage. The previous
   cleanup required a second call to `dealloc`, which libobjc2's deallocation

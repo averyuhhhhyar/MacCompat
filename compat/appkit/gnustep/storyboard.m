@@ -245,6 +245,15 @@ static NSDictionary* dictionary(NSData* data)
 }
 @end
 
+@interface LogicStoryboardTabs : NSTabView
+@end
+@implementation LogicStoryboardTabs
+- (BOOL)_gsUsesCenteredTabStrip
+{
+    return YES;
+}
+@end
+
 @interface LogicStoryboardConstraint : NSLayoutConstraint
 @end
 @implementation LogicStoryboardConstraint
@@ -444,6 +453,7 @@ static LogicStoryboardCoder* open_scene(int directory, NSString* name, NSDiction
         identifiers[@(i)] = identifier;
     }
     coder.viewIdentifiers = identifiers;
+    [coder setClass:[LogicStoryboardTabs class] forClassName:@"NSTabView"];
     [coder setClass:[LogicStoryboardConstraint class] forClassName:@"NSLayoutConstraint"];
     [coder setClass:[LogicStoryboardPlaceholder class]
         forClassName:@"NSNibExternalObjectPlaceholder"];
