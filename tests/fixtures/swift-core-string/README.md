@@ -100,8 +100,12 @@ The same CTest runs a [separate Intel guest](../macho_unwind_context.m) that
 reads its saved return address, function start and catch table using three
 libSystem exports. Its context comes from the host unwinder while the guest
 frame is registered. Guest C++ personalities are not registered.
+`__Unwind_RaiseException` was the next missing import. A [foreign-exception
+guest](../macho_unwind_raise.m) raises through a registered catch-all, checks
+the cleanup callback, then raises without a registered handler and checks
+the returned end-of-stack reason.
 Both unchanged Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import __Unwind_RaiseException from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import __Unwind_SetGR from host image /usr/lib/libSystem.B.dylib`.
 Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
 
 ## Runtime layout

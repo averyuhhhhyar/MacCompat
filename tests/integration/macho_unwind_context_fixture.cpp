@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/runtime/launch.hpp>
+#include <logic_compat/types.hpp>
 
 #include <array>
 #include <cstdio>

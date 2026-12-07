@@ -373,6 +373,7 @@ struct Tables
     Tables()
     {
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
+        system.push_back(function("__Unwind_RaiseException", &_Unwind_RaiseException));
         system.push_back(function("__Unwind_Resume", &_Unwind_Resume));
         system.push_back(function("__Unwind_DeleteException", &_Unwind_DeleteException));
         // Registered guest frames use contexts created and interpreted by the host unwinder.
