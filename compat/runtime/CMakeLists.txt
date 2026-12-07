@@ -13,7 +13,7 @@ if(LOGIC_GNUSTEP_GUI)
     target_link_libraries(logic_runtime PRIVATE MacCompat::appkit logic_gnustep_gui)
 endif()
 
-find_package(BZip2 1.0.6 QUIET MODULE)
+find_package(BZip2 1.0.8 QUIET MODULE)
 set_property(TARGET logic_runtime PROPERTY LOGIC_HAVE_BZIP2 0)
 # FindBZip2 can retain paths in the cache after a development package is removed.
 if(TARGET BZip2::BZip2 AND EXISTS "${BZIP2_INCLUDE_DIR}/bzlib.h"

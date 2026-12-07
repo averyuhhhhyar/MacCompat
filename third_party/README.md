@@ -30,7 +30,7 @@ upstream release-asset digest. For spdlog the hash was measured on the official 
 (BSD-3-Clause). MacCompat carries no GoogleTest sources or patches.
 
 **System bzip2 (optional):** The Intel `/usr/lib/libbz2.1.0.dylib` stream
-fallback links the local host library when its development package is available.
+fallback links the local host library when its development package is version 1.0.8 or newer.
 Tested with Ubuntu `libbz2-dev` and `libbz2-1.0` `1.0.8-6ubuntu0.1` amd64
 ([source package](https://launchpad.net/ubuntu/+source/bzip2/1.0.8-6ubuntu0.1),
 [bzip2 1.0.8](https://sourceware.org/bzip2/), bzip2 license).
