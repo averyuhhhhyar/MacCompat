@@ -15,6 +15,9 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     status=0
     "$1" "$scratch/Client" || status=$?
-    test "$status" = 73
-    echo "NSItemProvider $fixups: registration order, data load and unavailable-type error passed"
+    if [ "$status" != 73 ]; then
+        echo "NSItemProvider $fixups: expected 73, got $status" >&2
+        exit 1
+    fi
+    echo "NSItemProvider $fixups: replacement teardown, type order and asynchronous load/error passed"
 done

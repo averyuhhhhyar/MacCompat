@@ -4,6 +4,7 @@
 #import <Foundation/NSError.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSObject.h>
+#import <Foundation/NSOperation.h>
 #import <Foundation/NSProgress.h>
 #import <Foundation/NSString.h>
 #include <logic_compat/item_provider/data.h>
@@ -64,6 +65,14 @@ typedef NSProgress* (^DataLoader)(DataCompletion);
 {
     void* _callback;
 }
+static NSOperationQueue* completionQueue;
++ (void)initialize
+{
+    if (self == [LCItemDataCompletion class])
+    {
+        completionQueue = [NSOperationQueue new];
+    }
+}
 - (instancetype)initWithCallback:(__unsafe_unretained DataCompletion)callback
 {
     self = [super init];
@@ -81,9 +90,13 @@ typedef NSProgress* (^DataLoader)(DataCompletion);
 }
 - (void)finish:(NSData*)data error:(NSError*)error
 {
-    _progress.completedUnitCount = 1;
-    __unsafe_unretained DataCompletion callback = (__bridge DataCompletion)_callback;
-    callback(data, error);
+    NSBlockOperation* delivery = [NSBlockOperation new];
+    [delivery addExecutionBlock:^{
+      self->_progress.completedUnitCount = 1;
+      __unsafe_unretained DataCompletion callback = (__bridge DataCompletion)self->_callback;
+      callback(data, error);
+    }];
+    [completionQueue addOperation:delivery];
 }
 @end
 
@@ -111,6 +124,8 @@ static char registryKey;
                 @"Expected a public data representation with a type identifier and load handler"];
     }
     LCItemDataEntry* entry = [[LCItemDataEntry alloc] initWithType:identifier loader:loader];
+    // The old loader's captured objects may re-enter the provider during deallocation.
+    __attribute__((objc_precise_lifetime)) LCItemDataEntry* displaced = nil;
     @synchronized(self)
     {
         NSMutableArray<LCItemDataEntry*>* entries = objc_getAssociatedObject(self, &registryKey);
@@ -124,11 +139,15 @@ static char registryKey;
         {
             if ([entries[i].identifier isEqualToString:identifier])
             {
+                displaced = entries[i];
                 entries[i] = entry;
-                return;
+                break;
             }
         }
-        [entries addObject:entry];
+        if (!displaced)
+        {
+            [entries addObject:entry];
+        }
     }
 }
 
