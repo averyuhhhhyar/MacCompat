@@ -27,11 +27,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cerrno>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 
 #include <sys/random.h>
@@ -126,6 +128,30 @@ void* darwin_realloc(void* pointer, std::size_t size) noexcept
     return std::realloc(pointer, size != 0 ? size : 1);
 }
 
+void* darwin_aligned_alloc(std::size_t alignment, std::size_t size) noexcept
+{
+    constexpr int darwin_enomem = 12;
+    constexpr int darwin_einval = 22;
+    // Intel libmalloc reserves two 4 KiB pages before checking C11 alignment.
+    constexpr auto max_size = std::numeric_limits<std::size_t>::max() - 2 * 4096;
+    if (size > max_size)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+        return nullptr;
+    }
+    if (alignment < sizeof(void*) || !std::has_single_bit(alignment) || size % alignment != 0)
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return nullptr;
+    }
+    void* block = nullptr;
+    if (::posix_memalign(&block, alignment, size != 0 ? size : 1) != 0)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+    }
+    return block;
+}
+
 void* darwin_bzero(void* destination, std::size_t length) noexcept
 {
     // Intel Darwin leaves the destination in RAX despite the void declaration.
@@ -154,6 +180,7 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
          function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
+         function("_aligned_alloc", &darwin_aligned_alloc),
          function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
          function("_realloc", &darwin_realloc),
          function("_free", static_cast<void (*)(void*)>(&std::free)),

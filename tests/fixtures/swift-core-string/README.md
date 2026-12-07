@@ -120,8 +120,12 @@ The [two-image exit fixture](../cxa-atexit/) registers callbacks from initialize
 return from `main` and guest `exit(73)`. Run `ctest --test-dir "$BUILD" -R '^libsystem\.cxa-atexit$' -V`.
 The [pinned Libc](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdlib/FreeBSD/atexit.c#L188-L319)
 provides the registration and drain order; MacCompat owns its list per launch.
+The next import was `_aligned_alloc`. The pinned Intel [libmalloc validation](https://github.com/darlinghq/darling-libmalloc/blob/8cfc162ed4445e56afdad5a4d49c47b9a810cfd0/src/malloc.c#L1723-L1767)
+requires a power-of-two alignment of at least eight and a size divisible by it.
+The [launcher fixture](../macho_launch_app.c) checks the pointer and Darwin
+errno through libSystem. No allocator-zone implementation was imported.
 Both unchanged Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import _aligned_alloc from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import _dlopen from host image /usr/lib/libSystem.B.dylib`.
 Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
 
 ## Runtime layout

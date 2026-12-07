@@ -14,6 +14,9 @@ extern int guest_sscanf(const char* input, const char* format, ...) __asm__("_ss
     __attribute__((format(scanf, 2, 3)));
 extern int* __error(void);
 extern void* malloc(unsigned long size);
+// The alias keeps builtin alignment assumptions out of the invalid-argument probes.
+extern void* guest_aligned_alloc(unsigned long alignment,
+                                 unsigned long size) __asm__("_aligned_alloc");
 extern void* calloc(unsigned long count, unsigned long size);
 extern void* realloc(void* pointer, unsigned long size);
 extern void free(void* pointer);
@@ -154,6 +157,67 @@ static int check_scan(const char* version)
     return 0;
 }
 
+static int check_aligned_alloc(void)
+{
+    enum
+    {
+        darwin_einval = 22,
+        darwin_enomem = 12,
+        saved_errno = 123
+    };
+    static const struct request
+    {
+        unsigned long alignment;
+        unsigned long size;
+        int expected_errno;
+    } cases[] = {
+        {8, 16, saved_errno},
+        {16, 32, saved_errno},
+        {4096, 4096, saved_errno},
+        {64, 0, saved_errno},
+        {0, 0, darwin_einval},
+        {0, 16, darwin_einval},
+        {1, 16, darwin_einval},
+        {2, 16, darwin_einval},
+        {4, 16, darwin_einval},
+        {24, 48, darwin_einval},
+        {8, 12, darwin_einval},
+        {32, 16, darwin_einval},
+        // Intel libmalloc checks its two-page size reserve before checking alignment.
+        {0, ~0UL - 8192, darwin_einval},
+        {0, ~0UL - 8191, darwin_enomem},
+    };
+    int* const error = __error();
+    for (unsigned long i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        const struct request request = cases[i];
+        *error = saved_errno;
+        unsigned char* const block = guest_aligned_alloc(request.alignment, request.size);
+        int ok = *error == request.expected_errno;
+        if (request.expected_errno == saved_errno)
+        {
+            ok = ok && block && (unsigned long)block % request.alignment == 0;
+            if (ok && request.size != 0)
+            {
+                volatile unsigned char* const bytes = block;
+                bytes[0] = 0x5a;
+                bytes[request.size - 1] = 0xa5;
+                ok = bytes[0] == 0x5a && bytes[request.size - 1] == 0xa5;
+            }
+        }
+        else
+        {
+            ok = ok && !block;
+        }
+        free(block);
+        if (!ok)
+        {
+            return 50 + (int)i;
+        }
+    }
+    return 0;
+}
+
 int main(int argc, char** argv, char** envp, char** apple)
 {
     if (launch_dep_order != 1 || initializer_order != 2)
@@ -214,7 +278,7 @@ int main(int argc, char** argv, char** envp, char** apple)
         {
             return 17;
         }
-        return check_bzero() ? 0 : 18;
+        return check_bzero() ? check_aligned_alloc() : 18;
     }
     if (same(argv[1], "random") && argc == 2)
     {
