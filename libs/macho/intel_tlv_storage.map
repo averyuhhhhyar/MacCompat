@@ -1,0 +1,10 @@
+/* SPDX-License-Identifier: GPL-3.0-or-later */
+{
+    global:
+        extern "C++" {
+            logic_compat::macho::detail::IntelTlvStorage::IntelTlvStorage*;
+            logic_compat::macho::detail::IntelTlvStorage::~IntelTlvStorage*;
+            logic_compat::macho::detail::IntelTlvStorage::address*;
+        };
+    local: *;
+};

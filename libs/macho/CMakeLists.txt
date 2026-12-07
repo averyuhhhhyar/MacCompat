@@ -9,6 +9,8 @@ add_library(logic_macho
     macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 set_target_properties(logic_macho PROPERTIES POSITION_INDEPENDENT_CODE ON)
+# Objects from the static archive must not pin a dlopen client via GNU-unique data.
+target_compile_options(logic_macho PRIVATE "$<$<COMPILE_LANG_AND_ID:CXX,GNU>:-fno-gnu-unique>")
 find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
 find_package(Threads REQUIRED)
 target_include_directories(logic_macho PUBLIC include)
@@ -20,7 +22,10 @@ target_link_libraries(logic_macho PUBLIC MacCompat::utils MacCompat::macho_host
 add_library(logic_macho_tlv_storage SHARED intel_tlv_storage.cpp)
 target_link_libraries(logic_macho_tlv_storage PRIVATE
     logic_warnings logic_options MacCompat::utils Threads::Threads)
-target_link_options(logic_macho_tlv_storage PRIVATE "LINKER:-z,nodelete")
+set(tlv_exports "${CMAKE_CURRENT_SOURCE_DIR}/intel_tlv_storage.map")
+target_link_options(logic_macho_tlv_storage PRIVATE "LINKER:-z,nodelete"
+    "LINKER:--version-script=${tlv_exports}")
+set_property(TARGET logic_macho_tlv_storage APPEND PROPERTY LINK_DEPENDS "${tlv_exports}")
 target_link_libraries(logic_macho PRIVATE logic_macho_tlv_storage)
 
 if(BUILD_TESTING)

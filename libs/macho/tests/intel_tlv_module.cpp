@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../intel_tlv_storage.hpp"
 
-#include <logic_compat/macho/compact_unwind.hpp>
+#include <logic_compat/macho/binding.hpp>
 
 #include <array>
 
 extern "C" unsigned next_non_tls_use()
 {
     static unsigned uses = 0;
-    // Exercise the linked Mach-O library without creating per-thread storage.
-    const auto record = logic_compat::macho::find_compact_unwind_record({}, 0);
-    return record && !*record ? ++uses : 0;
+    // An empty entry is rejected before filesystem access or guest TLV setup.
+    const auto graph = logic_compat::macho::bind_graph({}, "/");
+    return !graph && graph.error().code == logic_compat::macho::ErrorCode::unsupported_dependency
+               ? ++uses
+               : 0;
 }
 
 extern "C" bool access_scoped_tlv()
