@@ -5,6 +5,7 @@
 // objects, so every guest reference to one is rewritten.
 #include "../darwin/runtime_internal.hpp"
 #include "exception_internal.hpp"
+#include "ivar_ownership.h"
 #ifdef LOGIC_GNUSTEP_GUI
 #include "text_field_alignment.hpp"
 #endif
@@ -135,6 +136,54 @@ struct Layout
     bool compiled_offsets_are_constant;
 };
 
+auto qualified_ivar_names(const Adapter& state, std::span<const detail::StagedClass> classes)
+    -> std::expected<std::unordered_set<std::string_view>, std::string>
+{
+    std::unordered_set<std::string_view> qualified_names;
+    std::unordered_map<Class, std::unordered_map<std::string_view, bool>> fields;
+    for (const auto& record : classes)
+    {
+        auto& own = fields[record.cls];
+        for (const auto& ivar : record.ivars)
+        {
+            const std::string_view name = ivar.name;
+            const bool qualified = ivar.ownership != logic_ivar_unqualified;
+            if (qualified)
+            {
+                if (name.empty())
+                {
+                    return std::unexpected("unnamed qualified ivar in " + std::string(record.name));
+                }
+                qualified_names.insert(name);
+            }
+            if (name.empty())
+            {
+                continue;
+            }
+            auto cls = record.cls;
+            for (; cls && fields.contains(cls); cls = cls->superclass)
+            {
+                const auto& declared = fields.at(cls);
+                const auto found = declared.find(name);
+                if (found != declared.end() && (qualified || found->second))
+                {
+                    return std::unexpected("shadowed qualified ivar " + std::string(name) + " in " +
+                                           std::string(record.name));
+                }
+            }
+            const auto native =
+                cls ? class_getInstanceVariable(state.resolve(cls), ivar.name) : nullptr;
+            if (native && (qualified || logic_objc_ivar_has_ownership(native)))
+            {
+                return std::unexpected("shadowed qualified ivar " + std::string(name) + " in " +
+                                       std::string(record.name));
+            }
+            own.emplace(name, qualified);
+        }
+    }
+    return qualified_names;
+}
+
 GnuSel selector(const char* name)
 {
     return sel_registerName(name);
@@ -249,6 +298,11 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
         layout.size = std::max(layout.size, sizeof(void*));
         layouts.emplace(record.cls, layout);
     }
+    const auto qualified_names = qualified_ivar_names(state, image.classes);
+    if (!qualified_names)
+    {
+        return std::unexpected(qualified_names.error());
+    }
     for (const auto& category : image.categories)
     {
         if (!layouts.contains(category.cls) && !state.known(category.cls))
@@ -298,13 +352,24 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
             const char* const type = *ivar.type ? ivar.type : "?";
             std::string name = ivar.name;
             // A superclass ivar of the same name, or no name, needs a unique one.
-            if (name.empty() || !class_addIvar(cls, name.c_str(), ivar.size, shift, type))
+            if (ivar.ownership == logic_ivar_unqualified &&
+                (name.empty() || class_getInstanceVariable(cls, name.c_str())))
             {
-                name += "$" + std::string(record.name) + std::to_string(unnamed++);
-                if (!class_addIvar(cls, name.c_str(), ivar.size, shift, type))
+                const auto prefix = name + "$" + std::string(record.name);
+                do
                 {
-                    fatal("the runtime refused an ivar of class ", record.name.data());
-                }
+                    name = prefix + std::to_string(unnamed++);
+                } while (qualified_names->contains(name) ||
+                         class_getInstanceVariable(cls, name.c_str()));
+            }
+            if (!class_addIvar(cls, name.c_str(), ivar.size, shift, type))
+            {
+                fatal("the runtime refused an ivar of class ", record.name.data());
+            }
+            if (ivar.ownership != logic_ivar_unqualified)
+            {
+                logic_objc_set_ivar_ownership(class_getInstanceVariable(cls, name.c_str()),
+                                              ivar.ownership);
             }
             offsets.emplace_back(ivar.offset, std::move(name));
         }
@@ -312,7 +377,8 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
         if (const auto current = class_getInstanceSize(cls); current < size)
         {
             std::string padding_name = "$padding";
-            while (class_getInstanceVariable(cls, padding_name.c_str()))
+            while (qualified_names->contains(padding_name) ||
+                   class_getInstanceVariable(cls, padding_name.c_str()))
             {
                 padding_name += '$';
             }

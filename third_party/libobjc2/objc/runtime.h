@@ -344,6 +344,11 @@ Ivar class_getInstanceVariable(Class cls, const char* name);
  */
 OBJC_PUBLIC
 void object_setIvar(id object, Ivar ivar, id value);
+
+/** Host-only extension for direct KVC access to translated guest storage. */
+#define MACCOMPAT_HAS_IVAR_KVC 1
+OBJC_PUBLIC
+Ivar maccompat_kvcIvarAtOffset(Class cls, ptrdiff_t offset);
 /**
  * Sets a named instance variable to the value specified by *value.  Note that
  * the instance variable must be a pointer-sized quantity.

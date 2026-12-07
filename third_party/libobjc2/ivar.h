@@ -61,7 +61,7 @@ typedef enum {
 
 /**
  * Shift for instance variable alignment. */
-static const int ivar_align_shift = 3;
+enum { ivar_align_shift = 3 };
 
 typedef enum {
 	/**
@@ -81,7 +81,9 @@ typedef enum {
 	 * architectures where an address space could contain more than one 2^64
 	 * byte aligned value.
 	 */
-	ivar_align_mask = (((1<<6)-1) << ivar_align_shift)
+	ivar_align_mask = (((1<<6)-1) << ivar_align_shift),
+	/** Translated field whose direct Foundation KVC access requires object_{get,set}Ivar. */
+	ivar_maccompat_kvc = 1<<9
 } objc_ivar_flags;
 
 
