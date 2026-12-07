@@ -886,4 +886,13 @@ auto vprint_allocated_string(char** result, const char* format, std::va_list arg
     return *length;
 }
 
+auto print_allocated_string(char** result, const char* format, ...) noexcept -> i32
+{
+    std::va_list arguments;
+    va_start(arguments, format);
+    const auto length = vprint_allocated_string(result, format, arguments);
+    va_end(arguments);
+    return length;
+}
+
 } // namespace logic_compat::darwin
