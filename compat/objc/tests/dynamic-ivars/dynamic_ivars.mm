@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <cstring>
 #include <gtest/gtest.h>
+#include <string>
 
 @interface MCDeclaredIvarOwner : NSObject
 {
@@ -18,11 +19,20 @@
 @implementation MCDeclaredIvarOwner
 @end
 
+namespace
+{
+std::string test_class_name(const char* base_name)
+{
+    static unsigned sequence = 0;
+    return base_name + std::to_string(++sequence);
+}
+
 TEST(DynamicIvars, RecordsBothInitialAndAppendedFields)
 {
     @autoreleasepool
     {
-        Class cls = objc_allocateClassPair([NSObject class], "MCUnqualifiedIvarOwner", 0);
+        Class cls = objc_allocateClassPair([NSObject class],
+                                           test_class_name("MCUnqualifiedIvarOwner").c_str(), 0);
         ASSERT_NE(cls, Nil);
         ASSERT_TRUE(class_addIvar(cls, "first", sizeof(id), 3, "@"));
         ASSERT_TRUE(class_addIvar(cls, "tag", 1, 0, "c"));
@@ -70,7 +80,8 @@ TEST(DynamicIvars, RecordsBothInitialAndAppendedFields)
 
 TEST(DynamicIvars, RejectedAdditionsLeaveTheLayoutIntact)
 {
-    Class cls = objc_allocateClassPair([NSObject class], "MCRejectedIvarOwner", 0);
+    Class cls =
+        objc_allocateClassPair([NSObject class], test_class_name("MCRejectedIvarOwner").c_str(), 0);
     ASSERT_NE(cls, Nil);
     ASSERT_TRUE(class_addIvar(cls, "original", 1, 0, "c"));
     const size_t size_before = class_getInstanceSize(cls);
@@ -91,7 +102,8 @@ TEST(DynamicIvars, PreservesInheritedCompilerDeclaredOwnership)
 {
     @autoreleasepool
     {
-        Class cls = objc_allocateClassPair([MCDeclaredIvarOwner class], "MCDeclaredIvarChild", 0);
+        Class cls = objc_allocateClassPair([MCDeclaredIvarOwner class],
+                                           test_class_name("MCDeclaredIvarChild").c_str(), 0);
         ASSERT_NE(cls, Nil);
         ASSERT_TRUE(class_addIvar(cls, "extra", sizeof(id), 3, "@"));
         objc_registerClassPair(cls);
@@ -120,3 +132,4 @@ TEST(DynamicIvars, PreservesInheritedCompilerDeclaredOwnership)
         EXPECT_EQ(owner->weakField, nil);
     }
 }
+} // namespace
