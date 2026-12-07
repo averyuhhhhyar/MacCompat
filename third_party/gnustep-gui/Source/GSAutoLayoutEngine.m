@@ -436,18 +436,23 @@ BOOL GSAutoLayoutEngineExists = NO;
   GSLayoutAttribute axis = [constraint firstAttribute];
   BOOL horizontal = axis == GSLayoutAttributeMinX || axis == GSLayoutAttributeMaxX ||
                     axis == GSLayoutAttributeWidth;
-  NSPoint origin = [parent convertPoint: NSZeroPoint toView: _contentView];
-  NSPoint x = [parent convertPoint: NSMakePoint(1, 0) toView: _contentView];
-  NSPoint y = [parent convertPoint: NSMakePoint(0, 1) toView: _contentView];
+  NSAffineTransform *toWindow = [parent _matrixToWindow];
+  NSAffineTransform *fromWindow = [_contentView _matrixFromWindow];
+  NSSize x = [fromWindow transformSize: [toWindow transformSize: NSMakeSize(1, 0)]];
+  NSSize y = [fromWindow transformSize: [toWindow transformSize: NSMakeSize(0, 1)]];
   // These equations name content-space X and Y. Do not apply local-axis
   // scales to them when the transform mixes the two axes.
-  CGFloat dx = x.x - origin.x;
-  CGFloat dy = y.y - origin.y;
-  BOOL invertedY = [parent isFlipped] != [_contentView isFlipped];
-  if (fabs(x.y - origin.y) > 1e-9 || fabs(y.x - origin.x) > 1e-9 ||
-      dx <= 0 || (invertedY ? dy >= 0 : dy <= 0))
+  if (fabs(x.height) > 1e-9 || fabs(y.width) > 1e-9)
     return constant;
-  return constant * (horizontal ? dx : fabs(dy));
+  BOOL fixedSize = [constraint secondItem] == nil &&
+    (axis == GSLayoutAttributeWidth || axis == GSLayoutAttributeHeight);
+  // Lengths are unsigned even if an axis runs backwards. A reversed
+  // positional edge requires a different min/max relationship.
+  CGFloat scale = horizontal ? x.width : y.height;
+  BOOL inverse = !horizontal && ([parent isFlipped] != [_contentView isFlipped]);
+  if (!fixedSize && (inverse ? scale >= 0 : scale <= 0))
+    return constant;
+  return constant * fabs(scale);
 }
 
 - (void) refreshMaskScaleBelowView: (NSView *)view

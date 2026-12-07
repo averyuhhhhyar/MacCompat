@@ -88,6 +88,11 @@ int main(void)
   NSRect projected = [scaled convertRect: [fixed frame] toView: root];
   PASS(fabs(projected.size.width - 20) < 0.001 && fabs(projected.size.height - 12) < 0.001,
        "a quarter turn does not apply a local scale to a different solver axis");
+  [scaled setFrameRotation: 180];
+  [window layoutIfNeeded];
+  NSSize localSize = [fixed frame].size;
+  PASS(fabs(localSize.width - 20) < 0.001 && fabs(localSize.height - 12) < 0.001,
+       "reversing both axes preserves the fixed local size");
   END_SET("mixed mask and constrained tab page geometry")
   return 0;
 }
