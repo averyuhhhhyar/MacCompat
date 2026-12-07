@@ -20,9 +20,6 @@ class GuestThreadKeys
     GuestThreadKeys(const GuestThreadKeys&) = delete;
     GuestThreadKeys& operator=(const GuestThreadKeys&) = delete;
 
-    // Stop admission and finish worker callbacks before process destructors run.
-    void stop_thread_exits() noexcept;
-
     static int create(u64* key, KeyDestructor destructor) noexcept;
     static int remove(u64 key) noexcept;
     static void* get(u64 key) noexcept;

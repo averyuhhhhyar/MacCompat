@@ -23,7 +23,7 @@ namespace logic_compat::runtime
 // its initializers, dependencies first, then calls the executable's LC_MAIN
 // entry inside an autorelease pool. Guest C++ exit handlers run before the pool
 // drains; handlers registered during pool teardown run before return. On normal
-// return, admitted worker key destructors finish before process destructors, and
+// return, admitted worker key destructors may run alongside process handlers;
 // later native thread exits do not call back into this guest. The graph must stay
 // alive afterwards: registered classes are never unregistered.
 [[nodiscard]] auto run_main(const macho::BoundGraph& bound, int argc, char** argv)

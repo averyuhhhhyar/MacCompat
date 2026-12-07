@@ -63,7 +63,7 @@ class AutoreleasePool
 
     ~AutoreleasePool()
     {
-        thread_keys_.stop_thread_exits();
+        exit_handlers_.stop_worker_admission();
         for (;;)
         {
             exit_handlers_.drain_before_pool_pop();

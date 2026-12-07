@@ -152,6 +152,9 @@ The [Intel fixture](../pthread-key/main.c) uses two native workers: its guest
 destructors see their own mutated TLV, read their key as null, and reinstall a
 new value on each pass. After joining the workers, guest `main` verifies the
 two callback traces (`ABCD` and `abcd`), key deletion/reuse and exhaustion.
+The [shutdown guest](../pthread-key/shutdown.c) returns from `main` with a key
+destructor waiting for a process exit handler. That handler and a second one
+registered by the worker both run before the launcher returns.
 
 Both unchanged Swift guests now exit 1 during binding at
 `libc++abi.dylib: missing strong import _pthread_mach_thread_np from host image /usr/lib/libSystem.B.dylib`.

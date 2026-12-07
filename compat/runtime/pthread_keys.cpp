@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pthread_keys.hpp"
 
+#include "exit_handlers.hpp"
+
 #include <algorithm>
 #include <limits>
 #include <mutex>
@@ -22,7 +24,12 @@ u64 last_thread_id = 0;
 constinit thread_local u64 thread_id = 0;
 } // namespace
 
-GuestThreadKeys::GuestThreadKeys() : observer_(thread_exit)
+GuestThreadKeys::GuestThreadKeys()
+    : observer_(
+          []() noexcept
+          {
+              GuestExitScope::run_worker_cleanup(thread_exit);
+          })
 {
     const std::scoped_lock lock(keys_mutex);
     active = this; // run_main already holds the exclusive guest launch scope.
@@ -30,14 +37,9 @@ GuestThreadKeys::GuestThreadKeys() : observer_(thread_exit)
 
 GuestThreadKeys::~GuestThreadKeys()
 {
-    stop_thread_exits();
+    observer_.close();
     const std::scoped_lock lock(keys_mutex);
     active = nullptr;
-}
-
-void GuestThreadKeys::stop_thread_exits() noexcept
-{
-    observer_.close();
 }
 
 bool GuestThreadKeys::allocated(u64 key) noexcept

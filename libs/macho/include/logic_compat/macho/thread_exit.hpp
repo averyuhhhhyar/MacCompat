@@ -23,8 +23,9 @@ class ThreadExitObserver
     ThreadExitObserver(const ThreadExitObserver&) = delete;
     ThreadExitObserver& operator=(const ThreadExitObserver&) = delete;
 
-    // True if armed or already closed; false if thread storage is unavailable. Rearming
-    // from the callback is allowed and does not schedule a second call.
+    // True if already closed or successfully armed. An active observer cannot arm after the
+    // thread's exit hook has finished or if storage is unavailable. Rearming inside the callback
+    // is allowed and does not schedule a second call.
     [[nodiscard]] bool arm_current_thread() noexcept;
 
     // Disarm and wait for admitted callbacks. Do not close from inside the callback.

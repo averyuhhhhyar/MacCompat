@@ -27,7 +27,13 @@ u64 observer_epoch = 0;
 
 // Either endpoint can retire a block. Both indexes change under the same lock.
 constinit std::mutex membership_mutex;
-constinit thread_local bool thread_blocks_retired = false;
+enum class CleanupPhase
+{
+    observer_allowed,
+    observer_finished,
+    tlv_retired
+};
+constinit thread_local CleanupPhase cleanup_phase = CleanupPhase::observer_allowed;
 constinit thread_local detail::ThreadBlocks* exiting_blocks = nullptr;
 
 struct FreeBlock
@@ -50,6 +56,7 @@ struct ThreadBlocks
     std::atomic<IntelTlvStorage*> cached_image = nullptr;
     std::byte* cached_base = nullptr;
     u64 armed_epoch = 0;
+    bool allocated_tlv = false; // Remains true even after the last image detaches.
 
     void notify_observer() const noexcept
     {
@@ -81,7 +88,8 @@ struct ThreadBlocks
         exiting_blocks = blocks;
         blocks->notify_observer();
         exiting_blocks = nullptr;
-        thread_blocks_retired = true;
+        cleanup_phase =
+            blocks->allocated_tlv ? CleanupPhase::tlv_retired : CleanupPhase::observer_finished;
         delete blocks;
     }
 
@@ -107,7 +115,7 @@ struct ThreadBlocks
         {
             return thread;
         }
-        if (exiting_blocks || thread_blocks_retired)
+        if (exiting_blocks || cleanup_phase == CleanupPhase::tlv_retired)
         {
             return exiting_blocks;
         }
@@ -189,6 +197,7 @@ try
         entry->second.reset(static_cast<std::byte*>(base));
         std::memcpy(entry->second.get() + prefix_size_, template_.data(), template_.size());
         threads_.insert(&thread);
+        thread.allocated_tlv = true;
     }
     thread.cached_base = entry->second.get() + prefix_size_;
     thread.cached_image.store(this);
@@ -224,6 +233,10 @@ try
     if (!callback_)
     {
         return true;
+    }
+    if (cleanup_phase != CleanupPhase::observer_allowed)
+    {
+        return false;
     }
     auto* thread = detail::ThreadBlocks::current(detail::ThreadBlocks::exit_key());
     if (!thread)

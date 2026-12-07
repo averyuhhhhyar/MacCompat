@@ -19,10 +19,13 @@ class GuestExitScope
     ~GuestExitScope();
     GuestExitScope(const GuestExitScope&) = delete;
     GuestExitScope& operator=(const GuestExitScope&) = delete;
+    void stop_worker_admission() noexcept;
+    static void run_worker_cleanup(void (*cleanup)() noexcept) noexcept;
     void drain_before_pool_pop() noexcept;
     [[nodiscard]] bool close_if_idle() noexcept;
 
   private:
+    void finish_callback() noexcept;
     friend int guest_cxa_atexit(void (*)(void*), void*, void*) noexcept;
     friend void guest_cxa_finalize(const void*) noexcept;
     enum class Drain
@@ -42,6 +45,7 @@ class GuestExitScope
     std::list<Handler> pending_;
     std::condition_variable callbacks_finished_;
     std::size_t running_ = 0;
+    bool accepting_workers_ = true;
 };
 
 } // namespace logic_compat::runtime

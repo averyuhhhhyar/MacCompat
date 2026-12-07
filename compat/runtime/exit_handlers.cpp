@@ -40,6 +40,36 @@ GuestExitScope::~GuestExitScope()
     drain(nullptr, Drain::close);
 }
 
+void GuestExitScope::stop_worker_admission() noexcept
+{
+    const std::scoped_lock lock(handlers_mutex);
+    accepting_workers_ = false;
+}
+
+void GuestExitScope::run_worker_cleanup(void (*cleanup)() noexcept) noexcept
+{
+    std::unique_lock lock(handlers_mutex);
+    auto* scope = active_scope;
+    if (!scope || !scope->accepting_workers_)
+    {
+        return;
+    }
+    // A key destructor may need a pending process handler, or enqueue a new one and wait for it.
+    ++scope->running_;
+    lock.unlock();
+    cleanup();
+    lock.lock();
+    scope->finish_callback();
+}
+
+void GuestExitScope::finish_callback() noexcept
+{
+    if (--running_ == 0)
+    {
+        callbacks_finished_.notify_all();
+    }
+}
+
 void GuestExitScope::drain_before_pool_pop() noexcept
 {
     drain(nullptr, Drain::before_pool_pop);
@@ -123,10 +153,7 @@ void GuestExitScope::drain(const void* dso, Drain mode) noexcept
         lock.unlock();
         handler.function(handler.argument);
         lock.lock();
-        if (--scope->running_ == 0)
-        {
-            scope->callbacks_finished_.notify_all();
-        }
+        scope->finish_callback();
     }
 }
 

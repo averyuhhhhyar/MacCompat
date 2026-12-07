@@ -6,6 +6,7 @@
 #include <array>
 #include <atomic>
 #include <cerrno>
+#include <csignal>
 #include <cstdlib>
 #include <functional>
 #include <latch>
@@ -52,6 +53,81 @@ TEST(ThreadExitObserverDeathTest, UnusedLaunchRequiresNoKeyAndFailedArmCanRetry)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     ASSERT_EXIT(std::_Exit(check_key_exhaustion()), ::testing::ExitedWithCode(EXIT_SUCCESS), "");
+}
+
+int check_late_native_tlv(bool access_then_detach_in_observer)
+{
+    using logic_compat::macho::detail::IntelTlvStorage;
+    const std::array source{std::byte{41}};
+    IntelTlvStorage image(source, 1);
+    ThreadExitObserver closed(dispatch_action);
+    closed.close();
+    ThreadExitObserver observer(dispatch_action);
+    struct LateRead
+    {
+        IntelTlvStorage& image;
+        ThreadExitObserver& observer;
+        ThreadExitObserver& closed;
+        std::byte value{};
+        bool armed_before_read{};
+        bool armed_after_read{};
+        bool closed_result{};
+    } read{image, observer, closed};
+    pthread_key_t key;
+    const auto late_read = [](void* argument)
+    {
+        auto& read = *static_cast<LateRead*>(argument);
+        read.armed_before_read = read.observer.arm_current_thread();
+        read.value = *static_cast<const std::byte*>(read.image.address(0));
+        read.armed_after_read = read.observer.arm_current_thread();
+        read.closed_result = read.closed.arm_current_thread();
+    };
+    if (::pthread_key_create(&key, late_read) != 0)
+    {
+        return EXIT_FAILURE;
+    }
+    int scheduled = -1;
+    int callbacks = 0;
+    const std::function<void()> action = [&]
+    {
+        if (++callbacks != 1)
+        {
+            return;
+        }
+        if (access_then_detach_in_observer)
+        {
+            IntelTlvStorage detached(source, 1);
+            (void)detached.address(0);
+        }
+        // Install the host value here so its destructor runs later regardless of key order.
+        scheduled = ::pthread_setspecific(key, &read);
+    };
+    std::jthread worker(
+        [&]
+        {
+            exit_action = &action;
+            EXPECT_TRUE(observer.arm_current_thread());
+        });
+    worker.join();
+    const bool late_arm_results =
+        !read.armed_before_read && !read.armed_after_read && read.closed_result;
+    return ::pthread_key_delete(key) == 0 && scheduled == 0 && callbacks == 1 &&
+                   read.value == source.front() && late_arm_results
+               ? EXIT_SUCCESS
+               : EXIT_FAILURE;
+}
+
+TEST(ThreadExitObserverDeathTest, LaterHostKeyCanMakeFirstTlvAccessAfterRegistryOnlyExit)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(check_late_native_tlv(false)), ::testing::ExitedWithCode(EXIT_SUCCESS),
+                "");
+}
+
+TEST(ThreadExitObserverDeathTest, LaterHostKeyCannotReviveTlvAccessedAndDetachedDuringExit)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(std::_Exit(check_late_native_tlv(true)), ::testing::KilledBySignal(SIGABRT), "");
 }
 
 TEST(ThreadExitObserverTest, CallbackCanResolveExistingAndFirstUseTlvAndRearmOnce)
