@@ -11,6 +11,7 @@
 #include <logic_compat/corefoundation/cf_preferences.h>
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
+#include <logic_compat/darwin/integer_conversion.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
 #include <logic_compat/darwin/process.hpp>
@@ -462,6 +463,8 @@ struct Tables
         system.push_back(function("_vprintf", &darwin::vprint_stdout));
         system.push_back(function("_fprintf", &darwin::print_stream));
         system.push_back(function("_snprintf", &darwin::print_string));
+        system.push_back(function("_vsnprintf", &darwin::vprint_string));
+        system.push_back(function("_asprintf", &darwin::print_allocated_string));
         system.push_back(function("_vasprintf", &darwin::vprint_allocated_string));
         system.push_back(function("_syslog$DARWIN_EXTSN", &darwin::syslog_ext));
         system.push_back(function("_vfprintf", &darwin::vprint_stream));
@@ -488,6 +491,22 @@ struct Tables
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));
         system.push_back(function("_sscanf", &darwin::scan_string));
+        system.insert(system.end(),
+                      {function("_strtol", &darwin::parse_long),
+                       function("_atoi", &darwin::decimal_int),
+                       function("_atol", &darwin::decimal_long),
+                       function("_strtonum", &darwin::parse_bounded_integer),
+                       function("_strtoll", &darwin::parse_long_long),
+                       function("_strtoul", &darwin::parse_unsigned_long),
+                       function("_strtoull", &darwin::parse_unsigned_long_long),
+                       function("_wcstol", &darwin::parse_wide_long),
+                       function("_wcstoll", &darwin::parse_wide_long_long),
+                       function("_wcstoul", &darwin::parse_wide_unsigned_long),
+                       function("_wcstoull", &darwin::parse_wide_unsigned_long_long),
+                       function("_strcat", &std::strcat), function("_strncat", &std::strncat),
+                       function("_strnlen", &::strnlen),
+                       function("_arc4random", static_cast<u32 (*)()>(&::arc4random)),
+                       function("_arc4random_buf", &::arc4random_buf)});
         system.push_back(function("_dlopen", &guest_dlopen));
         system.push_back(function("_dlclose", &guest_dlclose));
         system.push_back(function("_dlerror", &guest_dlerror));
