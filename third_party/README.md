@@ -67,6 +67,11 @@ in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-
 The make and base release tarballs were not checked against their `.sig` files. The
 four GNUstep revisions in the table are the commits referenced by the upstream release tags.
 
+`gnustep-base/Source/NSAffineTransform.m` (LGPL-2.0-or-later, upstream notice
+retained) constructs exact degree-quadrant matrices. This avoids introducing
+spurious cross-axis terms when the transform includes unequal scales. Other
+degree angles and radians overrides retain the upstream radians path.
+
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
 unsafe schemes/downgrades. It handles empty successful downloads and

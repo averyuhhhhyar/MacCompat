@@ -93,6 +93,12 @@ int main(void)
   NSSize localSize = [fixed frame].size;
   PASS(fabs(localSize.width - 20) < 0.001 && fabs(localSize.height - 12) < 0.001,
        "reversing both axes preserves the fixed local size");
+  [scaled setBoundsSize: NSMakeSize(20000, 60)];
+  [window layoutIfNeeded];
+  localSize = [fixed frame].size;
+  PASS(fabs(localSize.width - 20) < 0.001 && fabs(localSize.height - 12) < 0.001,
+       "an exact half turn at 0.01 by 2 scale keeps the fixed size in parent units");
+  [scaled setBoundsSize: NSMakeSize(100, 40)];
   [scaled setFrameRotation: 135];
   [scaled scaleUnitSquareToSize: NSMakeSize(1e-10, 1e-10)];
   [window layoutIfNeeded];

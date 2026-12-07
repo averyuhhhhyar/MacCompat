@@ -347,7 +347,31 @@ static NSAffineTransformStruct identityTransform = {
  */
 - (void) rotateByDegrees: (CGFloat)angle
 {
-  [self rotateByRadians: pi * angle / 180];
+  static const NSAffineTransformStruct turns[] = {
+    { 1,  0,  0,  1, 0, 0},
+    { 0,  1, -1,  0, 0, 0},
+    {-1,  0,  0, -1, 0, 0},
+    { 0, -1,  1,  0, 0, 0}
+  };
+  int quarters;
+  SEL radians = @selector(rotateByRadians:);
+
+  // An exact quarter turn must not introduce a sine/cosine residual.
+  // Preserve the radians dispatch for other angles and subclass overrides.
+  if (!isfinite(angle) || remquo(angle, 90.0, &quarters) != 0.0 ||
+      [self methodForSelector: radians] != [NSAffineTransform instanceMethodForSelector: radians])
+    {
+      [self rotateByRadians: pi * angle / 180];
+      return;
+    }
+  unsigned int index = (unsigned int)quarters % 4;
+  if (index != 0)
+    {
+      _matrix = matrix_multiply(turns[index], _matrix);
+      _isIdentity = NO;
+      _isFlipY = NO;
+      check();
+    }
 }
 
 /**
