@@ -47,7 +47,7 @@ PRIVATE void call_cxx_destruct(id obj)
 		cls = cls->super_class;
 		if (currentClass->cxx_destruct)
 		{
-			currentClass->cxx_destruct(obj, cxx_destruct);
+			((void (*)(id, SEL))currentClass->cxx_destruct)(obj, cxx_destruct);
 		}
 	}
 }
@@ -99,6 +99,7 @@ static Method class_getInstanceMethodNonrecursive(Class aClass, SEL aSelector)
 BOOL class_addIvar(Class cls, const char *name, size_t size, uint8_t alignment,
 		const char *types)
 {
+	if (isForeignPairMember(cls)) { return NO; }
 	CHECK_ARG(cls);
 	CHECK_ARG(name);
 	CHECK_ARG(types);
@@ -164,6 +165,7 @@ BOOL class_addIvar(Class cls, const char *name, size_t size, uint8_t alignment,
 BOOL class_addMethod(Class cls, SEL name, IMP imp, const char *types)
 {
 	CHECK_ARG(cls);
+	if (isForeignPairMember(cls)) { return NO; }
 	CHECK_ARG(name);
 	CHECK_ARG(imp);
 	CHECK_ARG(types);
@@ -346,6 +348,8 @@ Protocol*__unsafe_unretained* class_copyProtocolList(Class cls, unsigned int *ou
 id class_createInstance(Class cls, size_t extraBytes)
 {
 	CHECK_ARG(cls);
+	Class isa = rawIsaForNativeClass(cls);
+	if (isa == Nil || (isa != cls && extraBytes != 0)) { return nil; }
 	if (sizeof(id) == 4)
 	{
 		if (cls == SmallObjectClasses[0])
@@ -369,7 +373,7 @@ id class_createInstance(Class cls, size_t extraBytes)
 	// its isa pointer!
 	if (cls->instance_size < sizeof(Class)) { return nil; }
 	id obj = gc->allocate_class(cls, extraBytes);
-	obj->isa = cls;
+	obj->isa = isa;
 	checkARCAccessorsSlow(cls);
 	call_cxx_construct(obj);
 	return obj;
@@ -496,6 +500,7 @@ BOOL class_isMetaClass(Class cls)
 IMP class_replaceMethod(Class cls, SEL name, IMP imp, const char *types)
 {
 	if (Nil == cls) { return (IMP)0; }
+	if (isForeignPairMember(cls)) { return (IMP)0; }
 	SEL sel = sel_registerTypedName_np(sel_getName(name), types);
 	Method method = class_getInstanceMethodNonrecursive(cls, sel);
 	if (method == NULL)
@@ -512,6 +517,7 @@ IMP class_replaceMethod(Class cls, SEL name, IMP imp, const char *types)
 void class_setIvarLayout(Class cls, const char *layout)
 {
 	if ((Nil == cls) || (NULL == layout)) { return; }
+	if (isForeignPairMember(cls)) { abort(); }
 	struct objc_ivar_list *list = (struct objc_ivar_list*)layout;
 	size_t listsize = sizeof(struct objc_ivar_list) +
 			sizeof(struct objc_ivar) * (list->count);
@@ -524,6 +530,7 @@ Class class_setSuperclass(Class cls, Class newSuper)
 {
 	CHECK_ARG(cls);
 	CHECK_ARG(newSuper);
+	if (isForeignPairMember(cls) || isForeignPairMember(newSuper)) { abort(); }
 	Class oldSuper;
 	if (Nil == cls) { return Nil; }
 
@@ -612,6 +619,7 @@ const char * ivar_getTypeEncoding(Ivar ivar)
 void method_exchangeImplementations(Method m1, Method m2)
 {
 	if (NULL == m1 || NULL == m2) { return; }
+	if (maccompat_is_foreign_method(m1) || maccompat_is_foreign_method(m2)) { abort(); }
 	IMP tmp = (IMP)m1->imp;
 	m1->imp = m2->imp;
 	m2->imp = tmp;
@@ -633,6 +641,7 @@ SEL method_getName(Method method)
 IMP method_setImplementation(Method method, IMP imp)
 {
 	if (NULL == method) { return (IMP)NULL; }
+	if (maccompat_is_foreign_method(method)) { return (IMP)NULL; }
 	IMP old = (IMP)method->imp;
 	method->imp = imp;
 	return old;
@@ -715,6 +724,7 @@ static inline void safe_remove_from_subclass_list(Class cls)
 void objc_disposeClassPair(Class cls)
 {
 	if (0 == cls) { return; }
+	if (isForeignPairMember(cls)) { abort(); }
 	Class meta = ((id)cls)->isa;
 	// Remove from the runtime system so nothing tries updating the dtable
 	// while we are freeing the class.
@@ -745,6 +755,7 @@ void objc_disposeClassPair(Class cls)
 
 Class objc_allocateClassPair(Class superclass, const char *name, size_t extraBytes)
 {
+	if (isForeignPairMember(superclass)) { return Nil; }
 	// Check the class doesn't already exist.
 	if (nil != objc_lookUpClass(name)) { return Nil; }
 
@@ -831,6 +842,10 @@ Class object_setClass(id obj, Class cls)
 	// If this is a small object, then don't set its class.
 	if (isSmallObject(obj)) { return classForObject(obj); }
 	Class oldClass =  obj->isa;
+	if (isForeignPairMember((Class)obj) || isForeignPairMember(oldClass) || isForeignPairMember(cls))
+	{
+		abort();
+	}
 	obj->isa = cls;
 	return oldClass;
 }

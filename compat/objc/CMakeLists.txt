@@ -43,4 +43,7 @@ if(BUILD_TESTING)
     add_test(NAME foundation.probe COMMAND gnustep-foundation-probe)
     set_tests_properties(foundation.probe PROPERTIES LABELS "integration"
         ENVIRONMENT "${gnustep_test_environment}")
+    if(LOGIC_GNUSTEP_FOREIGN_ISA)
+        add_subdirectory(tests/foreign-isa)
+    endif()
 endif()

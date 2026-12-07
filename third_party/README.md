@@ -143,6 +143,26 @@ small tables, compatibility shims or files with permissive (MIT, BSD or ISC styl
 code can be combined in a GPL-3.0-or-later project; the libraries are linked dynamically and
 their notices and licence texts are kept in place.
 
+**Local libobjc2 v2.3 patches (MIT):** `runtime.c` invokes `.cxx_destruct` through
+its `void(id, SEL)` signature, including when interop is disabled. The default-off
+`LOGIC_GNUSTEP_FOREIGN_ISA` build option enables one process-lifetime foreign
+class/metaclass pair on x86_64 Linux. `libobjc2/CMakeLists.txt` adds
+`maccompat_foreign.c` and `maccompat_foreign.h` (original MacCompat glue, MIT;
+upstream [COPYING](libobjc2/COPYING) retained). These implement registration
+and explicit Class conversion for trusted native callers. `class.h` and
+`objc_msgSend.x86-64.S` look up native dispatch metadata without changing
+the instance receiver. `runtime.c` installs the guest isa before construction
+and guards class/isa mutation; `arc.mm` uses native flags for ownership and
+weak references; `associate.m` rejects hidden-class installation on mixed
+instances, including for `@synchronized`. The registration subset rejects
+`.cxx_construct`. In `class_table.c`, name lookup and native class enumeration use
+the registrar's recursive lock in opt-in builds. The name reader releases
+the lock before `objc_getClass` invokes the miss hook. The option adds no
+Darwin exports. The native contract and lifetime
+requirements are in [foreign_class.hpp](../compat/objc/host/include/logic_compat/objc/gnu/foreign_class.hpp)
+and [the native integration test](../compat/objc/tests/foreign-isa/).
+No objc4/XNU implementation, Swift runtime code or guest binary was imported.
+
 `gnustep-gui` and `gnustep-back` were imported the same way on the same day, each without its
 top-level `.gitignore`. The gui copy has these local fixes:
 

@@ -61,6 +61,7 @@ if(LOGIC_GNUSTEP)
             "-DCMAKE_OBJCXX_FLAGS=-fsanitize=thread -fno-omit-frame-pointer"
             "-DCMAKE_SHARED_LINKER_FLAGS=-Wl,--push-state,--no-as-needed ${tsan_runtime_link} -Wl,--pop-state")
     endif()
+    option(LOGIC_GNUSTEP_FOREIGN_ISA "Build the bounded Intel foreign-isa registration path" OFF)
     ExternalProject_Add(vendored_libobjc2
         SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2"
         CMAKE_ARGS
@@ -69,6 +70,7 @@ if(LOGIC_GNUSTEP)
             -DCMAKE_ASM_COMPILER=${LOGIC_OBJC_CLANG} -DCMAKE_BUILD_TYPE=RelWithDebInfo
             -DCMAKE_INSTALL_PREFIX=${gnustep_prefix} -DCMAKE_INSTALL_LIBDIR=lib
             -DTESTS=OFF -DGNUSTEP_INSTALL_TYPE=NONE
+            -DMACCOMPAT_FOREIGN_ISA=${LOGIC_GNUSTEP_FOREIGN_ISA}
             ${libobjc_sanitizer_flags}
             # Its hash map dependency comes from the vendored copy, never the network.
             -DCMAKE_DISABLE_FIND_PACKAGE_tsl-robin-map=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON
@@ -271,6 +273,19 @@ if(LOGIC_GNUSTEP)
         IMPORTED_LOCATION "${gnustep_objc}" IMPORTED_SONAME libobjc.so.4.6)
     target_include_directories(logic_gnustep_objc SYSTEM INTERFACE "${gnustep_prefix}/include")
     add_dependencies(logic_gnustep_objc vendored_libobjc2)
+    ExternalProject_Add_Step(vendored_libobjc2 track_foreign_isa
+        COMMAND ${CMAKE_COMMAND} -E true
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/maccompat_foreign.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/maccompat_foreign.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/class.h"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/class_table.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/runtime.c"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/arc.mm"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/associate.m"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/objc_msgSend.x86-64.S"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/CMakeLists.txt")
 
     add_library(logic_gnustep_base_library SHARED IMPORTED GLOBAL)
     set_target_properties(logic_gnustep_base_library PROPERTIES
