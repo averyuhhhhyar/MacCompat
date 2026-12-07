@@ -195,6 +195,12 @@ TEST_P(ObjcDarwinFixture, RejectsCorruptedMetadataWithoutRegisteringAnything)
          {
              class_named(bound, "Base")->data |= 2;
          }},
+        {"untagged class with a Swift layout initializer", ErrorCode::unsupported_objc_metadata,
+         "Swift layout initializer",
+         [](const BoundGraph& bound)
+         {
+             class_ro(bound, "Base")[0] |= 1U << 6;
+         }},
         {"unregistered superclass", malformed, "not a registered class",
          [](const BoundGraph& bound)
          {
