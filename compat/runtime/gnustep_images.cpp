@@ -2,6 +2,7 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
 #include <logic_compat/application_services/image.hpp>
@@ -511,6 +512,7 @@ struct Tables
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));
         system.push_back(function("_sscanf", &darwin::scan_string));
+        append_process_vars_symbols(system);
         system.push_back(function("_dlopen", &guest_dlopen));
         system.push_back(function("_dlclose", &guest_dlclose));
         system.push_back(function("_dlerror", &guest_dlerror));

@@ -83,6 +83,11 @@ add_test(NAME libsystem.math-exports COMMAND libm-exports-test)
 set_tests_properties(libsystem.math-exports PROPERTIES LABELS "integration" TIMEOUT 60
     ENVIRONMENT "${gnustep_test_environment}")
 
+add_executable(process-vars-fixture-test fixtures/process-vars/fixture_test.cpp)
+target_link_libraries(process-vars-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.process-vars process-vars/run.sh "$<TARGET_FILE:process-vars-fixture-test>")
+
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")
