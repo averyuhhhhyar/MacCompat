@@ -1,27 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-typedef float Point2 __attribute__((ext_vector_type(2)));
+#import "guest.h"
 
-__attribute__((objc_root_class))
-@interface NSObject
-+ (instancetype)alloc;
-+ (instancetype)new;
-@end
-
-@interface NSArray : NSObject
-- (unsigned long)count;
-- (id)objectAtIndex:(unsigned long)index;
-@end
-
-@interface GKRTree : NSObject
-+ (instancetype)treeWithMaxNumberOfChildren:(unsigned long)capacity;
-- (instancetype)initWithMaxNumberOfChildren:(unsigned long)capacity;
-- (void)addElement:(id)object
-    boundingRectMin:(Point2)low
-    boundingRectMax:(Point2)high
-      splitStrategy:(long)strategy;
-- (NSArray*)elementsInBoundingRectMin:(Point2)low rectMax:(Point2)high;
-- (void)removeElement:(id)object boundingRectMin:(Point2)low boundingRectMax:(Point2)high;
-@end
+int check_spatial_model(void);
 
 static unsigned long initializedCapacity;
 
@@ -120,10 +100,25 @@ static int check_nil_rejection(GKRTree* tree)
     return empty && empty.count == 0 ? 73 : 10;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
     @autoreleasepool
     {
+        if (argc != 1 && (argc != 2 || !argv[1][0] || argv[1][1]))
+        {
+            return 12;
+        }
+        switch (argc == 1 ? 'c' : argv[1][0])
+        {
+        case '0': // Same guest image and startup path for leak-control runs.
+            return 73;
+        case 'm':
+            return check_spatial_model();
+        case 'c':
+            break;
+        default:
+            return 12;
+        }
         int status = check_tree();
         if (status != 73)
         {
