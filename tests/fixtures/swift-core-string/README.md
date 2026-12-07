@@ -43,7 +43,7 @@ clang-21 -ffreestanding -target x86_64-apple-macos13 -O2 -Wall -Wextra -Wpedanti
 Repeat the link with `-no_fixup_chains` for classic dyld info. No private
 text stub is needed for Swift core: the executable links to the actual dylib.
 
-## Reproduce the current weak-bind stop without Swift
+## Verify the weak-definition override without Swift
 
 In a GNUstep guest-fixture build with LLVM objdump, run:
 
@@ -61,11 +61,22 @@ slot is also rebased. The test checks the slot address in both LLVM tables
 and the strong-definition marker in the executable. Neither the marker nor
 the weak slot represents a missing weak import.
 
-The current launcher rejects the weak dylib before entry. Replacing only
-the dylib with a strong build moves the rejection to the original executable;
-relinking the executable against that strong build returns 41. The intended
-result for the weak dylib is 73, **not** the strong-control result of 41.
-This fixture tests the loader contract, not allocation or Swift semantics.
+The executable returns **73** through the weak dylib. Replacing only the
+dylib with a strong build returns **41**, as does relinking both strong. With
+two weak definitions, both dylibs call the first one in load order: reversing
+the order changes the result from 41 to 59.
+
+For a classic weak pointer write, the loader follows the [export lookup in
+Darling's pinned dyld](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/dyld3/MachOAnalyzerSet.cpp#L487-L528):
+among guest images marked `MH_WEAK_DEFINES`, prefer the first strong regular
+export, otherwise the first weak one. Direct dependencies are registered in
+load-command order before their children. A symbol marker creates no write.
+See the [defect ledger](../../../DEFECTS.md) for unsupported overlaps and ordinals.
+
+Both signed-integer Swift guests still exit 1 before `LC_MAIN`. With the
+three pinned dylibs above, the first failure is now an ordinary libc++abi
+import: `missing strong import __DefaultRuneLocale from host image /usr/lib/libSystem.B.dylib`.
+Neither guest has returned a string length.
 
 ## Runtime layout
 

@@ -44,6 +44,7 @@ constexpr std::uint8_t bind_ordinal = 0x10;
 constexpr std::uint8_t bind_ordinal_uleb = 0x20;
 constexpr std::uint8_t bind_special = 0x30;
 constexpr std::uint8_t bind_symbol = 0x40;
+constexpr std::uint8_t non_weak_definition = 0x08;
 constexpr std::uint8_t bind_type = 0x50;
 constexpr std::uint8_t bind_addend = 0x60;
 constexpr std::uint8_t bind_segment = 0x70;
@@ -267,6 +268,111 @@ TEST(MachODyldInfo, LazyEntriesContinuePastTerminatorsAndReplaceTheirRebase)
     EXPECT_TRUE(fixups->imports[fixups->binds[1].import_index].weak_import);
 }
 
+TEST(MachODyldInfo, WeakDefinitionMarkerNeedsNoPointerStateAndEmitsNoFixup)
+{
+    LegacyImage image;
+    image.weak_bind = symbol(non_weak_definition, "_override") + Opcodes{done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->strong_definition_markers.size(), 1);
+    EXPECT_EQ(fixups->strong_definition_markers.front(), "_override");
+    EXPECT_TRUE(fixups->imports.empty());
+    EXPECT_TRUE(fixups->binds.empty());
+    EXPECT_TRUE(fixups->rebases.empty());
+}
+
+TEST(MachODyldInfo, WeakUsesBindByWeakLookupAndReplaceOnlyTheMatchingRebase)
+{
+    auto image = rebasing_image();
+    image.rebase = rebase_prefix + Opcodes{rebase_times | 2, done};
+    image.weak_bind = symbol(non_weak_definition, "_override") + symbol(0, "_replaceable") +
+                      Opcodes{bind_type | 1, bind_segment | data_segment_index, 8} +
+                      Opcodes{bind_addend, 0x7c, bind_do, bind_do, done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->strong_definition_markers.size(), 1);
+    EXPECT_EQ(fixups->strong_definition_markers.front(), "_override");
+    ASSERT_EQ(fixups->binds.size(), 2);
+    EXPECT_EQ(fixups->binds[0].location, data_offset + 8);
+    EXPECT_EQ(fixups->binds[1].location, data_offset + 16);
+    EXPECT_EQ(fixups->binds[0].inline_addend, 0);
+    EXPECT_EQ(fixups->binds[1].inline_addend, 0);
+    const auto index = fixups->binds[0].import_index;
+    EXPECT_EQ(fixups->binds[1].import_index, index);
+    ASSERT_LT(index, fixups->imports.size());
+    const auto& import = fixups->imports[index];
+    EXPECT_EQ(import.symbol, "_replaceable");
+    EXPECT_EQ(import.library_ordinal, -3);
+    EXPECT_FALSE(import.weak_import);
+    EXPECT_TRUE(import.coalesced);
+    EXPECT_EQ(import.addend, -4);
+    ASSERT_EQ(fixups->rebases.size(), 1);
+    EXPECT_EQ(fixups->rebases[0].location, data_offset);
+    EXPECT_EQ(fixups->rebases[0].target, image.data[0] - image_base);
+}
+
+TEST(MachODyldInfo, DistinguishesSlotlessWeakDeclarationsFromExplicitWeakLookupImports)
+{
+    LegacyImage image;
+    image.bind = Opcodes{bind_special | 0xd, bind_type | 1, bind_segment | data_segment_index, 0} +
+                 symbol(0, "_replaceable") + Opcodes{bind_do, done};
+    image.weak_bind = symbol(0, "_replaceable") + Opcodes{done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    EXPECT_TRUE(fixups->strong_definition_markers.empty());
+    ASSERT_EQ(fixups->binds.size(), 1);
+    ASSERT_EQ(fixups->imports.size(), 2);
+    ASSERT_LT(fixups->binds[0].import_index, fixups->imports.size());
+    EXPECT_FALSE(fixups->imports[fixups->binds[0].import_index].coalesced);
+    for (const auto& import : fixups->imports)
+    {
+        EXPECT_EQ(import.library_ordinal, -3);
+        EXPECT_EQ(import.symbol, "_replaceable");
+    }
+    EXPECT_NE(fixups->imports[0].coalesced, fixups->imports[1].coalesced);
+}
+
+TEST(MachODyldInfo, RejectsMalformedWeakBindOpcodesAtTheirTableOffset)
+{
+    const std::array invalid_opcodes{
+        Opcodes{bind_ordinal | 1}, Opcodes{bind_ordinal_uleb, 1}, Opcodes{bind_special | 0xd},
+        Opcodes{bind_symbol | non_weak_definition, 'x'},
+        Opcodes{bind_segment | data_segment_index, 0x80}, Opcodes{bind_addend, 0x80},
+        // 2^63 cannot be represented by a signed 64-bit addend.
+        Opcodes{bind_addend, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01}};
+    const auto marker = symbol(non_weak_definition, "_override");
+    for (const auto& invalid : invalid_opcodes)
+    {
+        SCOPED_TRACE(static_cast<unsigned>(invalid.front()));
+        LegacyImage image;
+        image.dependencies = {"@loader_path/a"};
+        image.weak_bind = marker + invalid;
+        const auto fixups = inspect_fixups(image.build());
+        ASSERT_FALSE(fixups);
+        EXPECT_EQ(fixups.error().code, ErrorCode::malformed) << fixups.error().message;
+        EXPECT_EQ(fixups.error().offset, linkedit_offset + 2 * table_capacity + marker.size());
+    }
+}
+
+TEST(MachODyldInfo, RejectsWeakUsesOverlappingOtherFixups)
+{
+    auto image = rebasing_image();
+    image.dependencies = {"@loader_path/a"};
+    image.rebase = rebase_prefix + Opcodes{rebase_times | 1, done};
+    image.bind = bind_prefix + Opcodes{bind_add, 16, bind_do, done};
+    // Partial overlap with the rebase, partial overlap with the bind, and a conflicting exact bind.
+    for (const auto offset : std::array<std::uint8_t, 3>{4, 12, 16})
+    {
+        SCOPED_TRACE(static_cast<unsigned>(offset));
+        image.weak_bind =
+            symbol(0, "_other") +
+            Opcodes{bind_type | 1, bind_segment | data_segment_index, offset, bind_do, done};
+        const auto fixups = inspect_fixups(image.build());
+        ASSERT_FALSE(fixups);
+        EXPECT_EQ(fixups.error().code, ErrorCode::malformed) << fixups.error().message;
+    }
+}
+
 std::size_t command_offset(const std::vector<std::byte>& bytes, std::uint32_t id)
 {
     std::size_t offset = 32;
@@ -347,10 +453,10 @@ TEST(MachODyldInfo, RejectsMalformedAndUnsupportedOpcodeStreams)
     constexpr auto malformed = ErrorCode::malformed;
     constexpr auto unsupported = ErrorCode::unsupported_fixups;
     const std::array rejections{
-        Rejection{"weak bind table", unsupported, "weak-definition coalescing",
+        Rejection{"unknown weak symbol flags", unsupported, "symbol flags",
                   [](LegacyImage& image)
                   {
-                      image.weak_bind = {done};
+                      image.weak_bind = symbol(0x02, "_unknown");
                   }},
         Rejection{"chained fixups in the same image", unsupported, "both chained and dyld-info",
                   [](LegacyImage& image)

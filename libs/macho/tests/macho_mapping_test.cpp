@@ -696,8 +696,10 @@ void graph_dependency_commands(std::vector<std::byte>& bytes,
                                bool has_exports, std::uint32_t load_command = 0x0c)
 {
     constexpr std::size_t command_size = 48;
-    std::fill(bytes.begin() + first_library, bytes.begin() + text_file_offset, std::byte{0});
-    auto offset = first_library;
+    std::uint32_t fixups_size = 0;
+    std::memcpy(&fixups_size, bytes.data() + fixups_command + 4, sizeof(fixups_size));
+    auto offset = fixups_command + fixups_size;
+    std::fill(bytes.begin() + offset, bytes.begin() + text_file_offset, std::byte{0});
     for (const auto path : dependencies)
     {
         put_le(bytes, offset, load_command);
@@ -720,6 +722,59 @@ void graph_dependency_commands(std::vector<std::byte>& bytes,
     put_le(bytes, 16, 5 + dependencies.size() + static_cast<unsigned>(has_exports));
     put_le(bytes, 20, offset - 32);
     put_le(bytes, text + 48, offset, 8);
+}
+
+enum class WeakRecord
+{
+    done_only,
+    use,
+    declaration,
+    strong_marker
+};
+
+constexpr auto first_export_flags = graph_exports + 11;
+constexpr auto weak_table = fixup_payload + 16;
+constexpr auto weak_slot = 3 * page + 8;
+constexpr auto weak_export = 3 * page + 32;
+
+auto classic_weak_image(WeakRecord record,
+                        std::initializer_list<std::string_view> dependencies = {})
+    -> std::vector<std::byte>
+{
+    auto bytes = binding_provider(false);
+    std::fill_n(bytes.begin() + fixups_command, 48, std::byte{0});
+    put_le(bytes, fixups_command, 0x80000022); // LC_DYLD_INFO_ONLY, replacing the chained command
+    put_le(bytes, fixups_command + 4, 48);
+    graph_dependency_commands(bytes, dependencies, false);
+    put_le(bytes, fixups_command + 40, graph_exports);
+    put_le(bytes, fixups_command + 44, 15); // single _first export from binding_provider(false)
+    put_le(bytes, data + 60, 3);
+
+    const bool strong = record == WeakRecord::strong_marker;
+    put_le(bytes, 24, strong ? 0x8000 : 0x18000); // MH_WEAK_DEFINES, plus MH_BINDS_TO_WEAK
+    bytes[first_export_flags] = strong ? std::byte{0} : std::byte{0x04};
+    std::vector<std::uint8_t> weak;
+    if (record != WeakRecord::done_only)
+    {
+        weak.push_back(strong ? 0x48 : 0x40); // BIND_SYMBOL_FLAGS_NON_WEAK_DEFINITION for a marker
+        weak.insert(weak.end(), {'_', 'f', 'i', 'r', 's', 't', 0});
+    }
+    if (record == WeakRecord::use)
+    {
+        // As in the linked weak-definition fixture, the weak bind replaces a local rebase.
+        constexpr std::array<std::uint8_t, 5> rebase{0x11, 0x22, 8, 0x51, 0};
+        std::memcpy(bytes.data() + fixup_payload, rebase.data(), rebase.size());
+        put_le(bytes, fixups_command + 8, fixup_payload);
+        put_le(bytes, fixups_command + 12, rebase.size());
+        put_le(bytes, data_file_offset + 8, image_base + weak_export, 8);
+        weak.insert(weak.end(),
+                    {0x51, 0x72, 8, 0x60, 0x7f, 0x90}); // pointer at __DATA+8, addend -1
+    }
+    weak.push_back(0);
+    std::memcpy(bytes.data() + weak_table, weak.data(), weak.size());
+    put_le(bytes, fixups_command + 24, weak_table);
+    put_le(bytes, fixups_command + 28, weak.size());
+    return bytes;
 }
 
 class MachOGraph : public ::testing::Test
@@ -797,6 +852,276 @@ class MachOGraph : public ::testing::Test
 
     std::filesystem::path root_;
 };
+
+TEST_F(MachOGraph, LaterStrongMarkerOverridesWeakUsesAcrossImages)
+{
+    write("entry",
+          classic_weak_image(WeakRecord::use, {"@loader_path/weak", "@loader_path/strong"}));
+    auto weak = classic_weak_image(WeakRecord::use);
+    weak[graph_exports + 2] = std::byte{'x'}; // a use without a local _first definition
+    write("weak", weak);
+    write("strong", classic_weak_image(WeakRecord::strong_marker));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 3U);
+    const auto target =
+        reinterpret_cast<std::uintptr_t>(bound->mappings()[2].host_base() + weak_export - 1);
+    EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + weak_slot), target);
+    EXPECT_EQ(pointer_at(bound->mappings()[1].host_base() + weak_slot), target);
+}
+
+TEST_F(MachOGraph, FirstWeakDeclarationInLoadOrderWinsWithoutItsOwnUse)
+{
+    write("entry", classic_weak_image(WeakRecord::declaration, {"@loader_path/leaf"}));
+    write("leaf", classic_weak_image(WeakRecord::use));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 2U);
+    EXPECT_EQ(pointer_at(bound->mappings()[1].host_base() + weak_slot),
+              reinterpret_cast<std::uintptr_t>(bound->mappings()[0].host_base() + weak_export - 1));
+}
+
+TEST_F(MachOGraph, FlaggedSiblingWeakExportPrecedesGrandchildInLoadOrder)
+{
+    auto entry =
+        classic_weak_image(WeakRecord::use, {"@loader_path/branch", "@loader_path/sibling"});
+    entry[graph_exports + 2] = std::byte{'x'};
+    write("entry", entry);
+
+    auto branch = binding_provider(false); // strong _first without MH_WEAK_DEFINES
+    graph_dependency_commands(branch, {"@loader_path/grandchild"}, true);
+    write("branch", branch);
+    write("grandchild", classic_weak_image(WeakRecord::declaration));
+    auto sibling = classic_weak_image(WeakRecord::declaration);
+    put_le(sibling, fixups_command + 24, 0, 8); // eligible weak export, no weak-bind table
+    write("sibling", sibling);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 4U);
+    const auto& dependencies = bound->graph().images[0].dependencies;
+    ASSERT_EQ(dependencies.size(), 2U);
+    const auto sibling_index = dependencies[1].image_index;
+    ASSERT_TRUE(sibling_index);
+    EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + weak_slot),
+              reinterpret_cast<std::uintptr_t>(bound->mappings()[*sibling_index].host_base() +
+                                               weak_export - 1));
+}
+
+TEST_F(MachOGraph, RetainsOnlyTheEligibleTriePastItsLastOrdinaryConsumerForWeakLookup)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::detail::GraphBinder;
+
+    auto winner = binding_provider(false);
+    put_le(winner, 24, 0x8000); // MH_WEAK_DEFINES, without a weak-bind stream
+    winner[first_export_flags] = std::byte{0x04};
+    put_le(winner, linkedit + 48, graph_exports - fixup_payload, 8); // trie is outside __LINKEDIT
+    write("winner", winner);
+    write_provider_with_unmapped_trie("ordinary", 512);
+
+    auto middle = single_dependency_consumer();
+    graph_dependency_commands(
+        middle, {"@loader_path/ordinary", "@loader_path/host", "@loader_path/winner"}, false);
+    put_le(middle, fixup_payload + 88, 2 | (7U << 9)); // bind _second from the host
+    write("middle", middle);
+    auto entry = classic_weak_image(WeakRecord::use, {"@loader_path/middle"});
+    put_le(entry, 24, 0x10000);               // MH_BINDS_TO_WEAK only
+    put_le(entry, fixups_command + 40, 0, 8); // no local export
+    entry.resize(3072);
+    write("entry", entry);
+
+    std::vector<std::string> host_probes;
+    const auto resolve = [](std::string_view symbol, void* context) -> std::uintptr_t
+    {
+        static_cast<std::vector<std::string>*>(context)->emplace_back(symbol);
+        return reinterpret_cast<std::uintptr_t>(context);
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, resolve, &host_probes}};
+    const auto bind = [&](std::size_t budget)
+    {
+        return GraphBinder::bind(root_ / "entry", root_, AbsoluteInstallNames::host_paths, hosts,
+                                 budget);
+    };
+
+    constexpr std::size_t winner_trie_bytes = 15; // the single _first export
+    const auto budget = entry.size() + winner_trie_bytes;
+    const auto bound = bind(budget);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 5U);
+    const auto* ordinary = bound->mappings()[2].host_base();
+    const auto* middle_base = bound->mappings()[1].host_base();
+    EXPECT_EQ(pointer_at(middle_base + 3 * page + 4),
+              reinterpret_cast<std::uintptr_t>(ordinary + weak_export + 257 + 255));
+    EXPECT_EQ(pointer_at(middle_base + 3 * page + 16),
+              reinterpret_cast<std::uintptr_t>(&host_probes));
+    EXPECT_EQ(host_probes, std::vector<std::string>{"_second"});
+    EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + weak_slot),
+              reinterpret_cast<std::uintptr_t>(bound->mappings()[4].host_base() + weak_export - 1));
+
+    const auto short_budget = bind(budget - 1);
+    ASSERT_FALSE(short_budget);
+    EXPECT_EQ(short_budget.error().code, ErrorCode::io);
+    EXPECT_NE(short_budget.error().message.find((root_ / "entry").string()), std::string::npos);
+    EXPECT_NE(short_budget.error().message.find("graph source size limit"), std::string::npos);
+}
+
+TEST_F(MachOGraph, WeakStreamsWithoutWritesReleaseTriesAfterTheirOrdinaryConsumers)
+{
+    using logic_compat::macho::AbsoluteInstallNames;
+    using logic_compat::macho::detail::GraphBinder;
+
+    auto middle = single_dependency_consumer();
+    graph_dependency_commands(middle, {"@loader_path/leaf"}, true);
+    constexpr std::size_t middle_trie_size = 29;
+    const auto exports = binding_provider(true);
+    std::copy_n(exports.begin() + graph_exports, middle_trie_size, middle.begin() + graph_exports);
+    write("middle", middle);
+
+    auto entry = single_dependency_consumer();
+    graph_dependency_commands(entry, {"@loader_path/middle"}, false);
+    entry.resize(3072);
+    write("entry", entry);
+    const auto budget = entry.size() + middle_trie_size;
+    const auto bind = [&](std::size_t limit)
+    {
+        return GraphBinder::bind(root_ / "entry", root_, AbsoluteInstallNames::host_paths, {},
+                                 limit);
+    };
+
+    for (const auto record :
+         {WeakRecord::done_only, WeakRecord::strong_marker, WeakRecord::declaration})
+    {
+        auto leaf = classic_weak_image(record);
+        SCOPED_TRACE(std::to_integer<unsigned>(leaf[weak_table]));
+        put_le(leaf, linkedit + 48, graph_exports - fixup_payload, 8); // unmapped leaf trie
+        write("leaf", leaf);
+
+        const auto short_budget = bind(budget - 1);
+        ASSERT_FALSE(short_budget);
+        EXPECT_EQ(short_budget.error().code, ErrorCode::io);
+        EXPECT_NE(short_budget.error().message.find((root_ / "entry").string()), std::string::npos);
+        EXPECT_NE(short_budget.error().message.find("graph source size limit"), std::string::npos);
+
+        const auto bound = bind(budget);
+        EXPECT_TRUE(bound) << bound.error().message;
+        if (bound)
+        {
+            ASSERT_EQ(bound->mappings().size(), 3U);
+            const auto* middle_base = bound->mappings()[1].host_base();
+            const auto* leaf_base = bound->mappings()[2].host_base();
+            EXPECT_EQ(pointer_at(middle_base + 3 * page + 4),
+                      reinterpret_cast<std::uintptr_t>(leaf_base + weak_export + 257 + 255));
+            EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + 3 * page + 4),
+                      reinterpret_cast<std::uintptr_t>(middle_base + weak_export + 257 + 255));
+        }
+    }
+}
+
+TEST_F(MachOGraph, WeakImportFlagOnAClassicUseStillRequiresACoalescedWinner)
+{
+    auto entry = classic_weak_image(WeakRecord::use, {"@loader_path/leaf"});
+    entry[weak_table] = std::byte{0x41};   // SET_SYMBOL with BIND_SYMBOL_FLAGS_WEAK_IMPORT
+    entry[weak_table + 12] = std::byte{0}; // zero addend, including on a miss
+    put_le(entry, fixups_command + 40, 0, 8);
+    write("entry", entry);
+    auto leaf = classic_weak_image(WeakRecord::declaration);
+    write("leaf", leaf);
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 2U);
+    EXPECT_EQ(pointer_at(bound->mappings()[0].host_base() + weak_slot),
+              reinterpret_cast<std::uintptr_t>(bound->mappings()[1].host_base() + weak_export));
+
+    leaf[graph_exports + 2] = std::byte{'x'};
+    write("leaf", leaf);
+    const auto missing = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::unresolved_symbol) << missing.error().message;
+    EXPECT_NE(missing.error().message.find("_first"), std::string::npos);
+}
+
+TEST_F(MachOGraph, RejectsWeakUseWithAbsentExportOrUnsupportedWinner)
+{
+    auto entry = classic_weak_image(WeakRecord::use);
+    entry[graph_exports + 2] = std::byte{'x'};
+    write("entry", entry);
+    const auto missing = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::unresolved_symbol) << missing.error().message;
+    EXPECT_NE(missing.error().message.find("_first"), std::string::npos) << missing.error().message;
+
+    write("entry", classic_weak_image(WeakRecord::use, {"@loader_path/strong"}));
+    auto strong = classic_weak_image(WeakRecord::strong_marker);
+    strong[first_export_flags] = std::byte{1}; // thread-local export
+    write("strong", strong);
+    const auto unsupported = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(unsupported);
+    EXPECT_EQ(unsupported.error().code, ErrorCode::unsupported_binding)
+        << unsupported.error().message;
+}
+
+TEST_F(MachOGraph, ChecksWeakUseAddendAgainstWinningSegment)
+{
+    write("entry", classic_weak_image(WeakRecord::use, {"@loader_path/strong"}));
+    auto strong = classic_weak_image(WeakRecord::strong_marker);
+    strong[first_export_flags + 1] =
+        std::byte{0x80}; // export exactly __DATA+0; -1 leaves the segment
+    write("strong", strong);
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding) << bound.error().message;
+    EXPECT_NE(bound.error().message.find("addend"), std::string::npos) << bound.error().message;
+}
+
+TEST_F(MachOGraph, ExplicitChainedWeakLookupDoesNotUseClassicCoalescing)
+{
+    auto entry = single_dependency_consumer();
+    graph_dependency_commands(entry, {"@loader_path/weak"}, false);
+    put_le(entry, fixup_payload + 80, 0xfd); // explicit BIND_SPECIAL_DYLIB_WEAK_LOOKUP
+    write("entry", entry);
+    write("weak", classic_weak_image(WeakRecord::declaration));
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding) << bound.error().message;
+}
+
+TEST(MachOBinding, DirectBindingAcceptsWeakDeclarationsAndStrongMarkersWithoutWrites)
+{
+    constexpr std::uintptr_t original = 0x12345678;
+    auto provider_bytes = binding_provider(false);
+    provider_bytes[graph_exports + 2] = std::byte{'x'}; // the provider does not export _first
+    for (const auto record : {WeakRecord::strong_marker, WeakRecord::declaration})
+    {
+        auto entry = classic_weak_image(record, {"b"});
+        SCOPED_TRACE(std::to_integer<unsigned>(entry[weak_table]));
+        put_le(entry, data_file_offset + 8, original, 8);
+        auto provider = logic_compat::macho::map_provider(provider_bytes);
+        ASSERT_TRUE(provider) << provider.error().message;
+        const auto bound = logic_compat::macho::bind_image(entry, std::move(*provider));
+        ASSERT_TRUE(bound) << bound.error().message;
+        EXPECT_EQ(pointer_at(bound->consumer().host_base() + weak_slot), original);
+    }
+}
+
+TEST(MachOBinding, DirectBindingRejectsGraphWideWeakUses)
+{
+    auto provider = logic_compat::macho::map_provider(binding_provider(true));
+    ASSERT_TRUE(provider) << provider.error().message;
+    const auto classic = logic_compat::macho::bind_image(classic_weak_image(WeakRecord::use, {"b"}),
+                                                         std::move(*provider));
+    ASSERT_FALSE(classic);
+
+    auto entry = single_dependency_consumer();
+    put_le(entry, fixup_payload + 80, 0xfd);
+    const auto chained = logic_compat::macho::bind_image(entry, std::move(*provider));
+    ASSERT_FALSE(chained);
+    EXPECT_EQ(chained.error().code, ErrorCode::unsupported_binding) << chained.error().message;
+}
 
 constexpr std::uint64_t far_slice_offset = (std::uint64_t{1} << 32) + page;
 
@@ -1390,6 +1715,52 @@ TEST_F(MachOGraph, SnapshotsOnlyExactStrongObjcDataBindsWithoutChangingTargets)
     std::memcpy(entry.data() + symbols, empty_class, sizeof(empty_class));
     write("class", symbol_provider(empty_class));
     check("__objc_data", 20, false, false, 0, 0);
+}
+
+TEST_F(MachOGraph, SnapshotsCoalescedObjcImportsWithTheirFinalProviderAndAddress)
+{
+    constexpr char symbol[] = "_OBJC_CLASS_$_Base";
+    auto provider = symbol_provider(symbol);
+    put_le(provider, 24, 0x8000); // MH_WEAK_DEFINES
+    write("provider", provider);
+
+    const auto write_use =
+        [&](const char* file, std::string_view dependency, std::string_view section)
+    {
+        auto bytes = classic_weak_image(WeakRecord::use, {dependency});
+        constexpr auto table = fixup_payload + 16;
+        std::memcpy(bytes.data() + table + 1, symbol, sizeof(symbol));
+        // Use the class address itself: pointer bind to __DATA+8 with the default zero addend.
+        constexpr std::array<std::uint8_t, 5> bind{0x51, 0x72, 8, 0x90, 0};
+        std::memcpy(bytes.data() + table + 1 + sizeof(symbol), bind.data(), bind.size());
+        put_le(bytes, fixups_command + 28, 1 + sizeof(symbol) + bind.size());
+        add_section(bytes, data, image_base + weak_slot, data_file_offset + 8, 8, section, 0);
+        put_le(bytes, text + 48, data_file_offset, 8);
+        write(file, bytes);
+    };
+    write_use("entry", "@loader_path/data", "__objc_classrefs");
+    write_use("data", "@loader_path/provider", "__objc_data");
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 3U);
+    const auto address =
+        reinterpret_cast<std::uintptr_t>(bound->mappings()[2].host_base() + weak_export);
+    const auto check = [&](const auto& record, std::size_t consumer)
+    {
+        EXPECT_EQ(record.image_index, consumer);
+        EXPECT_EQ(record.slot_offset, weak_slot);
+        EXPECT_EQ(record.class_name, "Base");
+        EXPECT_EQ(record.provider_index, 2U);
+        EXPECT_EQ(record.target, address);
+        EXPECT_EQ(pointer_at(bound->mappings()[consumer].host_base() + weak_slot), address);
+    };
+    ASSERT_EQ(bound->class_imports().size(), 1U);
+    check(bound->class_imports().front(), 0);
+    ASSERT_EQ(bound->objc_data_imports().size(), 1U);
+    check(bound->objc_data_imports().front(), 1);
+    EXPECT_EQ(bound->objc_data_imports().front().kind,
+              logic_compat::macho::ObjcDataBindKind::class_object);
 }
 
 TEST_F(MachOGraph, BindsBothLevelsByOrdinalWithAnAlreadyDiscoveredDependency)

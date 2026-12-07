@@ -37,6 +37,7 @@ struct DependencySources
     SourceAuthorities authorities;
     std::vector<DiscoveredSource> images;
     std::vector<std::size_t> staging_order;
+    bool has_weak_writes = false;
 };
 
 // A host-provided image has an unused digest at its graph index.

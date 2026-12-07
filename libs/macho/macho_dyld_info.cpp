@@ -27,6 +27,15 @@ constexpr std::size_t max_symbol_length = 4096;
 constexpr std::size_t max_name_bytes = 16 * 1024 * 1024;
 constexpr unsigned pointer_type = 1;
 constexpr unsigned weak_import_flag = 1;
+constexpr unsigned non_weak_definition_flag = 8;
+constexpr i32 weak_lookup_ordinal = -3;
+
+enum class BindStream
+{
+    regular,
+    lazy,
+    weak
+};
 
 class Cursor
 {
@@ -72,10 +81,11 @@ class Cursor
         for (unsigned shift = 0; !at_end() && shift < 70; shift += 7)
         {
             const auto next = byte();
-            if (shift < 64)
+            if (shift == 63 && next != 0 && next != 0x7f)
             {
-                value |= std::uint64_t{next & 0x7fU} << shift;
+                return std::nullopt;
             }
+            value |= std::uint64_t{next & 0x7fU} << shift;
             if ((next & 0x80) == 0)
             {
                 if ((next & 0x40) != 0 && shift + 7 < 64)
@@ -114,6 +124,7 @@ class Decoder
     }
 
     std::expected<ChainedFixups, ParseError> run();
+    bool has_weak_writes();
 
   private:
     using Failure = std::unexpected<ParseError>;
@@ -125,8 +136,9 @@ class Decoder
         std::size_t segment = 0;
         std::uint64_t offset = 0;
         std::optional<std::int32_t> ordinal;
-        std::optional<std::string> symbol;
-        bool weak = false;
+        std::string_view symbol;
+        bool weak_import = false;
+        bool coalesced = false;
         std::int64_t addend = 0;
         unsigned type = 0;
         std::optional<std::uint32_t> import_index;
@@ -143,9 +155,11 @@ class Decoder
                                                       std::uint64_t opcode_offset) const;
     Status add_rebase(bool has_segment, std::size_t segment, std::uint64_t offset,
                       std::uint64_t opcode_offset);
+    auto charge_name(std::string_view name, u64 opcode_offset) -> Status;
+    auto select_import(BindState& state, i64 addend, u64 opcode_offset) -> Status;
     Status add_bind(BindState& state, std::uint64_t opcode_offset);
     Status decode_rebases(const LinkEditData& data);
-    Status decode_binds(const LinkEditData& data, bool lazy);
+    auto decode_binds(const LinkEditData& data, BindStream stream) -> Status;
     Status reconcile();
 
     Bytes slice_;
@@ -155,7 +169,7 @@ class Decoder
     std::uint64_t guest_base_ = 0;
     std::size_t dependency_count_ = 0;
     std::size_t name_bytes_ = 0;
-    std::map<std::tuple<std::string, std::int32_t, bool, std::int64_t>, std::uint32_t> imports_;
+    std::map<std::tuple<std::string_view, i32, bool, i64, bool>, u32> imports_;
     ChainedFixups fixups_;
 };
 
@@ -273,6 +287,45 @@ Decoder::Status Decoder::add_rebase(bool has_segment, std::size_t segment, std::
     return {};
 }
 
+auto Decoder::charge_name(std::string_view name, u64 opcode_offset) -> Status
+{
+    if (fixups_.imports.size() + fixups_.strong_definition_markers.size() >= max_fixups)
+    {
+        return fail(ErrorCode::unsupported_fixups, opcode_offset,
+                    "decoded dyld-info symbol count exceeds limit");
+    }
+    if (name.size() > max_name_bytes - name_bytes_)
+    {
+        return fail(ErrorCode::unsupported_fixups, opcode_offset,
+                    "decoded dyld-info symbol names exceed size limit");
+    }
+    name_bytes_ += name.size();
+    return {};
+}
+
+auto Decoder::select_import(BindState& state, i64 addend, u64 opcode_offset) -> Status
+{
+    if (state.import_index)
+    {
+        return {};
+    }
+    const auto key =
+        std::tuple(state.symbol, *state.ordinal, state.weak_import, addend, state.coalesced);
+    const auto [entry, inserted] =
+        imports_.try_emplace(key, static_cast<u32>(fixups_.imports.size()));
+    if (inserted)
+    {
+        if (auto charged = charge_name(state.symbol, opcode_offset); !charged)
+        {
+            return charged;
+        }
+        fixups_.imports.push_back({std::string(state.symbol), *state.ordinal, state.weak_import,
+                                   addend, state.coalesced});
+    }
+    state.import_index = entry->second;
+    return {};
+}
+
 Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
 {
     const auto where = location(state.has_segment, state.segment, state.offset, opcode_offset);
@@ -280,7 +333,7 @@ Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
     {
         return std::unexpected(where.error());
     }
-    if (!state.symbol || !state.ordinal)
+    if (state.symbol.empty() || !state.ordinal)
     {
         return fail(ErrorCode::malformed, opcode_offset,
                     "dyld-info bind precedes its symbol or library ordinal");
@@ -290,22 +343,9 @@ Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
         return fail(ErrorCode::unsupported_fixups, opcode_offset,
                     "only pointer binds are supported");
     }
-    if (!state.import_index)
+    if (auto selected = select_import(state, state.addend, opcode_offset); !selected)
     {
-        const auto next = static_cast<std::uint32_t>(fixups_.imports.size());
-        const auto [entry, inserted] = imports_.try_emplace(
-            std::tuple(*state.symbol, *state.ordinal, state.weak, state.addend), next);
-        if (inserted)
-        {
-            if (state.symbol->size() > max_name_bytes - name_bytes_)
-            {
-                return fail(ErrorCode::unsupported_fixups, opcode_offset,
-                            "decoded dyld-info import names exceed size limit");
-            }
-            name_bytes_ += state.symbol->size();
-            fixups_.imports.push_back({*state.symbol, *state.ordinal, state.weak, state.addend});
-        }
-        state.import_index = entry->second;
+        return selected;
     }
     fixups_.binds.push_back({*where, *state.import_index, 0});
     return {};
@@ -412,19 +452,37 @@ Decoder::Status Decoder::decode_rebases(const LinkEditData& data)
     return {};
 }
 
-Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
+auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Status
 {
-    const auto bytes = table(data, lazy ? "lazy bind" : "bind");
+    const bool lazy = stream == BindStream::lazy;
+    BindState state;
+    state.coalesced = stream == BindStream::weak;
+    const char* table_name = lazy ? "lazy bind" : "bind";
+    if (state.coalesced)
+    {
+        table_name = "weak bind";
+        state.ordinal = weak_lookup_ordinal;
+    }
+    const auto bytes = table(data, table_name);
     if (!bytes)
     {
         return std::unexpected(bytes.error());
     }
     Cursor cursor(*bytes);
-    BindState state;
-    if (lazy)
+    if (stream != BindStream::regular)
     {
         state.type = pointer_type;
     }
+    bool pending_declaration = false;
+    u64 declaration_offset = 0;
+    const auto finish_declaration = [&]() -> Status
+    {
+        if (pending_declaration)
+        {
+            return select_import(state, 0, declaration_offset);
+        }
+        return {};
+    };
     while (!cursor.at_end())
     {
         const auto opcode_offset = data.file_offset + cursor.position();
@@ -441,7 +499,11 @@ Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
         }
         const auto set_ordinal = [&](std::int64_t ordinal) -> Status
         {
-            if (ordinal < -3 ||
+            if (state.coalesced)
+            {
+                return malformed("library ordinal is not valid in the weak bind table");
+            }
+            if (ordinal < weak_lookup_ordinal ||
                 (ordinal > 0 && static_cast<std::uint64_t>(ordinal) > dependency_count_))
             {
                 return malformed("dyld-info library ordinal is outside dependency list");
@@ -460,6 +522,10 @@ Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
                 }
                 state.offset += skip + pointer_size;
             }
+            if (count != 0)
+            {
+                pending_declaration = false;
+            }
             return {};
         };
         std::optional<std::uint64_t> first = 0;
@@ -470,7 +536,7 @@ Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
         case 0x00:
             if (!lazy)
             {
-                return {};
+                return finish_declaration();
             }
             break;
         case 0x10:
@@ -489,7 +555,9 @@ Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
             break;
         case 0x40:
         {
-            if ((immediate & ~weak_import_flag) != 0)
+            const unsigned allowed_flags =
+                state.coalesced ? weak_import_flag | non_weak_definition_flag : weak_import_flag;
+            if ((immediate & ~allowed_flags) != 0)
             {
                 return fail(ErrorCode::unsupported_fixups, opcode_offset,
                             "unsupported dyld-info symbol flags");
@@ -499,8 +567,26 @@ Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
             {
                 return malformed("dyld-info symbol is empty, unterminated or exceeds length limit");
             }
-            state.symbol = std::string(*name);
-            state.weak = (immediate & weak_import_flag) != 0;
+            if (auto previous = finish_declaration(); !previous)
+            {
+                return previous;
+            }
+            pending_declaration = false;
+            if ((immediate & non_weak_definition_flag) != 0)
+            {
+                if (auto charged = charge_name(*name, opcode_offset); !charged)
+                {
+                    return charged;
+                }
+                fixups_.strong_definition_markers.emplace_back(*name);
+            }
+            else if (state.coalesced)
+            {
+                declaration_offset = opcode_offset;
+                pending_declaration = true;
+            }
+            state.symbol = *name;
+            state.weak_import = (immediate & weak_import_flag) != 0;
             state.import_index.reset();
             break;
         }
@@ -562,7 +648,7 @@ Decoder::Status Decoder::decode_binds(const LinkEditData& data, bool lazy)
             return status;
         }
     }
-    return {};
+    return finish_declaration();
 }
 
 Decoder::Status Decoder::reconcile()
@@ -604,6 +690,12 @@ Decoder::Status Decoder::reconcile()
     return {};
 }
 
+bool Decoder::has_weak_writes()
+{
+    return prepare_layout() && decode_binds(image_.dyld_info->weak_bind, BindStream::weak) &&
+           !fixups_.binds.empty();
+}
+
 std::expected<ChainedFixups, ParseError> Decoder::run()
 {
     const auto& info = *image_.dyld_info;
@@ -611,14 +703,10 @@ std::expected<ChainedFixups, ParseError> Decoder::run()
     {
         return std::unexpected(std::move(layout.error()));
     }
-    if (info.weak_bind.size != 0)
-    {
-        return fail(ErrorCode::unsupported_fixups, info.weak_bind.file_offset,
-                    "weak-definition coalescing (dyld-info weak binds) is unsupported");
-    }
     auto status = decode_rebases(info.rebase);
-    status = status ? decode_binds(info.bind, false) : status;
-    status = status ? decode_binds(info.lazy_bind, true) : status;
+    status = status ? decode_binds(info.bind, BindStream::regular) : status;
+    status = status ? decode_binds(info.lazy_bind, BindStream::lazy) : status;
+    status = status ? decode_binds(info.weak_bind, BindStream::weak) : status;
     status = status ? reconcile() : status;
     if (!status)
     {
@@ -628,6 +716,12 @@ std::expected<ChainedFixups, ParseError> Decoder::run()
 }
 
 } // namespace
+
+bool has_classic_weak_writes(std::span<const std::byte> slice, const Inspection& image)
+{
+    return image.dyld_info && image.dyld_info->weak_bind.size != 0 &&
+           Decoder(slice, image).has_weak_writes();
+}
 
 std::expected<ChainedFixups, ParseError> decode_dyld_info(std::span<const std::byte> slice,
                                                           const Inspection& image)

@@ -12,6 +12,8 @@ struct ChainedImport
     std::int32_t library_ordinal;
     bool weak_import;
     std::int64_t addend;
+    // Selected by a classic weak-bind stream; an explicit ordinal -3 alone does not set this.
+    bool coalesced = false;
 };
 
 struct ChainedBind
@@ -33,6 +35,8 @@ struct ChainedFixups
     std::vector<ChainedImport> imports;
     std::vector<ChainedBind> binds;
     std::vector<ChainedRebase> rebases;
+    // Strong definitions advertised by classic weak-bind symbol markers.
+    std::vector<std::string> strong_definition_markers;
 };
 
 // Locations and untagged rebase targets are relative to the preferred __TEXT address.
@@ -44,9 +48,10 @@ struct ChainedFixups
 inspect_chained_fixups(const std::vector<std::byte>& bytes);
 
 // Also accepts LC_DYLD_INFO opcodes, normalized into the same records with zero
-// inline addends. Lazy binds are reported as ordinary binds and replace the
-// rebase of their slot. Images with weak-bind opcodes, non-pointer fixups or
-// fixups outside file-backed writable data are rejected.
+// inline addends. Lazy binds are reported as ordinary binds; classic weak binds
+// use ordinal -3. A weak declaration can have an import without any bind slots.
+// A bind replaces an exact rebase of its slot. Overlapping binds, non-pointer
+// fixups and writes outside file-backed writable data are rejected.
 [[nodiscard]] std::expected<ChainedFixups, ParseError>
 inspect_fixups(const std::vector<std::byte>& bytes);
 

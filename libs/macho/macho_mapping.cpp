@@ -17,6 +17,7 @@
 #include <cerrno>
 #include <cstring>
 #include <iterator>
+#include <limits>
 #include <list>
 #include <span>
 #include <system_error>
@@ -40,6 +41,8 @@ constexpr std::uint64_t max_image_span = 512 * 1024 * 1024;
 constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
 constexpr u64 max_graph_metadata_bytes = 128 * 1024 * 1024;
 constexpr usize max_graph_reexport_probes = 1'048'576;
+constexpr u32 mh_weak_defines = 0x8000;
+constexpr usize pending_weak_provider = std::numeric_limits<usize>::max();
 
 struct Region
 {
@@ -844,6 +847,7 @@ struct BindTarget
     u64 begin;
     u64 end;
     usize provider_index;
+    bool weak_definition = false;
 };
 
 class LegacyLookup
@@ -1106,8 +1110,194 @@ auto direct_target(const BindProvider& candidate, const std::string& name, u64 c
         return unsupported("export is outside accessible provider segments: " + name);
     }
     const auto begin = segment->virtual_address - provider.mapping.guest_base();
-    return BindTarget{provider.mapping.host_base(), symbol.value, begin,
-                      begin + segment->virtual_size, index};
+    return BindTarget{provider.mapping.host_base(),  symbol.value, begin,
+                      begin + segment->virtual_size, index,        symbol.weak_definition};
+}
+
+auto bound_pointer(const BindTarget& target, i64 addend, u8 inline_addend, const std::string& name,
+                   u64 consumer_offset) -> std::expected<uptr, ParseError>
+{
+    // Mapping spans are bounded, so the offsets and differences fit in int64_t.
+    const auto offset = static_cast<i64>(target.offset + inline_addend);
+    if (addend < static_cast<i64>(target.begin) - offset ||
+        addend >= static_cast<i64>(target.end) - offset)
+    {
+        return std::unexpected(ParseError{ErrorCode::unsupported_binding, consumer_offset,
+                                          "bind addend leaves provider segment: " + name});
+    }
+    return reinterpret_cast<uptr>(target.host_base + (offset + addend));
+}
+
+struct WeakImport
+{
+    std::string name;
+    i64 addend;
+    std::optional<BindTarget> winner;
+};
+
+struct WeakUses
+{
+    std::vector<WeakImport> imports;
+    std::vector<ChainedBind> slots;
+};
+
+// Keep just the names and locations with actual writes, not the active image or its opcode tables.
+auto collect_weak_uses(const ChainedFixups& fixups, u64& budget, u64 file_offset)
+    -> std::expected<WeakUses, ParseError>
+{
+    WeakUses result;
+    const auto weak_slot = [&](const ChainedBind& bind)
+    {
+        return fixups.imports[bind.import_index].coalesced;
+    };
+    const auto limit = [&]
+    {
+        return std::unexpected(ParseError{ErrorCode::dependency_limit, file_offset,
+                                          "graph weak binds exceed metadata limit"});
+    };
+    const auto unseen = static_cast<u32>(fixups.imports.size());
+    std::vector<u32> indices(fixups.imports.size(), unseen);
+    usize import_count = 0;
+    usize count = 0;
+    for (const auto& slot : fixups.binds)
+    {
+        if (!weak_slot(slot))
+        {
+            continue;
+        }
+        ++count;
+        if (indices[slot.import_index] == unseen)
+        {
+            indices[slot.import_index] = 0;
+            ++import_count;
+        }
+    }
+    if (count * sizeof(ChainedBind) + import_count * sizeof(WeakImport) > budget)
+    {
+        return limit();
+    }
+    result.slots.reserve(count);
+    result.imports.reserve(import_count);
+    const auto storage = result.slots.capacity() * sizeof(ChainedBind) +
+                         result.imports.capacity() * sizeof(WeakImport);
+    if (storage > budget)
+    {
+        return limit();
+    }
+    budget -= storage;
+    for (usize i = 0; i < indices.size(); ++i)
+    {
+        if (indices[i] != unseen)
+        {
+            const auto& import = fixups.imports[i];
+            indices[i] = static_cast<u32>(result.imports.size());
+            auto& saved = result.imports.emplace_back(import.symbol, import.addend, std::nullopt);
+            const auto bytes = saved.name.capacity() + 1;
+            if (bytes > budget)
+            {
+                return limit();
+            }
+            budget -= bytes;
+        }
+    }
+    for (const auto& slot : fixups.binds)
+    {
+        if (weak_slot(slot))
+        {
+            result.slots.push_back({slot.location, indices[slot.import_index], slot.inline_addend});
+        }
+    }
+    return result;
+}
+
+auto weak_provider_order(const DependencyGraph& graph, std::span<const Inspection> inspections)
+    -> std::vector<usize>
+{
+    std::vector<usize> order{0};
+    std::vector<bool> registered(graph.images.size()), expanded(graph.images.size());
+    registered[0] = true;
+    const auto expand = [&](auto& self, usize index) -> void
+    {
+        if (expanded[index])
+        {
+            return;
+        }
+        expanded[index] = true;
+        // dyld loads all direct dependencies before asking each to load its children.
+        const auto& edges = graph.images[index].dependencies;
+        for (const auto& edge : edges)
+        {
+            if (edge.image_index && !registered[*edge.image_index])
+            {
+                registered[*edge.image_index] = true;
+                order.push_back(*edge.image_index);
+            }
+        }
+        for (const auto& edge : edges)
+        {
+            if (edge.image_index)
+            {
+                self(self, *edge.image_index);
+            }
+        }
+    };
+    expand(expand, 0);
+    std::erase_if(order,
+                  [&](usize index)
+                  {
+                      return (inspections[index].flags & mh_weak_defines) == 0;
+                  });
+    return order;
+}
+
+auto apply_weak_uses(WeakUses& uses, const MappedImage& mapping, std::span<const usize> order,
+                     std::span<const BindProvider> providers, u64 file_offset, LegacyLookup& legacy,
+                     usize& probes) -> std::expected<void, ParseError>
+{
+    for (auto& import : uses.imports)
+    {
+        for (const auto index : order)
+        {
+            if (!probes)
+            {
+                return std::unexpected(ParseError{ErrorCode::dependency_limit, file_offset,
+                                                  "graph weak lookup limit exceeded"});
+            }
+            --probes;
+            auto target =
+                direct_target(providers[index], import.name, file_offset, &legacy, probes);
+            if (!target)
+            {
+                return std::unexpected(std::move(target.error()));
+            }
+            if (*target && (!import.winner || !(**target).weak_definition))
+            {
+                import.winner = *target;
+                if (!import.winner->weak_definition)
+                {
+                    break;
+                }
+            }
+        }
+        if (!import.winner)
+        {
+            return std::unexpected(ParseError{ErrorCode::unresolved_symbol, file_offset,
+                                              "missing coalesced definition " + import.name});
+        }
+    }
+    for (const auto& slot : uses.slots)
+    {
+        const auto& import = uses.imports[slot.import_index];
+        auto value = bound_pointer(*import.winner, import.addend, slot.inline_addend, import.name,
+                                   file_offset);
+        if (!value)
+        {
+            return std::unexpected(std::move(value.error()));
+        }
+        // Classic pointer destinations were validated as file-backed, writable and non-executable.
+        std::memcpy(mapping.host_base() + slot.location, &*value, sizeof(*value));
+    }
+    return {};
 }
 
 std::expected<std::vector<ResolvedBind>, ParseError>
@@ -1127,6 +1317,11 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
     targets.reserve(fixups.imports.size());
     for (const auto& import : fixups.imports)
     {
+        if (import.coalesced)
+        {
+            targets.push_back(std::nullopt);
+            continue;
+        }
         if (import.library_ordinal <= 0 ||
             static_cast<std::size_t>(import.library_ordinal) > ordinals.size())
         {
@@ -1188,6 +1383,12 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
     {
         const auto& target = targets[bind.import_index];
         const auto& import = fixups.imports[bind.import_index];
+        if (import.coalesced)
+        {
+            // The graph will fill this writable slot once the executable is mapped.
+            binds.push_back({bind.location, 0, pending_weak_provider});
+            continue;
+        }
         if (!target)
         {
             if (import.addend != 0 || bind.inline_addend != 0)
@@ -1197,16 +1398,13 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
             binds.push_back({bind.location, 0, 0});
             continue;
         }
-        // Mapping spans are bounded, so the offsets and differences fit in int64_t.
-        const auto offset = static_cast<std::int64_t>(target->offset + bind.inline_addend);
-        if (import.addend < static_cast<std::int64_t>(target->begin) - offset ||
-            import.addend >= static_cast<std::int64_t>(target->end) - offset)
+        auto address = bound_pointer(*target, import.addend, bind.inline_addend, import.symbol,
+                                     consumer_offset);
+        if (!address)
         {
-            return unsupported("bind addend leaves provider segment: " + import.symbol);
+            return std::unexpected(std::move(address.error()));
         }
-        const auto* address = target->host_base + (offset + import.addend);
-        binds.push_back(
-            {bind.location, reinterpret_cast<std::uintptr_t>(address), target->provider_index});
+        binds.push_back({bind.location, *address, target->provider_index});
     }
     return binds;
 }
@@ -1253,6 +1451,14 @@ std::expected<BoundImage, ParseError> bind_image(const std::vector<std::byte>& b
     if (!fixups)
     {
         return std::unexpected(std::move(fixups.error()));
+    }
+    if (std::ranges::any_of(fixups->binds,
+                            [&](const ChainedBind& slot)
+                            {
+                                return fixups->imports[slot.import_index].coalesced;
+                            }))
+    {
+        return unsupported("classic weak binds require graph-wide binding");
     }
     const BindProvider direct{
         {0}, 0, ProviderView{provider.mapping_, provider.inspection_, provider.trie_, 0}};
@@ -1629,6 +1835,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     std::vector<Inspection> inspections(graph->images.size());
     std::vector<RetainedExportTrie> export_data(graph->images.size());
+    std::vector<WeakUses> weak_uses(graph->images.size());
     auto providers = plan_providers(*graph, sources.staging_order);
     std::vector<BoundGraph::HostExports> host_exports(graph->images.size());
     InitializerPlan initializers;
@@ -1696,6 +1903,10 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         {
             return with_path(std::move(fixups.error()));
         }
+        if (sources.has_weak_writes && (image.flags & mh_weak_defines) != 0)
+        {
+            providers[index].last_use = sources.staging_order.size();
+        }
         std::vector<std::optional<usize>> ordinals;
         ordinals.reserve(node.dependencies.size());
         for (const auto& edge : node.dependencies)
@@ -1707,6 +1918,15 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         if (!binds)
         {
             return with_path(std::move(binds.error()));
+        }
+        if (sources.has_weak_writes && image.dyld_info && image.dyld_info->weak_bind.size != 0)
+        {
+            auto uses = collect_weak_uses(*fixups, remaining_metadata, image.slice_offset);
+            if (!uses)
+            {
+                return with_path(std::move(uses.error()));
+            }
+            weak_uses[index] = std::move(*uses);
         }
         for (usize other = 0; other < providers.size(); ++other)
         {
@@ -1820,6 +2040,49 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         inspections[index] = std::move(source->inspection);
         providers[index].view.emplace(*staged[index], inspections[index], retained.view(),
                                       node.dependencies.size(), nullptr, nullptr, tables);
+    }
+    if (sources.has_weak_writes)
+    {
+        legacy.set_budget(remaining_source);
+        const auto order = weak_provider_order(*graph, inspections);
+        for (const auto index : sources.staging_order)
+        {
+            auto status =
+                apply_weak_uses(weak_uses[index], *staged[index], order, providers,
+                                inspections[index].slice_offset, legacy, remaining_reexport_probes);
+            if (!status)
+            {
+                auto error = std::move(status.error());
+                error.message = graph->images[index].path.string() + ": " + error.message;
+                return std::unexpected(std::move(error));
+            }
+        }
+        const auto finish_objc_imports = [&](auto& records)
+        {
+            for (auto& record : records)
+            {
+                if (record.provider_index != pending_weak_provider)
+                {
+                    continue;
+                }
+                const auto& uses = weak_uses[record.image_index];
+                const auto slot = std::ranges::lower_bound(uses.slots, record.slot_offset, {},
+                                                           &ChainedBind::location);
+                if (slot == uses.slots.end() || slot->location != record.slot_offset)
+                {
+                    return false;
+                }
+                const auto& target = *uses.imports[slot->import_index].winner;
+                record.provider_index = target.provider_index;
+                record.target = reinterpret_cast<uptr>(target.host_base + target.offset);
+            }
+            return true;
+        };
+        if (!finish_objc_imports(class_imports) || !finish_objc_imports(objc_data_imports))
+        {
+            return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
+                                              "missing weak bind for Objective-C import"});
+        }
     }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());

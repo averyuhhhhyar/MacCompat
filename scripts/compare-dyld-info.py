@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compare `macho-inspect --fixups` with LLVM's reading of an Intel image's
-LC_DYLD_INFO rebase, bind and lazy-bind tables.
+LC_DYLD_INFO rebase, bind, lazy-bind and weak-bind tables.
 
 Usage: compare-dyld-info.py MACHO_INSPECT LLVM_OBJDUMP IMAGE
 
 llvm-nm is taken from the same directory and version suffix as llvm-objdump.
 llvm-objdump prints no rebase targets, so only rebase locations are compared.
 Its lazy-bind table prints no flags; llvm-nm supplies the weak-import state.
+For classic weak binds LLVM reports the slot, symbol and addend, but not the
+weak-import bit. Strong-definition markers have names only and do not write slots.
 """
 import os
 import re
@@ -19,19 +21,35 @@ def run(*command):
     return subprocess.run(command, capture_output=True, text=True, check=True).stdout
 
 
+def record_bind(binds, location, binding, path):
+    if location in binds:
+        sys.exit(f"{path}: duplicate bind at 0x{location:x}: {binds[location]} and {binding}")
+    binds[location] = binding
+
+
 def decoded(inspect, path):
     result = subprocess.run([inspect, "--fixups", path], capture_output=True, text=True)
     if result.returncode:
         sys.exit(f"{path}: macho-inspect failed: {result.stderr.strip()}")
-    rebases, binds = set(), {}
+    rebases, binds, markers = set(), {}, []
     for line in result.stdout.splitlines():
         if match := re.match(r"\s+rebase 0x([0-9a-f]+) -> ", line):
             rebases.add(int(match[1], 16))
-        elif match := re.match(
-            r"\s+bind 0x([0-9a-f]+) ordinal -?\d+ (weak )?(\S+) addend (-?\d+)", line
+        elif match := re.fullmatch(
+            r"\s+(bind|weak-bind) 0x([0-9a-f]+) ordinal (-?\d+) (weak )?(.+) addend (-?\d+)",
+            line,
         ):
-            binds[int(match[1], 16)] = (match[3], int(match[4]), bool(match[2]))
-    return rebases, binds
+            kind, address, ordinal, weak, symbol, addend = match.groups()
+            if kind == "weak-bind":
+                if ordinal != "-3":
+                    sys.exit(f"{path}: classic weak bind at 0x{address} has ordinal {ordinal}")
+                binding = (kind, symbol, int(addend))
+            else:
+                binding = (kind, symbol, int(addend), bool(weak))
+            record_bind(binds, int(address, 16), binding, path)
+        elif match := re.fullmatch(r"\s+strong definition (.+)", line):
+            markers.append(match[1])
+    return rebases, binds, sorted(markers)
 
 
 def reference(objdump, path):
@@ -44,12 +62,17 @@ def reference(objdump, path):
         for line in run(nm, "--arch=x86_64", "-m", "-u", path).splitlines()
         if "(undefined) weak external" in line
     }
-    tables = run(objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", path)
+    tables = run(
+        objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
+    )
     table = None
-    rebases, binds = set(), {}
+    rebases, binds, markers = set(), {}, []
     for line in tables.splitlines():
-        if line.endswith("table:"):
+        if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
             table = line.split()[0].lower()
+            continue
+        if table == "weak" and (marker := re.fullmatch(r"\s+strong\s+(.+)", line)):
+            markers.append(marker[1])
             continue
         fields = line.split()
         if len(fields) < 4 or not fields[2].startswith("0x"):
@@ -60,33 +83,46 @@ def reference(objdump, path):
         elif table == "bind":
             # segment section address type addend dylib symbol [(weak_import)]
             weak = fields[-1] == "(weak_import)"
-            binds[location] = (fields[-2] if weak else fields[-1], int(fields[4]), weak)
+            symbol = fields[-2] if weak else fields[-1]
+            record_bind(binds, location, ("bind", symbol, int(fields[4]), weak), path)
         elif table == "lazy":
             # segment section address dylib symbol
-            binds[location] = (fields[-1], 0, fields[-1] in weak_undefined)
-    return rebases, binds
+            symbol = fields[-1]
+            record_bind(binds, location, ("bind", symbol, 0, symbol in weak_undefined), path)
+        elif table == "weak":
+            # segment section address type addend symbol
+            if fields[3] != "pointer":
+                sys.exit(f"{path}: unsupported LLVM weak bind type {fields[3]} at {fields[2]}")
+            symbol = line.split(maxsplit=5)[5]
+            record_bind(binds, location, ("weak-bind", symbol, int(fields[4])), path)
+    return rebases, binds, sorted(markers)
 
 
 def main():
     if len(sys.argv) != 4:
         sys.exit(__doc__)
     inspect, objdump, path = sys.argv[1:]
-    rebases, binds = decoded(inspect, path)
-    expected_rebases, expected_binds = reference(objdump, path)
-    # MacCompat reports a lazy pointer as a bind, not as the rebase to its stub helper.
-    lazy = expected_rebases & expected_binds.keys()
-    matches = rebases == expected_rebases - lazy and binds == expected_binds
+    rebases, binds, markers = decoded(inspect, path)
+    expected_rebases, expected_binds, expected_markers = reference(objdump, path)
+    # A pointer bind replaces only the rebase at the exact same image-relative address.
+    replaced = expected_rebases & expected_binds.keys()
+    remaining_rebases = expected_rebases - replaced
+    matches = rebases == remaining_rebases and binds == expected_binds and markers == expected_markers
+    weak_count = sum(binding[0] == "weak-bind" for binding in binds.values())
     print(
-        f"{path}: {len(rebases)} rebases (+{len(lazy)} lazy pointers) vs "
-        f"{len(expected_rebases)}, {len(binds)} binds vs {len(expected_binds)}: "
+        f"{path}: {len(rebases)} rebases (+{len(replaced)} replaced) vs {len(expected_rebases)}, "
+        f"{len(binds)} binds (including {weak_count} classic weak) vs {len(expected_binds)}, "
+        f"{len(markers)} strong markers vs {len(expected_markers)}: "
         f"{'MATCH' if matches else 'MISMATCH'}"
     )
     if not matches:
-        for location in sorted(rebases ^ (expected_rebases - lazy))[:8]:
+        for location in sorted(rebases ^ remaining_rebases)[:8]:
             print(f"  rebase 0x{location:x} is in only one reading")
         for location in sorted(binds.keys() | expected_binds.keys()):
             if binds.get(location) != expected_binds.get(location):
                 print(f"  bind 0x{location:x}: {binds.get(location)} vs {expected_binds.get(location)}")
+        if markers != expected_markers:
+            print(f"  strong markers: {markers} vs {expected_markers}")
     sys.exit(0 if matches else 1)
 
 

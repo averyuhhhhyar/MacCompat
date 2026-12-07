@@ -2,6 +2,7 @@
 #include <logic_compat/macho/dependencies.hpp>
 
 #include "macho_dependencies_internal.hpp"
+#include "macho_dyld_info_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -118,6 +119,10 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
     if (sources)
     {
         sources->images.push_back({digest, image.slice_size});
+        if (!sources->has_weak_writes)
+        {
+            sources->has_weak_writes = detail::has_classic_weak_writes(source->slice.view(), image);
+        }
     }
     return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
                       image.file_type == "executable"};

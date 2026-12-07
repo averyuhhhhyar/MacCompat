@@ -57,10 +57,15 @@ bool print_fixups(const std::string& path)
     for (const auto& bind : fixups->binds)
     {
         const auto& import = fixups->imports[bind.import_index];
-        std::cout << "  bind 0x" << bind.location << std::dec << " ordinal "
-                  << import.library_ordinal << (import.weak_import ? " weak " : " ")
-                  << import.symbol << " addend " << import.addend + bind.inline_addend << '\n'
+        std::cout << (import.coalesced ? "  weak-bind 0x" : "  bind 0x") << bind.location
+                  << std::dec << " ordinal " << import.library_ordinal
+                  << (import.weak_import ? " weak " : " ") << import.symbol << " addend "
+                  << import.addend + bind.inline_addend << '\n'
                   << std::hex;
+    }
+    for (const auto& name : fixups->strong_definition_markers)
+    {
+        std::cout << "  strong definition " << name << '\n';
     }
     std::cout << std::dec;
     return true;

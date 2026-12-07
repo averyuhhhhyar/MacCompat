@@ -2,8 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Compares the decoded LC_DYLD_INFO fixups of freshly linked -no_fixup_chains
 # images with LLVM's independent reading of the same tables: a three-dylib
-# graph with data pointers across images, a C executable with lazy stubs, and
-# the Objective-C and AppKit programs with their metadata.
+# graph with data pointers across images, classic weak definitions, a C executable
+# with lazy stubs, and the Objective-C and AppKit programs with their metadata.
 set -eu
 inspector=$1
 stub_writer=$2
@@ -35,6 +35,41 @@ link -dylib -install_name @rpath/graph_middle.dylib -o "$images/graph_middle.dyl
     "$scratch/middle.o" "$images/graph_tail.dylib"
 link -dylib -install_name @rpath/graph_root.dylib -o "$images/graph_root.dylib" \
     "$scratch/root.o" "$images/graph_tail.dylib" "$images/graph_middle.dylib"
+
+compile -x c -c - -o "$scratch/weak.o" <<'C'
+__attribute__((weak)) char replaceable[8] = {1};
+char *local_pointer = replaceable + 3;
+char **ordinary_rebase = &local_pointer;
+C
+weak=$images/weak.dylib
+link -dylib -install_name @rpath/weak.dylib -o "$weak" "$scratch/weak.o"
+compile -x c -c - -o "$scratch/override.o" <<'C'
+char replaceable[8] = {2};
+C
+link -dylib -install_name @rpath/override.dylib -o "$images/override.dylib" \
+    "$scratch/override.o" "$weak"
+"$objdump" --macho --weak-bind "$weak" | grep -E 'pointer +3 +_replaceable$'
+"$objdump" --macho --weak-bind "$images/override.dylib" | grep -E '^ +strong +_replaceable$'
+
+# A direct import gets both an ordinary and a weak pointer bind in the same slot.
+compile -x c -c - -o "$scratch/direct.o" <<'C'
+extern char replaceable[];
+char *external_pointer = replaceable + 3;
+C
+direct=$scratch/direct.dylib
+link -dylib -install_name @rpath/direct.dylib -o "$direct" "$scratch/direct.o" "$weak"
+"$objdump" --macho --bind --weak-bind "$direct" >"$scratch/direct-tables"
+awk '
+    /^Bind table:/ { table = "ordinary" }
+    /^Weak bind table:/ { table = "weak" }
+    $4 == "pointer" && $5 == 3 && $NF == "_replaceable" { slot[table] = $3 }
+    END { exit !(slot["ordinary"] != "" && slot["ordinary"] == slot["weak"]) }
+' "$scratch/direct-tables"
+if "$inspector" --fixups "$direct" >"$scratch/direct-log" 2>&1; then
+    echo 'unexpectedly accepted overlapping ordinary and weak binds' >&2
+    exit 1
+fi
+grep -F 'duplicate or overlapping dyld-info fixups' "$scratch/direct-log"
 
 for source in dep app; do
     compile -c "$fixtures/macho_launch_$source.c" -o "$scratch/launch_$source.o"
