@@ -13,7 +13,7 @@ targets: [ x86_64-macos ]
 install-name: '/usr/lib/libVmFixture.dylib'
 exports:
   - targets: [ x86_64-macos ]
-    symbols: [ _observe_pages, _observe_teardown ]
+    symbols: [ _observe_pages, _observe_teardown, _place_next_page ]
 ...
 STUB
 for mode in plain observed; do

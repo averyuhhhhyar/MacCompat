@@ -178,7 +178,24 @@ void* GuestMappings::map(void* address, usize length, i32 protection, i32 flags,
     else
     {
         const auto start = reinterpret_cast<uptr>(result);
-        ranges.front() = {start, start + size};
+        auto& joined = ranges.front();
+        joined = {start, start + size};
+        // Protection and release span contiguous owned pages, regardless of their mmap origin.
+        ranges.remove_if(
+            [&](const Range& range)
+            {
+                if (range.end == joined.begin)
+                {
+                    joined.begin = range.begin;
+                    return true;
+                }
+                if (range.begin == joined.end)
+                {
+                    joined.end = range.end;
+                    return true;
+                }
+                return false;
+            });
     }
     return result;
 }

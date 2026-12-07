@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -17,6 +18,27 @@ constexpr usize page = 4096;
 void* leftover = nullptr;
 void* borrowed = nullptr;
 void* host_page = MAP_FAILED;
+int placement_errno = 0;
+thread_local void* next_page = nullptr;
+
+void place_next_page(void* address)
+{
+    next_page = address;
+}
+
+extern "C" void* __real_mmap(void*, size_t, int, int, int, off_t);
+extern "C" void* __wrap_mmap(void* address, size_t length, int prot, int flags, int fd,
+                             off_t offset)
+{
+    // Make the guest's next anonymous allocation land between two live owned fragments.
+    if (next_page && !address && length == page && flags == (MAP_PRIVATE | MAP_ANONYMOUS))
+    {
+        address = next_page;
+        next_page = nullptr;
+        flags |= MAP_FIXED_NOREPLACE;
+    }
+    return __real_mmap(address, length, prot, flags, fd, offset);
+}
 
 void* observe_teardown(void* allocation, void* section)
 {
@@ -25,6 +47,7 @@ void* observe_teardown(void* allocation, void* section)
     auto* hint = static_cast<char*>(allocation) + page;
     host_page = ::mmap(hint, page, PROT_READ | PROT_WRITE,
                        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    placement_errno = host_page == MAP_FAILED ? errno : 0;
     if (host_page != MAP_FAILED)
     {
         *static_cast<char*>(host_page) = 31;
@@ -76,6 +99,7 @@ TEST(DarwinVm, ModelAndLaunchTeardown)
     const auto system = runtime::host_images();
     std::vector<macho::HostImage> hosts(system.begin(), system.end());
     const std::array hooks{macho::host_function("_observe_pages", &observe_pages),
+                           macho::host_function("_place_next_page", &place_next_page),
                            macho::host_function("_observe_teardown", &observe_teardown)};
     hosts.push_back({"/usr/lib/libVmFixture.dylib", hooks});
     const auto graph = macho::bind_graph(path, std::filesystem::path(path).parent_path(),
@@ -95,6 +119,7 @@ TEST(DarwinVm, ModelAndLaunchTeardown)
         const auto result = runtime::run_main(*graph, run ? 2 : 1, arguments);
         std::array<int, 16> writable;
         writable.fill(3);
+        EXPECT_NE(host_page, MAP_FAILED) << "middle page placement errno: " << placement_errno;
         if (host_page != MAP_FAILED)
         {
             EXPECT_EQ(host_page, static_cast<char*>(leftover) + page);

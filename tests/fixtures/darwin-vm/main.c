@@ -30,6 +30,7 @@ _Alignas(page) static unsigned char ordinary[page];
 #ifdef OBSERVE
 extern int observe_pages(void*, const int*, int);
 extern void* observe_teardown(void*, void*);
+extern void place_next_page(void*);
 #endif
 
 static unsigned int next(unsigned int* state)
@@ -155,6 +156,15 @@ int main(int argc, char** argv)
     for (int i = 0; i < 16; ++i)
         readonly[i] = 1;
     CHECK(observe_pages(backtrace, readonly, 16));
+    unsigned char* adjacent = mmap(0, 3 * page, rw, private_anon, -1, 0);
+    CHECK(adjacent != FAILED && munmap(adjacent + page, page) == 0);
+    CHECK(mprotect(adjacent, 3 * page, 1) == -1 && *__error() == 12);
+    place_next_page(adjacent + page);
+    CHECK(mmap(0, page, 0, private_anon, -1, 0) == adjacent + page);
+    CHECK(mprotect(adjacent, 3 * page, 1) == 0 && observe_pages(adjacent, readonly, 3));
+    CHECK(munmap(adjacent, 3 * page) == 0);
+    const int gone[] = {hole, hole, hole};
+    CHECK(observe_pages(adjacent, gone, 3));
     // Leave a split allocation for launch teardown, including on guest failure.
     unsigned char* pending = mmap(0, 3 * page, rw, private_anon, -1, 0);
     CHECK(pending != FAILED && munmap(pending + page, page) == 0);
