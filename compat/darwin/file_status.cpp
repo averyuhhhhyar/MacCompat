@@ -99,19 +99,31 @@ auto finish_status(i32 saved_errno, i32 error) noexcept -> i32
 auto query_path(const char* path, i32 flags, void* output) noexcept -> i32
 {
     const i32 saved_errno = errno;
-    // Snapshot Darwin MAXPATHLEN once, including the NUL, without dereferencing guest memory.
+    // Darwin MAXPATHLEN includes the NUL. Do not fault in the next guest page after it.
     char name[1024];
-    iovec local{name, sizeof(name)}, remote{const_cast<char*>(path), sizeof(name)};
-    const auto length = ::process_vm_readv(::getpid(), &local, 1, &remote, 1, 0);
-    if (length < 0)
+    const auto page_size = static_cast<usize>(::getpagesize());
+    usize copied = 0;
+    while (copied < sizeof(name))
     {
-        return finish_status(saved_errno, errno);
+        const auto address = reinterpret_cast<uptr>(path) + copied;
+        const auto chunk = std::min(page_size - address % page_size, sizeof(name) - copied);
+        iovec local{name + copied, chunk}, remote{reinterpret_cast<void*>(address), chunk};
+        const auto length = ::process_vm_readv(::getpid(), &local, 1, &remote, 1, 0);
+        if (length < 0)
+        {
+            return finish_status(saved_errno, errno);
+        }
+        if (std::memchr(local.iov_base, '\0', static_cast<usize>(length)))
+        {
+            return finish_status(saved_errno, query_status(AT_FDCWD, name, flags, output));
+        }
+        if (static_cast<usize>(length) != chunk)
+        {
+            return finish_status(saved_errno, EFAULT);
+        }
+        copied += chunk;
     }
-    if (!std::memchr(name, '\0', static_cast<usize>(length)))
-    {
-        return finish_status(saved_errno, length == sizeof(name) ? ENAMETOOLONG : EFAULT);
-    }
-    return finish_status(saved_errno, query_status(AT_FDCWD, name, flags, output));
+    return finish_status(saved_errno, ENAMETOOLONG);
 }
 } // namespace
 

@@ -8,11 +8,14 @@
 #include <cerrno>
 #include <cstring>
 #include <limits>
+#include <memory>
 #include <utility>
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 namespace
 {
@@ -196,5 +199,33 @@ TEST(FileStatus, HostAndGuestErrnoAndLiveBirthTime)
     EXPECT_EQ(failure, -1);
     EXPECT_EQ(failure_errno, ERANGE);
     EXPECT_EQ(*logic_compat_darwin_error(), 9);
+}
+
+TEST(FileStatus, ReadsTheNextPathPageOnlyWhenNeeded)
+{
+    const auto page = static_cast<usize>(getpagesize());
+    char* const start = static_cast<char*>(
+        mmap(nullptr, 2 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    ASSERT_NE(start, MAP_FAILED);
+    const auto unmap = [page](char* base)
+    {
+        munmap(base, 2 * page);
+    };
+    const std::unique_ptr<char, decltype(unmap)> mapping(start, unmap);
+    constexpr char path[] = "/dev/null";
+    char* const boundary = start + page;
+    ASSERT_EQ(mprotect(boundary, page, PROT_READ), 0);
+    Record record{};
+    std::memcpy(boundary - sizeof(path), path, sizeof(path));
+    unsigned char resident = 0;
+    ASSERT_EQ(mincore(boundary, page, &resident), 0);
+    ASSERT_EQ(resident & 1, 0);
+    ASSERT_EQ(file_status(boundary - sizeof(path), record.data()), 0);
+    ASSERT_EQ(mincore(boundary, page, &resident), 0);
+    EXPECT_EQ(resident & 1, 0);
+
+    ASSERT_EQ(mprotect(boundary, page, PROT_READ | PROT_WRITE), 0);
+    std::memcpy(boundary - 1, path, sizeof(path));
+    EXPECT_EQ(link_status(boundary - 1, record.data()), 0);
 }
 } // namespace
