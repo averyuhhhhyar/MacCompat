@@ -99,6 +99,12 @@ int main(void)
   projected = [scaled convertRect: [fixed frame] toView: root];
   PASS(projected.size.width >= 19.999 && projected.size.height >= 11.999,
        "mixed axes at a tiny scale do not collapse the solver dimensions");
+  [scaled setBoundsSize: NSMakeSize(2e11, 12)];
+  [scaled setFrameRotation: 3e-8];
+  [window layoutIfNeeded];
+  projected = [scaled convertRect: [fixed frame] toView: root];
+  PASS(projected.size.width >= 19.999 && projected.size.height >= 11.999,
+       "mixing into the smaller axis of a nonuniform transform preserves the solver dimensions");
   END_SET("mixed mask and constrained tab page geometry")
   return 0;
 }

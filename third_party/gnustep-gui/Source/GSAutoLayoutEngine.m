@@ -26,6 +26,7 @@
 #import "GSFastEnumeration.h"
 #import "NSAutoresizingMaskLayoutConstraint.h"
 #import "NSViewPrivate.h"
+#include <float.h>
 #include <math.h>
 
 enum
@@ -442,8 +443,11 @@ BOOL GSAutoLayoutEngineExists = NO;
   NSSize y = [fromWindow transformSize: [toWindow transformSize: NSMakeSize(0, 1)]];
   // These equations name content-space X and Y. Do not apply local-axis
   // scales to them when the transform mixes the two axes.
-  if (fabs(x.height) > 1e-9 * fabs(x.width) ||
-      fabs(y.width) > 1e-9 * fabs(y.height) || x.width == 0 || y.height == 0)
+  CGFloat smallerAxis = MIN(fabs(x.width), fabs(y.height));
+  CGFloat epsilon = sizeof(CGFloat) == sizeof(double) ? DBL_EPSILON : FLT_EPSILON;
+  CGFloat roundoff = smallerAxis * (8 * epsilon);
+  if (!isfinite(x.width) || !isfinite(y.height) || smallerAxis == 0 ||
+      !(fabs(x.height) <= roundoff && fabs(y.width) <= roundoff))
     return constant;
   BOOL fixedSize = [constraint secondItem] == nil &&
     (axis == GSLayoutAttributeWidth || axis == GSLayoutAttributeHeight);
