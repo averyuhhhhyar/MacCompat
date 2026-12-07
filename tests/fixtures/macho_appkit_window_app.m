@@ -144,6 +144,71 @@ extern NSString* NSHomeDirectory(void);
 - (BOOL)isRendering;
 @end
 
+#ifndef MACCOMPAT_FROM_NIB
+typedef struct
+{
+    unsigned long location, length;
+} NSRange;
+
+@interface NSTextView : NSView
+- (void)setString:(NSString*)string;
+- (CGRect)firstRectForCharacterRange:(NSRange)range;
+@end
+
+@interface NSCell : NSObject
+- (NSTextView*)setUpFieldEditorAttributes:(NSTextView*)editor;
+@end
+
+@interface NSTextField : NSView
+@property long alignment;
+- (NSCell*)cell;
+@end
+
+@interface AlignmentField : NSTextField
+@property(nonatomic) long receivedAlignment;
+@end
+
+@implementation AlignmentField
+- (void)setAlignment:(long)value
+{
+    self.receivedAlignment = value;
+    [super setAlignment:value];
+}
+
+- (long)alignment
+{
+    return 10 + [super alignment];
+}
+@end
+
+static void check_text_field_alignment(CGRect frame)
+{
+    AlignmentField* field = [[AlignmentField alloc] initWithFrame:frame];
+    double glyphX[3];
+    for (long value = 0; value <= 4; ++value)
+    {
+        field.alignment = value;
+        if (field.receivedAlignment != value || field.alignment != 10 + value)
+        {
+            exit(36);
+        }
+        if (value <= 2)
+        {
+            NSTextView* editor = [[NSTextView alloc] initWithFrame:frame];
+            editor = [[field cell] setUpFieldEditorAttributes:editor];
+            [editor setString:[NSString stringWithUTF8String:"5"]];
+            glyphX[value] = [editor firstRectForCharacterRange:(NSRange){0, 1}].origin.x;
+        }
+    }
+    // Intel NSTextAlignment: left=0, right=1, center=2. A round trip alone
+    // cannot detect a getter and setter that both use GNUstep's values.
+    if (!(glyphX[0] < glyphX[2] && glyphX[2] < glyphX[1]))
+    {
+        exit(37);
+    }
+}
+#endif
+
 @interface NSWindow : NSResponder
 - (instancetype)initWithContentRect:(CGRect)rect
                           styleMask:(unsigned long)style
@@ -459,6 +524,7 @@ static void add_click_overlay(ColorView* view)
 {
     (void)notification;
     const CGRect frame = {{0, 0}, {320, 200}};
+    check_text_field_alignment(frame);
     // Titled and closable, buffered.
     self.window = [[NSWindow alloc] initWithContentRect:frame styleMask:3 backing:2 defer:0];
     ColorView* view = [[ColorView alloc] initWithFrame:frame];

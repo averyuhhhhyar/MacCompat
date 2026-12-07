@@ -5,6 +5,9 @@
 // objects, so every guest reference to one is rewritten.
 #include "../darwin/runtime_internal.hpp"
 #include "exception_internal.hpp"
+#ifdef LOGIC_GNUSTEP_GUI
+#include "text_field_alignment.hpp"
+#endif
 
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 
@@ -61,6 +64,9 @@ struct Adapter
 {
     Adapter()
     {
+#ifdef LOGIC_GNUSTEP_GUI
+        gnu::prepare_text_field_alignment();
+#endif
         root = gnu::lookup_class("NSObject");
         pool = gnu::lookup_class("NSAutoreleasePool");
         if (!root || !pool)
@@ -426,15 +432,19 @@ extern "C"
     Imp logic_compat_objc_lookup_super(const detail::Super* super, GnuSel selector)
     {
         objc_super target{gnu(super->receiver), gnu(super->cls)};
-        return reinterpret_cast<Imp>(objc_msg_lookup_super(&target, selector));
+        auto resolved = objc_msg_lookup_super(&target, selector);
+#ifdef LOGIC_GNUSTEP_GUI
+        resolved = gnu::text_field_alignment_imp(target.receiver, selector, resolved);
+#endif
+        return reinterpret_cast<Imp>(resolved);
     }
 
     // The compiler names the class whose method is running, through a
     // rewritten __objc_superrefs slot.
     Imp logic_compat_objc_lookup_super2(const detail::Super* super, GnuSel selector)
     {
-        objc_super target{gnu(super->receiver), class_getSuperclass(gnu(super->cls))};
-        return reinterpret_cast<Imp>(objc_msg_lookup_super(&target, selector));
+        const detail::Super parent{super->receiver, handle(class_getSuperclass(gnu(super->cls)))};
+        return logic_compat_objc_lookup_super(&parent, selector);
     }
 }
 
