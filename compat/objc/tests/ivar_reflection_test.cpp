@@ -78,4 +78,39 @@ TEST(IvarReflection, UsesRegisteredOffsetsAndKeepsRealFieldsNamedLikePadding)
     }
 }
 
+TEST(IvarReflection, HidesOnlySyntheticPaddingWhenTheClassAlreadyDeclaresPadding)
+{
+    static darwin::ClassObject record{}, meta{};
+    record.superclass = darwin::nsobject_class();
+    static std::int32_t slot = static_cast<std::int32_t>(
+        class_getInstanceSize(reinterpret_cast<Class>(record.superclass)));
+    darwin::detail::StagedImage image;
+    auto& cls = image.classes.emplace_back();
+    cls.cls = &record;
+    cls.meta = &meta;
+    cls.name = "MCPaddedIvarReflectionProbe";
+    cls.ivars.push_back({&slot, 1, 1, "$padding", "c"});
+    cls.instance_size = slot + 8;
+    ASSERT_TRUE(darwin::detail::commit_image(image));
+
+    const auto canonical = darwin::lookup_class(cls.name);
+    const auto native = reinterpret_cast<Class>(canonical);
+    unsigned count = 0;
+    const IvarList all{class_copyIvarList(native, &count), std::free};
+    ASSERT_NE(all, nullptr);
+    ASSERT_EQ(count, 2U);
+    ASSERT_EQ(all[0], class_getInstanceVariable(native, "$padding"));
+    ASSERT_NE(all[1], nullptr);
+    EXPECT_STRNE(ivar_getName(all[1]), "$padding");
+    EXPECT_EQ(ivar_getOffset(all[1]), slot + 1);
+    const auto copy = guest_function<CopyList>("_class_copyIvarList");
+    ASSERT_NE(copy, nullptr);
+    const IvarList visible{copy(canonical, &count), std::free};
+    ASSERT_NE(visible, nullptr);
+    ASSERT_EQ(count, 1U);
+    EXPECT_EQ(visible[0], all[0]);
+    EXPECT_EQ(ivar_getOffset(visible[0]), slot);
+    EXPECT_EQ(visible[1], nullptr);
+}
+
 } // namespace
