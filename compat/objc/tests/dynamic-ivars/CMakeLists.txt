@@ -1,4 +1,11 @@
-if(NOT CMAKE_OBJCXX_COMPILER)
+if(CMAKE_OBJCXX_COMPILER)
+    execute_process(COMMAND ${CMAKE_OBJCXX_COMPILER} -x objective-c++ -fobjc-runtime=gnustep-2.0
+        -fobjc-arc -fsyntax-only /dev/null RESULT_VARIABLE arc_status ERROR_QUIET)
+    if(NOT arc_status STREQUAL "0")
+        message(FATAL_ERROR "objc-dynamic-ivar-tests needs GNUstep ARC. Select "
+            "-DCMAKE_OBJCXX_COMPILER=${LOGIC_OBJC_CLANGXX} for this build.")
+    endif()
+else()
     set(CMAKE_OBJCXX_COMPILER "${LOGIC_OBJC_CLANGXX}")
 endif()
 enable_language(OBJCXX)
