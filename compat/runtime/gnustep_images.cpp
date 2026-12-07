@@ -41,6 +41,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <limits>
 #include <optional>
 
@@ -171,6 +172,8 @@ void* darwin_bzero(void* destination, std::size_t length) noexcept
 void append_shared_c_library(std::vector<macho::HostSymbol>& system)
 {
     using Size = std::size_t;
+    static_assert(sizeof(wchar_t) == 4 && alignof(wchar_t) == 4 &&
+                  std::numeric_limits<wchar_t>::is_signed);
     system.insert(
         system.end(),
         {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
@@ -180,6 +183,8 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
          function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
          function("_strlen", static_cast<Size (*)(const char*)>(&std::strlen)),
+         function("_strnlen", static_cast<Size (*)(const char*, Size)>(&::strnlen)),
+         function("_wcslen", static_cast<Size (*)(const wchar_t*)>(&std::wcslen)),
          function("_strcmp", static_cast<int (*)(const char*, const char*)>(&std::strcmp)),
          function("_strncmp", static_cast<int (*)(const char*, const char*, Size)>(&std::strncmp)),
          function("_strchr", static_cast<char* (*)(char*, int)>(&std::strchr)),
@@ -187,6 +192,8 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
+         function("_strcat", static_cast<char* (*)(char*, const char*)>(&std::strcat)),
+         function("_strncat", static_cast<char* (*)(char*, const char*, Size)>(&std::strncat)),
          function("_strtol", &darwin::parse_long),
          function("_strtoll", &darwin::parse_long_long),
          function("_strtoul", &darwin::parse_unsigned_long),

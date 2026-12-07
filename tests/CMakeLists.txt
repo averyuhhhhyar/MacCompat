@@ -50,6 +50,12 @@ target_link_libraries(random-buffer-fixture-test PRIVATE logic_warnings logic_op
     MacCompat::runtime GTest::gtest_main)
 add_runtime_fixture(libsystem.random-buffer random-buffer/run.sh "$<TARGET_FILE:random-buffer-fixture-test>")
 
+add_executable(string-operations-fixture-test fixtures/string-operations/fixture_test.cpp)
+target_link_libraries(string-operations-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.string-operations string-operations/run.sh
+    "$<TARGET_FILE:string-operations-fixture-test>")
+
 add_executable(intel-tlv-fixture-test fixtures/intel-tlv/fixture_test.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(intel-tlv-fixture-test PRIVATE logic_warnings logic_options
