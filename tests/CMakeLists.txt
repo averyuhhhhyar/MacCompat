@@ -102,6 +102,7 @@ add_executable(pthread-identity-capability-probe fixtures/pthread-identity-capab
 target_link_libraries(pthread-identity-capability-probe PRIVATE logic_warnings logic_options)
 add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capability/run.sh
     "$<TARGET_FILE:pthread-identity-unavailable>" "$<TARGET_FILE:pthread-identity-capability-probe>")
+add_subdirectory(fixtures/swift-tsd)
 
 add_executable(libm-exports-test fixtures/libm/exports_test.cpp)
 target_link_libraries(libm-exports-test PRIVATE logic_warnings logic_options

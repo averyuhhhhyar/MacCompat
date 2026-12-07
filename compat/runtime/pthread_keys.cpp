@@ -48,6 +48,7 @@ constinit std::mutex keys_mutex;
 GuestThreadKeys* active = nullptr;
 constexpr int darwin_einval = 22;
 constexpr int darwin_eagain = 35;
+constexpr int darwin_enotsup = 45;
 constexpr int darwin_enomem = 12;
 
 // Synthetic task names: a fresh index and generation byte 3 (Darwin lock owner tag).
@@ -218,10 +219,34 @@ GuestThreadKeys::~GuestThreadKeys()
     active = nullptr;
 }
 
-bool GuestThreadKeys::allocated(u64 key) noexcept
+bool GuestThreadKeys::usable(u64 key) noexcept
 {
-    return active && key >= first_key && key - first_key < active->keys_.size() &&
-           active->keys_[key - first_key].allocated;
+    return active && (key == swift_runtime_key ||
+                      (key >= first_key && key - first_key < active->keys_.size() &&
+                       active->keys_[key - first_key].allocated));
+}
+
+auto GuestThreadKeys::Pthread::value(u64 key) noexcept -> const void*&
+{
+    return key == swift_runtime_key ? reserved_tsd[swift_runtime_key - 4] : values[key - first_key];
+}
+
+int GuestThreadKeys::init_reserved(int key, KeyDestructor destructor) noexcept
+{
+    const std::scoped_lock lock(keys_mutex);
+    if (!active || key < 10 || key >= static_cast<int>(first_key))
+    {
+        return darwin_einval;
+    }
+    if (key != swift_runtime_key)
+    {
+        return darwin_enotsup;
+    }
+    if (!active->swift_slot_.allocated)
+    {
+        active->swift_slot_ = {true, destructor};
+    }
+    return 0;
 }
 
 int GuestThreadKeys::create(u64* key, KeyDestructor destructor) noexcept
@@ -245,7 +270,7 @@ int GuestThreadKeys::create(u64* key, KeyDestructor destructor) noexcept
 int GuestThreadKeys::remove(u64 key) noexcept
 {
     const std::scoped_lock lock(keys_mutex);
-    if (!allocated(key))
+    if (key < first_key || !usable(key))
     {
         return darwin_einval;
     }
@@ -261,37 +286,41 @@ int GuestThreadKeys::remove(u64 key) noexcept
 void* GuestThreadKeys::get(u64 key) noexcept
 {
     const std::scoped_lock lock(keys_mutex);
-    if (!allocated(key))
+    if (!usable(key))
     {
         return nullptr;
     }
     const auto found = active->threads_.find(current_name);
-    return found == active->threads_.end()
-               ? nullptr
-               : const_cast<void*>(found->second.pthread.values[key - first_key]);
+    return found == active->threads_.end() ? nullptr
+                                           : const_cast<void*>(found->second.pthread.value(key));
 }
 
 int GuestThreadKeys::set(u64 key, const void* value) noexcept
 {
     const std::scoped_lock lock(keys_mutex);
-    if (!allocated(key))
+    if (!usable(key))
     {
         return darwin_einval;
     }
-    if (!value)
+    if (value)
     {
-        if (const auto found = active->threads_.find(current_name); found != active->threads_.end())
+        const auto thread = active->ensure_current(Registration::keys);
+        if (!thread)
         {
-            found->second.pthread.values[key - first_key] = nullptr;
+            return thread.error();
         }
-        return 0;
+        (*thread)->value(key) = value;
     }
-    const auto thread = active->ensure_current(Registration::keys);
-    if (!thread)
+    else if (const auto found = active->threads_.find(current_name);
+             found != active->threads_.end())
     {
-        return thread.error();
+        found->second.pthread.value(key) = nullptr;
     }
-    (*thread)->values[key - first_key] = value;
+    if (key == swift_runtime_key)
+    {
+        // Even a first set to null claims the private slot with no destructor.
+        active->swift_slot_.allocated = true;
+    }
     return 0;
 }
 
@@ -617,14 +646,13 @@ void GuestThreadKeys::drain_values() noexcept
     {
         return;
     }
-    auto& values = found->second.pthread.values;
+    auto& thread = found->second.pthread;
     for (int pass = 0; pass < 4; ++pass)
     {
         bool called = false;
-        for (usize i = 0; i < values.size(); ++i)
+        const auto drain = [&](const void*& slot, KeyDestructor destructor)
         {
-            auto* value = std::exchange(values[i], nullptr);
-            auto destructor = scope.keys_[i].destructor;
+            auto* value = std::exchange(slot, nullptr);
             if (value && destructor)
             {
                 called = true;
@@ -632,7 +660,13 @@ void GuestThreadKeys::drain_values() noexcept
                 destructor(const_cast<void*>(value));
                 lock.lock();
             }
+        };
+        for (usize i = 0; i < thread.values.size(); ++i)
+        {
+            drain(thread.values[i], scope.keys_[i].destructor);
         }
+        // Modern Darwin visits static keys after dynamic keys on every pass.
+        drain(thread.value(swift_runtime_key), scope.swift_slot_.destructor);
         if (!called)
         {
             break;
@@ -661,6 +695,7 @@ void GuestThreadKeys::thread_exit() noexcept
     // The published name stays valid until the host thread itself is exiting.
     found->second.keys_armed = false;
     found->second.pthread.values.fill(nullptr);
+    found->second.pthread.value(swift_runtime_key) = nullptr;
 }
 
 } // namespace logic_compat::runtime
