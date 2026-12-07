@@ -201,6 +201,12 @@ auto logic_compat_darwin_write(i32 descriptor, const void* buffer, usize length)
     return io_syscall(SYS_write, descriptor, buffer, length);
 }
 
+auto logic_compat::darwin::read_descriptor(i32 descriptor, void* buffer, usize length) noexcept
+    -> i64
+{
+    return io_syscall(SYS_read, descriptor, buffer, length);
+}
+
 auto logic_compat::darwin::close_descriptor(i32 descriptor) noexcept -> i32
 {
     // Linux can release the descriptor before reporting an error.

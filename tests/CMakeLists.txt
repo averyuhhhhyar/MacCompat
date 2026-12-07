@@ -77,6 +77,7 @@ set_tests_properties(libsystem.pthread-key PROPERTIES LABELS "integration" TIMEO
     ENVIRONMENT "${gnustep_test_environment}")
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
 add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(launch.reexport-cycle reexport-cycle/run.sh)
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")

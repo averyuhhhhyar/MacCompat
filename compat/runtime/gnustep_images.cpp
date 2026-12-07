@@ -4,6 +4,7 @@
 #include "host_images_internal.hpp"
 #include "pthread_keys.hpp"
 
+#include <logic_compat/apple_archive/image.hpp>
 #include <logic_compat/application_services/image.hpp>
 #include <logic_compat/coredata/descriptors.h>
 #include <logic_compat/corefoundation/cf_bundle.h>
@@ -559,6 +560,7 @@ struct Tables
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
+            apple_archive::image(),
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security::image(),
             service_management::image(),
