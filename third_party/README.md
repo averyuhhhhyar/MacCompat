@@ -63,6 +63,15 @@ Ubuntu `libssl-dev` `3.5.5-1ubuntu3.8` amd64 (package SHA-256
 based on [OpenSSL 3.5.5](https://github.com/openssl/openssl/tree/67b5686b4419b4cb8caa502711c41815f5279751),
 Apache-2.0. No OpenSSL sources, binaries or local patches are included.
 
+### Optional system SQLite
+
+With SQLite 3 development files installed, the GNUstep runtime supplies selected
+fixed-signature C functions for a guest missing `/usr/lib/libsqlite3.dylib`.
+The SQL engine, allocations and VFS are the host library's. Tested with Ubuntu
+`libsqlite3-0` `3.46.1-9ubuntu0.5` amd64, based on [SQLite 3.46.1](https://sqlite.org/src/info/c9c2ab54ba1f5f46360f1b4f35d849cd3f080e6fc2b6c60e91b16c63f69a1e33)
+([public domain](https://sqlite.org/copyright.html)). No SQLite source, binary or
+local patch is bundled. A file-backed guest image still takes precedence.
+
 **libdispatch import:** unpacked from the pinned Swift corelibs archive.
 The `.gitignore` change allows the archive's `config/config.h` to be
 tracked. `CMakeLists.txt` accepts an external Blocks runtime; MacCompat

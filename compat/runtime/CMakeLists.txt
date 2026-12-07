@@ -12,6 +12,10 @@ target_link_libraries(logic_runtime
         MacCompat::gameplaykit MacCompat::item_provider MacCompat::itunes_library
         MacCompat::libutil MacCompat::logging MacCompat::objc MacCompat::objc_host
         MacCompat::os_log MacCompat::security MacCompat::service_management MacCompat::swiftui)
+if(SQLite3_FOUND)
+    target_compile_definitions(logic_runtime PRIVATE LOGIC_HOST_SQLITE3)
+    target_link_libraries(logic_runtime PRIVATE SQLite::SQLite3)
+endif()
 if(LOGIC_GNUSTEP_GUI)
     target_compile_definitions(logic_runtime PRIVATE LOGIC_GNUSTEP_GUI)
     target_link_libraries(logic_runtime PRIVATE MacCompat::appkit logic_gnustep_gui)
