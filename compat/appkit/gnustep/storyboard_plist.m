@@ -382,14 +382,31 @@ bool logic_compat_valid_storyboard_archive(NSDictionary* archive)
         if ([descriptor[@"$classname"] isEqual:@"NSNibOutletConnector"])
         {
             NSNumber* source = uid(object[@"NSSource"], objects.count);
-            id label = member(objects, object[@"NSLabel"]);
-            if (!source || ![label isKindOfClass:[NSString class]] ||
-                !member(objects, object[@"NSDestination"]) ||
-                [outlets containsObject:@[ source, label ]])
+            id source_key = source;
+            id source_record = member(objects, object[@"NSSource"]);
+            if (![source_record isKindOfClass:[NSDictionary class]])
             {
                 return false;
             }
-            [outlets addObject:@[ source, label ]];
+            id source_class = member(objects, source_record[@"$class"]);
+            if ([source_class isKindOfClass:[NSDictionary class]] &&
+                [source_class[@"$classname"] isEqual:@"NSNibExternalObjectPlaceholder"])
+            {
+                source_key =
+                    member(objects, source_record[@"NSExternalObjectPlaceholderIdentifier"]);
+                if (![source_key isKindOfClass:[NSString class]])
+                {
+                    return false;
+                }
+            }
+            id label = member(objects, object[@"NSLabel"]);
+            if (![label isKindOfClass:[NSString class]] ||
+                !member(objects, object[@"NSDestination"]) ||
+                [outlets containsObject:@[ source_key, label ]])
+            {
+                return false;
+            }
+            [outlets addObject:@[ source_key, label ]];
         }
         if (object[@"NSSubviews"])
         {

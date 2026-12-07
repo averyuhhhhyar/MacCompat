@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdio>
 #include <fcntl.h>
 #include <linux/openat2.h>
@@ -262,8 +263,18 @@ auto bundle_info(const std::filesystem::path& canonical_executable)
     const open_how how{.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
                        .mode = 0,
                        .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS};
-    const int fd =
+    int fd =
         static_cast<int>(::syscall(SYS_openat2, root, "Contents/Info.plist", &how, sizeof(how)));
+    if (fd < 0 && errno == ENOSYS)
+    {
+        const int directory =
+            ::openat(root, "Contents", O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        if (directory >= 0)
+        {
+            fd = ::openat(directory, "Info.plist", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+            ::close(directory);
+        }
+    }
     ::close(root);
     if (fd < 0)
     {

@@ -101,6 +101,10 @@ def create(directory, mode):
     view.outlet(owner, "missing" if mode == "outlet" else "sample", child)
     if mode == "double-outlet":
         view.outlet(owner, "sample", child)
+    if mode == "aliased-outlet":
+        alias = view.object("NSNibExternalObjectPlaceholder",
+                            NSExternalObjectPlaceholderIdentifier=view.add("upstream"))
+        view.outlet(alias, "sample", root)
     view.write(directory / "Content.nib")
 
 

@@ -249,18 +249,49 @@ static NSDictionary* dictionary(NSData* data)
 - (void)_setStoryboard:(NSStoryboard*)board;
 @end
 
-@interface NSStoryboard (LogicCompatMain)
-+ (void)_setMainStoryboard:(NSStoryboard*)board;
+static char main_storyboard_key;
+
+@implementation NSStoryboard (LogicCompatMain)
++ (void)load
+{
+    method_exchangeImplementations(
+        class_getClassMethod(self, @selector(mainStoryboard)),
+        class_getClassMethod(self, @selector(logicCompatMainStoryboard)));
+}
++ (NSStoryboard*)logicCompatMainStoryboard
+{
+    NSStoryboard* board = objc_getAssociatedObject([NSStoryboard class], &main_storyboard_key);
+    return board ? board : [self logicCompatMainStoryboard];
+}
 @end
 
-@interface NSViewController (LogicCompatViewOwner)
-+ (NSViewController*)_viewControllerForView:(NSView*)view;
-@end
+static char content_controller_key;
 
 @implementation NSWindow (LogicCompatStoryboardContent)
++ (void)load
+{
+    method_exchangeImplementations(
+        class_getInstanceMethod(self, @selector(setContentView:)),
+        class_getInstanceMethod(self, @selector(logicCompatSetContentView:)));
+}
+- (void)logicCompatSetContentView:(NSView*)view
+{
+    if (objc_getAssociatedObject(self, &content_controller_key))
+    {
+        objc_setAssociatedObject(self, &content_controller_key, nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [self logicCompatSetContentView:view];
+}
 - (NSViewController*)contentViewController
 {
-    return [NSViewController _viewControllerForView:self.contentView];
+    return objc_getAssociatedObject(self, &content_controller_key);
+}
+- (void)logicCompatInstallStoryboardController:(NSViewController*)controller
+{
+    objc_setAssociatedObject(self, &content_controller_key, controller,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [self logicCompatSetContentView:[controller view]];
 }
 @end
 
@@ -317,7 +348,7 @@ static NSDictionary* dictionary(NSData* data)
     NSViewController* controller = [[self values] firstObject];
     require([controller isKindOfClass:[NSViewController class]] && [controller isViewLoaded],
             @"storyboard content controller has no view");
-    [window setContentView:[controller view]];
+    [window logicCompatInstallStoryboardController:controller];
 }
 @end
 
@@ -429,6 +460,8 @@ bool logic_compat_appkit_load_storyboard(const char* bundle, const char* name, v
     @autoreleasepool
     {
         NSMapTable* previous_identifiers = [NSMapTable strongToStrongObjectsMapTable];
+        id previous_board = [[objc_getAssociatedObject([NSStoryboard class], &main_storyboard_key)
+            retain] autorelease];
         @try
         {
             NSString* resource = [NSString stringWithUTF8String:name];
@@ -455,6 +488,10 @@ bool logic_compat_appkit_load_storyboard(const char* bundle, const char* name, v
                     @"missing or ambiguous storyboard entry scene");
             LogicCompiledStoryboard* board = [[[LogicCompiledStoryboard alloc] init] autorelease];
             board.sceneObjects = [NSMutableArray array];
+            // GNUstep's private setter only installs the first board and cannot roll back a failed
+            // load.
+            objc_setAssociatedObject([NSStoryboard class], &main_storyboard_key, board,
+                                     OBJC_ASSOCIATION_RETAIN);
             NSDictionary* externals = @{@"NSStoryboardPlaceholder" : board};
             LogicStoryboardCoder* menu_coder = open_scene(directory, scenes[menu], externals);
             NSIBObjectData* menu_data = container(menu_coder, previous_identifiers);
@@ -478,11 +515,12 @@ bool logic_compat_appkit_load_storyboard(const char* bundle, const char* name, v
                     @"initial storyboard window has no connected content view");
             [board.sceneObjects addObject:window.viewController];
             [board.sceneController showWindow:nil];
-            [NSStoryboard _setMainStoryboard:board];
             return true;
         }
         @catch (NSException* exception)
         {
+            objc_setAssociatedObject([NSStoryboard class], &main_storyboard_key, previous_board,
+                                     OBJC_ASSOCIATION_RETAIN);
             // GNUstep's NSView retains its identifier but doesn't release it in dealloc.
             for (NSView* view in previous_identifiers)
             {

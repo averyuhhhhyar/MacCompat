@@ -6,8 +6,13 @@ __attribute__((objc_root_class))
 }
 @end
 
+@interface NSStoryboard : NSObject
++ (NSStoryboard*)mainStoryboard;
+@end
+
 @interface NSWindow : NSObject
 - (id)contentView;
+- (void)setContentView:(id)view;
 - (id)contentViewController;
 - (signed char)isVisible;
 @end
@@ -32,6 +37,7 @@ extern void exit(int status) __attribute__((noreturn));
 
 static NSView* connected;
 static NSView* loaded;
+static NSStoryboard* loading_board;
 static unsigned did_load;
 static unsigned did_appear;
 
@@ -45,8 +51,9 @@ static unsigned did_appear;
 - (void)viewDidLoad
 {
     [super viewDidLoad];
+    loading_board = [NSStoryboard mainStoryboard];
     loaded = [self view];
-    if (!connected || [connected superview] != loaded ||
+    if (!loading_board || !connected || [connected superview] != loaded ||
         ![[connected identifier] isEqualToString:@"nested-content"] || ++did_load != 1)
     {
         exit(11);
@@ -68,11 +75,19 @@ static unsigned did_appear;
 - (void)applicationDidFinishLaunching:(id)notification
 {
     (void)notification;
-    exit(did_load == 1 && did_appear == 1 && [[loaded window] isVisible] ? 0 : 12);
+    NSWindow* window = [loaded window];
+    if (did_load != 1 || did_appear != 1 || ![window isVisible] ||
+        [NSStoryboard mainStoryboard] != loading_board)
+    {
+        exit(12);
+    }
+    [window setContentView:loaded];
+    exit([window contentView] == loaded && ![window contentViewController] ? 0 : 13);
 }
 @end
 
 int main(int argc, const char** argv)
 {
-    return NSApplicationMain(argc, argv);
+    int status = NSApplicationMain(argc, argv);
+    return status && [NSStoryboard mainStoryboard] ? 14 : status;
 }
