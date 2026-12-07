@@ -73,10 +73,13 @@ export, otherwise the first weak one. Direct dependencies are registered in
 load-command order before their children. A symbol marker creates no write.
 See the [defect ledger](../../../DEFECTS.md) for unsupported overlaps and ordinals.
 
-Both signed-integer Swift guests still exit 1 before `LC_MAIN`. With the
-three pinned dylibs above, the first failure is now an ordinary libc++abi
-import: `missing strong import __DefaultRuneLocale from host image /usr/lib/libSystem.B.dylib`.
-Neither guest has returned a string length.
+After weak coalescing was added, both signed-integer Swift guests stopped at
+the ordinary libc++abi import `__DefaultRuneLocale`. The [locale fixture](../run_rune_locale_fixture.sh)
+now reads all 3,208 bytes of that object from libSystem in each fixup format;
+run `ctest --test-dir "$BUILD" -R '^libsystem\.rune-locale$' -V` to reproduce.
+Both original Swift guests now exit 1 before `LC_MAIN` at
+`libc++abi.dylib: missing strong import ___stderrp from host image /usr/lib/libSystem.B.dylib`.
+Neither has returned a string length.
 
 ## Runtime layout
 

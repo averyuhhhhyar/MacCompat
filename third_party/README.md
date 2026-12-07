@@ -200,6 +200,19 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
 
 ## Adapted Darling source
 
+* [`darling-libc/default_rune_locale.inc`](darling-libc/default_rune_locale.inc) supplies
+  the Intel libSystem data export `__DefaultRuneLocale`. It adapts only the first
+  initializer in Darling Libc's [`locale/FreeBSD/table.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/locale/FreeBSD/table.c#L46-L249).
+  Darling CI revision `4e7da7330ff7192b940cebb001f46dfec4c7c1e0` pins that Libc
+  revision; the project's Darling revision `57ba2a9be62e15e241233c1b78aac842edc3ea5c`
+  pins Libc `c0cd6950468ffbc0b29ef37322badee49da61054` with the identical source
+  file (SHA-256 `4f5a005cdd7617f02895f7e83af1ead1d63d52788d4aaa4fe67e86f9338ac33e`).
+  The excerpt uses C++ field names, spells out the eight magic bytes, evaluates the
+  Darwin classification masks, retains both case tables and explicitly initializes
+  the empty tail. `compat/darwin` declares the x86_64 layout independently. No Darwin
+  headers, conversion routines or extended locale object are needed by the build.
+  The source retains the Regents' three-clause BSD notice (clauses 1, 2 and 4).
+  Include [`darling-libc/NOTICE`](darling-libc/NOTICE) with binary distributions.
 * [`QuartzCore/CAShapeLayer.m`](https://github.com/darlinghq/darling-cocotron/blob/fea5f3222081461c7af4520ec1304a4f7a5ccf88/QuartzCore/CAShapeLayer.m),
   Darling Cocotron commit `fea5f3222081461c7af4520ec1304a4f7a5ccf88`: GPL-3.0-or-later,
   copyright Lubos Dolezel (2019). The copy-on-assignment path and retained color

@@ -11,6 +11,7 @@
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
 #include <logic_compat/darwin/process.hpp>
+#include <logic_compat/darwin/rune_locale.hpp>
 #include <logic_compat/dispatch/dispatch_bridge.h>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
@@ -390,6 +391,9 @@ struct Tables
         system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
         system.push_back(function("___assert_rtn", &logic_compat_darwin_assert_rtn));
+        system.push_back({"__DefaultRuneLocale",
+                          reinterpret_cast<uptr>(&darwin::default_rune_locale),
+                          sizeof(darwin::default_rune_locale)});
         system.push_back({"___stack_chk_guard",
                           reinterpret_cast<std::uintptr_t>(stack_guard.data()),
                           sizeof(stack_guard)});

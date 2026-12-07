@@ -1,6 +1,8 @@
-add_library(logic_darwin assert.cpp io.cpp math.cpp process.cpp statfs.cpp)
+add_library(logic_darwin assert.cpp io.cpp math.cpp process.cpp rune_locale.cpp statfs.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
-target_include_directories(logic_darwin PUBLIC include)
+target_include_directories(logic_darwin
+    PUBLIC include
+    PRIVATE "${PROJECT_SOURCE_DIR}/third_party/darling-libc")
 target_link_libraries(logic_darwin PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options)
 
 if(BUILD_TESTING)
