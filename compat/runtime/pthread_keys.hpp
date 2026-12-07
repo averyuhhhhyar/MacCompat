@@ -24,6 +24,7 @@ class GuestThreadKeys
     GuestThreadKeys& operator=(const GuestThreadKeys&) = delete;
 
     static int create(u64* key, KeyDestructor destructor) noexcept;
+    static int init_reserved(int key, KeyDestructor destructor) noexcept;
     static int remove(u64 key) noexcept;
     static void* get(u64 key) noexcept;
     static int set(u64 key, const void* value) noexcept;
@@ -35,7 +36,7 @@ class GuestThreadKeys
   private:
     static void thread_exit() noexcept;
     static void drain_values() noexcept;
-    static bool allocated(u64 key) noexcept;
+    static bool usable(u64 key) noexcept;
 
     struct Slot
     {
@@ -43,7 +44,9 @@ class GuestThreadKeys
         KeyDestructor destructor = nullptr;
     };
     static constexpr u64 first_key = 256;
+    static constexpr int swift_runtime_key = 100;
     std::array<Slot, 512> keys_{};
+    Slot swift_slot_{};
 
     // Intel LP64: darling-libpthread a19a89d, _pthread_types.h, types_internal.h and
     // tsd_private.h. The rest of the guest pthread is opaque.
@@ -62,10 +65,12 @@ class GuestThreadKeys
         std::array<std::byte, 8192 - (224 + 768 * sizeof(void*))> opaque{};
 
         void validate_signature() const noexcept;
+        auto value(u64 key) noexcept -> const void*&;
     };
     static_assert(sizeof(long) == 8 && sizeof(void*) == 8 && sizeof(Pthread) == 8192);
     static_assert(offsetof(Pthread, signature) == 0 && offsetof(Pthread, cleanup_stack) == 8);
     static_assert(offsetof(Pthread, self) == 224 && offsetof(Pthread, name) == 248);
+    static_assert(offsetof(Pthread, reserved_tsd) == 224 + 4 * sizeof(void*));
     static_assert(offsetof(Pthread, values) == 224 + first_key * sizeof(void*));
     enum class LivenessCheck
     {

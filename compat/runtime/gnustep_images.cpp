@@ -425,6 +425,7 @@ struct Tables
             function("_pthread_from_mach_thread_np", &GuestThreadKeys::from_mach_thread));
         system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
         system.push_back(function("_pthread_key_create", &GuestThreadKeys::create));
+        system.push_back(function("_pthread_key_init_np", &GuestThreadKeys::init_reserved));
         system.push_back(function("_pthread_key_delete", &GuestThreadKeys::remove));
         system.push_back(function("_pthread_getspecific", &GuestThreadKeys::get));
         system.push_back(function("_pthread_setspecific", &GuestThreadKeys::set));

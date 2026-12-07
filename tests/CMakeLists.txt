@@ -76,6 +76,8 @@ add_test(NAME libsystem.pthread-key
 set_tests_properties(libsystem.pthread-key PROPERTIES LABELS "integration" TIMEOUT 60
     ENVIRONMENT "${gnustep_test_environment}")
 
+add_subdirectory(fixtures/swift-tsd)
+
 add_executable(libm-exports-test fixtures/libm/exports_test.cpp)
 target_link_libraries(libm-exports-test PRIVATE logic_warnings logic_options
     MacCompat::runtime GTest::gtest_main)
