@@ -33,6 +33,13 @@ typedef union
     unsigned long long words[2];
 } Extended;
 
+// The host reads the j, z and t modifiers as these types.
+_Static_assert(_Generic((__INTMAX_TYPE__)0, long: 1, default: 0) &&
+                   _Generic((__UINTMAX_TYPE__)0, unsigned long: 1, default: 0) &&
+                   _Generic((__SIZE_TYPE__)0, unsigned long: 1, default: 0) &&
+                   _Generic((__PTRDIFF_TYPE__)0, long: 1, default: 0),
+               "Intel Darwin length-modifier types");
+
 static int matches(int count, const char* text, const char* expected)
 {
     int length = 0;
@@ -145,6 +152,14 @@ static int bounded(void)
     {
         return __LINE__;
     }
+    // Each length modifier with the Darwin type it names; most are passed on the stack.
+    if (!matches(snprintf(buffer, sizeof(buffer), "%ld %lld %jd %zd %td|%lu %llu %ju %zu %tx", -1L,
+                          -2LL, (__INTMAX_TYPE__)-3, (long)-4, (__PTRDIFF_TYPE__)-5, 1UL, 2ULL,
+                          (__UINTMAX_TYPE__)3, (__SIZE_TYPE__)4, (__PTRDIFF_TYPE__)14),
+                 buffer, "-1 -2 -3 -4 -5|1 2 3 4 e"))
+    {
+        return __LINE__;
+    }
     buffer[5] = buffer[6] = '#';
     if (snprintf(buffer, 6, "%d-%s", 123, "truncated") != 13 || !matches(5, buffer, "123-t") ||
         buffer[6] != '#' || snprintf((char*)0, 0, "%d-%s", 123, "truncated") != 13 ||
@@ -188,16 +203,19 @@ static int bounded(void)
 static int allocated(void)
 {
     char* name = 0;
-    if (!matches(asprintf(&name, "$SwiftEmergencyPlaceholderClassName%016lx", 0x7ff812345678UL),
-                 name ? name : "", "$SwiftEmergencyPlaceholderClassName00007ff812345678"))
+    const int name_length =
+        asprintf(&name, "$SwiftEmergencyPlaceholderClassName%016lx", 0x7ff812345678UL);
+    if (!name || !matches(name_length, name, "$SwiftEmergencyPlaceholderClassName00007ff812345678"))
     {
         return __LINE__;
     }
     free(name);
     char* message = 0;
-    if (!matches(forward_allocated(&message, "terminating due to %s exception of type %s: %s",
-                                   "uncaught", "std::runtime_error", "what"),
-                 message ? message : "",
+    const int message_length =
+        forward_allocated(&message, "terminating due to %s exception of type %s: %s", "uncaught",
+                          "std::runtime_error", "what");
+    if (!message ||
+        !matches(message_length, message,
                  "terminating due to uncaught exception of type std::runtime_error: what"))
     {
         return __LINE__;

@@ -36,9 +36,23 @@ enum class Length : u8
     none,
     character,
     short_integer,
-    word,
+    long_integer,
+    long_long,
+    maximum,
+    size,
+    pointer_difference,
     long_double,
 };
+
+// The types Intel Darwin gives the j, z and t modifiers (clang's x86_64-apple-macos type
+// macros, xnu bsd/i386/_types.h). Each modifier is read as its own type: equal width does
+// not make long and long long interchangeable, and Darwin's int64_t is long long.
+using DarwinIntmax = long;
+using DarwinUintmax = unsigned long;
+using DarwinSize = unsigned long;
+using DarwinSsize = long;
+using DarwinPtrdiff = long;
+static_assert(sizeof(long) == 8 && sizeof(long long) == 8);
 
 struct Conversion
 {
@@ -138,23 +152,17 @@ auto parse_conversion(std::string_view& format) noexcept -> std::optional<Conver
     }
     else if (format.starts_with("ll"))
     {
-        conversion.length = Length::word;
+        conversion.length = Length::long_long;
         format.remove_prefix(2);
     }
-    else if (format.starts_with('h'))
+    else if (const auto modifier =
+                 std::string_view("hljztL").find(format.empty() ? '\0' : format.front());
+             modifier != std::string_view::npos)
     {
-        conversion.length = Length::short_integer;
-        format.remove_prefix(1);
-    }
-    else if (!format.empty() && std::string_view("ljzt").contains(format.front()))
-    {
-        // long, long long, intmax_t, size_t and ptrdiff_t are all 64-bit on Intel Darwin.
-        conversion.length = Length::word;
-        format.remove_prefix(1);
-    }
-    else if (format.starts_with('L'))
-    {
-        conversion.length = Length::long_double;
+        constexpr std::array lengths{
+            Length::short_integer, Length::long_integer,       Length::maximum,
+            Length::size,          Length::pointer_difference, Length::long_double};
+        conversion.length = lengths[modifier];
         format.remove_prefix(1);
     }
     if (format.empty())
@@ -365,11 +373,21 @@ auto signed_argument(std::va_list* arguments, Length length) noexcept -> i64
         return static_cast<signed char>(va_arg(*arguments, int));
     case Length::short_integer:
         return static_cast<short>(va_arg(*arguments, int));
+    case Length::long_integer:
+        return va_arg(*arguments, long);
+    case Length::long_long:
+        return va_arg(*arguments, long long);
+    case Length::maximum:
+        return va_arg(*arguments, DarwinIntmax);
+    case Length::size:
+        return va_arg(*arguments, DarwinSsize);
+    case Length::pointer_difference:
+        return va_arg(*arguments, DarwinPtrdiff);
     case Length::none:
-        return va_arg(*arguments, int);
-    default:
-        return va_arg(*arguments, i64);
+    case Length::long_double:
+        break;
     }
+    return va_arg(*arguments, int);
 }
 
 auto unsigned_argument(std::va_list* arguments, Length length) noexcept -> u64
@@ -380,11 +398,22 @@ auto unsigned_argument(std::va_list* arguments, Length length) noexcept -> u64
         return static_cast<unsigned char>(va_arg(*arguments, int));
     case Length::short_integer:
         return static_cast<unsigned short>(va_arg(*arguments, int));
+    case Length::long_integer:
+        return va_arg(*arguments, unsigned long);
+    case Length::long_long:
+        return va_arg(*arguments, unsigned long long);
+    case Length::maximum:
+        return va_arg(*arguments, DarwinUintmax);
+    case Length::size:
+        return va_arg(*arguments, DarwinSize);
+    case Length::pointer_difference:
+        // Libc reads the signed type here too and converts it.
+        return static_cast<unsigned long>(va_arg(*arguments, DarwinPtrdiff));
     case Length::none:
-        return va_arg(*arguments, unsigned);
-    default:
-        return va_arg(*arguments, u64);
+    case Length::long_double:
+        break;
     }
+    return va_arg(*arguments, unsigned);
 }
 
 auto write_integer(Output& output, const Conversion& conversion, std::va_list* arguments,
@@ -747,7 +776,7 @@ auto render(Output& output, std::string_view format, std::va_list* arguments) no
         }
         else if (specifier == 's')
         {
-            const char* text = va_arg(*arguments, const char*);
+            const char* text = va_arg(*arguments, char*);
             text = text ? text : "(null)";
             const auto size = conversion.precision < 0
                                   ? std::strlen(text)
