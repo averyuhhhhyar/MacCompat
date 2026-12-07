@@ -46,6 +46,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <limits>
 #include <optional>
 
@@ -171,20 +172,46 @@ void* darwin_bzero(void* destination, std::size_t length) noexcept
     return length == 0 ? destination : std::memset(destination, 0, length);
 }
 
+void darwin_memset_pattern16(void* destination, const void* pattern, std::size_t length) noexcept
+{
+    auto* out = static_cast<std::byte*>(destination);
+    std::array<std::byte, 16> block;
+    if (length >= block.size())
+    {
+        std::memcpy(block.data(), pattern, block.size());
+        do
+        {
+            std::memcpy(out, block.data(), block.size());
+            out += block.size();
+            length -= block.size();
+        } while (length >= block.size());
+        pattern = block.data();
+    }
+    if (length != 0)
+    {
+        std::memmove(out, pattern, length);
+    }
+}
+
 // C library functions with the same types, calling convention and contract
 // on Darwin and Linux x86_64. Anything that differs gets its own adapter.
 void append_shared_c_library(std::vector<macho::HostSymbol>& system)
 {
     using Size = std::size_t;
+    static_assert(sizeof(wchar_t) == 4 && alignof(wchar_t) == 4 &&
+                  std::numeric_limits<wchar_t>::is_signed);
     system.insert(
         system.end(),
         {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
          function("_memmove", static_cast<void* (*)(void*, const void*, Size)>(&std::memmove)),
          function("_memset", static_cast<void* (*)(void*, int, Size)>(&std::memset)),
+         function("_memset_pattern16", &darwin_memset_pattern16),
          function("___bzero", &darwin_bzero),
          function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
          function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
          function("_strlen", static_cast<Size (*)(const char*)>(&std::strlen)),
+         function("_strnlen", static_cast<Size (*)(const char*, Size)>(&::strnlen)),
+         function("_wcslen", static_cast<Size (*)(const wchar_t*)>(&std::wcslen)),
          function("_strcmp", static_cast<int (*)(const char*, const char*)>(&std::strcmp)),
          function("_strncmp", static_cast<int (*)(const char*, const char*, Size)>(&std::strncmp)),
          function("_strchr", static_cast<char* (*)(char*, int)>(&std::strchr)),
@@ -192,6 +219,8 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
+         function("_strcat", static_cast<char* (*)(char*, const char*)>(&std::strcat)),
+         function("_strncat", static_cast<char* (*)(char*, const char*, Size)>(&std::strncat)),
          function("_strtol", &darwin::parse_long),
          function("_strtoll", &darwin::parse_long_long),
          function("_strtoul", &darwin::parse_unsigned_long),
