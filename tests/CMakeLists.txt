@@ -89,6 +89,7 @@ add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_
 if(LOGIC_FIXTURE_OBJDUMP)
     add_runtime_fixture(launch.weak-definition run_weak_definition_fixture.sh "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(launch.lazy-missing lazy-missing/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.weak-import weak-import/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(libsystem.math libm/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
 endif()
 add_executable(unwind-context-fixture-test integration/macho_unwind_context_fixture.cpp)

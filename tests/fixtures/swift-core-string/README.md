@@ -168,6 +168,10 @@ and reverse lookup; the names cannot send Mach messages or control a thread.
 
 After the `_snprintf` import was provided, both unchanged Swift guests exited 1
 while loading `libc++.1.dylib`: `duplicate or overlapping dyld-info fixups`.
+With the [repeated binds](../weak-import/) accepted, both exit 1 with
+`libc++.1.dylib: invalid export edge label or child offset`. The first failing
+lookup is libc++'s `__Znam` import from `libc++abi.dylib`: the reader rejects
+an empty edge in the provider's export trie.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout
