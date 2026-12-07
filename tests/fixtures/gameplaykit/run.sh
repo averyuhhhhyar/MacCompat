@@ -5,7 +5,7 @@ src=$(CDPATH='' cd -- "$(dirname "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
-mode=$5
+mode=${5-c}
 case "$mode" in
     c) expected=73; label='construction, ownership and nil rejection' ;;
     m) expected=74; label='generated spatial model and frame changes' ;;

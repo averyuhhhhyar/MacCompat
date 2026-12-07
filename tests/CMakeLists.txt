@@ -89,7 +89,7 @@ add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capab
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
-add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh c)
+add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh)
 add_runtime_fixture(gameplaykit.rtree-model gameplaykit/run.sh m)
 add_runtime_fixture(foundation.item-provider-data item-provider/run.sh)
 add_runtime_fixture(itunes-library.music-folder itunes-library/run.sh)
