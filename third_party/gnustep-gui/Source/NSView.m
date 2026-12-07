@@ -1520,6 +1520,7 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
       NSAffineTransform *matrix;
       NSPoint oldOrigin;
       NSSize scale;
+      BOOL changedSize = !NSEqualSizes(_bounds.size, aRect.size);
   
       if (_boundsMatrix == nil)
         {
@@ -1562,6 +1563,8 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
         {
           (*invalidateImp)(self, invalidateSel);
         }
+      if (changedSize)
+        [[self _layoutEngine] refreshMaskScaleBelowView: self];
       [self resetCursorRects];
       if (_post_bounds_changes)
         {
@@ -1594,6 +1597,7 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
 - (void) setBoundsSize: (NSSize)newSize
 {
   NSSize scale;
+  NSSize oldSize = _bounds.size;
 
   NSDebugLLog(@"NSView", @"%@ setBoundsSize: %@", self, 
               NSStringFromSize(newSize));
@@ -1643,6 +1647,8 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
     {
       (*invalidateImp)(self, invalidateSel);
     }
+  if (!NSEqualSizes(oldSize, _bounds.size))
+    [[self _layoutEngine] refreshMaskScaleBelowView: self];
   [self resetCursorRects];
   if (_post_bounds_changes)
     {
@@ -1717,6 +1723,7 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
         {
           (*invalidateImp)(self, invalidateSel);
         }
+      [[self _layoutEngine] refreshMaskScaleBelowView: self];
       [self resetCursorRects];
       if (_post_bounds_changes)
         {

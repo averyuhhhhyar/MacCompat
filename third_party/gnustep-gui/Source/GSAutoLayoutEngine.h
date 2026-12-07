@@ -81,6 +81,7 @@ extern BOOL GSAutoLayoutEngineExists;
 - (void) setManagedFrame: (NSRect)frame forView: (NSView *)view;
 - (BOOL) removeManagedFrameForView: (NSView *)view;
 - (void) removeMaskConstraintsForView: (NSView *)view;
+- (void) refreshMaskScaleBelowView: (NSView *)view;
 
 @end
 

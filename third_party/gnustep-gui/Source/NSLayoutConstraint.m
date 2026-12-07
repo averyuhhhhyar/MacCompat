@@ -374,7 +374,7 @@ static NSMapTable *installedContainers = nil;
                            constant: (CGFloat)c
 {
   NSLayoutConstraint *constraint =
-    [[NSLayoutConstraint alloc] initWithItem: view1
+    [[self alloc] initWithItem: view1
                                    attribute: attr1
                                    relatedBy: relation
                                       toItem: view2

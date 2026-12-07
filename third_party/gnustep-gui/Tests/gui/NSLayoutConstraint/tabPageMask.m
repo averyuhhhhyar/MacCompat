@@ -54,6 +54,30 @@ int main(void)
   [window layoutIfNeeded];
   PASS(NSEqualRects([page frame], [tabs contentRect]),
        "switching back releases the generated mask equations");
+
+  NSView *scaled = AUTORELEASE([[NSView alloc] initWithFrame: NSMakeRect(40, 30, 200, 120)]);
+  [scaled setTranslatesAutoresizingMaskIntoConstraints: NO];
+  [root addSubview: scaled];
+  [[[scaled leftAnchor] constraintEqualToAnchor: [root leftAnchor] constant: 40] setActive: YES];
+  [[[scaled bottomAnchor] constraintEqualToAnchor: [root bottomAnchor] constant: 30] setActive: YES];
+  [[[scaled widthAnchor] constraintEqualToConstant: 200] setActive: YES];
+  [[[scaled heightAnchor] constraintEqualToConstant: 120] setActive: YES];
+  [scaled setBoundsSize: NSMakeSize(100, 40)];
+  NSRect localFrame = NSMakeRect(20, 7, 60, 22);
+  NSView *scaledChild = AUTORELEASE([[NSView alloc] initWithFrame: localFrame]);
+  [scaledChild setAutoresizingMask: NSViewWidthSizable | NSViewMaxYMargin];
+  [scaled addSubview: scaledChild];
+  [window layoutIfNeeded];
+  NSRect actual = [scaledChild frame];
+  PASS(fabs(actual.origin.x - localFrame.origin.x) < 0.001 &&
+       fabs(actual.origin.y - localFrame.origin.y) < 0.001 &&
+       fabs(actual.size.width - localFrame.size.width) < 0.001 &&
+       fabs(actual.size.height - localFrame.size.height) < 0.001,
+       "fixed and flexible mask distances are measured in the scaled parent's bounds");
+  [scaled setBoundsSize: NSMakeSize(200, 120)];
+  [window layoutIfNeeded];
+  PASS(NSEqualRects([scaledChild frame], NSMakeRect(20, 7, 160, 22)),
+       "changing the scale preserves local margins and the fixed height");
   END_SET("mixed mask and constrained tab page geometry")
   return 0;
 }

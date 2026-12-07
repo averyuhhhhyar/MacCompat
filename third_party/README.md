@@ -111,12 +111,14 @@ top-level `.gitignore`. The gui copy has these local fixes:
   `NSCustomView` and `NSCustomResource`. LeakSanitizer traced these to discarded nib placeholders.
 * `Source/NSLayoutConstraint.m` checks the other object's class before comparing constraint
   fields in `isEqual:`. The nib loader's object map can compare a constraint with a view
-  when their hashes land in the same bucket.
+  when their hashes land in the same bucket. Its constraint factory preserves the
+  receiving class so generated mask constraints remain identifiable.
 * `Source/{NSTabView,NSView}.m` and `Source/GSAutoLayoutEngine.{h,m}` supply the selected
   tab's theme-managed content rectangle to the solver, project solved frames into
   the superview, and preserve unmanaged frames. Autoresizing-mask edges are
   relative to the parent bounds; the solver relates these distances to its
-  content coordinates, including when a tab page switches to a mask. See
+  content coordinates, including after a change of bounds scale or a switch
+  from explicit tab-page geometry to a mask. See
   `Tests/gui/NSLayoutConstraint/tabPageMask.m`. Compiled storyboard constraints
   can use top-down edge offsets without changing native GNUstep anchor constants.
 * `Source/NSTextView.m` and `Source/NSTextContainer.m` disconnect an owning text

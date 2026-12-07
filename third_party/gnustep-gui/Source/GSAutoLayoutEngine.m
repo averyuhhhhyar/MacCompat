@@ -26,6 +26,7 @@
 #import "GSFastEnumeration.h"
 #import "NSAutoresizingMaskLayoutConstraint.h"
 #import "NSViewPrivate.h"
+#include <math.h>
 
 enum
 {
@@ -413,23 +414,64 @@ BOOL GSAutoLayoutEngineExists = NO;
     }
 }
 
+- (NSView *) parentForMaskConstraint: (NSLayoutConstraint *)constraint
+{
+  NSView *first = [constraint firstItem];
+  NSView *second = [constraint secondItem];
+  if ([second superview] == first)
+    return first;
+  NSView *parent = [first superview];
+  return second == nil || second == parent ? parent : nil;
+}
+
+- (CGFloat) solverConstantForConstraint: (NSLayoutConstraint *)constraint
+{
+  CGFloat constant = [constraint constant];
+  if (constant == 0 || ![constraint isKindOfClass: [NSAutoresizingMaskLayoutConstraint class]])
+    return constant;
+
+  NSView *parent = [self parentForMaskConstraint: constraint];
+  if (parent == nil)
+    return constant;
+  GSLayoutAttribute axis = [constraint firstAttribute];
+  BOOL horizontal = axis == GSLayoutAttributeMinX || axis == GSLayoutAttributeMaxX ||
+                    axis == GSLayoutAttributeWidth;
+  NSSize unit = horizontal ? NSMakeSize(1, 0) : NSMakeSize(0, 1);
+  unit = [parent convertSize: unit toView: _contentView];
+  return constant * hypot(unit.width, unit.height);
+}
+
+- (void) refreshMaskScaleBelowView: (NSView *)view
+{
+  NSMutableArray *changed = [NSMutableArray array];
+  for (NSLayoutConstraint *constraint in [_constraintsByAutoLayoutConstaintHash keyEnumerator])
+    {
+      if ([constraint isKindOfClass: [NSAutoresizingMaskLayoutConstraint class]] &&
+          [[self parentForMaskConstraint: constraint] isDescendantOf: view])
+        [changed addObject: constraint];
+    }
+  [self removeConstraints: changed];
+  [self addConstraints: changed];
+}
+
 - (GSCSConstraint *) solverConstraintForNonRelationalConstraint:
     (NSLayoutConstraint *)constraint
 {
   GSCSVariable *firstItemConstraintVariable =
     [self constraintVariableForView: [constraint firstItem] attribute: [constraint firstAttribute]];
   GSCSConstraint *newConstraint;
+  CGFloat constant = [self solverConstantForConstraint: constraint];
   switch ([constraint relation])
     {
     case NSLayoutRelationLessThanOrEqual:
-      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorLessThanOrEqual rightConstant: [constraint constant]];
+      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorLessThanOrEqual rightConstant: constant];
       break;
     case NSLayoutRelationEqual:
     default:
-      newConstraint =  [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorEqual rightConstant: [constraint constant]];
+      newConstraint =  [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperatorEqual rightConstant: constant];
       break;
     case NSLayoutRelationGreaterThanOrEqual:
-      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperationGreaterThanOrEqual rightConstant: [constraint constant]];
+      newConstraint = [GSCSConstraint constraintWithLeftVariable: firstItemConstraintVariable operator: GSCSConstraintOperationGreaterThanOrEqual rightConstant: constant];
       break;
     }
   GSCSStrength *strength =
@@ -452,7 +494,7 @@ BOOL GSAutoLayoutEngineExists = NO;
 
   GSCSConstraintOperator op = GSCSConstraintOperatorEqual;
   NSLayoutRelation relation = [constraint relation];
-  CGFloat constant = [constraint constant];
+  CGFloat constant = [self solverConstantForConstraint: constraint];
   // Imported archives can express vertical edge distances towards the bottom.
   // Native GNUstep anchors and the solver both use y-up distances.
   if ([constraint _gsUsesTopDownAnchorOffsets] &&
