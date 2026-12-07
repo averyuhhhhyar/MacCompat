@@ -38,11 +38,14 @@ struct Waiter
 
 std::mutex queue_mutex;
 Waiter* waiters = nullptr;
+// Append in arrival order so a newly blocked thread cannot bypass an older mutex waiter.
+Waiter** end_link = &waiters;
 
 void park(std::unique_lock<std::mutex>& lock, const void* object, const void* associated_mutex)
 {
-    Waiter waiter{object, associated_mutex, waiters};
-    waiters = &waiter;
+    Waiter waiter{object, associated_mutex, nullptr};
+    *end_link = &waiter;
+    end_link = &waiter.next;
     const int saved_errno = errno;
     lock.unlock();
     waiter.notified.wait(0);
@@ -63,6 +66,10 @@ bool wake(void* object, bool all) noexcept
             continue;
         }
         *link = waiter->next;
+        if (!*link)
+        {
+            end_link = link;
+        }
         waiter->notified.store(1);
         waiter->notified.notify_one();
         found = true;

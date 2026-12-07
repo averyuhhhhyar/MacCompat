@@ -26,6 +26,10 @@ extern void run_waiters(int (*worker)(int), int (*broadcaster)(void));
 
 static GuestMutex mutex = {0x32AAABA7, {0}};
 static GuestCond condition = {0x3CB0B1BB, {0}};
+enum
+{
+    darwin_einval = 22
+};
 static _Atomic int waiting_phase[2];
 static int phase, release_phase, completed;
 
@@ -78,11 +82,89 @@ static int broadcaster(void)
     return 0;
 }
 
+static GuestMutex other_mutex = {0x32AAABA7, {0}};
+enum
+{
+    first_wait = 1,
+    other_wait,
+    first_wait_again
+};
+static _Atomic int reuse_stage;
+static int first_releases, other_released;
+
+#define REQUIRE(check)                                                                             \
+    do                                                                                             \
+    {                                                                                              \
+        if (!(check))                                                                              \
+        {                                                                                          \
+            return __LINE__;                                                                       \
+        }                                                                                          \
+    } while (0)
+
+static void await_stage(int stage)
+{
+    while (reuse_stage != stage)
+    {
+        __builtin_ia32_pause();
+    }
+}
+
+static int reuse_worker(int index)
+{
+    if (index == 0)
+    {
+        REQUIRE(pthread_mutex_lock(&mutex) == 0);
+        for (int pass = 1; pass <= 2; ++pass)
+        {
+            reuse_stage = pass == 1 ? first_wait : first_wait_again;
+            do
+            {
+                REQUIRE(pthread_cond_wait_nocancel(&condition, &mutex) == 0);
+            } while (first_releases < pass);
+        }
+        REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+        return 0;
+    }
+
+    await_stage(first_wait);
+    REQUIRE(pthread_mutex_lock(&mutex) == 0);
+    REQUIRE(pthread_mutex_lock(&other_mutex) == 0);
+    *__error() = 83;
+    REQUIRE(pthread_cond_wait_nocancel(&condition, &other_mutex) == darwin_einval);
+    REQUIRE(*__error() == 83);
+    first_releases = 1;
+    REQUIRE(pthread_cond_broadcast(&condition) == 0);
+    // The first waiter cannot reacquire mutex yet. The failed call retained
+    // other_mutex, which can now be used with this same condition without relocking.
+    reuse_stage = other_wait;
+    do
+    {
+        REQUIRE(pthread_cond_wait_nocancel(&condition, &other_mutex) == 0);
+    } while (!other_released);
+    REQUIRE(pthread_mutex_unlock(&other_mutex) == 0);
+    REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+    return 0;
+}
+
+static int reuse_broadcaster(void)
+{
+    await_stage(other_wait);
+    REQUIRE(pthread_mutex_lock(&other_mutex) == 0);
+    other_released = 1;
+    REQUIRE(pthread_cond_broadcast(&condition) == 0);
+    REQUIRE(pthread_mutex_unlock(&other_mutex) == 0);
+    await_stage(first_wait_again);
+    REQUIRE(pthread_mutex_lock(&mutex) == 0);
+    first_releases = 2;
+    REQUIRE(pthread_mutex_unlock(&mutex) == 0);
+    REQUIRE(pthread_cond_broadcast(&condition) == 0);
+    return 0;
+}
+
 static int check_direct_errors(void)
 {
     enum
     {
-        darwin_einval = 22,
         preserved = 123
     };
     static GuestMutex bad_mutex = {0x1234, {0}};
@@ -132,5 +214,6 @@ int main(void)
             return __LINE__;
         }
     }
+    run_waiters(reuse_worker, reuse_broadcaster);
     return check_direct_errors();
 }
