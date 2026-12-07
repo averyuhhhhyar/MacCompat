@@ -14,6 +14,8 @@ trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
 mkdir "$scratch/stubs"
 "$stub_writer" --stubs "$scratch/stubs"
+"$clang" -target x86_64-apple-macos13 -fno-builtin -Wall -Wextra -Wpedantic -Werror \
+    -c "$fixtures/macho_allocation_error.c" -o "$scratch/allocation_error.o"
 "$clang" -target x86_64-apple-macos13 -c "$fixtures/swiftui-unitpoint/guest-caller.s" \
     -o "$scratch/center.o"
 "$clang" -target x86_64-apple-macos13 -Wall -Wextra -Wpedantic -Werror \
@@ -260,6 +262,13 @@ PY
 
 effective_uid=$(id -u)
 for fixups in -fixup_chains -no_fixup_chains; do
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/AllocationError" "$scratch/allocation_error.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    for operation in m c r; do
+        expect 73 env "ASAN_OPTIONS=${ASAN_OPTIONS:+$ASAN_OPTIONS:}allocator_may_return_null=1" \
+            "$launcher" "$scratch/AllocationError" "$operation"
+    done
+    expect 2 "$launcher" "$scratch/AllocationError" z
     name=valid$fixups
     build "$name" "$fixups" standalone
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \

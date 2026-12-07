@@ -13,6 +13,7 @@
 #include <logic_compat/darwin/assert.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
+#include <logic_compat/darwin/memory.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
@@ -128,12 +129,6 @@ std::array<std::uint64_t, 8> make_stack_chk_guard() noexcept
     return main_bundle;
 }
 
-void* darwin_realloc(void* pointer, std::size_t size) noexcept
-{
-    // Darwin returns a minimum-sized block where glibc frees and returns null.
-    return std::realloc(pointer, size != 0 ? size : 1);
-}
-
 void* darwin_aligned_alloc(std::size_t alignment, std::size_t size) noexcept
 {
     constexpr int darwin_enomem = 12;
@@ -185,10 +180,10 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
-         function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
+         function("_malloc", &darwin::allocate),
          function("_aligned_alloc", &darwin_aligned_alloc),
-         function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
-         function("_realloc", &darwin_realloc),
+         function("_calloc", &darwin::allocate_zeroed),
+         function("_realloc", &darwin::resize_allocation),
          function("_free", static_cast<void (*)(void*)>(&std::free)),
          function("_arc4random_uniform", &::arc4random_uniform)});
 }
