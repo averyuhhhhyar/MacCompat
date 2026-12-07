@@ -12,6 +12,7 @@
 #include "macho_exports_internal.hpp"
 #include "macho_initializers_internal.hpp"
 #include "macho_objc_imports_internal.hpp"
+#include "macho_tlv_internal.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -480,7 +481,7 @@ MappedImage::~MappedImage()
 
 MappedImage::MappedImage(MappedImage&& other) noexcept
     : base_(std::exchange(other.base_, nullptr)), guest_base_(std::exchange(other.guest_base_, 0)),
-      size_(std::exchange(other.size_, 0))
+      size_(std::exchange(other.size_, 0)), tlv_storage_(std::move(other.tlv_storage_))
 {
 }
 
@@ -492,6 +493,7 @@ MappedImage& MappedImage::operator=(MappedImage&& other) noexcept
         base_ = std::exchange(other.base_, nullptr);
         guest_base_ = std::exchange(other.guest_base_, 0);
         size_ = std::exchange(other.size_, 0);
+        tlv_storage_ = std::move(other.tlv_storage_);
     }
     return *this;
 }
@@ -1854,6 +1856,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     }
     std::vector<std::optional<MappedImage>> staged(graph->images.size());
     std::vector<Inspection> inspections(graph->images.size());
+    std::vector<std::pair<usize, detail::IntelTlvLayout>> tlv_layouts;
     std::vector<RetainedExportTrie> export_data(graph->images.size());
     std::vector<WeakUses> weak_uses(graph->images.size());
     auto providers = plan_providers(*graph, sources.staging_order);
@@ -1964,6 +1967,15 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         if (!mapping)
         {
             return with_path(std::move(mapping.error()));
+        }
+        auto tlv = detail::plan_intel_tlv(image, *mapping, *fixups, remaining_metadata);
+        if (!tlv)
+        {
+            return with_path(std::move(tlv.error()));
+        }
+        if (*tlv)
+        {
+            tlv_layouts.emplace_back(index, std::move(**tlv));
         }
         for (const auto& segment : image.segments)
         {
@@ -2103,6 +2115,11 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
             return std::unexpected(ParseError{ErrorCode::unsupported_binding, 0,
                                               "missing weak bind for Objective-C import"});
         }
+    }
+    // Weak binds in __thread_data must be complete before taking its snapshot.
+    for (const auto& [index, layout] : tlv_layouts)
+    {
+        staged[index]->tlv_storage_ = detail::install_intel_tlv(layout);
     }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());

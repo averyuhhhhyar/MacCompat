@@ -4,20 +4,23 @@ target_include_directories(logic_macho_host INTERFACE host/include)
 target_link_libraries(logic_macho_host INTERFACE MacCompat::utils)
 
 add_library(logic_macho
+    intel_tlv.S intel_tlv_layout.cpp intel_tlv_storage.cpp macho_tlv.cpp
     macho_compact_unwind.cpp macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
     macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 find_package(OpenSSL 3 REQUIRED COMPONENTS Crypto)
+find_package(Threads REQUIRED)
 target_include_directories(logic_macho PUBLIC include)
 target_link_libraries(logic_macho PUBLIC MacCompat::utils MacCompat::macho_host
-    PRIVATE logic_warnings logic_options OpenSSL::Crypto)
+    PRIVATE logic_warnings logic_options OpenSSL::Crypto Threads::Threads)
 
 if(BUILD_TESTING)
     add_executable(macho-inspector-unit-tests
+        tests/intel_tlv_storage_test.cpp
         tests/macho_compact_unwind_test.cpp tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp
         tests/macho_inspector_test.cpp tests/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests PRIVATE
-        logic_warnings logic_options MacCompat::macho MacCompat::host GTest::gtest_main)
+        logic_warnings logic_options MacCompat::macho MacCompat::host GTest::gtest_main Threads::Threads)
     if(BUILD_SHARED_LIBS)
         # The linker can only wrap references linked into the test executable.
         target_sources(macho-inspector-unit-tests PRIVATE macho_mapping.cpp)

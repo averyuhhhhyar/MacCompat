@@ -83,9 +83,16 @@ error flag and errno after closing fd 2. Run `ctest --test-dir "$BUILD" -R '^lib
 The stream's pointer indirection and initial flags follow [Darling Libc's Intel `findfp.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdio/FreeBSD/findfp.c#L68-L108).
 The adapter uses the [Intel `FILE` offsets](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/include/_stdio.h#L127-L158)
 and MacCompat's descriptor and errno handling. It does not include the upstream stdio implementation.
-The original Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import __tlv_bootstrap from host image /usr/lib/libSystem.B.dylib`.
-Neither has used the stream or returned a string length.
+The next import was `__tlv_bootstrap`. The pinned libc++abi has three private Intel
+thread-local descriptors for offsets 0, 16 and 24 in its 32-byte zero-filled template.
+As in [Darling's pinned dyld](https://github.com/darlinghq/darling-dyld/blob/d3b7b84eeaa87c5ff666e454996ab7601a369649/src/threadLocalVariables.c#L333-L389),
+the loader prepares local descriptors before running initializers. The Linux
+storage and [Intel accessor](../../../libs/macho/intel_tlv.S) are project code. The [Intel
+TLS fixture](../intel-tlv/) and its [layout checks](../intel-tlv-negative/) run with
+`ctest --test-dir "$BUILD" -R 'intel-tlv' --output-on-failure`.
+Both original Swift guests now exit 1 before `LC_MAIN` at
+`libc++abi.dylib: missing strong import __Unwind_DeleteException from host image /usr/lib/libSystem.B.dylib`.
+Neither has used the stream, accessed a thread-local variable or returned a string length.
 
 ## Runtime layout
 

@@ -395,6 +395,7 @@ struct Tables
         system.push_back(function("_clearerr", &darwin::clear_stream_error));
         system.push_back({"___stderrp", reinterpret_cast<uptr>(&darwin::standard_error_pointer),
                           sizeof(darwin::standard_error_pointer)});
+        system.push_back(macho::intel_tlv_bootstrap_export());
         system.push_back(function("_fseek", &darwin::seek_stream));
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));

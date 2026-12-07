@@ -78,6 +78,9 @@ struct BoundObjcDataImport
 // Mach-O linker can link an x86_64 macOS image against it.
 [[nodiscard]] std::string text_stub(const HostImage& image);
 
+// The Intel libSystem marker recognized by bind_graph in thread-local descriptors.
+[[nodiscard]] auto intel_tlv_bootstrap_export() noexcept -> HostSymbol;
+
 class BoundGraph
 {
   public:
@@ -160,7 +163,9 @@ class BoundGraph
 // image indices. Absolute dependency names can opt in to resolving under
 // allowed_root with no host fallback. A changed discovery input is rejected
 // when revalidated for staging. Uses the same host requirements as dependency
-// discovery. No guest code runs.
+// discovery. Image-local Intel TLS is prepared before publication; TLS pointers
+// remain valid only for their originating thread and while the graph is live.
+// No guest code runs.
 [[nodiscard]] std::expected<BoundGraph, ParseError>
 bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root);
 [[nodiscard]] std::expected<BoundGraph, ParseError>
