@@ -10,6 +10,7 @@
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <poll.h>
 #include <sys/file.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -115,6 +116,19 @@ TEST_F(LockedOpen, TruncationDoesNotUpgradeReadOnlyDescriptor)
     EXPECT_EQ(::close(reader), 0);
 }
 
+TEST_F(LockedOpen, LinuxMappingRetainsTheLockedDescription)
+{
+    const int reader = open_path(path.c_str(), shared);
+    ASSERT_GE(reader, 0);
+    void* mapping = ::mmap(nullptr, 4, PROT_READ, MAP_PRIVATE, reader, 0);
+    ASSERT_NE(mapping, MAP_FAILED);
+    ASSERT_EQ(::close(reader), 0);
+    EXPECT_EQ(::flock(fd, LOCK_EX | LOCK_NB), -1);
+    EXPECT_EQ(errno, EWOULDBLOCK);
+    ASSERT_EQ(::munmap(mapping, 4), 0);
+    EXPECT_EQ(::flock(fd, LOCK_EX | LOCK_NB), 0);
+}
+
 TEST(LockedOpenFailure, TruncateErrorReleasesTheAcquiredLock)
 {
     const int fd = ::memfd_create("open-lock", MFD_CLOEXEC | MFD_ALLOW_SEALING);
@@ -133,10 +147,10 @@ TEST(LockedOpenFailure, TruncateErrorReleasesTheAcquiredLock)
     EXPECT_EQ(::close(fd), 0);
 }
 
-TEST_F(LockedOpen, ExclusiveCreateCanReturnAReadOnlyLockedDescriptor)
+TEST_F(LockedOpen, NonexclusiveCreateCanReturnAReadOnlyLockedDescriptor)
 {
     ASSERT_EQ(::unlink(path.c_str()), 0);
-    const int reader = open_path(path.c_str(), shared | create | 0x800 | truncate_file, 0400);
+    const int reader = open_path(path.c_str(), shared | create | truncate_file, 0400);
     ASSERT_GE(reader, 0);
     struct stat status{};
     EXPECT_EQ(::fstat(reader, &status), 0);
@@ -145,6 +159,23 @@ TEST_F(LockedOpen, ExclusiveCreateCanReturnAReadOnlyLockedDescriptor)
     EXPECT_EQ(open_path(path.c_str(), exclusive | nonblock), -1);
     EXPECT_EQ(*logic_compat_darwin_error(), 35);
     EXPECT_EQ(::close(reader), 0);
+}
+
+TEST_F(LockedOpen, ExistingSymlinkRespectsNoFollow)
+{
+    const auto link = path + ".link";
+    ASSERT_EQ(::symlink(path.c_str(), link.c_str()), 0);
+    EXPECT_EQ(open_path(link.c_str(), shared | 0x100), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), 62);
+    const int reader = open_path(link.c_str(), shared | create, 0600);
+    ASSERT_GE(reader, 0);
+    EXPECT_EQ(::flock(fd, LOCK_EX | LOCK_NB), -1);
+    EXPECT_EQ(errno, EWOULDBLOCK);
+    EXPECT_EQ(::close(reader), 0);
+    ASSERT_EQ(::unlink(path.c_str()), 0);
+    EXPECT_EQ(open_path(link.c_str(), shared | create, 0600), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), 2);
+    EXPECT_EQ(::unlink(link.c_str()), 0);
 }
 
 TEST_F(LockedOpen, FailedCreateAndUnsupportedCombinationsPreserveThePath)
@@ -164,5 +195,13 @@ TEST_F(LockedOpen, FailedCreateAndUnsupportedCombinationsPreserveThePath)
     ASSERT_EQ(::mkfifo(path.c_str(), 0600), 0);
     EXPECT_EQ(open_path(path.c_str(), shared), -1);
     EXPECT_EQ(*logic_compat_darwin_error(), 45);
+    const int observer = ::open(path.c_str(), O_RDONLY | O_NONBLOCK);
+    ASSERT_GE(observer, 0);
+    EXPECT_EQ(open_path(path.c_str(), O_WRONLY | exclusive), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), 45);
+    // A transient writer open and close would leave POLLHUP on the reader.
+    ::pollfd watched{observer, POLLIN, 0};
+    EXPECT_EQ(::poll(&watched, 1, 0), 0);
+    EXPECT_EQ(::close(observer), 0);
 }
 } // namespace

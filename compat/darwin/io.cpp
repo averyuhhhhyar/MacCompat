@@ -163,86 +163,110 @@ template <typename... Arguments> auto io_syscall(i64 number, Arguments... argume
     return result;
 }
 
-// XNU authorizes O_TRUNC separately from the access mode of the returned fd.
-// Linux ftruncate needs write access. Resolve only the held descriptor, never
-// the guest pathname, and verify identity before allowing a destructive call.
-int writable_reference(int fd, const struct stat& original) noexcept
+void close_preserving_errno(int fd) noexcept
 {
+    const int error = errno;
+    ::syscall(SYS_close, fd);
+    errno = error;
+}
+
+int open_regular_reference(int fd, int flags) noexcept
+{
+    struct stat original{};
+    if (::fstat(fd, &original) < 0)
+    {
+        return -1;
+    }
+    if (!S_ISREG(original.st_mode))
+    {
+        errno = S_ISLNK(original.st_mode) ? ELOOP : EOPNOTSUPP;
+        return -1;
+    }
     char path[64];
     std::snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
-    const int writer = static_cast<int>(
-        ::syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, 0));
-    if (writer < 0)
+    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, flags, 0));
+    if (opened < 0)
     {
         return -1;
     }
     struct stat status{};
-    if (::fstat(writer, &status) == 0)
+    if (::fstat(opened, &status) == 0)
     {
         if (status.st_dev == original.st_dev && status.st_ino == original.st_ino)
         {
-            return writer;
+            return opened;
         }
         errno = EOPNOTSUPP;
     }
-    const int error = errno;
-    ::syscall(SYS_close, writer);
-    errno = error;
+    close_preserving_errno(opened);
     return -1;
 }
 
-int lock_regular_file(int fd, int flags, int operation) noexcept
+int open_lock_target(const char* path, int flags, u32 mode, bool& truncate) noexcept
 {
-    struct stat status{};
-    if (::fstat(fd, &status) < 0)
+    if (flags & O_CREAT)
     {
-        return errno;
-    }
-    if (!S_ISREG(status.st_mode))
-    {
-        return EOPNOTSUPP;
-    }
-    if (!(flags & O_NONBLOCK) && ::fcntl(fd, F_SETFL, flags) < 0)
-    {
-        return errno;
-    }
-    bool truncate = flags & O_TRUNC;
-    if (truncate && (flags & O_CREAT))
-    {
-        // A new file needs no truncate, even when created read-only with mode 0400.
-        truncate = !(flags & O_EXCL);
-#ifdef F_CREATED_QUERY
-        if (truncate)
+        const int created = static_cast<int>(
+            ::syscall(SYS_openat, AT_FDCWD, path, (flags & ~O_TRUNC) | O_EXCL, mode));
+        if (created >= 0)
         {
-            const int created = ::fcntl(fd, F_CREATED_QUERY);
-            if (created < 0 && errno != EINVAL)
-            {
-                return errno;
-            }
-            truncate = created != 1;
+            truncate = false;
+            return created;
         }
-#endif
+        if (errno != EEXIST || (flags & O_EXCL))
+        {
+            return -1;
+        }
     }
+    // O_PATH doesn't invoke a device's open method or wait on a FIFO or lease.
+    const int pin_flags = O_PATH | O_CLOEXEC | (flags & (O_NOFOLLOW | O_DIRECTORY));
+    const int pin = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, pin_flags, 0));
+    if (pin < 0)
+    {
+        return -1;
+    }
+    const int result =
+        open_regular_reference(pin, flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_TRUNC));
+    close_preserving_errno(pin);
+    return result;
+}
+
+int open_with_lock(const char* path, int flags, u32 mode, int lock_bits) noexcept
+{
+    bool truncate = flags & O_TRUNC;
+    const int fd = open_lock_target(path, flags, mode, truncate);
+    if (fd < 0)
+    {
+        return -1;
+    }
+    // XNU authorizes truncation separately from the returned fd's access mode.
     int writer = fd;
     if (truncate && (flags & O_ACCMODE) == O_RDONLY)
     {
-        writer = writable_reference(fd, status);
+        writer = open_regular_reference(fd, O_WRONLY | O_CLOEXEC | (flags & O_NONBLOCK));
         if (writer < 0)
         {
-            return errno;
+            close_preserving_errno(fd);
+            return -1;
         }
     }
-    int error = 0;
-    if (::syscall(SYS_flock, fd, operation) < 0 ||
-        (truncate && ::syscall(SYS_ftruncate, writer, 0) < 0))
+    int operation = (lock_bits & darwin_o_exlock) ? LOCK_EX : LOCK_SH;
+    if (flags & O_NONBLOCK)
     {
-        error = errno;
+        operation |= LOCK_NB;
     }
+    const bool failed = ::syscall(SYS_flock, fd, operation) < 0 ||
+                        (truncate && ::syscall(SYS_ftruncate, writer, 0) < 0);
     if (writer != fd)
     {
-        ::syscall(SYS_close, writer);
+        close_preserving_errno(writer);
     }
-    return error;
+    if (failed)
+    {
+        close_preserving_errno(fd);
+        return -1;
+    }
+    return fd;
 }
 
 auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
@@ -348,33 +372,19 @@ auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept 
         va_end(arguments);
     }
     const i32 saved_errno = errno;
-    int open_flags_host = symlink ? translated | O_NOFOLLOW : translated;
     if (lock)
     {
-        // Check the opened file type without waiting on a FIFO or acquiring a controlling tty.
-        open_flags_host = (translated & ~O_TRUNC) | O_NONBLOCK | O_NOCTTY;
+        const int result = open_with_lock(path, translated, mode, lock);
+        finish_io_call(saved_errno, result == -1);
+        return result;
     }
-    auto result = ::syscall(SYS_openat, AT_FDCWD, path, open_flags_host, mode);
+    auto result =
+        ::syscall(SYS_openat, AT_FDCWD, path, symlink ? translated | O_NOFOLLOW : translated, mode);
     if (symlink && result == -1 && errno == ELOOP)
     {
         // Never follow a substituted final component between these calls.
         result = ::syscall(SYS_openat, AT_FDCWD, path,
                            O_PATH | O_NOFOLLOW | (translated & O_CLOEXEC), 0);
-    }
-    if (result >= 0 && lock)
-    {
-        int operation = (lock & darwin_o_exlock) ? LOCK_EX : LOCK_SH;
-        if (translated & O_NONBLOCK)
-        {
-            operation |= LOCK_NB;
-        }
-        const int error = lock_regular_file(static_cast<int>(result), translated, operation);
-        if (error != 0)
-        {
-            ::syscall(SYS_close, result);
-            errno = error;
-            result = -1;
-        }
     }
     finish_io_call(saved_errno, result == -1);
     return static_cast<i32>(result);
