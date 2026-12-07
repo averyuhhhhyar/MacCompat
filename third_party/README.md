@@ -32,7 +32,9 @@ upstream release-asset digest. For spdlog the hash was measured on the official 
 ### System OpenSSL
 
 `logic_macho` privately links the system Crypto component of OpenSSL 3 for
-SHA-256 fingerprints of the bounded inputs to graph binding. Verified with
+SHA-256 fingerprints of the bounded inputs to graph binding. `logic_os_log`
+also uses Crypto to generate a random key and derive opaque signpost correlation
+labels with HMAC-SHA-256. Verified with
 Ubuntu `libssl-dev` `3.5.5-1ubuntu3.8` amd64 (package SHA-256
 `36ad6773e4c7bd038a7dcc45d1f23934ae1d0b3e3adb8d591c7d41a89fc22c5d`),
 based on [OpenSSL 3.5.5](https://github.com/openssl/openssl/tree/67b5686b4419b4cb8caa502711c41815f5279751),

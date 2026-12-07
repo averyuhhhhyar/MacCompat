@@ -20,6 +20,7 @@
 #include <string>
 #include <string_view>
 #include <type_traits>
+#include <unistd.h>
 #include <utility>
 
 namespace logic_compat::os_log
@@ -218,7 +219,8 @@ auto signpost_label(::id handle, std::uint64_t id) -> std::optional<std::array<s
         }
         return bytes;
     }();
-    const std::array<std::uint64_t, 2> input{reinterpret_cast<std::uintptr_t>(handle), id};
+    const std::array<std::uint64_t, 3> input{static_cast<std::uint64_t>(::getpid()),
+                                             reinterpret_cast<std::uintptr_t>(handle), id};
     std::array<unsigned char, 32> digest;
     if (!HMAC(EVP_sha256(), key.data(), key.size(),
               reinterpret_cast<const unsigned char*>(input.data()), sizeof(input), digest.data(),

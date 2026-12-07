@@ -4,11 +4,18 @@
 
 #include <algorithm>
 #include <array>
+#include <cerrno>
 #include <cstdint>
+#include <memory>
 #include <span>
+#include <sstream>
 #include <thread>
 
 #include <gtest/gtest.h>
+#include <spdlog/sinks/ostream_sink.h>
+#include <spdlog/spdlog.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace
 {
@@ -70,6 +77,58 @@ TEST(OSLogExports, ConcurrentGeneratorsReturnDistinctUsableIdentifiers)
     EXPECT_NE(ids.back(), UINT64_MAX);
     EXPECT_EQ(std::ranges::find(ids, UINT64_C(0xeeeeb0b5b2b2eeee)), ids.end());
     EXPECT_EQ(std::ranges::adjacent_find(ids), ids.end());
+}
+
+TEST(OSLogExports, ForkedProcessUsesItsOwnLabelForAnInheritedSignpost)
+{
+    using logic_compat::macho::HostSymbol;
+    using Create = id (*)(const char*, const char*) noexcept;
+    using Emit = void (*)(const void*, id, std::uint8_t, std::uint64_t, const char*, const char*,
+                          const std::uint8_t*, std::uint32_t) noexcept;
+    const auto symbols = logic_compat::os_log::exports();
+    const auto create = std::ranges::find(symbols, "_os_log_create", &HostSymbol::name);
+    const auto emit =
+        std::ranges::find(symbols, "__os_signpost_emit_with_name_impl", &HostSymbol::name);
+    ASSERT_NE(create, symbols.end());
+    ASSERT_NE(emit, symbols.end());
+    const auto handle = reinterpret_cast<Create>(create->address)("test", "fork");
+    ASSERT_NE(handle, nullptr);
+
+    const auto event = [&]
+    {
+        std::ostringstream output;
+        const auto previous = spdlog::default_logger();
+        auto logger = std::make_shared<spdlog::logger>(
+            previous->name(), std::make_shared<spdlog::sinks::ostream_sink_mt>(output));
+        logger->set_pattern("%v");
+        logger->set_level(spdlog::level::trace);
+        spdlog::set_default_logger(logger);
+        reinterpret_cast<Emit>(emit->address)(nullptr, handle, 0, 42, "section_scan", "payload",
+                                              nullptr, 0);
+        spdlog::set_default_logger(previous);
+        return output.str();
+    };
+
+    const auto parent = event();
+    EXPECT_TRUE(parent.starts_with("os_signpost test/fork event section_scan id="));
+    const auto child = fork();
+    if (child == 0)
+    {
+        const auto own = event();
+        _exit(own.size() == parent.size() && own != parent && own == event() ? 0 : 1);
+    }
+    EXPECT_EQ(event(), parent);
+    objc_release(handle);
+    ASSERT_GT(child, 0);
+    int status;
+    pid_t waited;
+    do
+    {
+        waited = waitpid(child, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    ASSERT_EQ(waited, child);
+    ASSERT_TRUE(WIFEXITED(status));
+    EXPECT_EQ(WEXITSTATUS(status), 0);
 }
 
 } // namespace
