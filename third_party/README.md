@@ -70,7 +70,8 @@ four GNUstep revisions in the table are the commits referenced by the upstream r
 `gnustep-base/Source/NSAffineTransform.m` (LGPL-2.0-or-later, upstream notice
 retained) constructs exact degree-quadrant matrices. This avoids introducing
 spurious cross-axis terms when the transform includes unequal scales. Other
-degree angles and radians overrides retain the upstream radians path.
+degree angles, radians overrides and runtime replacements retain the upstream
+radians path.
 
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
@@ -92,8 +93,8 @@ a parse error when a tag's attribute name or value cannot be read. The
 raised `NSInvalidArgumentException` out of `NSPropertyListSerialization`
 and leaked the tag and its attributes. A libFuzzer run against the
 CFBundle info reader found it with an unterminated quoted value in the
-XML declaration. The build refreshes this file on change like the four
-above. Not reported upstream.
+XML declaration. The build refreshes this file on change like the other
+patched Base sources. Not reported upstream.
 `NSURLSession.m` creates operations for the main delegate queue on the
 main thread, so the transport thread's autorelease pool cannot tear down
 their synchronization objects.

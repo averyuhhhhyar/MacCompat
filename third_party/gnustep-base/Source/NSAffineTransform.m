@@ -38,6 +38,7 @@
 #import "Foundation/NSException.h"
 #import "Foundation/NSAffineTransform.h"
 #import "Foundation/NSCoder.h"
+#import <objc/runtime.h>
 
 /* Private definitions */
 #define A _matrix.m11
@@ -93,6 +94,14 @@ matrix_multiply (NSAffineTransformStruct MA, NSAffineTransformStruct MB)
 static NSAffineTransformStruct identityTransform = {
    1.0, 0.0, 0.0, 1.0, 0.0, 0.0
 };
+
+static IMP builtinRadians;
+
++ (void) load
+{
+  if (builtinRadians == NULL)
+    builtinRadians = method_getImplementation(class_getInstanceMethod(self, @selector(rotateByRadians:)));
+}
 
 /**
  * Return an autoreleased instance of this class.
@@ -357,9 +366,9 @@ static NSAffineTransformStruct identityTransform = {
   SEL radians = @selector(rotateByRadians:);
 
   // An exact quarter turn must not introduce a sine/cosine residual.
-  // Preserve the radians dispatch for other angles and subclass overrides.
+  // Preserve the radians dispatch for other angles, overrides and replacements.
   if (!isfinite(angle) || remquo(angle, 90.0, &quarters) != 0.0 ||
-      [self methodForSelector: radians] != [NSAffineTransform instanceMethodForSelector: radians])
+      class_getMethodImplementation(object_getClass(self), radians) != builtinRadians)
     {
       [self rotateByRadians: pi * angle / 180];
       return;

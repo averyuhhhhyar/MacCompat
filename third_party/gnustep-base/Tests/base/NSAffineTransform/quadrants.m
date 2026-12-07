@@ -1,6 +1,7 @@
-/* SPDX-License-Identifier: LGPL-2.0-or-later */
+/* SPDX-License-Identifier: GPL-3.0-or-later */
 #import "Testing.h"
 #import <Foundation/NSAffineTransform.h>
+#import <objc/runtime.h>
 #include <math.h>
 
 static BOOL sameMatrix(NSAffineTransformStruct a, NSAffineTransformStruct b)
@@ -31,6 +32,15 @@ static void checkTurn(CGFloat angle, CGFloat cosine, CGFloat sine)
   received = angle;
 }
 @end
+
+static CGFloat interceptedRadians;
+
+static void recordRadians(id self, SEL selector, CGFloat angle)
+{
+  (void)self;
+  (void)selector;
+  interceptedRadians = angle;
+}
 
 int main(void)
 {
@@ -79,6 +89,20 @@ int main(void)
   [recorder rotateByDegrees: 180];
   PASS(recorder != nil && recorder->received == pi,
        "inherited degree rotation still calls the radians override");
+  Method method = class_getInstanceMethod([NSAffineTransform class], @selector(rotateByRadians:));
+  IMP previous = method_setImplementation(method, (IMP)recordRadians);
+  @try
+    {
+      [t rotateByDegrees: 89];
+      PASS(interceptedRadians == pi * 89 / 180, "a replacement receives a non-quadrant rotation");
+      [t rotateByDegrees: 90];
+      PASS(interceptedRadians == pi / 2, "a replacement also receives an exact quarter turn");
+    }
+  @finally
+    {
+      method_setImplementation(method, previous);
+    }
+  checkTurn(90, 0, 1);
   END_SET("exact quadrant construction")
   return 0;
 }
