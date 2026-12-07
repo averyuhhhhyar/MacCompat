@@ -12,6 +12,7 @@
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
 #include <logic_compat/darwin/process.hpp>
+#include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
 #include <logic_compat/dispatch/dispatch_bridge.h>
 #include <logic_compat/logging.hpp>
@@ -416,6 +417,10 @@ struct Tables
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
+        system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
+        system.push_back(function("_pthread_mutex_unlock", &darwin::mutex_unlock));
+        system.push_back(function("_pthread_cond_wait$NOCANCEL", &darwin::condition_wait_nocancel));
+        system.push_back(function("_pthread_cond_broadcast", &darwin::condition_broadcast));
         system.push_back(function("_pow", &darwin::power));
         system.push_back(function("___fpclassifyd", &darwin::classify_double));
         system.push_back(function("_write", &logic_compat_darwin_write));

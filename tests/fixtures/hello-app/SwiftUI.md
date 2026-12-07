@@ -32,7 +32,8 @@ GUI-enabled launcher. Apply the same acceptance steps to both:
    the window edge should not enlarge the fixed-size content.
 2. Click **Say Hello**. A **Hello, World!** alert appears with an **OK** action.
 3. Click **OK**. The alert disappears and the original window remains usable.
-   Click **Say Hello** again and verify the alert reappears.
+   Click **Say Hello** again, dismiss the second alert with **OK**, and verify
+   the same window is usable with no alert visible.
 
 ## Linux compiler result
 

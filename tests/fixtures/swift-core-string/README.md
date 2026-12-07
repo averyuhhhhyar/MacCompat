@@ -124,9 +124,24 @@ The next import was `_aligned_alloc`. The pinned Intel [libmalloc validation](ht
 requires a power-of-two alignment of at least eight and a size divisible by it.
 The [launcher fixture](../macho_launch_app.c) checks the pointer and Darwin
 errno through libSystem. No allocator-zone implementation was imported.
-Both unchanged Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import _dlopen from host image /usr/lib/libSystem.B.dylib`.
-Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
+The next binding stops were `_dlopen`, `_fprintf`, then `_pthread_cond_broadcast`.
+Separate Intel fixtures exercise [lookup in already loaded images](../dlopen-noload/)
+and [formatted diagnostic output](../formatted-output/).
+
+In the pinned [libc++abi guard implementation](https://github.com/darlinghq/darling-libcxxabi/blob/e39adff5ef119bc52e66290a87b19c2459fd494e/src/cxa_guard_impl.h#L318-L384),
+an acquiring thread waits in a predicate loop. Release and abort unlock the static
+mutex before broadcasting to waiters. The Intel binary imports `_pthread_cond_wait$NOCANCEL`
+for that loop. The [waiter fixture](../pthread-cond/main.c) exercises those four
+libSystem operations on static Intel objects, with two workers, one broadcast after
+unlock, and a second round in which both workers have to wait again. Run it with:
+
+```sh
+ctest --test-dir "$BUILD" -R '^libsystem\.pthread-cond$' -V
+```
+
+Both unchanged Swift guests now exit 1 during binding at
+`libc++abi.dylib: missing strong import _pthread_key_create from host image /usr/lib/libSystem.B.dylib`.
+Neither guest reached initializers or `LC_MAIN`, executed a guard or returned a string length.
 
 ## Runtime layout
 

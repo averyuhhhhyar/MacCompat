@@ -1,9 +1,10 @@
-add_library(logic_darwin assert.cpp formatted_output.cpp io.cpp math.cpp process.cpp rune_locale.cpp standard_error.cpp statfs.cpp)
+find_package(Threads REQUIRED)
+add_library(logic_darwin assert.cpp formatted_output.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_error.cpp statfs.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
 target_include_directories(logic_darwin
     PUBLIC include
     PRIVATE "${PROJECT_SOURCE_DIR}/third_party/darling-libc")
-target_link_libraries(logic_darwin PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options)
+target_link_libraries(logic_darwin PUBLIC MacCompat::utils PRIVATE logic_warnings logic_options Threads::Threads)
 
 if(BUILD_TESTING)
     add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp)
