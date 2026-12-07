@@ -8,6 +8,9 @@ typedef struct
 } DlInfo;
 
 extern unsigned char* getsectiondata(const void*, const char*, const char*, unsigned long*);
+// Pass a misaligned Intel ABI output address without claiming it points to a C unsigned long.
+extern unsigned char* getsectiondata_raw_output(const void*, const char*, const char*, void*);
+__asm__(".text\n_getsectiondata_raw_output:\n jmp _getsectiondata");
 extern int dladdr(const void*, DlInfo*);
 extern int strcmp(const char*, const char*);
 extern void* dlsym(void*, const char*);
@@ -102,8 +105,7 @@ int main(int argc, char** argv)
             strcmp(output->name, "__dso_handle"))
             return 32;
         if (dladdr(main_image.base, (DlInfo*)(readonly - 8)) ||
-            getsectiondata(main_image.base, "__DATA", "__app_marker",
-                           (unsigned long*)(readonly - 4)))
+            getsectiondata_raw_output(main_image.base, "__DATA", "__app_marker", readonly - 4))
             return 29;
         for (int i = -8; i < 24; ++i)
             if (readonly[i] != 0xa5)
