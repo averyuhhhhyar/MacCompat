@@ -39,13 +39,11 @@ bool ancestor_procfs = false;
 
 TEST(PthreadIdentity, MissingTidAddressUsesOnlyVerifiedKernelJoinOrdering)
 {
-    EXPECT_EQ(nptl::leader_join_word("2.39", true, nullptr).value(), nullptr);
-    EXPECT_EQ(nptl::leader_join_word("2.39", false, nullptr).value(), nullptr);
-    EXPECT_EQ(nptl::leader_join_word("2.43", false, nullptr).value(), nullptr);
-    EXPECT_EQ(nptl::leader_join_word("2.43", true, nullptr), std::unexpected(ENOTSUP));
-    EXPECT_EQ(nptl::leader_join_word("unknown", false, nullptr), std::unexpected(ENOTSUP));
+    EXPECT_EQ(nptl::initial_join_word("2.39", nullptr).value(), nullptr);
+    EXPECT_EQ(nptl::initial_join_word("2.43", nullptr), std::unexpected(ENOTSUP));
+    EXPECT_EQ(nptl::initial_join_word("unknown", nullptr), std::unexpected(ENOTSUP));
     u32 word = 2;
-    EXPECT_EQ(nptl::leader_join_word("2.43", true, &word).value(), &word);
+    EXPECT_EQ(nptl::initial_join_word("2.43", &word).value(), &word);
 }
 
 void* self_at_fd_limit()

@@ -30,12 +30,12 @@
 
 namespace logic_compat::runtime
 {
-auto nptl::leader_join_word(std::string_view libc_version, bool initial,
-                            const u32* registered) noexcept -> std::expected<const u32*, int>
+auto nptl::initial_join_word(std::string_view libc_version, const u32* registered) noexcept
+    -> std::expected<const u32*, int>
 {
-    // 2.39 waits for the kernel to clear pd->tid. In 2.43 start_thread also leaves
-    // the final clear to the kernel, but libc_start_call_main publishes EXITED in userspace.
-    if (registered || libc_version == "2.39" || (!initial && libc_version == "2.43"))
+    // 2.39 waits for the kernel to clear pd->tid; 2.43 libc_start_call_main
+    // publishes EXITED in userspace.
+    if (registered || libc_version == "2.39")
     {
         return registered;
     }
@@ -69,7 +69,7 @@ auto registered_clear_word() noexcept -> const u32*
 // original registration even if this thread first publishes in the child.
 const u32* const initial_name = &current_name;
 const auto initial_join_word =
-    nptl::leader_join_word(::gnu_get_libc_version(), true, registered_clear_word());
+    nptl::initial_join_word(::gnu_get_libc_version(), registered_clear_word());
 
 auto word_equals(const u32* address, u32 value) noexcept -> std::expected<bool, int>
 {
@@ -188,13 +188,18 @@ auto pin_proc_task(pid_t tid) noexcept -> TaskStatus
 }
 } // namespace
 
-GuestThreadKeys::GuestThreadKeys() : observer_(thread_exit)
+bool GuestThreadKeys::identity_available() noexcept
 {
     if (!initial_join_word)
     {
-        log_warn("initial pthread identity unavailable on glibc {}: PR_GET_TID_ADDRESS required",
+        log_warn("pthread identity exports unavailable on glibc {}: PR_GET_TID_ADDRESS required",
                  ::gnu_get_libc_version());
     }
+    return initial_join_word.has_value();
+}
+
+GuestThreadKeys::GuestThreadKeys() : observer_(thread_exit)
+{
     const std::scoped_lock lock(keys_mutex);
     active = this; // run_main already holds the exclusive guest launch scope.
 }
@@ -462,17 +467,10 @@ void GuestThreadKeys::Thread::publish_identity() noexcept
 {
     owner_tid = ::gettid();
     owner_tls_name = &current_name;
-    const auto word =
-        owner_tls_name == initial_name
-            ? initial_join_word
-            : nptl::leader_join_word(::gnu_get_libc_version(), false, registered_clear_word());
-    if (!word)
-    {
-        log_critical("cannot publish pthread identity on glibc {}: PR_GET_TID_ADDRESS required",
-                     ::gnu_get_libc_version());
-        std::abort();
-    }
-    owner_clear_word = *word;
+    // The nonleader checks already require kernel-ordered exit for NPTL-created workers.
+    // Fork changes the group leader, not its start_thread cleanup path.
+    owner_clear_word =
+        owner_tls_name == initial_name ? *initial_join_word : registered_clear_word();
     owner_robust_head = robust_list_head(0).value_or(nullptr);
     if (!owner_robust_head)
     {
@@ -546,6 +544,12 @@ void GuestThreadKeys::Pthread::validate_signature() const noexcept
 
 void* GuestThreadKeys::self() noexcept
 {
+    if (!initial_join_word)
+    {
+        // Only a native caller can reach this: the guest export is absent.
+        errno = initial_join_word.error();
+        return nullptr;
+    }
     const std::scoped_lock lock(keys_mutex);
     // pthread_self has no failure return. Never publish an unobserved or fictitious handle.
     if (!active)

@@ -19,7 +19,7 @@ using KeyDestructor = void (*)(void*);
 namespace nptl
 {
 // A successful null word means the kernel retires the robust registration before join.
-auto leader_join_word(std::string_view libc_version, bool initial, const u32* registered) noexcept
+auto initial_join_word(std::string_view libc_version, const u32* registered) noexcept
     -> std::expected<const u32*, int>;
 } // namespace nptl
 
@@ -36,6 +36,7 @@ class GuestThreadKeys
     static void* get(u64 key) noexcept;
     static int set(u64 key, const void* value) noexcept;
 
+    [[nodiscard]] static bool identity_available() noexcept;
     static void* self() noexcept;
     static u32 mach_thread(const void* pthread) noexcept;
     static void* from_mach_thread(u32 name) noexcept;
