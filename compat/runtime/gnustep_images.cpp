@@ -31,6 +31,7 @@
 #include <array>
 #include <bit>
 #include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -428,6 +429,52 @@ struct Tables
         system.push_back(function("_pthread_cond_broadcast", &darwin::condition_broadcast));
         system.push_back(function("_pow", &darwin::power));
         system.push_back(function("___fpclassifyd", &darwin::classify_double));
+        // Host libm shares Darwin's prototypes and convention; HostMath discards math errno.
+        system.push_back(function("_cos", &darwin::HostMath<f64(f64), ::cos>::call));
+        system.push_back(function("_cosf", &darwin::HostMath<f32(f32), ::cosf>::call));
+        system.push_back(function("_cosl", &darwin::HostMath<fext(fext), ::cosl>::call));
+        system.push_back(function("_sin", &darwin::HostMath<f64(f64), ::sin>::call));
+        system.push_back(function("_sinf", &darwin::HostMath<f32(f32), ::sinf>::call));
+        system.push_back(function("_sinl", &darwin::HostMath<fext(fext), ::sinl>::call));
+        system.push_back(function("_exp", &darwin::HostMath<f64(f64), ::exp>::call));
+        system.push_back(function("_expf", &darwin::HostMath<f32(f32), ::expf>::call));
+        system.push_back(function("_expl", &darwin::HostMath<fext(fext), ::expl>::call));
+        system.push_back(function("_exp2", &darwin::HostMath<f64(f64), ::exp2>::call));
+        system.push_back(function("_exp2f", &darwin::HostMath<f32(f32), ::exp2f>::call));
+        system.push_back(function("_exp2l", &darwin::HostMath<fext(fext), ::exp2l>::call));
+        system.push_back(function("_log", &darwin::HostMath<f64(f64), ::log>::call));
+        system.push_back(function("_logf", &darwin::HostMath<f32(f32), ::logf>::call));
+        system.push_back(function("_logl", &darwin::HostMath<fext(fext), ::logl>::call));
+        system.push_back(function("_log10", &darwin::HostMath<f64(f64), ::log10>::call));
+        system.push_back(function("_log10f", &darwin::HostMath<f32(f32), ::log10f>::call));
+        system.push_back(function("_log10l", &darwin::HostMath<fext(fext), ::log10l>::call));
+        system.push_back(function("_log2", &darwin::HostMath<f64(f64), ::log2>::call));
+        system.push_back(function("_log2f", &darwin::HostMath<f32(f32), ::log2f>::call));
+        system.push_back(function("_log2l", &darwin::HostMath<fext(fext), ::log2l>::call));
+        system.push_back(function("_fmod", &darwin::HostMath<f64(f64, f64), ::fmod>::call));
+        system.push_back(function("_fmodf", &darwin::HostMath<f32(f32, f32), ::fmodf>::call));
+        system.push_back(function("_fmodl", &darwin::HostMath<fext(fext, fext), ::fmodl>::call));
+        system.push_back(
+            function("_remainder", &darwin::HostMath<f64(f64, f64), ::remainder>::call));
+        system.push_back(
+            function("_remainderf", &darwin::HostMath<f32(f32, f32), ::remainderf>::call));
+        system.push_back(
+            function("_remainderl", &darwin::HostMath<fext(fext, fext), ::remainderl>::call));
+        // glibc never sets errno in these.
+        system.push_back(function("_fma", static_cast<f64 (*)(f64, f64, f64)>(&::fma)));
+        system.push_back(function("_fmaf", static_cast<f32 (*)(f32, f32, f32)>(&::fmaf)));
+        system.push_back(function("_fmal", static_cast<fext (*)(fext, fext, fext)>(&::fmal)));
+        system.push_back(function("_ceill", static_cast<fext (*)(fext)>(&::ceill)));
+        system.push_back(function("_floorl", static_cast<fext (*)(fext)>(&::floorl)));
+        system.push_back(function("_truncl", static_cast<fext (*)(fext)>(&::truncl)));
+        system.push_back(function("_roundl", static_cast<fext (*)(fext)>(&::roundl)));
+        system.push_back(function("_rintl", static_cast<fext (*)(fext)>(&::rintl)));
+        system.push_back(function("_nearbyintl", static_cast<fext (*)(fext)>(&::nearbyintl)));
+        system.push_back(function("___divti3", &darwin::divide_i128));
+        system.push_back(function("___modti3", &darwin::remainder_i128));
+        system.push_back(function("___udivti3", &darwin::divide_u128));
+        system.push_back(function("___umodti3", &darwin::remainder_u128));
+        system.push_back(function("___truncsfhf2", &darwin::truncate_to_half));
         system.push_back(function("_write", &logic_compat_darwin_write));
         system.push_back(function("_close", &darwin::close_descriptor));
         system.push_back(function("_open", &darwin::open_path));
