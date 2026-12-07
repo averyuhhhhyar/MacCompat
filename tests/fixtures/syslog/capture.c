@@ -2,6 +2,7 @@
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -38,6 +39,11 @@ int __wrap_connect(int fd, const struct sockaddr* addr, socklen_t len)
     if (addr && len == sizeof(struct sockaddr_un) && addr->sa_family == AF_UNIX &&
         strcmp(((const struct sockaddr_un*)addr)->sun_path, "/dev/log") == 0)
     {
+        if (getenv("MACCOMPAT_TEST_SYSLOG_STREAM"))
+        {
+            errno = EPROTOTYPE;
+            return -1;
+        }
         return 0;
     }
     return __real_connect(fd, addr, len);

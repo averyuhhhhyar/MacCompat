@@ -33,5 +33,9 @@ for fixups in -fixup_chains -no_fixup_chains; do
         test "$status" = 73
         diff -u "$scratch/$mode" "$scratch/actual"
     done
-    echo "syslog ($fixups): severity, both variadic messages, long names and rejected %n checked"
+    status=0
+    MACCOMPAT_TEST_SYSLOG_STREAM=1 "$capture" "$scratch/Guest" > "$scratch/actual" || status=$?
+    test "$status" = 73
+    diff -u "$scratch/expected" "$scratch/actual"
+    echo "syslog ($fixups): severity, stream fallback, both variadic messages, long names and rejected %n checked"
 done

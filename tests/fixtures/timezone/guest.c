@@ -92,6 +92,12 @@ int main(int argc, char** argv)
         return 13;
     }
     char* borrowed_edt = tzname[1];
+    env[0] = "TZ=GMT";
+    tzset();
+    if (timezone || !same(tzname[0], "GMT"))
+    {
+        return 26;
+    }
     env[0] = "TZ=:/usr/share/zoneinfo/US/Eastern";
     tzset();
     if (timezone != 18000 || tzname[0] != borrowed_est || tzname[1] != borrowed_edt)

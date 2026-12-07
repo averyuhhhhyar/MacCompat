@@ -763,8 +763,8 @@ TEST(DarwinFormat, ArgumentListsCrossRegistersAndTheStack)
     EXPECT_STREQ(buffer.data(), expected);
 
     char* text = nullptr;
-    ASSERT_EQ(allocate(&text, pattern, 1, 2L, 3U, 4, 5, 6, 7, "eight", 1.0, 2.0, 3.0, 4.0,
-                                5.0, 6.0, 7.0, 8.0, 9.5, 10.0, extended(1, 0), 2.5L, 'z', -9LL),
+    ASSERT_EQ(allocate(&text, pattern, 1, 2L, 3U, 4, 5, 6, 7, "eight", 1.0, 2.0, 3.0, 4.0, 5.0, 6.0,
+                       7.0, 8.0, 9.5, 10.0, extended(1, 0), 2.5L, 'z', -9LL),
               static_cast<int>(std::strlen(expected)));
     EXPECT_STREQ(text, expected);
     std::free(text);

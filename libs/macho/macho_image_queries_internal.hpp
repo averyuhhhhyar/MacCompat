@@ -20,8 +20,9 @@ struct ImageQueries
     const char* strings = nullptr;
 };
 
-[[nodiscard]] auto prepare_image_queries(const ImageSource& source, const MappedImage& mapping,
-                                         u64& remaining_metadata)
+// The index borrows segment and section records from the retained inspection.
+[[nodiscard]] auto prepare_image_queries(const Inspection& image, const ImageSource& source,
+                                         const MappedImage& mapping, u64& remaining_metadata)
     -> std::expected<ImageQueries, ParseError>;
 
 } // namespace logic_compat::macho::detail

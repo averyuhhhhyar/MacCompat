@@ -183,12 +183,11 @@ void symbolize(const detail::ImageQueries& queries, const MappedImage& mapping, 
 }
 } // namespace
 
-auto detail::prepare_image_queries(const ImageSource& source, const MappedImage& mapping,
-                                   u64& remaining_metadata)
+auto detail::prepare_image_queries(const Inspection& image, const ImageSource& source,
+                                   const MappedImage& mapping, u64& remaining_metadata)
     -> std::expected<ImageQueries, ParseError>
 {
     ImageQueries queries;
-    const auto& image = source.inspection;
     const auto& segments = image.segments;
     const auto text = std::ranges::find(segments, "__TEXT", &Segment::name);
     constexpr usize header_size = 32;

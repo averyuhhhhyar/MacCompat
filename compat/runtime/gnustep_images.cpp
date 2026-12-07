@@ -22,8 +22,8 @@
 #include <logic_compat/darwin/integer_conversion.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
-#include <logic_compat/darwin/numeric_locale.hpp>
 #include <logic_compat/darwin/memory.hpp>
+#include <logic_compat/darwin/numeric_locale.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
@@ -589,30 +589,29 @@ struct Tables
              function("_dispatch_source_set_timer", &logic_compat_dispatch_source_set_timer),
              function("_dispatch_source_cancel", &logic_compat_dispatch_source_cancel),
              function("_dispatch_resume", &logic_compat_dispatch_resume)});
-        system.insert(system.end(),
-                      {function("_memset_pattern16", &darwin_memset_pattern16),
-                       function("_bzero", &darwin_bzero),
-                       function("___bzero", &darwin_bzero),
-                       function("_atoi", &darwin::decimal_int),
-                       function("_atol", &darwin::decimal_long),
-                       function("_strtonum", &darwin::parse_bounded_integer),
-                       function("_wcstol", &darwin::parse_wide_long),
-                       function("_wcstoll", &darwin::parse_wide_long_long),
-                       function("_wcstoul", &darwin::parse_wide_unsigned_long),
-                       function("_wcstoull", &darwin::parse_wide_unsigned_long_long),
-                       function("_strtol", &darwin::parse_long),
-                       function("_strtoll", &darwin::parse_long_long),
-                       function("_strtoul", &darwin::parse_unsigned_long),
-                       function("_strtoull", &darwin::parse_unsigned_long_long),
-                       function("_newlocale", &darwin::create_numeric_locale),
-                       function("_freelocale", &darwin::free_numeric_locale),
-                       function("_strtof_l", &darwin::parse_locale_float),
-                       function("_strtod_l", &darwin::parse_locale_double),
-                       function("_strtold_l", &darwin::parse_locale_long_double),
-                       function("_malloc", &darwin::allocate),
-                       function("_aligned_alloc", &darwin_aligned_alloc),
-                       function("_calloc", &darwin::allocate_zeroed),
-                       function("_realloc", &darwin::resize_allocation)});
+        system.insert(system.end(), {function("_memset_pattern16", &darwin_memset_pattern16),
+                                     function("_bzero", &darwin_bzero),
+                                     function("___bzero", &darwin_bzero),
+                                     function("_atoi", &darwin::decimal_int),
+                                     function("_atol", &darwin::decimal_long),
+                                     function("_strtonum", &darwin::parse_bounded_integer),
+                                     function("_wcstol", &darwin::parse_wide_long),
+                                     function("_wcstoll", &darwin::parse_wide_long_long),
+                                     function("_wcstoul", &darwin::parse_wide_unsigned_long),
+                                     function("_wcstoull", &darwin::parse_wide_unsigned_long_long),
+                                     function("_strtol", &darwin::parse_long),
+                                     function("_strtoll", &darwin::parse_long_long),
+                                     function("_strtoul", &darwin::parse_unsigned_long),
+                                     function("_strtoull", &darwin::parse_unsigned_long_long),
+                                     function("_newlocale", &darwin::create_numeric_locale),
+                                     function("_freelocale", &darwin::free_numeric_locale),
+                                     function("_strtof_l", &darwin::parse_locale_float),
+                                     function("_strtod_l", &darwin::parse_locale_double),
+                                     function("_strtold_l", &darwin::parse_locale_long_double),
+                                     function("_malloc", &darwin::allocate),
+                                     function("_aligned_alloc", &darwin_aligned_alloc),
+                                     function("_calloc", &darwin::allocate_zeroed),
+                                     function("_realloc", &darwin::resize_allocation)});
         const auto log_exports = os_log::exports();
         system.insert(system.end(), log_exports.begin(), log_exports.end());
         // libobjc2's block runtime and classes follow the Apple block ABI.

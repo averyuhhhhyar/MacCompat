@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-extern void* _Block_copy(const void*);
-extern void _Block_release(const void*);
-extern char _NSConcreteStackBlock, _NSConcreteMallocBlock, _NSConcreteGlobalBlock;
+extern "C"
+{
+    void* _Block_copy(const void*);
+    void _Block_release(const void*);
+    extern char _NSConcreteStackBlock, _NSConcreteMallocBlock, _NSConcreteGlobalBlock;
+}
 typedef unsigned (^Counter)(unsigned);
 
 static const void* block_class(Counter block)
@@ -11,11 +14,22 @@ static const void* block_class(Counter block)
     return isa;
 }
 
-static Counter counter(unsigned start)
+struct Tracked
 {
-    __block unsigned value = start;
+    unsigned value;
+    unsigned* disposals;
+    ~Tracked()
+    {
+        ++*disposals;
+    }
+};
+
+static Counter counter(unsigned start, unsigned& block_drops, unsigned& byref_drops)
+{
+    __block Tracked value{start, &byref_drops};
+    Tracked captured{1, &block_drops};
     Counter stack = ^(unsigned step) {
-      return value += step;
+      return value.value += step * captured.value;
     };
     if (block_class(stack) != &_NSConcreteStackBlock)
         return 0;
@@ -39,7 +53,8 @@ int main(void)
     for (unsigned i = 0; i < 2048; ++i)
     {
         state = state * 1664525U + 1013904223U;
-        Counter first = counter(state);
+        unsigned block_drops = 0, byref_drops = 0;
+        Counter first = counter(state, block_drops, byref_drops);
         if (!first)
             return 3;
         Counter second = (Counter)_Block_copy(first);
@@ -49,12 +64,14 @@ int main(void)
             return 4;
         }
         unsigned step = (state >> 16) + 1;
+        const unsigned stack_block_drops = block_drops, stack_byref_drops = byref_drops;
         int ok = first == second && block_class(first) == &_NSConcreteMallocBlock &&
                  first(step) == state + step;
         _Block_release(first);
+        ok = ok && block_drops == stack_block_drops && byref_drops == stack_byref_drops;
         ok = ok && second(7) == state + step + 7;
         _Block_release(second);
-        if (!ok)
+        if (!ok || block_drops != stack_block_drops + 1 || byref_drops != stack_byref_drops + 1)
             return 5;
     }
     return 73;

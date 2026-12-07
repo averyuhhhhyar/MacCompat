@@ -10,8 +10,10 @@ export LOGIC_COMPAT_LOG_LEVEL=info
 ulimit -c 0
 mkdir "$scratch/stubs"
 "$writer" --stubs "$scratch/stubs"
-"$python" "$here/verify.py" "$scratch/stubs/libSystem.B.dylib.tbd"
-for guest in strings resources blocks termination; do
+"$python" "$here/verify.py" "$scratch/stubs/libSystem.B.dylib.tbd" "$6"
+"$clang" -target x86_64-apple-macos13 -std=c++17 -O1 -fblocks -fno-builtin -fno-exceptions \
+    -fno-rtti -nostdlibinc -Wall -Wextra -Wpedantic -Werror -c "$here/blocks.cpp" -o "$scratch/blocks.o"
+for guest in strings resources termination; do
     "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fblocks -fno-builtin -nostdlibinc \
         -Wall -Wextra -Wpedantic -Werror -c "$here/$guest.c" -o "$scratch/$guest.o"
 done

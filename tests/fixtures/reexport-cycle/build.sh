@@ -19,7 +19,7 @@ targets: [ x86_64-macos ]
 install-name: '/usr/lib/libSystem.B.dylib'
 exports:
   - targets: [ x86_64-macos ]
-    symbols: [ dyld_stub_binder, _write ]
+    symbols: [ dyld_stub_binder, _write, _dladdr, _getsectiondata ]
 ...
 TBD
 cat > umbrella.tbd <<'TBD'

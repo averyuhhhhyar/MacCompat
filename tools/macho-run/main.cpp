@@ -30,10 +30,9 @@ int main(int argc, char** argv)
     }
     // Dependencies outside the application must come from host images.
     const auto root = bundle_contents(executable).value_or(executable.parent_path());
-    const auto bound =
-        macho::bind_graph(executable, root, macho::AbsoluteInstallNames::under_provider_root,
-                          runtime::host_images(),
-                          defer_missing ? &runtime::missing_lazy_import_called : nullptr);
+    const auto bound = macho::bind_graph(
+        executable, root, macho::AbsoluteInstallNames::under_provider_root, runtime::host_images(),
+        defer_missing ? &runtime::missing_lazy_import_called : nullptr);
     if (!bound)
     {
         log_error("cannot load {}: {}", argv[first], bound.error().message);

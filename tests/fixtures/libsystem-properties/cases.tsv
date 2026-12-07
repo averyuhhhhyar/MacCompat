@@ -1,4 +1,25 @@
 # CTest name<TAB>symbols exercised<TAB>observable contract. Includes guest-visible data and runtime entry points.
+libsystem.process-vars	__NSGetArgc __NSGetArgv __NSGetEnviron __NSGetMachExecuteHeader __NSGetProgname ___progname _environ _getenv	Writable launch-owned cells, original startup vectors, header identity and environment lookup
+libsystem.ctype-locale	____mb_cur_max_l ____tolower_l ____toupper_l _newlocale _freelocale	C/POSIX multibyte width and signed rune maps with live, expired and global locale handles
+libsystem.numeric-locale	_strtod_l _strtof_l _strtold_l	C locale floating conversions, Intel return values, end pointers and error state
+libsystem.integer-conversion	_strtol _strtoll _strtoul _strtoull _wcstol _wcstoll _wcstoul _wcstoull _atoi _atol _strtonum	Narrow and wide integer end pointers, base rules, saturation, decimal and bounded conversions
+libsystem.string-operations	_strcat _strncat _strnlen _wcslen	Append with zero termination, bounded scans and wide element counts
+libsystem.wide-memory	_wmemchr _wmemcmp	Wide element counts, first-match pointer and signed ordering including embedded zeros
+libsystem.random-buffer	_arc4random _arc4random_buf	Word ABI and bounded random-byte writes with sentinel checks
+libsystem.pattern-fill	_memset_pattern16	Exact repeated pattern and trailing bytes
+libsystem.memory-primitives	_bzero	Zeroed range with preserved neighbors
+libsystem.file-status	_stat$INODE64 _lstat$INODE64 _fstat$INODE64	Intel file-status layout; descriptor, followed-path and symlink metadata
+libsystem.formatted-output	_vasprintf _asprintf _vsnprintf	Formatting, lengths, allocation ownership and unsupported conversions
+libsystem.stdout	_printf _vprintf _puts _putchar	Output bytes, return values, reassigned stdout, flushing and errors
+libsystem.stderr	___stdinp ___stdoutp _feof _fflush _flockfile _fseeko _ftello _funlockfile _getc _getline _ungetc	Original and reassigned stream slots; buffered I/O, locking, position, pushback and EOF
+libsystem.timezone	_localtime_r _timezone _tzname _tzset	TZ changes, transitions, guest structure fields and per-launch state
+libsystem.image-queries	_dladdr _getsectiondata	Mapped guest addresses, named sections, sizes and absent-query behavior
+libsystem.mmap	_mmap _mprotect _munmap	Owned mappings, permission transitions and bounds
+libsystem.unfair-lock	_os_unfair_lock_lock _os_unfair_lock_unlock	Mutual exclusion under contention and misuse diagnostics
+libsystem.swift-tsd	_pthread_key_init_np	Function-based Swift pthread key, worker values and destruction
+libsystem.os-log	__os_log_default __os_signpost_emit_with_name_impl _os_signpost_enabled _os_signpost_id_generate	Default log identity and signpost interval, filtering and correlation
+libsystem.math	___divti3 ___modti3 ___truncsfhf2 ___udivti3 ___umodti3	Intel compiler-generated signed/unsigned arithmetic and half conversion
+libsystem.math	_ceill _cos _cosf _cosl _exp _exp2 _exp2f _exp2l _expf _expl _floorl _fma _fmaf _fmal _fmod _fmodf _fmodl _log _log10 _log10f _log10l _log2 _log2f _log2l _logf _logl _nearbyintl _remainder _remainderf _remainderl _rintl _roundl _sin _sinf _sinl _truncl	Intel float, double and x87 function calls, including special values and rounding
 libsystem.properties	_strlen _strcmp _strncmp _strchr _strrchr _strstr _memchr _strcpy _strncpy	Generated C strings: lengths, unsigned ordering, addresses, bounded scans, padding and untouched canaries
 libsystem.properties	_malloc _realloc _free _calloc _aligned_alloc	Generated sizes and alignments, zero fill, preserved prefixes and paired release
 libsystem.properties	_fopen _fclose _fileno _fwrite _fread _ftell _fseek _rewind	Repeated binary round trips with generated positions and element counts under a descriptor ceiling

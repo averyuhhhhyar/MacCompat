@@ -323,7 +323,8 @@ TEST(MachOImageQueries, ChargesAllIndexCapacitiesAndValidatesSectionExtents)
                                       {record, 1, strings, 7, {0, 0, 0, 1}}};
     std::ranges::copy(bytes, source.slice.writable().begin());
     u64 budget = 4096;
-    const auto queries = macho::detail::prepare_image_queries(source, *mapping, budget);
+    const auto queries =
+        macho::detail::prepare_image_queries(source.inspection, source, *mapping, budget);
     ASSERT_TRUE(queries);
     ASSERT_EQ(queries->named_sections.size(), 2U);
     EXPECT_EQ(queries->named_sections.front()->name, "__empty");
@@ -335,12 +336,13 @@ TEST(MachOImageQueries, ChargesAllIndexCapacitiesAndValidatesSectionExtents)
                       queries->symbols.capacity() * sizeof(u32);
     EXPECT_EQ(4096 - budget, cost);
     budget = cost - 1;
-    const auto short_index = macho::detail::prepare_image_queries(source, *mapping, budget);
+    const auto short_index =
+        macho::detail::prepare_image_queries(source.inspection, source, *mapping, budget);
     ASSERT_FALSE(short_index);
     EXPECT_EQ(short_index.error().code, macho::ErrorCode::dependency_limit);
     EXPECT_EQ(budget, cost - 1);
     budget = cost;
-    EXPECT_TRUE(macho::detail::prepare_image_queries(source, *mapping, budget));
+    EXPECT_TRUE(macho::detail::prepare_image_queries(source.inspection, source, *mapping, budget));
     EXPECT_EQ(budget, 0U);
 }
 

@@ -26,6 +26,13 @@ set_tests_properties(objc.fixture PROPERTIES LABELS "integration" TIMEOUT 60
 
 find_program(LOGIC_FIXTURE_OBJDUMP NAMES llvm-objdump-21 llvm-objdump)
 find_program(LOGIC_FIXTURE_NM NAMES llvm-nm-21 llvm-nm)
+if(LOGIC_FIXTURE_NM)
+    add_test(NAME libcxx.wstring
+        COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/libcxx-wstring/run.sh"
+            "$<TARGET_FILE:macho-run>" "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}" "${LOGIC_FIXTURE_NM}")
+    set_tests_properties(libcxx.wstring PROPERTIES LABELS "integration;compatibility" TIMEOUT 60
+        SKIP_RETURN_CODE 77 ENVIRONMENT "${gnustep_test_environment}")
+endif()
 if(LOGIC_FIXTURE_OBJDUMP AND LOGIC_FIXTURE_NM)
     add_test(NAME macho-inspector.dyld-info-oracle
         COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/run_dyld_info_oracle.sh"
@@ -143,7 +150,6 @@ target_link_libraries(image-notifications-fixture-test PRIVATE logic_warnings lo
 add_runtime_fixture(objc.image-notifications image-notifications/run.sh "$<TARGET_FILE:image-notifications-fixture-test>")
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
-add_runtime_fixture(libsystem.properties libsystem-properties/run.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
 add_runtime_fixture(libutil.expand-number libutil/run.sh "${LOGIC_FIXTURE_PYTHON}")
 if(SQLite3_FOUND)
@@ -248,3 +254,10 @@ if(LOGIC_GNUSTEP_GUI)
     set_tests_properties(appkit.hello-app appkit.application-icon appkit.webkit appkit.keyboard-observer
         appkit.nib-application appkit.window PROPERTIES SKIP_RETURN_CODE 77)
 endif()
+
+set(fixture_list "${CMAKE_CURRENT_BINARY_DIR}/registered-fixtures.txt")
+add_runtime_fixture(libsystem.properties libsystem-properties/run.sh "${LOGIC_FIXTURE_PYTHON}" "${fixture_list}")
+get_directory_property(registered_fixtures TESTS)
+get_directory_property(swift_tsd_fixtures DIRECTORY fixtures/swift-tsd TESTS)
+list(APPEND registered_fixtures ${swift_tsd_fixtures})
+file(GENERATE OUTPUT "${fixture_list}" CONTENT "$<JOIN:${registered_fixtures},\n>\n")

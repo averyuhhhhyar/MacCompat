@@ -6,7 +6,7 @@ from pathlib import Path
 import re
 
 
-def check_inventory(stub, cases):
+def check_inventory(stub, cases, registered):
     if not re.search(r"^install-name:\s*'/usr/lib/libSystem\.B\.dylib'\s*$", stub, re.M):
         raise ValueError('not a generated libSystem stub')
     groups = re.findall(r'^\s+symbols:\s*\[([^]]*)\]', stub, re.M)
@@ -19,6 +19,8 @@ def check_inventory(stub, cases):
             test, names, behavior = row.split('\t')
             if not test or not behavior or not names.split():
                 raise ValueError(f'incomplete assignment: {row}')
+            if test not in registered:
+                raise ValueError(f'assigned fixture is not registered: {test}')
             assigned.update(names.split())
     conditional = {'_pthread_self', '_pthread_mach_thread_np', '_pthread_from_mach_thread_np'}
     if not exports.intersection(conditional):
@@ -35,5 +37,7 @@ def check_inventory(stub, cases):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('stub', type=Path)
+    parser.add_argument('registered_fixtures', type=Path)
     args = parser.parse_args()
-    check_inventory(args.stub.read_text(), Path(__file__).with_name('cases.tsv').read_text())
+    check_inventory(args.stub.read_text(), Path(__file__).with_name('cases.tsv').read_text(),
+                    set(args.registered_fixtures.read_text().splitlines()))

@@ -2369,7 +2369,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 main_entry = with_path(std::move(main_entry.error()));
             }
         }
-        auto image_queries = detail::prepare_image_queries(*source, *mapping, remaining_metadata);
+        auto image_queries = detail::prepare_image_queries(
+            was_reserved ? inspections[index] : image, *source, *mapping, remaining_metadata);
         if (!image_queries)
         {
             return with_path(std::move(image_queries.error()));
