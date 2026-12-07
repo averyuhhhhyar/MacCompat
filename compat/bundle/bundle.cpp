@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <logic_compat/runtime/bundle.hpp>
+#include "bundle_internal.hpp"
 
 #include <algorithm>
 #include <array>
@@ -249,6 +249,21 @@ auto bundle_contents(const std::filesystem::path& canonical_executable)
 auto bundle_info(const std::filesystem::path& canonical_executable)
     -> std::expected<std::optional<BundleInfo>, std::string>
 {
+    const auto open_plist = [](int root) noexcept
+    {
+        const open_how how{.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
+                           .mode = 0,
+                           .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS};
+        return static_cast<int>(
+            ::syscall(SYS_openat2, root, "Contents/Info.plist", &how, sizeof(how)));
+    };
+    return bundle_detail::read_bundle_info(canonical_executable, open_plist);
+}
+
+auto bundle_detail::read_bundle_info(const std::filesystem::path& canonical_executable,
+                                     OpenPlist open_plist)
+    -> std::expected<std::optional<BundleInfo>, std::string>
+{
     const auto contents = bundle_contents(canonical_executable);
     if (!contents)
     {
@@ -260,11 +275,7 @@ auto bundle_info(const std::filesystem::path& canonical_executable)
     {
         return std::unexpected("cannot open application bundle");
     }
-    const open_how how{.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
-                       .mode = 0,
-                       .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS};
-    const int fd =
-        static_cast<int>(::syscall(SYS_openat2, root, "Contents/Info.plist", &how, sizeof(how)));
+    const int fd = open_plist(root);
     const int open_error = errno;
     ::close(root);
     if (fd < 0)
