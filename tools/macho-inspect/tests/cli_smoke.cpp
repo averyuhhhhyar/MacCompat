@@ -45,14 +45,17 @@ class MachOInspectorCli : public ::testing::Test
         if (child == 0)
         {
             const int fd = open(output.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
-            if (fd < 0 || dup2(fd, STDERR_FILENO) < 0 ||
-                (expected_status == EXIT_SUCCESS && dup2(fd, STDOUT_FILENO) < 0))
+            if (fd < 0 || dup2(fd, STDERR_FILENO) < 0)
             {
                 _exit(127);
             }
-            if (fd > STDERR_FILENO)
+            if (fd != STDERR_FILENO)
             {
                 close(fd);
+            }
+            if (expected_status == EXIT_SUCCESS && dup2(STDERR_FILENO, STDOUT_FILENO) < 0)
+            {
+                _exit(127);
             }
             if (timeout)
             {
