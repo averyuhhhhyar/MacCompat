@@ -28,6 +28,8 @@ constexpr std::size_t max_name_bytes = 16 * 1024 * 1024;
 constexpr unsigned pointer_type = 1;
 constexpr unsigned weak_import_flag = 1;
 constexpr unsigned non_weak_definition_flag = 8;
+constexpr u32 section_type_mask = 0xff;
+constexpr u32 lazy_symbol_pointers = 0x07; // S_LAZY_SYMBOL_POINTERS
 constexpr i32 weak_lookup_ordinal = -3;
 
 enum class BindStream
@@ -157,7 +159,8 @@ class Decoder
                       std::uint64_t opcode_offset);
     auto charge_name(std::string_view name, u64 opcode_offset) -> Status;
     auto select_import(BindState& state, i64 addend, u64 opcode_offset) -> Status;
-    Status add_bind(BindState& state, std::uint64_t opcode_offset);
+    auto in_lazy_pointer_section(usize segment, u64 offset) const -> bool;
+    Status add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream);
     Status decode_rebases(const LinkEditData& data);
     auto decode_binds(const LinkEditData& data, BindStream stream) -> Status;
     Status reconcile();
@@ -326,7 +329,25 @@ auto Decoder::select_import(BindState& state, i64 addend, u64 opcode_offset) -> 
     return {};
 }
 
-Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
+auto Decoder::in_lazy_pointer_section(usize segment, u64 offset) const -> bool
+{
+    const auto& target = image_.segments[segment];
+    u64 address;
+    if (add_overflows(target.virtual_address, offset, address))
+    {
+        return false;
+    }
+    return std::ranges::any_of(
+        target.sections,
+        [&](const Section& section)
+        {
+            return (section.flags & section_type_mask) == lazy_symbol_pointers &&
+                   address >= section.address &&
+                   byte_range_fits(section.size, address - section.address, pointer_size);
+        });
+}
+
+Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream)
 {
     const auto where = location(state.has_segment, state.segment, state.offset, opcode_offset);
     if (!where)
@@ -347,7 +368,8 @@ Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
     {
         return selected;
     }
-    fixups_.binds.push_back({*where, *state.import_index, 0});
+    fixups_.binds.push_back({*where, *state.import_index, 0,
+                             lazy_stream && in_lazy_pointer_section(state.segment, state.offset)});
     return {};
 }
 
@@ -516,7 +538,7 @@ auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Statu
         {
             for (std::uint64_t index = 0; index < count; ++index)
             {
-                if (auto added = add_bind(state, opcode_offset); !added)
+                if (auto added = add_bind(state, opcode_offset, lazy); !added)
                 {
                     return added;
                 }

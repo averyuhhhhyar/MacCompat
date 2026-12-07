@@ -14,8 +14,8 @@ class GraphBinder
     [[nodiscard]] static auto
     bind(const std::filesystem::path& entry, const std::filesystem::path& allowed_root,
          AbsoluteInstallNames absolute_names, std::span<const HostImage> host_images,
-         u64 source_budget, u64 reread_budget = max_legacy_reread_bytes)
-        -> std::expected<BoundGraph, ParseError>;
+         u64 source_budget, u64 reread_budget = max_legacy_reread_bytes,
+         MissingLazyHandler on_missing_call = nullptr) -> std::expected<BoundGraph, ParseError>;
 };
 
 } // namespace logic_compat::macho::detail

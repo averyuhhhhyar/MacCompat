@@ -21,6 +21,9 @@ struct ChainedBind
     std::uint64_t location;
     std::uint32_t import_index;
     std::uint8_t inline_addend;
+    // Written by a classic lazy-bind stream into an S_LAZY_SYMBOL_POINTERS section,
+    // so the slot is only reached through a call stub. Never set for chained fixups.
+    bool lazy = false;
 };
 
 struct ChainedRebase
@@ -48,8 +51,9 @@ struct ChainedFixups
 inspect_chained_fixups(const std::vector<std::byte>& bytes);
 
 // Also accepts LC_DYLD_INFO opcodes, normalized into the same records with zero
-// inline addends. Lazy binds are reported as ordinary binds; classic weak binds
-// use ordinal -3. A weak declaration can have an import without any bind slots.
+// inline addends. Lazy binds are reported with the other binds, marked lazy when
+// their slot is a lazy symbol pointer; classic weak binds use ordinal -3. A weak
+// declaration can have an import without any bind slots.
 // A bind replaces an exact rebase of its slot. Overlapping binds, non-pointer
 // fixups and writes outside file-backed writable data are rejected.
 [[nodiscard]] std::expected<ChainedFixups, ParseError>

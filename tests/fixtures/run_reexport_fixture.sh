@@ -9,6 +9,7 @@ python=$5
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
+ulimit -c 0
 mkdir "$scratch/stubs"
 "$writer" --stubs "$scratch/stubs"
 
@@ -80,7 +81,13 @@ if len(reexports) != 1:
 struct.pack_into('<I', image, reexports[0], 0xc)  # LC_LOAD_DYLIB
 path.write_bytes(image)
 PY
-    run_client 1 'missing strong import _reexport_answer'
+    if [ "$fixups" = -no_fixup_chains ]; then
+        # The client's only use is a lazy pointer, so the load succeeds and the call aborts.
+        run_client 134 'missing symbol called: _reexport_answer (referenced from '
+        grep -F "expected in $(cd "$frameworks" && pwd -P)/libUmbrella.dylib)" "$scratch/log"
+    else
+        run_client 1 'missing strong import _reexport_answer'
+    fi
     rm "$impl"
     run_client 1 'libUmbrella.dylib: missing dependency @loader_path/libImplementation.dylib'
 done

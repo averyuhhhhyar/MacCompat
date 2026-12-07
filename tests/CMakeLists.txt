@@ -81,6 +81,7 @@ add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYT
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")
 if(LOGIC_FIXTURE_OBJDUMP)
     add_runtime_fixture(launch.weak-definition run_weak_definition_fixture.sh "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.lazy-missing lazy-missing/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
 endif()
 add_executable(unwind-context-fixture-test integration/macho_unwind_context_fixture.cpp)
 target_link_libraries(unwind-context-fixture-test PRIVATE logic_warnings logic_options MacCompat::runtime)

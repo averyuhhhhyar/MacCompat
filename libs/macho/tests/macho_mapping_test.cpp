@@ -2512,6 +2512,16 @@ TEST_F(MachOGraph, MissingWeakLibraryNullsOnlyWeakImports)
     ASSERT_FALSE(rejected);
     EXPECT_EQ(rejected.error().code, ErrorCode::unresolved_symbol);
     EXPECT_NE(rejected.error().message.find("missing strong import _second"), std::string::npos);
+
+    // A missing-lazy handler does not excuse an import from an absent library.
+    const auto strict = bind_graph(root_ / "entry", root_,
+                                   logic_compat::macho::AbsoluteInstallNames::host_paths, {},
+                                   [](const logic_compat::macho::MissingLazyImport&) noexcept
+                                   {
+                                   });
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(strict.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(strict.error().message.find("missing strong import _second"), std::string::npos);
 }
 
 TEST_F(MachOGraph, PlansRebasedPointersAndOffsetsInDependencyOrder)
@@ -2596,6 +2606,16 @@ TEST_F(MachOGraph, ReleasesBothStagedProvidersWhenTheRootHasAMissingStrongImport
     {
         EXPECT_TRUE(permissions_at(pages[index]).empty());
     }
+
+    // Chained binds carry no lazy bit, so a missing-lazy handler defers nothing.
+    const auto strict = logic_compat::macho::bind_graph(
+        root_ / "entry", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, {},
+        [](const logic_compat::macho::MissingLazyImport&) noexcept
+        {
+        });
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(strict.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(strict.error().message.find("missing strong import xfirst"), std::string::npos);
 }
 
 TEST_F(MachOGraph, BoundsUnwindLookupToFileBackedCodeAndMatchingSectionOffsets)
