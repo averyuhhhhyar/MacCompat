@@ -47,14 +47,14 @@ rows = [line.split("] os_signpost ", 1)[1] for line in log.splitlines() if "] os
 if sys.argv[2] != "trace":
     assert not rows, rows
 else:
-    pattern = r"com\.apple\.swift/(\w+) (begin|end) section_scan id=([0-9a-f]{32}) (.+)"
+    pattern = r"com\.apple\.swift/(\w+) (begin|end|event) section_scan id=([0-9a-f]{32}) (.+)"
     records = []
     for row in rows:
         match = re.fullmatch(pattern, row)
         assert match, row
         records.append(match.groups())
-    assert len(records) == 10, records
-    assert [category for category, *_ in records] == ["SectionScan"] * 8 + ["OtherScan"] * 2
+    assert len(records) == 11, records
+    assert [category for category, *_ in records] == ["SectionScan"] * 8 + ["OtherScan"] * 2 + ["SectionScan"]
     records = [r[1:] for r in records]
     begin = "metadata scan for <private>"
     labels = [records[i][1] for i in (0, 1, 4, 6, 8)]
@@ -66,6 +66,7 @@ else:
         ("begin", address, begin), ("end", address, "result=<null>"),
         ("begin", exclusive, begin), ("end", exclusive, "result=<null>"),
         ("begin", other, "no arguments"), ("end", other, "no arguments"),
+        ("event", a, "event <private>"),
     ], records
 PY
     done

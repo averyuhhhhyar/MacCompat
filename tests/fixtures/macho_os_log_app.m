@@ -69,6 +69,7 @@ static int check_signposts(id foreign, _Bool tracing)
                                      no_arguments, sizeof(no_arguments));
     _os_signpost_emit_with_name_impl(&image, other, 2, address, "section_scan", "no arguments",
                                      no_arguments, sizeof(no_arguments));
+    SIGNPOST(0, first, "event %s", "PRIVATE TYPE NAME");
 
     SIGNPOST(1, 0, "metadata scan for %s", "INVALID ID");
     SIGNPOST(2, ~0ULL, "result=%p", (void*)1);
@@ -79,6 +80,12 @@ static int check_signposts(id foreign, _Bool tracing)
     _os_signpost_emit_with_name_impl(&image, log, 2, first, "trailing", "result=%p", record, 13);
     _os_signpost_emit_with_name_impl(&image, log, 1, first, "mismatch", "scan %s", record, 12);
     _os_signpost_emit_with_name_impl(&image, log, 2, first, "bad\nname", "result=%p", record, 12);
+    _os_signpost_emit_with_name_impl(&image, log, 2, first, "bad\u2028name", "result=%p", record,
+                                     12);
+    _os_signpost_emit_with_name_impl(&image, log, 2, first, "section_scan", "bad\u2029result=%p",
+                                     record, 12);
+    _os_signpost_emit_with_name_impl(&image, log, 0, first, "bad\xc2\x85name", "no arguments",
+                                     no_arguments, sizeof(no_arguments));
     _os_signpost_emit_with_name_impl(&image, foreign, 2, first, "foreign", "result=%p", record, 12);
     _os_signpost_emit_with_name_impl(&image, log, 2, first, 0, "result=%p", record, 12);
     return 0;

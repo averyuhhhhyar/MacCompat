@@ -233,11 +233,17 @@ auto signpost_label(::id handle, std::uint64_t id) -> std::optional<std::array<s
 
 bool trace_text(std::string_view text)
 {
-    return text.size() <= 256 && std::ranges::none_of(text,
-                                                      [](unsigned char c)
-                                                      {
-                                                          return c < 0x20 || c == 0x7f;
-                                                      });
+    // NEL, line separator and paragraph separator also split UTF-8 text records.
+    if (text.size() > 256 || text.find("\xc2\x85") != text.npos ||
+        text.find("\u2028") != text.npos || text.find("\u2029") != text.npos)
+    {
+        return false;
+    }
+    return std::ranges::none_of(text,
+                                [](unsigned char c)
+                                {
+                                    return c < 0x20 || c == 0x7f;
+                                });
 }
 
 auto signpost_message(std::string_view format, const std::uint8_t* data, std::uint32_t size)
@@ -283,8 +289,9 @@ void emit_signpost(const void*, ::id handle, std::uint8_t type, std::uint64_t id
 {
     try
     {
+        constexpr std::array phases{"event", "begin", "end"};
         if (!handle || !name || !should_log(LogLevel::trace) || id == 0 || id == invalid_id ||
-            (type != 1 && type != 2))
+            type >= phases.size())
         {
             return;
         }
@@ -305,8 +312,8 @@ void emit_signpost(const void*, ::id handle, std::uint8_t type, std::uint64_t id
             if (const auto label = signpost_label(handle, id))
             {
                 log_runtime(LogLevel::trace, "os_signpost {}/{} {} {} id={:016x}{:016x} {}",
-                            log->first, log->second, type == 1 ? "begin" : "end", interval,
-                            (*label)[0], (*label)[1], *text);
+                            log->first, log->second, phases[type], interval, (*label)[0],
+                            (*label)[1], *text);
             }
         }
     }
