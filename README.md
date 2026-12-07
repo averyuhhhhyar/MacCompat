@@ -43,7 +43,9 @@ ctest --preset dev -L fast
 build/dev/bin/macho-inspect --help
 ```
 
-Pass a Mach-O file to inspect it; add `--symbols` to list up to 1000 symbols.
+Pass a Mach-O file to inspect it; add `--symbols` to list up to 1000 symbols,
+`--exports` to list the selected Intel slice's exports, or `--fixups` to show
+its rebases and binds. These options can be combined.
 
 Use `scripts/format` for changed project sources and `scripts/check` for a formatting check
 and the full dev and ASan+UBSan builds/tests. `gdb --args build/dev/bin/macho-inspect` starts
