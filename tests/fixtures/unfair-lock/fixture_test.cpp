@@ -301,18 +301,23 @@ class UnfairLock : public ::testing::TestWithParam<const char*>
     {
         const char* root = std::getenv("MACCOMPAT_UNFAIR_LOCK_FIXTURES");
         ASSERT_NE(root, nullptr);
-        const auto path = std::filesystem::path(root) / "limited-stderr";
-        FILE* stream = ::fopen(path.c_str(), "w+");
-        if (!stream || ::unlink(path.c_str()) != 0)
+        auto path = (std::filesystem::path(root) / "limited-stderr.XXXXXX").string();
+        const int descriptor = ::mkstemp(path.data());
+        if (descriptor < 0 || ::unlink(path.c_str()) != 0)
         {
             std::_Exit(1);
         }
-        limited_fd = ::fileno(stream);
+        FILE* stream = ::fdopen(descriptor, "w+");
+        if (!stream)
+        {
+            std::_Exit(1);
+        }
+        limited_fd = descriptor;
         // Leave room in the independent death-test capture file while placing the
         // selected stderr stream at (or just below) the same child process limit.
         file_size_limit = 65536;
         limited_offset = file_size_limit - room;
-        if (limited_fd < 0 || ::ftruncate(limited_fd, limited_offset) != 0 ||
+        if (::ftruncate(limited_fd, limited_offset) != 0 ||
             ::lseek(limited_fd, limited_offset, SEEK_SET) != limited_offset)
         {
             std::_Exit(1);
