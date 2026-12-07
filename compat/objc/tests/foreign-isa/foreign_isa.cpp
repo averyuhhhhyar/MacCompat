@@ -222,6 +222,40 @@ TEST(ForeignIsa, PublishesOnePreparedPairAndKeepsOneInstanceAcrossNativeOwners)
         ::testing::ExitedWithCode(0), "");
 }
 
+void check_returned_implementations()
+{
+    const auto cls = registered();
+    const auto obj = objc_alloc_init(cls);
+    ASSERT_NE(obj, nullptr);
+    const auto class_selector = sel_registerName("class");
+    const auto instance_class =
+        message<Class (*)(id, SEL)>(as_object(cls), "instanceMethodForSelector:", class_selector);
+    const auto class_class =
+        message<Class (*)(id, SEL)>(as_object(cls), "methodForSelector:", class_selector);
+    const auto member = sel_registerName("isMemberOfClass:");
+    const auto is_member = message<BOOL (*)(id, SEL, Class)>(obj, "methodForSelector:", member);
+    ASSERT_NE(instance_class, nullptr);
+    ASSERT_NE(class_class, nullptr);
+    ASSERT_NE(is_member, nullptr);
+
+    EXPECT_EQ(instance_class(obj, class_selector), cls);
+    EXPECT_EQ(class_class(as_object(cls), class_selector), cls);
+    EXPECT_TRUE(is_member(obj, member, cls));
+    EXPECT_FALSE(is_member(obj, member, lookup_class("NSObject")));
+    EXPECT_EQ(raw_isa(obj), n);
+    objc_release(obj);
+}
+
+TEST(ForeignIsa, SavedNativeImplementationsUseNativeClassArgumentsAndResults)
+{
+    EXPECT_EXIT(
+        {
+            check_returned_implementations();
+            std::_Exit(::testing::Test::HasFailure() ? 1 : 0);
+        },
+        ::testing::ExitedWithCode(0), "");
+}
+
 bool contains_class(Class cls, bool use_copy)
 {
     if (use_copy)
