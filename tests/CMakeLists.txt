@@ -45,6 +45,11 @@ function(add_runtime_fixture name script)
         ENVIRONMENT "${gnustep_test_environment}")
 endfunction()
 
+add_executable(random-buffer-fixture-test fixtures/random-buffer/fixture_test.cpp)
+target_link_libraries(random-buffer-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.random-buffer random-buffer/run.sh "$<TARGET_FILE:random-buffer-fixture-test>")
+
 add_executable(intel-tlv-fixture-test fixtures/intel-tlv/fixture_test.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(intel-tlv-fixture-test PRIVATE logic_warnings logic_options
