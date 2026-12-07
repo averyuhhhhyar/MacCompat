@@ -80,6 +80,12 @@ link -dylib -install_name @executable_path/libdep.dylib -o "$images/libdep.dylib
     "$scratch/launch_dep.o"
 link -e _main -o "$images/LaunchApp" "$scratch/launch_app.o" "$images/libdep.dylib" \
     "$stubs/libSystem.B.dylib.tbd"
+link -dylib -install_name '@rpath/libA Plugin.dylib' -o "$scratch/plugin.dylib" "$scratch/launch_dep.o"
+link -e _main -o "$images/PluginApp" "$scratch/launch_app.o" "$scratch/plugin.dylib" \
+    "$stubs/libSystem.B.dylib.tbd"
+"$objdump" --macho --bind --lazy-bind "$images/PluginApp" >"$scratch/plugin-tables"
+grep -E 'libA Plugin +_launch_dep_order$' "$scratch/plugin-tables"
+grep -E 'libA Plugin +_launch_next_sequence$' "$scratch/plugin-tables"
 
 compile -fobjc-arc -c "$fixtures/macho_objc_darwin_app.m" -o "$scratch/objc.o"
 compile -fno-objc-arc -c "$fixtures/macho_objc_return_mrc.m" -o "$scratch/return.o"
@@ -111,9 +117,62 @@ case " $* " in
 esac
 SH
 printf '#!/bin/sh\n' >"$fake/llvm-nm"
+printf '#!/bin/sh\ncat "$(dirname "$0")/flags"\n' >"$fake/obj2yaml"
 printf '#!/bin/sh\ncat "$(dirname "$0")/decoded"\n' >"$fake/inspect"
-chmod +x "$fake/llvm-objdump" "$fake/llvm-nm" "$fake/inspect"
+chmod +x "$fake/llvm-objdump" "$fake/llvm-nm" "$fake/obj2yaml" "$fake/inspect"
+
+# Inspection-only copies of ld64's first lazy program. nm is identical for both,
+# as are LLVM's two lazy rows. Only the symbol flag in the second write differs.
+"$objdump" --macho --private-headers "$images/PluginApp" >"$scratch/plugin-headers"
+"$python" - "$scratch" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+root = Path(sys.argv[1])
+image = (root / "images/PluginApp").read_bytes()
+headers = (root / "plugin-headers").read_text()
+offset, size = map(int, re.search(r"lazy_bind_off (\d+)\n +lazy_bind_size (\d+)", headers).groups())
+table = image[offset : offset + size]
+rows = (root / "plugin-tables").read_text().split("Lazy bind table:\n")[1].splitlines()
+symbol = rows[1].split()[-1].encode()
+end = b"\x40" + symbol + b"\0\x90\0"  # SET_SYMBOL(flags=0), DO_BIND, DONE
+pos = table.index(end)
+strong = table[:pos] + end
+weak = table[:pos] + b"\x41" + end[1:]
+assert 2 * len(strong) <= size
+for name, second in (("equal", weak), ("mixed", strong)):
+    lazy = (weak + second).ljust(size, b"\0")
+    (root / name).write_bytes(image[:offset] + lazy + image[offset + size:])
+PY
+"$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal"
+"$inspector" --fixups "$scratch/equal" >"$fake/decoded"
+for image in equal mixed; do
+    "$objdump" --macho --lazy-bind "$scratch/$image" | sed -n '/Lazy bind table:/,$p' >"$scratch/$image.rows"
+done
+cmp "$scratch/equal.rows" "$scratch/mixed.rows"
+test "$(grep -c ' 0x' "$scratch/equal.rows")" = 2
+if "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$fake/inspect" "$objdump" \
+    "$scratch/mixed" >"$fake/log" 2>&1; then
+    echo 'accepted repeated lazy writes with different weak-import flags' >&2
+    exit 1
+fi
+grep 'ambiguous lazy flags' "$fake/log"
+
+cat >"$fake/flags" <<'TEXT'
+--- !mach-o
+FileHeader:
+  cputype:         0x1000007
+  cpusubtype:      0x3
+LinkEditData:
+  LazyBindOpcodes:
+    - Opcode:          BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
+      Imm:             0
+      Symbol:          _f
+TEXT
 cat >"$fake/headers" <<'TEXT'
+Load command 0
+      cmd LC_SEGMENT_64
   segname __TEXT
    vmaddr 0x0000000000000000
           cmd LC_LOAD_DYLIB
@@ -137,11 +196,18 @@ cat >"$fake/headers" <<'TEXT'
           cmd LC_LOAD_DYLIB
       cmdsize 48
          name @rpath/libFoo.é.dylib (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 48
+         name @rpath/libA Plugin.dylib (offset 24)
+Load command 9
+      cmd LC_SEGMENT_64
+  segname __DATA
+   vmaddr 0x0000000000002000
 Section
   sectname __la_symbol_ptr
    segname __DATA
       addr 0x0000000000002000
-      size 0x0000000000000008
+      size 0x0000000000000010
       type S_LAZY_SYMBOL_POINTERS
 TEXT
 # repeated EXPECTED DECODED-LINE: compares the B, L and W table rows in $fake/rows.
@@ -166,40 +232,97 @@ repeated() {
     fi
 }
 cat >"$fake/rows" <<'ROWS'
-B __DATA __data 0x00001000 pointer 0 libA _f
-B __DATA __data 0x00001000 pointer 0 libA _f
+B __DATA __data 0x00001000 pointer 0 libA             _f
+B __DATA __data 0x00001000 pointer 0 libA             _f
 W __DATA __data 0x00001000 pointer 0 _f
 W __DATA __data 0x00001000 pointer 0 _f
 ROWS
 repeated MATCH 'weak-bind 0x1000 ordinal -3 _f addend 0'
 cat >"$fake/rows" <<'ROWS'
-B __DATA __data 0x00001000 pointer 0 libA _f
-B __DATA __data 0x00001000 pointer 0 libB _f
+B __DATA __data 0x00001000 pointer 0 libA             _f
+B __DATA __data 0x00001000 pointer 0 libB             _f
 ROWS
 repeated 'conflicting binds' 'bind 0x1000 ordinal 2 _f addend 0'
 cat >"$fake/rows" <<'ROWS'
-B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
-L __DATA __la_symbol_ptr 0x00002000 libA _f
+B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA             _f
+L __DATA __la_symbol_ptr 0x00002000 libA             _f
 ROWS
 repeated 'conflicting binds' 'bind 0x2000 ordinal 1 _f addend 0'
 # LLVM prints the same name for both libTwin dependencies.
 cat >"$fake/rows" <<'ROWS'
-B __DATA __data 0x00001000 pointer 0 libTwin _f
-B __DATA __data 0x00001000 pointer 0 libTwin _f
+B __DATA __data 0x00001000 pointer 0 libTwin          _f
+B __DATA __data 0x00001000 pointer 0 libTwin          _f
 ROWS
 repeated 'repeated bind' 'bind 0x1000 ordinal 3 _f addend 0'
 # libB.1.dylib, Foo and Foo.Bar each have a name of their own. LLVM strips a version
 # of one byte, which the two-byte letter after libFoo is not.
-for provider in libB:2 Foo:5 Foo.Bar:6 libFoo.é:7; do
-    sed "s/ [^ ]* _f\$/ ${provider%:*} _f/" "$fake/rows" >"$fake/moved"
-    mv "$fake/moved" "$fake/rows"
+for provider in libB:2 Foo:5 Foo.Bar:6 libFoo.é:7 'libA Plugin:8'; do
+    for copy in 1 2; do
+        LC_ALL=C printf 'B __DATA __data 0x00001000 pointer 0 %-16s _f\n' "${provider%:*}"
+    done >"$fake/rows"
     repeated MATCH "bind 0x1000 ordinal ${provider#*:} _f addend 0"
 done
 cat >"$fake/rows" <<'ROWS'
-B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
-L __DATA __la_symbol_ptr 0x00002000 libA _f
+B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA             _f
+L __DATA __la_symbol_ptr 0x00002000 libA             _f
 ROWS
 # Outside a lazy symbol pointer section a lazy-table entry is an ordinary bind.
 sed 's/0x00002000/0x00001000/' "$fake/rows" >"$fake/moved"
 mv "$fake/moved" "$fake/rows"
 repeated MATCH 'bind 0x1000 ordinal 1 _f addend 0'
+
+# A lazy table row is eager in a misnamed, partially shared or foreign section.
+cp "$fake/headers" "$fake/original"
+for layout in misnamed shared foreign; do
+    section=__la_symbol_ptr
+    segment=__DATA
+    cp "$fake/original" "$fake/headers"
+    case $layout in
+    misnamed)
+        section=__got
+        sed "s/sectname __la_symbol_ptr/sectname $section/" "$fake/original" >"$fake/headers" ;;
+    shared)
+        cat >>"$fake/headers" <<'TEXT'
+Load command 10
+      cmd LC_SEGMENT_64
+  segname __OTHER
+Section
+  sectname __data
+   segname __OTHER
+      addr 0x000000000000200f
+      size 0x0000000000000008
+      type S_REGULAR
+TEXT
+        ;;
+    foreign)
+        segment=__OTHER ;;
+    esac
+    cat >"$fake/rows" <<ROWS
+B $segment $section 0x00002000 pointer 0 libA             _f
+L $segment $section 0x00002000 libA             _f
+ROWS
+    repeated MATCH 'bind 0x2000 ordinal 1 _f addend 0'
+done
+mv "$fake/original" "$fake/headers"
+
+for table in B L; do
+    type=
+    [ "$table" = L ] || type='pointer 0 '
+    cat >"$fake/rows" <<ROWS
+$table __DATA __data 0x00001000 ${type}libA             _f
+$table __DATA __data 0x00001000 ${type}libA Plugin      _f
+ROWS
+    repeated 'conflicting binds' 'bind 0x1000 ordinal 1 _f addend 0'
+done
+
+cat >"$fake/rows" <<'ROWS'
+L __DATA __la_symbol_ptr 0x00002000 libA Plugin      _f
+L __DATA __la_symbol_ptr 0x00002000 libA Plugin      _f
+ROWS
+repeated MATCH 'bind 0x2000 ordinal 8 _f addend 0'
+cat >>"$fake/flags" <<'TEXT'
+    - Opcode:          BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
+      Imm:             1
+      Symbol:          _f
+TEXT
+repeated 'repeated bind' 'bind 0x2000 ordinal 8 _f addend 0'

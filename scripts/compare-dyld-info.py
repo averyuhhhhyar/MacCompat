@@ -5,9 +5,11 @@ LC_DYLD_INFO rebase, bind, lazy-bind and weak-bind tables.
 
 Usage: compare-dyld-info.py MACHO_INSPECT LLVM_OBJDUMP IMAGE
 
-llvm-nm is taken from the same directory and version suffix as llvm-objdump.
+llvm-nm and obj2yaml are taken from the same LLVM installation as llvm-objdump.
 llvm-objdump prints no rebase targets, so only rebase locations are compared.
-Its lazy-bind table prints no flags; llvm-nm supplies the weak-import state.
+Its lazy-bind table prints no flags; llvm-nm supplies the weak-import state for
+single writes. For repeated ordinary/lazy writes we require LLVM's lazy-stream
+symbol flag settings to establish the bit unambiguously.
 For classic weak binds LLVM reports the slot, symbol and addend, but not the
 weak-import bit. Strong-definition markers have names only and do not write slots.
 LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
@@ -17,8 +19,10 @@ are identical only if they also name the same library and agree on being a lazy
 bind of a lazy symbol pointer. LLVM prints a short library name that several
 dependencies can share, so a repeat is also reported unless exactly one has it.
 """
+from collections import Counter
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -89,6 +93,101 @@ def names_one_provider(provider, dependencies):
     return matches == (0 if provider in SPECIAL_PROVIDERS else 1)
 
 
+def lazy_pointer_ranges(headers):
+    extents = []
+    for command in re.split(r"^Load command \d+$", headers, flags=re.M):
+        segment, *sections = command.split("\nSection\n")
+        if not sections:
+            continue
+        owner = re.search(r"^ +segname (.+)$", segment, re.M)[1]
+        for section in sections:
+            fields = dict(re.findall(r"^ +(sectname|segname|addr|size|type) (.+)$", section, re.M))
+            start, size = int(fields["addr"], 16), int(fields["size"], 16)
+            end = start + size
+            eligible = (
+                fields["sectname"] == "__la_symbol_ptr"
+                and fields["type"] == "S_LAZY_SYMBOL_POINTERS"
+                and end < 1 << 64
+            )
+            if size:
+                extents.append((start, end, owner, fields["segname"], eligible))
+
+    extents.sort()
+    ranges = []
+    previous_end = 0
+    for index, (start, end, owner, declared, eligible) in enumerate(extents):
+        if eligible and previous_end <= start and (
+            index + 1 == len(extents) or end <= extents[index + 1][0]
+        ):
+            ranges.append((start, end, owner, declared))
+        previous_end = max(previous_end, end)
+    return ranges
+
+
+def lazy_pointer(ranges, segment, section, address, path):
+    if section == "__la_symbol_ptr":
+        for start, end, owner, declared in ranges:
+            if start <= address and address + 8 <= end:
+                if owner != declared:
+                    sys.exit(f"{path}: inconsistent owning segment for __la_symbol_ptr at 0x{start:x}")
+                return owner == segment
+    return False
+
+
+def lazy_flag_settings(objdump, path):
+    # Use only LLVM's decoded symbol flag settings; no replay of bind opcodes.
+    directory, name = os.path.split(objdump)
+    settings = {}
+    tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
+    if not shutil.which(tool):
+        sys.exit(f"{path}: repeated lazy writes require {tool} to verify weak-import flags")
+    with subprocess.Popen([tool, path], stdout=subprocess.PIPE, text=True) as dump:
+        intel = False
+        lazy_indent = None
+        for line in dump.stdout:
+            field = line.lstrip(" ")
+            indent = len(line) - len(field)
+            if lazy_indent is not None and indent <= lazy_indent:
+                lazy_indent = None
+            if field.startswith("cputype:"):
+                intel = int(field.split()[1], 0) == 0x1000007
+            elif field.startswith("cpusubtype:"):
+                intel = intel and (int(field.split()[1], 0) & 0xffffff) == 3
+            elif field == "LazyBindOpcodes:\n" and intel:
+                lazy_indent = indent
+            if lazy_indent is None or not re.fullmatch(
+                r"- Opcode: +BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM\n", field
+            ):
+                continue
+            immediate = next(dump.stdout).split()
+            name_field = next(dump.stdout).strip().split(maxsplit=1)
+            if immediate[0] != "Imm:" or name_field[0] != "Symbol:":
+                sys.exit(f"{path}: unexpected LLVM lazy symbol flag record")
+            weak = bool(int(immediate[1], 0) & 1)
+            symbol = name_field[1]
+            if symbol.startswith("'") and symbol.endswith("'"):
+                symbol = symbol[1:-1].replace("''", "'")
+            elif symbol.startswith('"'):
+                continue  # No equality proof from a YAML-escaped spelling.
+            settings.setdefault(symbol, set()).add(weak)
+        if dump.wait():
+            sys.exit(f"{path}: {tool} failed reading lazy symbol flags")
+    return settings
+
+
+def bind_rows(tables):
+    table = None
+    for line in tables.splitlines():
+        if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
+            table = line.split()[0].lower()
+        elif table == "weak" and re.fullmatch(r"\s+strong\s+(.+)", line):
+            yield "strong", line.split(maxsplit=1)[1], None
+        else:
+            fields = line.split()
+            if len(fields) >= 4 and fields[2].startswith("0x"):
+                yield table, line, int(fields[2], 16)
+
+
 def record_write(binds, writes, location, binding, provider, lazy, path, dependencies):
     write = (binding, provider, lazy)
     previous = writes.get(location)
@@ -141,14 +240,7 @@ def reference(objdump, path):
     tables = run(
         objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
     )
-    lazy_sections = [
-        (int(address, 16) - base, int(size, 16))
-        for address, size in re.findall(
-            r"addr (0x[0-9a-f]+)\n\s+size (0x[0-9a-f]+)\n(?:(?!Section\n).*\n)*?"
-            r"\s+type S_LAZY_SYMBOL_POINTERS\n",
-            headers,
-        )
-    ]
+    lazy_sections = lazy_pointer_ranges(headers)
     dependencies = [
         name
         for command, name in re.findall(
@@ -156,35 +248,51 @@ def reference(objdump, path):
         )
         if command != "LC_ID_DYLIB"
     ]
-    table = None
+    providers = SPECIAL_PROVIDERS | {llvm_library_name(name) for name in dependencies}
+    # LLVM left-justifies this column to at least 16 bytes, then adds one space.
+    prefixes = {p: p + " " * (max(0, 16 - len(p.encode())) + 1) for p in providers}
+    rows = list(bind_rows(tables))
+    counts = Counter(address for table, _, address in rows if table in ("bind", "lazy"))
+    repeated_flags = None
     rebases, binds, writes, markers = set(), {}, {}, []
-    for line in tables.splitlines():
-        if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
-            table = line.split()[0].lower()
-            continue
-        if table == "weak" and (marker := re.fullmatch(r"\s+strong\s+(.+)", line)):
-            markers.append(marker[1])
+    for table, line, address in rows:
+        if table == "strong":
+            markers.append(line)
             continue
         fields = line.split()
-        if len(fields) < 4 or not fields[2].startswith("0x"):
-            continue
-        location = int(fields[2], 16) - base
+        location = address - base
         if table == "rebase":
             rebases.add(location)
-        elif table == "bind":
-            # segment section address type addend dylib symbol [(weak_import)]
-            weak = fields[-1] == "(weak_import)"
-            symbol = fields[-2] if weak else fields[-1]
-            binding = ("bind", symbol, int(fields[4]), weak)
-            record_write(binds, writes, location, binding, fields[5], False, path, dependencies)
-        elif table == "lazy":
-            # segment section address dylib symbol
-            symbol = fields[-1]
-            lazy = any(
-                start <= location and location + 8 <= start + size for start, size in lazy_sections
-            )
-            binding = ("bind", symbol, 0, symbol in weak_undefined)
-            record_write(binds, writes, location, binding, fields[3], lazy, path, dependencies)
+        elif table in ("bind", "lazy"):
+            # Consume exactly the separator after the address/addend. Spaces
+            # after that belong to LLVM's formatted library field.
+            head = r"\S+\s+\S+\s+0x[0-9A-Fa-f]+ "
+            if table == "bind":
+                head += r"\S+\s+-?\d+ "
+            tail = line[re.match(head, line).end():]
+            matches = [p for p, prefix in prefixes.items() if tail.startswith(prefix)]
+            if len(matches) != 1:
+                sys.exit(f"{path}: cannot distinguish LLVM provider at 0x{location:x}: {tail}")
+            provider = matches[0]
+            symbol = tail[len(prefixes[provider]):]
+            if table == "bind":
+                weak = symbol.endswith(" (weak_import)")
+                symbol = symbol.removesuffix(" (weak_import)")
+                addend, lazy = int(fields[4]), False
+            else:
+                weak = symbol in weak_undefined
+                if counts[address] > 1:
+                    if repeated_flags is None:
+                        repeated_flags = lazy_flag_settings(objdump, path)
+                    flags = repeated_flags.get(symbol, set())
+                    if len(flags) != 1:
+                        sys.exit(f"{path}: repeated bind at 0x{location:x}: "
+                                 f"ambiguous lazy flags for {symbol}")
+                    (weak,) = flags
+                addend = 0
+                lazy = lazy_pointer(lazy_sections, fields[0], fields[1], address, path)
+            binding = ("bind", symbol, addend, weak)
+            record_write(binds, writes, location, binding, provider, lazy, path, dependencies)
         elif table == "weak":
             # segment section address type addend symbol
             if fields[3] != "pointer":
