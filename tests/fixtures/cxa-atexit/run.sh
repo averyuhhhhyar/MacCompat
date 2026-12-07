@@ -28,7 +28,7 @@ check_guest() {
     fi
 }
 
-for source in main library; do
+for source in main library recursive; do
     "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
         -Wall -Wextra -Wpedantic -Werror -c "$fixtures/$source.c" -o "$scratch/$source.o"
 done
@@ -43,6 +43,9 @@ for fixups in -no_fixup_chains -fixup_chains; do
     for mode in R X; do
         check_guest "bi|ecda|${mode}hgf" "$scratch/ExitApp" "$mode"
     done
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/RecursiveApp" "$scratch/recursive.o" "$dylib" "$system"
+    check_guest '<a>|/i' "$scratch/RecursiveApp"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/AutoreleaseApp" "$scratch/autorelease.o" "$dylib" "$system" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/Foundation.tbd"

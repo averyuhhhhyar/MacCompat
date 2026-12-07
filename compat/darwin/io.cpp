@@ -5,6 +5,7 @@
 #include "statfs_internal.hpp"
 
 #include <array>
+#include <bit>
 #include <cerrno>
 #include <cstdarg>
 #include <cstdio>
@@ -15,6 +16,7 @@
 #include <type_traits>
 
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -162,9 +164,9 @@ auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
         return false;
     }
     const auto length = ::strnlen(name, darwin_xattr_max_name_length + 1);
-    if (length == 0 || length > darwin_xattr_max_name_length)
+    if (length > darwin_xattr_max_name_length)
     {
-        darwin_errno = length == 0 ? darwin_einval : darwin_enametoolong;
+        darwin_errno = darwin_enametoolong;
         return false;
     }
     // Prefix even names that look like Linux namespaces.
@@ -176,6 +178,47 @@ auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
     {
         darwin_errno = darwin_eperm;
         return false;
+    }
+    return true;
+}
+
+auto valid_vnode_xattr_name(std::string_view name) noexcept -> bool
+{
+    if (name.empty())
+    {
+        return false;
+    }
+    while (!name.empty())
+    {
+        const auto lead = static_cast<u8>(name.front());
+        if (lead < 0x80)
+        {
+            name.remove_prefix(1);
+            continue;
+        }
+        const auto width = static_cast<usize>(std::countl_one(lead));
+        if (width < 2 || width > 4 || width > name.size())
+        {
+            return false;
+        }
+        u32 scalar = lead & (0x7fU >> width);
+        for (usize i = 1; i < width; ++i)
+        {
+            const auto byte = static_cast<u8>(name[i]);
+            if ((byte & 0xc0) != 0x80)
+            {
+                return false;
+            }
+            scalar = (scalar << 6) | (byte & 0x3f);
+        }
+        constexpr std::array<u32, 5> minimum{0, 0, 0x80, 0x800, 0x10000};
+        // XNU's utf8_validatestr also excludes U+FFFE and U+FFFF.
+        if (scalar < minimum[width] || scalar > 0x10ffff ||
+            (scalar >= 0xd800 && scalar <= 0xdfff) || scalar == 0xfffe || scalar == 0xffff)
+        {
+            return false;
+        }
+        name.remove_prefix(width);
     }
     return true;
 }
@@ -302,6 +345,11 @@ auto logic_compat::darwin::get_extended_attribute(const char* path, const char* 
     {
         return -1;
     }
+    if (mapped[host_xattr_prefix.size()] == '\0')
+    {
+        darwin_errno = darwin_einval;
+        return -1;
+    }
     const auto result = io_syscall(options == 0 ? SYS_getxattr : SYS_lgetxattr, path, mapped.data(),
                                    value, value ? size : 0);
     // Linux uses the size for a query; Darwin uses the presence of a buffer.
@@ -324,6 +372,18 @@ auto logic_compat::darwin::remove_extended_attribute(const char* path, const cha
     HostXattrName mapped;
     if (!map_xattr_name(name, mapped))
     {
+        return -1;
+    }
+    if (!valid_vnode_xattr_name(mapped.data() + host_xattr_prefix.size()))
+    {
+        // Darwin resolves the path before validating the name on the vnode.
+        struct stat status{};
+        if (io_syscall(SYS_newfstatat, AT_FDCWD, path, &status,
+                       options == 0 ? 0 : AT_SYMLINK_NOFOLLOW) == 0)
+        {
+            darwin_errno =
+                S_ISCHR(status.st_mode) || S_ISBLK(status.st_mode) ? darwin_eperm : darwin_einval;
+        }
         return -1;
     }
     return static_cast<i32>(

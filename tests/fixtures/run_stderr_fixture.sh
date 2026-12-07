@@ -12,6 +12,8 @@ mkdir "$scratch/stubs"
 "$writer" --stubs "$scratch/stubs"
 "$clang" -target x86_64-apple-macos13 -O1 -fno-builtin -Wall -Wextra -Wpedantic -Werror \
     -c "$(dirname "$0")/macho_stderr_app.c" -o "$scratch/app.o"
+"$clang" -target x86_64-apple-macos13 -O1 -fno-builtin -Wall -Wextra -Wpedantic -Werror \
+    -c "$(dirname "$0")/macho_clearerr_app.c" -o "$scratch/clearerr.o"
 
 for fixups in -no_fixup_chains -fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
@@ -25,4 +27,8 @@ for fixups in -no_fixup_chains -fixup_chains; do
                 exit 1
             }
     done
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/Clearerr" "$scratch/clearerr.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    printf a >"$scratch/growing-file"
+    "$launcher" "$scratch/Clearerr" "$scratch/growing-file"
 done
