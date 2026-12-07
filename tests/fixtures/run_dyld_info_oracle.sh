@@ -10,7 +10,7 @@ stub_writer=$2
 clang=$3
 linker=$4
 python=$5
-objdump=$6
+objdump=$(command -v "$6")
 fixtures=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
@@ -116,10 +116,9 @@ case " $* " in
 *) cat "$(dirname "$0")/tables" ;;
 esac
 SH
-printf '#!/bin/sh\n' >"$fake/llvm-nm"
 printf '#!/bin/sh\ncat "$(dirname "$0")/flags"\n' >"$fake/obj2yaml"
 printf '#!/bin/sh\ncat "$(dirname "$0")/decoded"\n' >"$fake/inspect"
-chmod +x "$fake/llvm-objdump" "$fake/llvm-nm" "$fake/obj2yaml" "$fake/inspect"
+chmod +x "$fake/llvm-objdump" "$fake/obj2yaml" "$fake/inspect"
 
 # Inspection-only copies of ld64's first lazy program. nm is identical for both,
 # as are LLVM's two lazy rows. Only the symbol flag in the second write differs.
@@ -140,35 +139,47 @@ end = b"\x40" + symbol + b"\0\x90\0"  # SET_SYMBOL(flags=0), DO_BIND, DONE
 pos = table.index(end)
 strong = table[:pos] + end
 weak = table[:pos] + b"\x41" + end[1:]
-assert 2 * len(strong) <= size
-for name, second in (("equal", weak), ("mixed", strong)):
-    lazy = (weak + second).ljust(size, b"\0")
+# After DO_BIND the next pointer is eight bytes later. A change of symbol flags
+# there doesn't change either strong write in the first slot.
+other_slot = strong + strong[:-1] + b"\x41" + end[1:]
+for name, writes in (("equal", weak + weak), ("mixed", weak + strong), ("other-slot", other_slot)):
+    assert len(writes) <= size
+    lazy = writes.ljust(size, b"\0")
     (root / name).write_bytes(image[:offset] + lazy + image[offset + size:])
 PY
 "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/equal"
+"$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$scratch/other-slot"
+"$objdump" --macho --lazy-bind "$scratch/other-slot" | awk '
+    $3 ~ /^0x/ {
+        ++n
+        if (n == 1) { slot = $3; symbol = $NF }
+        if ($NF != symbol || (n == 2 && $3 != slot) || (n == 3 && $3 == slot)) bad = 1
+    }
+    END { exit !(n == 3 && !bad) }
+'
 "$inspector" --fixups "$scratch/equal" >"$fake/decoded"
+nm=$(dirname "$objdump")/$(basename "$objdump" | sed 's/objdump/nm/')
 for image in equal mixed; do
     "$objdump" --macho --lazy-bind "$scratch/$image" | sed -n '/Lazy bind table:/,$p' >"$scratch/$image.rows"
+    "$nm" --arch=x86_64 -m -u "$scratch/$image" >"$scratch/$image.nm"
 done
 cmp "$scratch/equal.rows" "$scratch/mixed.rows"
+cmp "$scratch/equal.nm" "$scratch/mixed.nm"
 test "$(grep -c ' 0x' "$scratch/equal.rows")" = 2
 if "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$fake/inspect" "$objdump" \
     "$scratch/mixed" >"$fake/log" 2>&1; then
     echo 'accepted repeated lazy writes with different weak-import flags' >&2
     exit 1
 fi
-grep 'ambiguous lazy flags' "$fake/log"
+grep 'conflicting binds at' "$fake/log"
 
-cat >"$fake/flags" <<'TEXT'
+cat >"$fake/flag-header" <<'TEXT'
 --- !mach-o
 FileHeader:
   cputype:         0x1000007
   cpusubtype:      0x3
 LinkEditData:
   LazyBindOpcodes:
-    - Opcode:          BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
-      Imm:             0
-      Symbol:          _f
 TEXT
 cat >"$fake/headers" <<'TEXT'
 Load command 0
@@ -210,8 +221,17 @@ Section
       size 0x0000000000000010
       type S_LAZY_SYMBOL_POINTERS
 TEXT
-# repeated EXPECTED DECODED-LINE: compares the B, L and W table rows in $fake/rows.
+# repeated EXPECTED DECODED-LINE [SECOND-LAZY-WEAK-BIT]
 repeated() {
+    cp "$fake/flag-header" "$fake/flags"
+    awk -v second="${3:-0}" '$1 == "L" {
+        print "    - Opcode:          BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM"
+        print "      Imm:             " (++n == 2 ? second : 0)
+        print "      Symbol:          " $NF
+        print "    - Opcode:          BIND_OPCODE_DO_BIND"
+        print "      Imm:             0"
+        print "      Symbol:          \047\047"
+    }' "$fake/rows" >>"$fake/flags"
     {
         echo 'Bind table:'
         sed -n 's/^B //p' "$fake/rows"
@@ -320,9 +340,14 @@ L __DATA __la_symbol_ptr 0x00002000 libA Plugin      _f
 L __DATA __la_symbol_ptr 0x00002000 libA Plugin      _f
 ROWS
 repeated MATCH 'bind 0x2000 ordinal 8 _f addend 0'
-cat >>"$fake/flags" <<'TEXT'
-    - Opcode:          BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM
-      Imm:             1
-      Symbol:          _f
-TEXT
-repeated 'repeated bind' 'bind 0x2000 ordinal 8 _f addend 0'
+repeated 'conflicting binds' 'bind 0x2000 ordinal 8 _f addend 0' 1
+
+# A separate LLVM installation on PATH cannot supply a missing sibling.
+mkdir "$fake/other"
+mv "$fake/obj2yaml" "$fake/other"
+if PATH="$fake:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
+    "$fake/inspect" llvm-objdump "$fake/image" >"$fake/log" 2>&1; then
+    echo 'used obj2yaml from another LLVM installation' >&2
+    exit 1
+fi
+grep -F "missing $fake/obj2yaml" "$fake/log"

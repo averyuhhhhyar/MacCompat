@@ -5,11 +5,10 @@ LC_DYLD_INFO rebase, bind, lazy-bind and weak-bind tables.
 
 Usage: compare-dyld-info.py MACHO_INSPECT LLVM_OBJDUMP IMAGE
 
-llvm-nm and obj2yaml are taken from the same LLVM installation as llvm-objdump.
+obj2yaml is taken from the same LLVM installation as llvm-objdump.
 llvm-objdump prints no rebase targets, so only rebase locations are compared.
-Its lazy-bind table prints no flags; llvm-nm supplies the weak-import state for
-single writes. For repeated ordinary/lazy writes we require LLVM's lazy-stream
-symbol flag settings to establish the bit unambiguously.
+Its lazy-bind table prints no flags; the weak-import bit for each row comes
+from the corresponding write in LLVM's decoded lazy stream.
 For classic weak binds LLVM reports the slot, symbol and addend, but not the
 weak-import bit. Strong-definition markers have names only and do not write slots.
 LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
@@ -19,7 +18,6 @@ are identical only if they also name the same library and agree on being a lazy
 bind of a lazy symbol pointer. LLVM prints a short library name that several
 dependencies can share, so a repeat is also reported unless exactly one has it.
 """
-from collections import Counter
 import os
 import re
 import shutil
@@ -134,16 +132,16 @@ def lazy_pointer(ranges, segment, section, address, path):
     return False
 
 
-def lazy_flag_settings(objdump, path):
-    # Use only LLVM's decoded symbol flag settings; no replay of bind opcodes.
+def lazy_write_flags(objdump, path):
     directory, name = os.path.split(objdump)
-    settings = {}
     tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
     if not shutil.which(tool):
-        sys.exit(f"{path}: repeated lazy writes require {tool} to verify weak-import flags")
+        sys.exit(f"{path}: missing {tool} to verify lazy weak-import flags")
+    flags = []
     with subprocess.Popen([tool, path], stdout=subprocess.PIPE, text=True) as dump:
         intel = False
         lazy_indent = None
+        weak = None
         for line in dump.stdout:
             field = line.lstrip(" ")
             indent = len(line) - len(field)
@@ -155,24 +153,24 @@ def lazy_flag_settings(objdump, path):
                 intel = intel and (int(field.split()[1], 0) & 0xffffff) == 3
             elif field == "LazyBindOpcodes:\n" and intel:
                 lazy_indent = indent
-            if lazy_indent is None or not re.fullmatch(
-                r"- Opcode: +BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM\n", field
-            ):
+                weak = None
+            if lazy_indent is None or not field.startswith("- Opcode:"):
                 continue
-            immediate = next(dump.stdout).split()
-            name_field = next(dump.stdout).strip().split(maxsplit=1)
-            if immediate[0] != "Imm:" or name_field[0] != "Symbol:":
-                sys.exit(f"{path}: unexpected LLVM lazy symbol flag record")
-            weak = bool(int(immediate[1], 0) & 1)
-            symbol = name_field[1]
-            if symbol.startswith("'") and symbol.endswith("'"):
-                symbol = symbol[1:-1].replace("''", "'")
-            elif symbol.startswith('"'):
-                continue  # No equality proof from a YAML-escaped spelling.
-            settings.setdefault(symbol, set()).add(weak)
+            opcode = field.split()[-1]
+            if opcode == "BIND_OPCODE_SET_SYMBOL_TRAILING_FLAGS_IMM":
+                immediate = next(dump.stdout, "").split()
+                if len(immediate) != 2 or immediate[0] != "Imm:":
+                    sys.exit(f"{path}: missing LLVM lazy symbol flags")
+                weak = bool(int(immediate[1], 0) & 1)
+            elif opcode == "BIND_OPCODE_DO_BIND":
+                # LLVM 21 accepts only DO_BIND for lazy writes. Its lazy table
+                # emits one row per such record, in stream order.
+                if weak is None:
+                    sys.exit(f"{path}: LLVM lazy write without a symbol flag setting")
+                flags.append(weak)
         if dump.wait():
             sys.exit(f"{path}: {tool} failed reading lazy symbol flags")
-    return settings
+    return flags
 
 
 def bind_rows(tables):
@@ -228,15 +226,12 @@ def decoded(inspect, path):
 
 
 def reference(objdump, path):
-    directory, name = os.path.split(objdump)
-    nm = os.path.join(directory, name.replace("objdump", "nm"))
+    executable = shutil.which(objdump)
+    if not executable:
+        sys.exit(f"{path}: cannot find {objdump}")
+    objdump = os.path.abspath(executable)
     headers = run(objdump, "--macho", "--arch=x86_64", "--private-headers", path)
     base = int(re.search(r"segname __TEXT\n\s+vmaddr (0x[0-9a-f]+)", headers)[1], 16)
-    weak_undefined = {
-        line.split()[3]
-        for line in run(nm, "--arch=x86_64", "-m", "-u", path).splitlines()
-        if "(undefined) weak external" in line
-    }
     tables = run(
         objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
     )
@@ -252,8 +247,11 @@ def reference(objdump, path):
     # LLVM left-justifies this column to at least 16 bytes, then adds one space.
     prefixes = {p: p + " " * (max(0, 16 - len(p.encode())) + 1) for p in providers}
     rows = list(bind_rows(tables))
-    counts = Counter(address for table, _, address in rows if table in ("bind", "lazy"))
-    repeated_flags = None
+    lazy_count = sum(table == "lazy" for table, _, _ in rows)
+    flags = lazy_write_flags(objdump, path) if lazy_count else []
+    if len(flags) != lazy_count:
+        sys.exit(f"{path}: LLVM listed {lazy_count} lazy rows but {len(flags)} flag records")
+    lazy_flags = iter(flags)
     rebases, binds, writes, markers = set(), {}, {}, []
     for table, line, address in rows:
         if table == "strong":
@@ -280,15 +278,7 @@ def reference(objdump, path):
                 symbol = symbol.removesuffix(" (weak_import)")
                 addend, lazy = int(fields[4]), False
             else:
-                weak = symbol in weak_undefined
-                if counts[address] > 1:
-                    if repeated_flags is None:
-                        repeated_flags = lazy_flag_settings(objdump, path)
-                    flags = repeated_flags.get(symbol, set())
-                    if len(flags) != 1:
-                        sys.exit(f"{path}: repeated bind at 0x{location:x}: "
-                                 f"ambiguous lazy flags for {symbol}")
-                    (weak,) = flags
+                weak = next(lazy_flags)
                 addend = 0
                 lazy = lazy_pointer(lazy_sections, fields[0], fields[1], address, path)
             binding = ("bind", symbol, addend, weak)
