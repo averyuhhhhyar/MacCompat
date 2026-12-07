@@ -17,6 +17,7 @@
 #include <mutex>
 #include <type_traits>
 
+#include <fpu_control.h>
 #include <locale.h>
 #include <pmmintrin.h>
 #include <strings.h>
@@ -127,10 +128,15 @@ Float parse(const char* input, char** end, LocaleHandle handle,
         return 0;
     }
 
-    // Range and width can disqualify a result only after conversion. Don't deliver a
-    // speculative glibc exception to the caller for an input we return as unconverted.
+    // A conversion rejected after classification must not change flags or deliver a trap.
+    fpu_control_t control;
+    _FPU_GETCW(control);
+    constexpr auto x87_masks =
+        _FPU_MASK_IM | _FPU_MASK_DM | _FPU_MASK_ZM | _FPU_MASK_OM | _FPU_MASK_UM | _FPU_MASK_PM;
+    const bool traps_enabled =
+        (control & x87_masks) != x87_masks || (_mm_getcsr() & _MM_MASK_MASK) != _MM_MASK_MASK;
     std::fenv_t environment;
-    if (std::feholdexcept(&environment) != 0)
+    if ((traps_enabled ? std::feholdexcept(&environment) : std::fegetenv(&environment)) != 0)
     {
         *logic_compat_darwin_error() = darwin_einval;
         return 0;
@@ -155,6 +161,16 @@ Float parse(const char* input, char** end, LocaleHandle handle,
         finish_io_call(preserve.saved, true);
         return 0;
     }
+    if (traps_enabled)
+    {
+        // feupdateenv can re-raise an SSE exception through x87. Execute the accepted
+        // conversion with its original per-unit masks before publishing its result.
+        std::fesetenv(&environment);
+        errno = 0;
+        const Float accepted = convert(input, end, locale.get());
+        finish_io_call(preserve.saved, errno != 0);
+        return accepted;
+    }
     if (end)
     {
         *end = next;
@@ -163,7 +179,6 @@ Float parse(const char* input, char** end, LocaleHandle handle,
     {
         *logic_compat_darwin_error() = darwin_erange;
     }
-    std::feupdateenv(&environment);
     return value;
 }
 

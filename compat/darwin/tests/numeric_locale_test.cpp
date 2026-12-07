@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cfenv>
 #include <cmath>
+#include <csignal>
 #include <cstdlib>
 #include <limits>
 #include <string>
@@ -183,13 +184,32 @@ TEST(NumericLocale, OnlyAcceptedConversionsDeliverFloatingPointExceptions)
                 std::_Exit(2);
             }
             const double rounded = parse_locale_double("1.1", nullptr, 0);
-            if (rounded != 1.1 || std::fetestexcept(FE_ALL_EXCEPT) != (FE_DIVBYZERO | FE_INEXACT))
+            if (rounded != 1.1 || std::fetestexcept(FE_ALL_EXCEPT) != (FE_DIVBYZERO | FE_INEXACT) ||
+                (_mm_getcsr() & _MM_EXCEPT_INEXACT) == 0)
             {
                 std::_Exit(3);
             }
             std::_Exit(0);
         },
         ::testing::ExitedWithCode(0), "");
+}
+
+TEST(NumericLocale, AcceptedInexactConversionTrapsWithOnlySseUnmasked)
+{
+    EXPECT_EXIT(
+        {
+            std::signal(SIGFPE,
+                        [](int)
+                        {
+                            std::_Exit(73);
+                        });
+            std::feclearexcept(FE_ALL_EXCEPT);
+            ::fedisableexcept(FE_ALL_EXCEPT);
+            _mm_setcsr(_mm_getcsr() & ~_MM_MASK_INEXACT);
+            const double rounded = parse_locale_double("1.1", nullptr, 0);
+            std::_Exit(rounded == 1.1 ? 1 : 2);
+        },
+        ::testing::ExitedWithCode(73), "");
 }
 
 TEST(NumericLocale, WorkerSharesHandleButNotErrnoRoundingOrCurrentLocale)
