@@ -3,18 +3,16 @@ probe_dir := $(or $(GNUSTEP_OBJ_DIR),obj)
 all: probe
 
 .PHONY: all probe clean
-probe: $(probe_dir)/buffered-affine-probe obj/probe
+# gnustep-tests executes ./obj/probe regardless of the build directory.
+probe: $(probe_dir)/buffered-affine-probe
+	mkdir -p obj
+	ln -sf "$(abspath $<)" obj/probe
 
 $(probe_dir)/buffered-affine-probe: probe.m
 	mkdir -p "$(@D)"
 	$(shell gnustep-config --variable=CC) $(shell gnustep-config --objc-flags) \
 	  $(ADDITIONAL_INCLUDE_DIRS) -DTEST_BUFFERED_CATEGORY "$<" -o "$@" \
 	  $(ADDITIONAL_LIB_DIRS) $(ADDITIONAL_LDFLAGS) $(shell gnustep-config --objc-libs) -ldl
-
-# gnustep-tests always starts ./obj/probe, even with a separate build directory.
-obj/probe: run-probe.sh
-	mkdir -p obj
-	install -m 755 "$<" "$@"
 
 clean:
 	rm -f "$(probe_dir)/buffered-affine-probe" "$(probe_dir)/buffered-affine-probe.d" obj/probe
