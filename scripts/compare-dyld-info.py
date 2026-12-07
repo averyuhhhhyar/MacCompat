@@ -138,7 +138,10 @@ def lazy_write_flags(objdump, path):
         name = os.path.basename(objdump)  # Preserve the tool name for a multicall executable.
     tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
     if not shutil.which(tool):
-        sys.exit(f"{path}: missing {tool} to verify lazy weak-import flags")
+        directory, name = os.path.split(objdump)
+        tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
+        if not shutil.which(tool):
+            sys.exit(f"{path}: missing {tool} to verify lazy weak-import flags")
     flags = []
     with subprocess.Popen([tool, path], stdout=subprocess.PIPE, text=True) as dump:
         intel = False

@@ -158,13 +158,22 @@ PY
     END { exit !(n == 3 && !bad) }
 '
 "$inspector" --fixups "$scratch/equal" >"$fake/decoded"
-installed_objdump=$(realpath "$objdump")
-tool_name=${installed_objdump##*/}
-case $tool_name in
-    llvm-objdump*) ;;
-    *) tool_name=${objdump##*/} ;;
-esac
-nm=${installed_objdump%/*}/$(echo "$tool_name" | sed 's/objdump/nm/')
+llvm_companion() (
+    target=$(realpath "$objdump")
+    name=${target##*/}
+    case $name in
+        llvm-objdump*) ;;
+        *) name=${objdump##*/} ;;
+    esac
+    sibling=${target%/*}/$1${name#llvm-objdump}
+    if [ ! -x "$sibling" ]; then
+        name=${objdump##*/}
+        sibling=${objdump%/*}/$1${name#llvm-objdump}
+    fi
+    test -x "$sibling" || exit 1
+    echo "$sibling"
+)
+nm=$(llvm_companion llvm-nm)
 for image in equal mixed; do
     "$objdump" --macho --lazy-bind "$scratch/$image" | sed -n '/Lazy bind table:/,$p' >"$scratch/$image.rows"
     "$nm" --arch=x86_64 -m -u "$scratch/$image" >"$scratch/$image.nm"
@@ -358,7 +367,33 @@ if PATH="$fake:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyl
 fi
 grep -F "missing $fake/obj2yaml" "$fake/log"
 
-mkdir "$fake/alias"
-ln -s "$objdump" "$fake/alias/llvm-objdump"
+ORACLE_OBJDUMP=$objdump
+ORACLE_YAML=$(llvm_companion obj2yaml)
+ORACLE_NM=$nm
+export ORACLE_OBJDUMP ORACLE_YAML ORACLE_NM
+mkdir "$fake/alias" "$fake/llvm-21" "$fake/bin" "$fake/libexec"
+cat >"$fake/libexec/llvm" <<'SH'
+#!/bin/sh
+case ${0##*/} in
+    llvm-objdump*) exec "$ORACLE_OBJDUMP" "$@" ;;
+    obj2yaml*) exec "$ORACLE_YAML" "$@" ;;
+    llvm-nm*) exec "$ORACLE_NM" "$@" ;;
+    *) exit 1 ;;
+esac
+SH
+chmod +x "$fake/libexec/llvm"
+cp "$fake/libexec/llvm" "$fake/llvm-21/llvm-objdump-21"
+ln -s ../libexec/llvm "$fake/llvm-21/obj2yaml-21"
+ln -s ../llvm-21/llvm-objdump-21 "$fake/alias/llvm-objdump"
 PATH="$fake/alias:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
+    "$inspector" llvm-objdump "$scratch/equal"
+
+# A multicall distribution can instead expose all tool names in bin/ and
+# keep only its shared executable in libexec/.
+for tool in llvm-objdump obj2yaml llvm-nm; do
+    ln -s ../libexec/llvm "$fake/bin/$tool"
+done
+objdump=$fake/bin/llvm-objdump
+test "$(llvm_companion llvm-nm)" = "$fake/bin/llvm-nm"
+PATH="$fake/bin:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
     "$inspector" llvm-objdump "$scratch/equal"
