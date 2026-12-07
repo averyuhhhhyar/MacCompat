@@ -163,6 +163,7 @@ class Decoder
     Status add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream);
     Status decode_rebases(const LinkEditData& data);
     auto decode_binds(const LinkEditData& data, BindStream stream) -> Status;
+    auto merge_repeated_binds() -> Status;
     Status reconcile();
 
     Bytes slice_;
@@ -673,10 +674,46 @@ auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Statu
     return finish_declaration();
 }
 
+// dyld-1042.1 writes the regular, lazy and then weak streams in order, each write replacing
+// its slot (Loader::applyFixupsGeneric). Of two writes to one slot this keeps the last, and
+// accepts only a repeat of the same bind or a weak bind over an ordinary bind of the same
+// symbol and addend. A replaced import stays in the table and must still resolve, as in dyld.
+auto Decoder::merge_repeated_binds() -> Status
+{
+    std::ranges::sort(fixups_.binds, {},
+                      [&](const ChainedBind& bind)
+                      {
+                          return std::pair(bind.location,
+                                           fixups_.imports[bind.import_index].coalesced);
+                      });
+    auto end = fixups_.binds.begin();
+    for (const auto& bind : fixups_.binds)
+    {
+        if (end == fixups_.binds.begin() ||
+            bind.location - std::prev(end)->location >= pointer_size)
+        {
+            *end++ = bind;
+            continue;
+        }
+        auto& kept = *std::prev(end);
+        const auto& earlier = fixups_.imports[kept.import_index];
+        const auto& later = fixups_.imports[bind.import_index];
+        const bool repeated = bind.import_index == kept.import_index && bind.lazy == kept.lazy;
+        const bool overrides = later.coalesced && !earlier.coalesced &&
+                               later.symbol == earlier.symbol && later.addend == earlier.addend;
+        if (bind.location != kept.location || (!repeated && !overrides))
+        {
+            return fail(ErrorCode::malformed, 0, "duplicate or overlapping dyld-info fixups");
+        }
+        kept = bind;
+    }
+    fixups_.binds.erase(end, fixups_.binds.end());
+    return {};
+}
+
 Decoder::Status Decoder::reconcile()
 {
     std::ranges::sort(fixups_.rebases, {}, &ChainedRebase::location);
-    std::ranges::sort(fixups_.binds, {}, &ChainedBind::location);
     const auto overlapping = [](const auto& fixups)
     {
         return std::ranges::adjacent_find(fixups,
@@ -686,9 +723,13 @@ Decoder::Status Decoder::reconcile()
                                                      pointer_size;
                                           }) != fixups.end();
     };
-    if (overlapping(fixups_.rebases) || overlapping(fixups_.binds))
+    if (overlapping(fixups_.rebases))
     {
         return fail(ErrorCode::malformed, 0, "duplicate or overlapping dyld-info fixups");
+    }
+    if (auto merged = merge_repeated_binds(); !merged)
+    {
+        return merged;
     }
     std::vector<ChainedRebase> rebases;
     rebases.reserve(fixups_.rebases.size());

@@ -10,6 +10,9 @@ llvm-objdump prints no rebase targets, so only rebase locations are compared.
 Its lazy-bind table prints no flags; llvm-nm supplies the weak-import state.
 For classic weak binds LLVM reports the slot, symbol and addend, but not the
 weak-import bit. Strong-definition markers have names only and do not write slots.
+LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
+weak bind), a repeated identical entry and a weak bind over a bind of the same
+symbol and addend leave the later entry; any other repeat is reported.
 """
 import os
 import re
@@ -24,6 +27,14 @@ def run(*command):
 def record_bind(binds, location, binding, path):
     if location in binds:
         sys.exit(f"{path}: duplicate bind at 0x{location:x}: {binds[location]} and {binding}")
+    binds[location] = binding
+
+
+def record_write(binds, location, binding, path):
+    previous = binds.get(location)
+    replaces = previous and binding[0] == "weak-bind" and previous[:3] == ("bind", *binding[1:])
+    if previous is not None and previous != binding and not replaces:
+        sys.exit(f"{path}: conflicting binds at 0x{location:x}: {previous} and {binding}")
     binds[location] = binding
 
 
@@ -84,17 +95,17 @@ def reference(objdump, path):
             # segment section address type addend dylib symbol [(weak_import)]
             weak = fields[-1] == "(weak_import)"
             symbol = fields[-2] if weak else fields[-1]
-            record_bind(binds, location, ("bind", symbol, int(fields[4]), weak), path)
+            record_write(binds, location, ("bind", symbol, int(fields[4]), weak), path)
         elif table == "lazy":
             # segment section address dylib symbol
             symbol = fields[-1]
-            record_bind(binds, location, ("bind", symbol, 0, symbol in weak_undefined), path)
+            record_write(binds, location, ("bind", symbol, 0, symbol in weak_undefined), path)
         elif table == "weak":
             # segment section address type addend symbol
             if fields[3] != "pointer":
                 sys.exit(f"{path}: unsupported LLVM weak bind type {fields[3]} at {fields[2]}")
             symbol = line.split(maxsplit=5)[5]
-            record_bind(binds, location, ("weak-bind", symbol, int(fields[4])), path)
+            record_write(binds, location, ("weak-bind", symbol, int(fields[4])), path)
     return rebases, binds, sorted(markers)
 
 

@@ -51,12 +51,13 @@ link -dylib -install_name @rpath/override.dylib -o "$images/override.dylib" \
 "$objdump" --macho --weak-bind "$weak" | grep -E 'pointer +3 +_replaceable$'
 "$objdump" --macho --weak-bind "$images/override.dylib" | grep -E '^ +strong +_replaceable$'
 
-# A direct import gets both an ordinary and a weak pointer bind in the same slot.
+# A direct import gets both an ordinary and a weak pointer bind in the same slot;
+# the weak bind is the one reported.
 compile -x c -c - -o "$scratch/direct.o" <<'C'
 extern char replaceable[];
 char *external_pointer = replaceable + 3;
 C
-direct=$scratch/direct.dylib
+direct=$images/direct.dylib
 link -dylib -install_name @rpath/direct.dylib -o "$direct" "$scratch/direct.o" "$weak"
 "$objdump" --macho --bind --weak-bind "$direct" >"$scratch/direct-tables"
 awk '
@@ -65,11 +66,12 @@ awk '
     $4 == "pointer" && $5 == 3 && $NF == "_replaceable" { slot[table] = $3 }
     END { exit !(slot["ordinary"] != "" && slot["ordinary"] == slot["weak"]) }
 ' "$scratch/direct-tables"
-if "$inspector" --fixups "$direct" >"$scratch/direct-log" 2>&1; then
-    echo 'unexpectedly accepted overlapping ordinary and weak binds' >&2
+"$inspector" --fixups "$direct" >"$scratch/direct-log"
+grep -E '^ +weak-bind 0x[0-9a-f]+ ordinal -3 _replaceable addend 3$' "$scratch/direct-log"
+if grep -E '^ +bind .*_replaceable' "$scratch/direct-log"; then
+    echo 'reported the ordinary bind that the weak bind replaces' >&2
     exit 1
 fi
-grep -F 'duplicate or overlapping dyld-info fixups' "$scratch/direct-log"
 
 for source in dep app; do
     compile -c "$fixtures/macho_launch_$source.c" -o "$scratch/launch_$source.o"
