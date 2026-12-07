@@ -86,6 +86,7 @@ static GuestMutex other_mutex = {0x32AAABA7, {0}};
 enum
 {
     first_wait = 1,
+    checking_busy_condition,
     other_wait,
     first_wait_again
 };
@@ -103,7 +104,7 @@ static int first_releases, other_released;
 
 static void await_stage(int stage)
 {
-    while (reuse_stage != stage)
+    while (reuse_stage < stage)
     {
         __builtin_ia32_pause();
     }
@@ -130,6 +131,7 @@ static int reuse_worker(int index)
     REQUIRE(pthread_mutex_lock(&mutex) == 0);
     REQUIRE(pthread_mutex_lock(&other_mutex) == 0);
     *__error() = 83;
+    reuse_stage = checking_busy_condition;
     REQUIRE(pthread_cond_wait_nocancel(&condition, &other_mutex) == darwin_einval);
     REQUIRE(*__error() == 83);
     first_releases = 1;
@@ -148,8 +150,10 @@ static int reuse_worker(int index)
 
 static int reuse_broadcaster(void)
 {
-    await_stage(other_wait);
+    await_stage(checking_busy_condition);
     REQUIRE(pthread_mutex_lock(&other_mutex) == 0);
+    // Parking on the wrong mutex would have released it before the legal rebind.
+    REQUIRE(reuse_stage == other_wait);
     other_released = 1;
     REQUIRE(pthread_cond_broadcast(&condition) == 0);
     REQUIRE(pthread_mutex_unlock(&other_mutex) == 0);
