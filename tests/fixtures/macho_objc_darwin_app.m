@@ -2,6 +2,8 @@
 // SDK-free ARC program for the Objective-C runtime and Foundation. main
 // returns 0, or the line of the first failed check.
 
+#include <stddef.h>
+
 typedef signed char BOOL;
 #define nil ((id)0)
 @class Protocol;
@@ -302,6 +304,51 @@ static int lifetime(void)
     return 0;
 }
 
+typedef struct objc_ivar* Ivar;
+extern Ivar* class_copyIvarList(Class cls, unsigned int* outCount);
+extern ptrdiff_t ivar_getOffset(Ivar ivar);
+extern Class objc_lookUpClass(const char* name);
+extern void free(void* ptr);
+
+static int reflect_ivars(Derived* object)
+{
+    struct
+    {
+        unsigned count;
+        unsigned sentinel;
+    } result = {99, 0xabcddcba};
+    CHECK(!class_copyIvarList((Class)0, &result.count) && result.count == 0);
+    CHECK(!class_copyIvarList((Class)0, NULL) && ivar_getOffset(NULL) == 0);
+    Class empty = objc_lookUpClass("ReturnProbe");
+    result.count = 99;
+    CHECK(empty && !class_copyIvarList(empty, &result.count) && result.count == 0);
+
+    object.partner = [Base new];
+    object.next = [Base new];
+    const char* bytes = (__bridge const void*)object;
+    Ivar* base = class_copyIvarList([Base class], &result.count);
+    CHECK(base && result.count == 4 && !base[4]);
+    CHECK(*(const long*)(bytes + ivar_getOffset(base[0])) == 5);
+    CHECK(*(const long*)(bytes + ivar_getOffset(base[1])) == 30);
+    const void *partner, *next;
+    __builtin_memcpy(&partner, bytes + ivar_getOffset(base[2]), sizeof(partner));
+    __builtin_memcpy(&next, bytes + ivar_getOffset(base[3]), sizeof(next));
+    CHECK(partner == (__bridge const void*)object.partner &&
+          next == (__bridge const void*)object.next);
+    free(base);
+
+    Ivar* fields = class_copyIvarList([Derived class], &result.count);
+    CHECK(fields && result.count == 2 && !fields[2] && result.sentinel == 0xabcddcba);
+    Ivar* copy = class_copyIvarList([object class], NULL);
+    CHECK(copy && copy != fields && copy[0] == fields[0] && copy[1] == fields[1] && !copy[2]);
+    Ivar flag = copy[0], weight = copy[1];
+    free(copy);
+    free(fields);
+    CHECK(*(bytes + ivar_getOffset(flag)) == 7);
+    CHECK(*(const double*)(bytes + ivar_getOffset(weight)) == 2.5);
+    return 0;
+}
+
 typedef struct
 {
     unsigned long location;
@@ -505,6 +552,11 @@ int main(void)
     Derived* object = [[Derived alloc] initWithSeed:5];
     CHECK(object != nil);
     object.value = 30;
+    int reflection = reflect_ivars(object);
+    if (reflection != 0)
+    {
+        return reflection;
+    }
     CHECK(object.value == 30);
     CHECK([object score] == 1035);
     CHECK([object doubled] == 2070);
