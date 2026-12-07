@@ -2,11 +2,13 @@
 #include <logic_compat/darwin/io.hpp>
 
 #include <array>
+#include <barrier>
 #include <cerrno>
 #include <cstdlib>
 #include <filesystem>
 #include <iterator>
 #include <string>
+#include <thread>
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
@@ -32,7 +34,9 @@ class LockedOpen : public ::testing::Test
   protected:
     void SetUp() override
     {
-        fd = ::mkstemp(path.data());
+        ASSERT_NE(::mkdtemp(directory.data()), nullptr);
+        path = directory + "/target";
+        fd = ::open(path.c_str(), O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0600);
         ASSERT_GE(fd, 0);
         ASSERT_EQ(::write(fd, "data", 4), 4);
     }
@@ -42,11 +46,17 @@ class LockedOpen : public ::testing::Test
         if (fd >= 0)
         {
             ::close(fd);
+        }
+        if (!path.empty())
+        {
             ::unlink(path.c_str());
+            ::unlink((path + ".link").c_str());
+            ::rmdir(directory.c_str());
         }
     }
 
-    std::string path = (std::filesystem::temp_directory_path() / "open-lock-XXXXXX").string();
+    std::string directory = (std::filesystem::temp_directory_path() / "open-lock-XXXXXX").string();
+    std::string path;
     int fd = -1;
 };
 
@@ -101,6 +111,7 @@ TEST_F(LockedOpen, ConflictPreservesDataAndErrnoAndDoesNotLeakDescriptors)
         open_path(path.c_str(), O_WRONLY | exclusive | create | truncate_file | nonblock, 0644);
     ASSERT_GE(writer, 0);
     EXPECT_NE(::fcntl(writer, F_GETFL) & O_NONBLOCK, 0);
+    EXPECT_EQ(::fcntl(writer, F_GETFL) & O_NOATIME, 0);
     EXPECT_EQ(::pread(fd, data.data(), data.size(), 0), 0);
     EXPECT_EQ(::close(writer), 0);
 }
@@ -147,6 +158,30 @@ TEST(LockedOpenFailure, TruncateErrorReleasesTheAcquiredLock)
     EXPECT_EQ(::close(fd), 0);
 }
 
+TEST(LockedOpenFailure, CreateOnPinnedFileRequiresFilesystemOwnership)
+{
+    const int pin = ::open("/proc/version", O_PATH | O_CLOEXEC);
+    ASSERT_GE(pin, 0);
+    struct stat status{};
+    ASSERT_EQ(::fstat(pin, &status), 0);
+    const auto name = "/proc/self/fd/" + std::to_string(pin);
+    const int reader = open_path(name.c_str(), shared | nonblock);
+    ASSERT_GE(reader, 0);
+    EXPECT_EQ(::close(reader), 0);
+    const int created = open_path(name.c_str(), shared | nonblock | create, 0600);
+    if (status.st_uid == ::geteuid())
+    {
+        EXPECT_GE(created, 0);
+        EXPECT_EQ(::close(created), 0);
+    }
+    else
+    {
+        EXPECT_EQ(created, -1);
+        EXPECT_EQ(*logic_compat_darwin_error(), 13);
+    }
+    EXPECT_EQ(::close(pin), 0);
+}
+
 TEST_F(LockedOpen, NonexclusiveCreateCanReturnAReadOnlyLockedDescriptor)
 {
     ASSERT_EQ(::unlink(path.c_str()), 0);
@@ -159,6 +194,36 @@ TEST_F(LockedOpen, NonexclusiveCreateCanReturnAReadOnlyLockedDescriptor)
     EXPECT_EQ(open_path(path.c_str(), exclusive | nonblock), -1);
     EXPECT_EQ(*logic_compat_darwin_error(), 35);
     EXPECT_EQ(::close(reader), 0);
+}
+
+TEST_F(LockedOpen, NonexclusiveCreateRacingUnlinkDoesNotReportAMissingFile)
+{
+    std::barrier start{2};
+    std::jthread peer(
+        [&]
+        {
+            start.arrive_and_wait();
+            for (int i = 0; i < 512; ++i)
+            {
+                const int opened = ::open(path.c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+                ASSERT_GE(opened, 0);
+                EXPECT_EQ(::unlink(path.c_str()), 0);
+                EXPECT_EQ(::close(opened), 0);
+            }
+        });
+    start.arrive_and_wait();
+    for (int i = 0; i < 512; ++i)
+    {
+        const int opened = open_path(path.c_str(), O_WRONLY | create | exclusive, 0600);
+        if (opened < 0)
+        {
+            ASSERT_EQ(*logic_compat_darwin_error(), 35); // bounded retry under continuing churn
+        }
+        else
+        {
+            EXPECT_EQ(::close(opened), 0);
+        }
+    }
 }
 
 TEST_F(LockedOpen, ExistingSymlinkRespectsNoFollow)

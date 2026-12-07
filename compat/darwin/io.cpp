@@ -182,9 +182,25 @@ int open_regular_reference(int fd, int flags) noexcept
         errno = S_ISLNK(original.st_mode) ? ELOOP : EOPNOTSUPP;
         return -1;
     }
+    const bool check_owner = flags & O_CREAT;
+    if (check_owner)
+    {
+        // A procfd reopen cannot authorize O_CREAT in the original sticky directory.
+        // Linux's protected_regular check always permits the inode's filesystem owner.
+        const auto fsuid = ::syscall(SYS_setfsuid, static_cast<uid_t>(-1));
+        if (fsuid < 0 || original.st_uid != static_cast<uid_t>(fsuid))
+        {
+            errno = EACCES;
+            return -1;
+        }
+    }
     char path[64];
     std::snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
-    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, flags, 0));
+    const int reopened_flags = flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_TRUNC);
+    // An unmapped inode can stat as the namespace's overflow UID. O_NOATIME
+    // additionally requires a kernel-recognized owner or a mapped, capable owner.
+    const int open_flags_host = check_owner ? reopened_flags | O_NOATIME : reopened_flags;
+    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, open_flags_host, 0));
     if (opened < 0)
     {
         return -1;
@@ -192,11 +208,18 @@ int open_regular_reference(int fd, int flags) noexcept
     struct stat status{};
     if (::fstat(opened, &status) == 0)
     {
-        if (status.st_dev == original.st_dev && status.st_ino == original.st_ino)
+        if (status.st_dev != original.st_dev || status.st_ino != original.st_ino)
+        {
+            errno = EOPNOTSUPP;
+        }
+        else if (check_owner && status.st_uid != original.st_uid)
+        {
+            errno = EACCES;
+        }
+        else if (!check_owner || ::fcntl(opened, F_SETFL, reopened_flags) == 0)
         {
             return opened;
         }
-        errno = EOPNOTSUPP;
     }
     close_preserving_errno(opened);
     return -1;
@@ -204,31 +227,53 @@ int open_regular_reference(int fd, int flags) noexcept
 
 int open_lock_target(const char* path, int flags, u32 mode, bool& truncate) noexcept
 {
-    if (flags & O_CREAT)
+    const int pin_flags = O_PATH | O_CLOEXEC | (flags & (O_NOFOLLOW | O_DIRECTORY));
+    constexpr int max_attempts = 8;
+    for (int attempt = 0; attempt < max_attempts; ++attempt)
     {
-        const int created = static_cast<int>(
-            ::syscall(SYS_openat, AT_FDCWD, path, (flags & ~O_TRUNC) | O_EXCL, mode));
-        if (created >= 0)
+        if (flags & O_CREAT)
         {
-            truncate = false;
-            return created;
+            const int created = static_cast<int>(
+                ::syscall(SYS_openat, AT_FDCWD, path, (flags & ~O_TRUNC) | O_EXCL, mode));
+            if (created >= 0)
+            {
+                truncate = false;
+                return created;
+            }
+            if (errno != EEXIST || (flags & O_EXCL))
+            {
+                return -1;
+            }
         }
-        if (errno != EEXIST || (flags & O_EXCL))
+        // O_PATH doesn't invoke a device's open method or wait on a FIFO or lease.
+        const int pin = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, pin_flags, 0));
+        if (pin >= 0)
+        {
+            const int result = open_regular_reference(pin, flags);
+            close_preserving_errno(pin);
+            return result;
+        }
+        if (!(flags & O_CREAT) || errno != ENOENT)
         {
             return -1;
         }
+        // Retry a vanished entry, but not a dangling final symlink.
+        struct stat entry{};
+        if (::fstatat(AT_FDCWD, path, &entry, AT_SYMLINK_NOFOLLOW) < 0)
+        {
+            if (errno != ENOENT)
+            {
+                return -1;
+            }
+        }
+        else if (S_ISLNK(entry.st_mode))
+        {
+            errno = ENOENT;
+            return -1;
+        }
     }
-    // O_PATH doesn't invoke a device's open method or wait on a FIFO or lease.
-    const int pin_flags = O_PATH | O_CLOEXEC | (flags & (O_NOFOLLOW | O_DIRECTORY));
-    const int pin = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, pin_flags, 0));
-    if (pin < 0)
-    {
-        return -1;
-    }
-    const int result =
-        open_regular_reference(pin, flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_TRUNC));
-    close_preserving_errno(pin);
-    return result;
+    errno = EAGAIN;
+    return -1;
 }
 
 int open_with_lock(const char* path, int flags, u32 mode, int lock_bits) noexcept
