@@ -6,13 +6,14 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
-#include <csignal>
-#include <cstdio>
-#include <cstdlib>
 #include <mutex>
 
-#include <pthread.h>
-#include <unistd.h>
+// These are terminal guest contract checks in Release builds too. Let libc
+// report the assertion and synchronize abnormal termination with host fork.
+#pragma push_macro("NDEBUG")
+#undef NDEBUG
+#include <cassert>
+#pragma pop_macro("NDEBUG")
 
 namespace logic_compat::runtime
 {
@@ -25,40 +26,17 @@ constexpr u32 no_waiters = 1;
 using Word = std::atomic_ref<u32>;
 static_assert(sizeof(u32) == 4 && Word::required_alignment == 4 && Word::is_always_lock_free);
 
-[[noreturn]] void invalid_lock(const char* message) noexcept
-{
-    // Another thread may hold a FILE lock while waiting for this peer. Report
-    // to the descriptor and deliver SIGABRT before any libc or runtime flush.
-    ::dprintf(STDERR_FILENO, "os_unfair_lock: %s\n", message);
-    std::raise(SIGABRT);
-
-    // A returning handler is called once. If SIGABRT was masked, unblocking
-    // the pending signal with its default action terminates the faulting process.
-    std::signal(SIGABRT, SIG_DFL);
-    sigset_t abort_signal;
-    ::sigemptyset(&abort_signal);
-    ::sigaddset(&abort_signal, SIGABRT);
-    ::pthread_sigmask(SIG_UNBLOCK, &abort_signal, nullptr);
-    std::raise(SIGABRT);
-    std::abort();
-}
-
 Word guest_word(void* address) noexcept
 {
-    if (!address || reinterpret_cast<uptr>(address) % Word::required_alignment != 0)
-    {
-        invalid_lock("expected an aligned four-byte lock");
-    }
+    assert(address && reinterpret_cast<uptr>(address) % Word::required_alignment == 0 &&
+           "os_unfair_lock: expected an aligned four-byte lock");
     return Word(*static_cast<u32*>(address));
 }
 
 u32 current_owner() noexcept
 {
     const u32 name = GuestThreadKeys::mach_thread(GuestThreadKeys::self());
-    if ((name & 3U) != 3U)
-    {
-        invalid_lock("invalid current thread name");
-    }
+    assert((name & 3U) == 3U && "os_unfair_lock: invalid current thread name");
     return name;
 }
 
@@ -101,7 +79,7 @@ void wait_for_unlock(std::unique_lock<std::mutex>& lock, const void* address, Wo
         if (state && !GuestThreadKeys::from_mach_thread(state | no_waiters) &&
             word.load(std::memory_order_relaxed) == state)
         {
-            invalid_lock("lock owner is not a live guest thread");
+            assert(false && "os_unfair_lock: lock owner is not a live guest thread");
         }
     }
     auto** link = &waiters;
@@ -134,14 +112,8 @@ void unfair_lock_lock(void* address) noexcept
             return;
         }
         const u32 owner = observed | no_waiters;
-        if ((owner & 3U) != 3U)
-        {
-            invalid_lock("invalid owner tag");
-        }
-        if (owner == self)
-        {
-            invalid_lock("recursive lock");
-        }
+        assert((owner & 3U) == 3U && "os_unfair_lock: invalid owner tag");
+        assert(owner != self && "os_unfair_lock: recursive lock");
         const u32 contended = observed & ~no_waiters;
         if (observed != contended &&
             !word.compare_exchange_strong(observed, contended, std::memory_order_relaxed))
@@ -152,7 +124,7 @@ void unfair_lock_lock(void* address) noexcept
         // retire between this check and publication of the waiter's stack node.
         if (!GuestThreadKeys::from_mach_thread(owner))
         {
-            invalid_lock("lock owner is not a live guest thread");
+            assert(false && "os_unfair_lock: lock owner is not a live guest thread");
         }
         wait_for_unlock(lock, address, word);
     }
@@ -171,7 +143,7 @@ void unfair_lock_unlock(void* address) noexcept
     observed = self & ~no_waiters;
     if (!word.compare_exchange_strong(observed, 0, std::memory_order_release))
     {
-        invalid_lock("unlock by non-owner");
+        assert(false && "os_unfair_lock: unlock by non-owner");
     }
     if (auto* waiter = find_waiter(address))
     {

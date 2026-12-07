@@ -161,7 +161,7 @@ TEST_P(UnfairLock, RejectsInvalidOperations)
             ::funlockfile(stderr);
         },
         ::testing::KilledBySignal(SIGABRT),
-        "os_unfair_lock: unlock by non-owner\nfixture: SIGABRT handler returned");
+        "os_unfair_lock: unlock by non-owner[^\n]*\nfixture: SIGABRT handler returned");
     EXPECT_EXIT(run_invalid("empty"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
     EXPECT_EXIT(run_invalid("zero-pointer"), ::testing::KilledBySignal(SIGABRT),
                 "aligned four-byte lock");
