@@ -113,8 +113,15 @@ installer](../macho_unwind_install.m) on the same live phase-two context. The
 [Intel landing pad](../macho_unwind_install.s) receives the original exception
 in RAX and the selector in RDX. Changing only the selector changes the guest
 exit from 73 to 74. This uses the existing Objective-C catch-all frame registration.
+The next import, `___cxa_atexit`, is a process destructor registration in the
+[pinned libc++abi's thread-exit manager](https://github.com/darlinghq/darling-libcxxabi/blob/e39adff5ef119bc52e66290a87b19c2459fd494e/src/cxa_thread_atexit.cpp#L92-L145).
+The [two-image exit fixture](../cxa-atexit/) registers callbacks from initializers,
+`main` and a destructor. It verifies the exact output on selective finalization,
+return from `main` and guest `exit(73)`. Run `ctest --test-dir "$BUILD" -R '^libsystem\.cxa-atexit$' -V`.
+The [pinned Libc](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdlib/FreeBSD/atexit.c#L188-L319)
+provides the registration and drain order; MacCompat owns its list per launch.
 Both unchanged Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import ___cxa_atexit from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import _aligned_alloc from host image /usr/lib/libSystem.B.dylib`.
 Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
 
 ## Runtime layout

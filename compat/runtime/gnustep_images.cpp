@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host images when Foundation is GNUstep base on the GNU runtime.
+#include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
 
 #include <logic_compat/application_services/image.hpp>
@@ -417,7 +418,9 @@ struct Tables
         system.push_back(function("_sscanf", &darwin::scan_string));
         system.push_back(function("_dlsym", &guest_dlsym));
         system.push_back(function("___error", &logic_compat_darwin_error));
-        system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
+        system.push_back(function("___cxa_atexit", &guest_cxa_atexit));
+        system.push_back(function("___cxa_finalize", &guest_cxa_finalize));
+        system.push_back(function("_exit", &guest_exit));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
         system.push_back(function("___assert_rtn", &logic_compat_darwin_assert_rtn));
         system.push_back({"__DefaultRuneLocale",

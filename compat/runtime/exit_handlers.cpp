@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "exit_handlers.hpp"
+
+#include <algorithm>
+#include <cstdlib>
+#include <mutex>
+#include <new>
+
+namespace logic_compat::runtime
+{
+namespace
+{
+constinit std::mutex handlers_mutex;
+GuestExitScope* active_scope = nullptr;
+bool host_exit_hook = false;
+
+void host_finalize() noexcept
+{
+    {
+        const std::scoped_lock lock(handlers_mutex);
+        host_exit_hook = false;
+    }
+    guest_cxa_finalize(nullptr);
+}
+} // namespace
+
+GuestExitScope::GuestExitScope()
+{
+    const std::scoped_lock lock(handlers_mutex);
+    // run_main acquired the exclusive guest process scope before reaching here.
+    if (active_scope)
+    {
+        std::terminate();
+    }
+    active_scope = this;
+}
+
+GuestExitScope::~GuestExitScope()
+{
+    drain(nullptr, true);
+}
+
+int guest_cxa_atexit(void (*function)(void*), void* argument, void* dso) noexcept
+{
+    const std::scoped_lock lock(handlers_mutex);
+    if (!active_scope || !function)
+    {
+        return -1;
+    }
+    // GNUstep can call host exit without returning to the launcher. Never enqueue
+    // a guest address with the host: the graph may be gone by a later host exit.
+    if (!host_exit_hook)
+    {
+        if (std::atexit(host_finalize) != 0)
+        {
+            return -1;
+        }
+        host_exit_hook = true;
+    }
+    try
+    {
+        active_scope->pending_.push_front({function, argument, dso});
+        if (active_scope->running_ != 0)
+        {
+            active_scope->callbacks_finished_.notify_one();
+        }
+        return 0;
+    }
+    catch (const std::bad_alloc&)
+    {
+        return -1;
+    }
+}
+
+void GuestExitScope::drain(const void* dso, bool close) noexcept
+{
+    std::unique_lock lock(handlers_mutex);
+    auto* scope = active_scope;
+    if (!scope)
+    {
+        return;
+    }
+    for (;;)
+    {
+        auto& pending = scope->pending_;
+        const auto next = dso ? std::ranges::find(pending, dso, &Handler::dso) : pending.begin();
+        if (next == pending.end())
+        {
+            if (close && scope->running_ != 0)
+            {
+                scope->callbacks_finished_.wait(lock,
+                                                [&]
+                                                {
+                                                    return !pending.empty() || scope->running_ == 0;
+                                                });
+                continue;
+            }
+            if (close)
+            {
+                active_scope = nullptr;
+            }
+            return;
+        }
+        const auto handler = *next;
+        pending.erase(next);
+        ++scope->running_;
+        lock.unlock();
+        handler.function(handler.argument);
+        lock.lock();
+        if (--scope->running_ == 0)
+        {
+            scope->callbacks_finished_.notify_all();
+        }
+    }
+}
+
+void guest_cxa_finalize(const void* dso) noexcept
+{
+    GuestExitScope::drain(dso, false);
+}
+
+void guest_exit(int status) noexcept
+{
+    guest_cxa_finalize(nullptr);
+    std::exit(status);
+}
+
+} // namespace logic_compat::runtime

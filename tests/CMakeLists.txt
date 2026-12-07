@@ -71,6 +71,7 @@ add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
     "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
+add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)
 add_runtime_fixture(security.fixture run_security_fixture.sh)
 add_runtime_fixture(service-management.fixture run_service_management_fixture.sh)

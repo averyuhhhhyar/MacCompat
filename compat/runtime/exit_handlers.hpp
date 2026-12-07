@@ -1,0 +1,39 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <condition_variable>
+#include <cstddef>
+#include <list>
+
+namespace logic_compat::runtime
+{
+
+int guest_cxa_atexit(void (*function)(void*), void* argument, void* dso) noexcept;
+void guest_cxa_finalize(const void* dso) noexcept;
+[[noreturn]] void guest_exit(int status) noexcept;
+
+class GuestExitScope
+{
+  public:
+    GuestExitScope();
+    ~GuestExitScope();
+    GuestExitScope(const GuestExitScope&) = delete;
+    GuestExitScope& operator=(const GuestExitScope&) = delete;
+
+  private:
+    friend int guest_cxa_atexit(void (*)(void*), void*, void*) noexcept;
+    friend void guest_cxa_finalize(const void*) noexcept;
+    static void drain(const void* dso, bool close) noexcept;
+
+    struct Handler
+    {
+        void (*function)(void*);
+        void* argument;
+        void* dso;
+    };
+    std::list<Handler> pending_;
+    std::condition_variable callbacks_finished_;
+    std::size_t running_ = 0;
+};
+
+} // namespace logic_compat::runtime

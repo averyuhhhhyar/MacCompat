@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/runtime/launch.hpp>
 
+#include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
 
 #include <logic_compat/logging.hpp>
@@ -175,6 +176,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
     // Guest deallocators can still consult envp and apple while the pool drains.
     const char* empty[] = {nullptr};
     const AutoreleasePool pool;
+    const GuestExitScope exit_handlers;
     set_main_executable(graph.images.front().path);
     for (const auto index : order)
     {
