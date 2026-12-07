@@ -7,8 +7,10 @@
 #include <atomic>
 #include <barrier>
 #include <cerrno>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <latch>
 #include <string>
 #include <string_view>
@@ -368,6 +370,26 @@ auto fill_terminal(int slave) -> usize
     return ::fcntl(slave, F_SETFL, flags) == 0 ? queued : 0;
 }
 
+bool wait_for_blocked_reader(pid_t tid)
+{
+    const auto path = "/proc/self/task/" + std::to_string(tid) + "/status";
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (std::chrono::steady_clock::now() < deadline)
+    {
+        std::ifstream status(path);
+        std::string line;
+        while (std::getline(status, line))
+        {
+            if (line.starts_with("State:\tS"))
+            {
+                return true;
+            }
+        }
+        std::this_thread::yield();
+    }
+    return false;
+}
+
 TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerminalRead)
 {
     using namespace logic_compat::darwin;
@@ -431,15 +453,22 @@ TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerm
                 std::_Exit(7);
             }
             std::latch started(1);
+            pid_t reader_tid{};
             std::jthread contender(
                 [&]
                 {
                     lock_stream(standard_input_pointer);
+                    reader_tid = ::gettid();
                     started.count_down();
                     input = get_character(standard_input_pointer);
                     unlock_stream(standard_input_pointer);
                 });
             started.wait();
+            // After signaling, the contender only refills stdin. Hold stdout until it blocks.
+            if (!wait_for_blocked_reader(reader_tid))
+            {
+                std::_Exit(12);
+            }
             unlock_stream(out);
             unlock_stream(out);
             char padding[1024];
@@ -462,7 +491,16 @@ TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerm
                 std::_Exit(10);
             }
             contender.join();
-            std::_Exit(input == 'y' ? 0 : 11);
+            if (input != 'y' || put_character('#', out) != '#' || ::close(STDOUT_FILENO) != 0 ||
+                ::write(master, "z", 1) != 1)
+            {
+                std::_Exit(11);
+            }
+            *logic_compat_darwin_error() = 123;
+            std::_Exit(get_character(standard_input_pointer) == 'z' && stream_error(out) &&
+                               *logic_compat_darwin_error() == 123
+                           ? 0
+                           : 13);
         },
         ::testing::ExitedWithCode(0), "");
 }

@@ -304,7 +304,9 @@ auto StandardStream::refill() noexcept -> bool
         // Darwin's terminal refill takes locks in POSIX input-before-output order.
         auto& output = files[1];
         const std::scoped_lock output_lock(output.mutex());
+        const auto saved_error = *logic_compat_darwin_error();
         (void)output.flush_output();
+        *logic_compat_darwin_error() = saved_error;
     }
     next = buffer.base;
     const auto count = read_fd(cookie, reinterpret_cast<char*>(next), buffer.size);
