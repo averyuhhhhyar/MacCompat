@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cfenv>
 #include <cmath>
+#include <cstdlib>
 #include <limits>
 #include <string>
 #include <thread>
@@ -160,6 +161,35 @@ TEST(NumericLocale, RejectsIndependentSseRoundingAndDenormalModes)
         EXPECT_EQ(end, tiny);
         EXPECT_EQ(*logic_compat_darwin_error(), 22);
     }
+}
+
+TEST(NumericLocale, OnlyAcceptedConversionsDeliverFloatingPointExceptions)
+{
+    EXPECT_EXIT(
+        {
+            std::feclearexcept(FE_ALL_EXCEPT);
+            std::feraiseexcept(FE_DIVBYZERO);
+            if (::feenableexcept(FE_UNDERFLOW) < 0)
+            {
+                std::_Exit(1);
+            }
+            const char tiny[] = "1e-310";
+            char* end = nullptr;
+            if (parse_locale_double(tiny, &end, 0) != 0 || end != tiny ||
+                *logic_compat_darwin_error() != 22 ||
+                std::fetestexcept(FE_ALL_EXCEPT) != FE_DIVBYZERO ||
+                (::fegetexcept() & FE_UNDERFLOW) == 0)
+            {
+                std::_Exit(2);
+            }
+            const double rounded = parse_locale_double("1.1", nullptr, 0);
+            if (rounded != 1.1 || std::fetestexcept(FE_ALL_EXCEPT) != (FE_DIVBYZERO | FE_INEXACT))
+            {
+                std::_Exit(3);
+            }
+            std::_Exit(0);
+        },
+        ::testing::ExitedWithCode(0), "");
 }
 
 TEST(NumericLocale, WorkerSharesHandleButNotErrnoRoundingOrCurrentLocale)

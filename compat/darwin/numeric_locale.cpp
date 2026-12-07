@@ -127,6 +127,14 @@ Float parse(const char* input, char** end, LocaleHandle handle,
         return 0;
     }
 
+    // Range and width can disqualify a result only after conversion. Don't deliver a
+    // speculative glibc exception to the caller for an input we return as unconverted.
+    std::fenv_t environment;
+    if (std::feholdexcept(&environment) != 0)
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return 0;
+    }
     char* next = nullptr;
     errno = 0;
     const Float value = convert(input, &next, locale.get());
@@ -136,11 +144,13 @@ Float parse(const char* input, char** end, LocaleHandle handle,
     if (next - subject > 114 || std::fpclassify(value) == FP_SUBNORMAL ||
         (parse_error == ERANGE && value != 0 && std::isfinite(value)))
     {
+        std::fesetenv(&environment);
         *logic_compat_darwin_error() = darwin_einval;
         return 0;
     }
     if (parse_error != 0 && parse_error != ERANGE)
     {
+        std::fesetenv(&environment);
         errno = parse_error;
         finish_io_call(preserve.saved, true);
         return 0;
@@ -153,6 +163,7 @@ Float parse(const char* input, char** end, LocaleHandle handle,
     {
         *logic_compat_darwin_error() = darwin_erange;
     }
+    std::feupdateenv(&environment);
     return value;
 }
 
