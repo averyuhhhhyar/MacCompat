@@ -172,7 +172,11 @@ TEST_P(UnfairLock, RejectsInvalidOperations)
             sigset_t masked;
             ::sigemptyset(&masked);
             ::sigaddset(&masked, SIGABRT);
-            if (::pthread_sigmask(SIG_BLOCK, &masked, nullptr) != 0)
+            struct sigaction observer{};
+            observer.sa_handler = record_abort;
+            ::sigemptyset(&observer.sa_mask);
+            if (::sigaction(SIGABRT, &observer, nullptr) != 0 ||
+                ::pthread_sigmask(SIG_BLOCK, &masked, nullptr) != 0)
             {
                 std::_Exit(1);
             }

@@ -6,10 +6,16 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <mutex>
 
-// These are terminal guest contract checks in Release builds too. Let libc
-// report the assertion and synchronize abnormal termination with host fork.
+#include <gnu/libc-version.h>
+#include <unistd.h>
+
+// These checks are terminal in Release builds too. The loaded libc owns
+// abnormal termination, including its handling of concurrent host fork.
 #pragma push_macro("NDEBUG")
 #undef NDEBUG
 #include <cassert>
@@ -26,17 +32,40 @@ constexpr u32 no_waiters = 1;
 using Word = std::atomic_ref<u32>;
 static_assert(sizeof(u32) == 4 && Word::required_alignment == 4 && Word::is_always_lock_free);
 
+void abort_if_assert_locks_stderr(const char* diagnostic) noexcept
+{
+    // Noble's assertion reporter flushes stderr. Its abort() does not. Choose
+    // by the loaded libc, including when the binary was built on a newer host.
+    if (::strverscmp(::gnu_get_libc_version(), "2.43") < 0)
+    {
+        ::dprintf(STDERR_FILENO, "%s\n", diagnostic);
+        std::abort();
+    }
+}
+
+#define MACCOMPAT_UNFAIR_LOCK_FAILURE(reason)                                                      \
+    do                                                                                             \
+    {                                                                                              \
+        abort_if_assert_locks_stderr(reason);                                                      \
+        assert(false && reason);                                                                   \
+    } while (false)
+
 Word guest_word(void* address) noexcept
 {
-    assert(address && reinterpret_cast<uptr>(address) % Word::required_alignment == 0 &&
-           "os_unfair_lock: expected an aligned four-byte lock");
+    if (!address || reinterpret_cast<uptr>(address) % Word::required_alignment != 0)
+    {
+        MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: expected an aligned four-byte lock");
+    }
     return Word(*static_cast<u32*>(address));
 }
 
 u32 current_owner() noexcept
 {
     const u32 name = GuestThreadKeys::mach_thread(GuestThreadKeys::self());
-    assert((name & 3U) == 3U && "os_unfair_lock: invalid current thread name");
+    if ((name & 3U) != 3U)
+    {
+        MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: invalid current thread name");
+    }
     return name;
 }
 
@@ -79,7 +108,7 @@ void wait_for_unlock(std::unique_lock<std::mutex>& lock, const void* address, Wo
         if (state && !GuestThreadKeys::from_mach_thread(state | no_waiters) &&
             word.load(std::memory_order_relaxed) == state)
         {
-            assert(false && "os_unfair_lock: lock owner is not a live guest thread");
+            MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: lock owner is not a live guest thread");
         }
     }
     auto** link = &waiters;
@@ -112,8 +141,14 @@ void unfair_lock_lock(void* address) noexcept
             return;
         }
         const u32 owner = observed | no_waiters;
-        assert((owner & 3U) == 3U && "os_unfair_lock: invalid owner tag");
-        assert(owner != self && "os_unfair_lock: recursive lock");
+        if ((owner & 3U) != 3U)
+        {
+            MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: invalid owner tag");
+        }
+        if (owner == self)
+        {
+            MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: recursive lock");
+        }
         const u32 contended = observed & ~no_waiters;
         if (observed != contended &&
             !word.compare_exchange_strong(observed, contended, std::memory_order_relaxed))
@@ -124,7 +159,7 @@ void unfair_lock_lock(void* address) noexcept
         // retire between this check and publication of the waiter's stack node.
         if (!GuestThreadKeys::from_mach_thread(owner))
         {
-            assert(false && "os_unfair_lock: lock owner is not a live guest thread");
+            MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: lock owner is not a live guest thread");
         }
         wait_for_unlock(lock, address, word);
     }
@@ -143,7 +178,7 @@ void unfair_lock_unlock(void* address) noexcept
     observed = self & ~no_waiters;
     if (!word.compare_exchange_strong(observed, 0, std::memory_order_release))
     {
-        assert(false && "os_unfair_lock: unlock by non-owner");
+        MACCOMPAT_UNFAIR_LOCK_FAILURE("os_unfair_lock: unlock by non-owner");
     }
     if (auto* waiter = find_waiter(address))
     {
