@@ -27,10 +27,23 @@ struct Export
     std::string imported_name;
 };
 
+struct NamedExport
+{
+    std::string name;
+    Export symbol;
+};
+
 // Looks up an exact Mach-O symbol spelling in LC_DYLD_EXPORTS_TRIE. An empty
 // result means the symbol is absent. Validates visited nodes, not the entire trie.
 // Does not follow re-exports, validate target addresses or invoke resolvers.
 [[nodiscard]] std::expected<std::optional<Export>, ParseError>
 lookup_export(const std::vector<std::byte>& bytes, std::string_view symbol);
+
+// Lists every export in ascending byte order of its name after validating the
+// whole trie. Record capacity (including during growth) and both owned names
+// share a 64 MiB output budget. Each listed name is unique. Unless a walk
+// exceeds its traversal limit, lookup_export finds every listed name and no other.
+[[nodiscard]] std::expected<std::vector<NamedExport>, ParseError>
+list_exports(const std::vector<std::byte>& bytes);
 
 } // namespace logic_compat::macho

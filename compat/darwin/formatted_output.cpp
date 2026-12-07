@@ -2,6 +2,7 @@
 #include <logic_compat/darwin/io.hpp>
 
 #include "io_internal.hpp"
+#include "standard_stream.hpp"
 
 #include <cerrno>
 #include <cstdio>
@@ -96,6 +97,23 @@ auto put_string(const char* text, void* stream) noexcept -> i32
     return write_stream(bytes, 1, length, stream) == length ? static_cast<i32>(length) : EOF;
 }
 
+auto put_line(const char* text) noexcept -> i32
+{
+    void* const stream = standard_output_pointer;
+    const char* bytes = text ? text : "(null)";
+    const auto length = std::strlen(bytes);
+    lock_stream(stream);
+    const auto result =
+        write_stream(bytes, 1, length, stream) == length ? put_character('\n', stream) : EOF;
+    unlock_stream(stream);
+    return result;
+}
+
+auto put_stdout_character(i32 character) noexcept -> i32
+{
+    return put_character(character, standard_output_pointer);
+}
+
 auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept -> i32
 {
     if (!stream || !format)
@@ -108,9 +126,9 @@ auto vprint_stream(void* stream, const char* format, std::va_list arguments) noe
         *logic_compat_darwin_error() = darwin_einval;
         return EOF;
     }
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::print(format, arguments);
+        return file->print(format, arguments);
     }
     const auto saved_errno = errno;
     const auto result = std::vfprintf(static_cast<std::FILE*>(stream), format, arguments);
@@ -123,6 +141,20 @@ auto print_stream(void* stream, const char* format, ...) noexcept -> i32
     std::va_list arguments;
     va_start(arguments, format);
     const auto result = vprint_stream(stream, format, arguments);
+    va_end(arguments);
+    return result;
+}
+
+auto vprint_stdout(const char* format, std::va_list arguments) noexcept -> i32
+{
+    return vprint_stream(standard_output_pointer, format, arguments);
+}
+
+auto print_stdout(const char* format, ...) noexcept -> i32
+{
+    std::va_list arguments;
+    va_start(arguments, format);
+    const auto result = vprint_stdout(format, arguments);
     va_end(arguments);
     return result;
 }

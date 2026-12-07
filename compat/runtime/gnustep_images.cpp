@@ -423,6 +423,13 @@ struct Tables
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
+        if (GuestThreadKeys::identity_available())
+        {
+            system.push_back(function("_pthread_self", &GuestThreadKeys::self));
+            system.push_back(function("_pthread_mach_thread_np", &GuestThreadKeys::mach_thread));
+            system.push_back(
+                function("_pthread_from_mach_thread_np", &GuestThreadKeys::from_mach_thread));
+        }
         system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
         system.push_back(function("_pthread_key_create", &GuestThreadKeys::create));
         system.push_back(function("_pthread_key_delete", &GuestThreadKeys::remove));
@@ -449,11 +456,31 @@ struct Tables
         system.push_back(function("_fwrite", &darwin::write_stream));
         system.push_back(function("_fputc", &darwin::put_character));
         system.push_back(function("_fputs", &darwin::put_string));
+        system.push_back(function("_putchar", &darwin::put_stdout_character));
+        system.push_back(function("_puts", &darwin::put_line));
+        system.push_back(function("_printf", &darwin::print_stdout));
+        system.push_back(function("_vprintf", &darwin::vprint_stdout));
         system.push_back(function("_fprintf", &darwin::print_stream));
+        system.push_back(function("_snprintf", &darwin::print_string));
+        system.push_back(function("_vasprintf", &darwin::vprint_allocated_string));
+        system.push_back(function("_syslog$DARWIN_EXTSN", &darwin::syslog_ext));
         system.push_back(function("_vfprintf", &darwin::vprint_stream));
         system.push_back(function("_putc", &darwin::put_character));
         system.push_back(function("_ferror", &darwin::stream_error));
         system.push_back(function("_clearerr", &darwin::clear_stream_error));
+        system.push_back(function("_getc", &darwin::get_character));
+        system.push_back(function("_ungetc", &darwin::unget_character));
+        system.push_back(function("_getline", &darwin::read_stream_line));
+        system.push_back(function("_fflush", &darwin::flush_stream));
+        system.push_back(function("_flockfile", &darwin::lock_stream));
+        system.push_back(function("_funlockfile", &darwin::unlock_stream));
+        system.push_back(function("_feof", &darwin::stream_eof));
+        system.push_back(function("_fseeko", &darwin::seek_stream));
+        system.push_back(function("_ftello", &darwin::tell_stream));
+        system.push_back({"___stdinp", reinterpret_cast<uptr>(&darwin::standard_input_pointer),
+                          sizeof(darwin::standard_input_pointer)});
+        system.push_back({"___stdoutp", reinterpret_cast<uptr>(&darwin::standard_output_pointer),
+                          sizeof(darwin::standard_output_pointer)});
         system.push_back({"___stderrp", reinterpret_cast<uptr>(&darwin::standard_error_pointer),
                           sizeof(darwin::standard_error_pointer)});
         system.push_back(macho::intel_tlv_bootstrap_export());

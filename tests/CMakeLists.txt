@@ -76,6 +76,17 @@ add_test(NAME libsystem.pthread-key
 set_tests_properties(libsystem.pthread-key PROPERTIES LABELS "integration" TIMEOUT 60
     ENVIRONMENT "${gnustep_test_environment}")
 
+add_executable(pthread-identity-unavailable ../tools/macho-run/main.cpp
+    fixtures/pthread-identity-capability/unavailable.cpp)
+target_link_libraries(pthread-identity-unavailable PRIVATE logic_warnings logic_options
+    MacCompat::runtime MacCompat::bundle MacCompat::logging)
+target_link_options(pthread-identity-unavailable PRIVATE
+    "LINKER:--wrap=prctl" "LINKER:--wrap=gnu_get_libc_version")
+add_executable(pthread-identity-capability-probe fixtures/pthread-identity-capability/probe.c)
+target_link_libraries(pthread-identity-capability-probe PRIVATE logic_warnings logic_options)
+add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capability/run.sh
+    "$<TARGET_FILE:pthread-identity-unavailable>" "$<TARGET_FILE:pthread-identity-capability-probe>")
+
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
 add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh)
@@ -86,6 +97,9 @@ add_runtime_fixture(launch.reexport-cycle reexport-cycle/run.sh)
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")
 if(LOGIC_FIXTURE_OBJDUMP)
     add_runtime_fixture(launch.weak-definition run_weak_definition_fixture.sh "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.weak-import weak-import/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.export-prefix export-prefix/run.sh "${LOGIC_FIXTURE_OBJDUMP}"
+        "${LOGIC_FIXTURE_PYTHON}" "$<TARGET_FILE:macho-inspect>")
 endif()
 add_executable(unwind-context-fixture-test integration/macho_unwind_context_fixture.cpp)
 target_link_libraries(unwind-context-fixture-test PRIVATE logic_warnings logic_options MacCompat::runtime)
@@ -97,6 +111,12 @@ add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
 add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)
+add_runtime_fixture(libsystem.stdout stdout/run.sh "${LOGIC_FIXTURE_PYTHON}")
+add_executable(syslog-capture ../tools/macho-run/main.cpp fixtures/syslog/capture.c)
+target_link_libraries(syslog-capture PRIVATE logic_warnings logic_options MacCompat::runtime
+    MacCompat::bundle MacCompat::logging)
+target_link_options(syslog-capture PRIVATE "LINKER:--wrap=sendmsg" "LINKER:--wrap=connect")
+add_runtime_fixture(libsystem.syslog syslog/run.sh "$<TARGET_FILE:syslog-capture>")
 add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
 add_runtime_fixture(libsystem.dlopen-noload dlopen-noload/run.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)

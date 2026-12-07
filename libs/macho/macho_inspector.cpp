@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/byte_range.hpp>
 #include <logic_compat/decode_integer.hpp>
+#include <logic_compat/macho/inspection_snapshot.hpp>
 #include <logic_compat/macho/inspector.hpp>
 #include <logic_compat/types.hpp>
 
@@ -1219,8 +1220,10 @@ auto inspect_bytes(const std::vector<std::byte>& bytes, Options options)
     return parse_thin(slice, std::move(*selected), options);
 }
 
-auto inspect_file(const std::filesystem::path& path, Options options)
-    -> std::expected<Inspection, ParseError>
+namespace
+{
+auto read_regular_source(const std::filesystem::path& path, Options options)
+    -> std::expected<detail::ImageSource, ParseError>
 {
     auto metadata = detail::open_file_metadata(path);
     if (!metadata)
@@ -1232,12 +1235,44 @@ auto inspect_file(const std::filesystem::path& path, Options options)
     {
         return std::unexpected(std::move(file.error()));
     }
-    auto source = detail::read_image_source(*file, options);
+    return detail::read_image_source(*file, options);
+}
+} // namespace
+
+auto inspect_file(const std::filesystem::path& path, Options options)
+    -> std::expected<Inspection, ParseError>
+{
+    auto source = read_regular_source(path, options);
     if (!source)
     {
         return std::unexpected(std::move(source.error()));
     }
     return std::move(source->inspection);
+}
+
+InspectionSnapshot::InspectionSnapshot(std::unique_ptr<const detail::ImageSource> source)
+    : source_(std::move(source))
+{
+}
+
+InspectionSnapshot::~InspectionSnapshot() = default;
+InspectionSnapshot::InspectionSnapshot(InspectionSnapshot&&) noexcept = default;
+InspectionSnapshot& InspectionSnapshot::operator=(InspectionSnapshot&&) noexcept = default;
+
+auto InspectionSnapshot::read(const std::filesystem::path& path, Options options)
+    -> std::expected<InspectionSnapshot, ParseError>
+{
+    auto source = read_regular_source(path, options);
+    if (!source)
+    {
+        return std::unexpected(std::move(source.error()));
+    }
+    return InspectionSnapshot(std::make_unique<detail::ImageSource>(std::move(*source)));
+}
+
+const Inspection& InspectionSnapshot::header() const
+{
+    return source_->inspection;
 }
 
 } // namespace logic_compat::macho

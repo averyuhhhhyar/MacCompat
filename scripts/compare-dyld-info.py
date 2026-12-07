@@ -10,6 +10,12 @@ llvm-objdump prints no rebase targets, so only rebase locations are compared.
 Its lazy-bind table prints no flags; llvm-nm supplies the weak-import state.
 For classic weak binds LLVM reports the slot, symbol and addend, but not the
 weak-import bit. Strong-definition markers have names only and do not write slots.
+LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
+weak bind), a repeated identical entry and a weak bind over a bind of the same
+symbol and addend leave the later entry; any other repeat is reported. Entries
+are identical only if they also name the same library and agree on being a lazy
+bind of a lazy symbol pointer. LLVM prints a short library name that several
+dependencies can share, so a repeat is also reported unless exactly one has it.
 """
 import os
 import re
@@ -24,6 +30,76 @@ def run(*command):
 def record_bind(binds, location, binding, path):
     if location in binds:
         sys.exit(f"{path}: duplicate bind at 0x{location:x}: {binds[location]} and {binding}")
+    binds[location] = binding
+
+
+SPECIAL_PROVIDERS = {"this-image", "main-executable", "flat-namespace", "weak"}
+IMAGE_SUFFIXES = (b"_debug", b"_profile")
+
+
+def llvm_library_name(text):
+    """The name llvm-objdump prints for a dependency: LLVM 21.1.8's
+    MachOObjectFile::guessLibraryShortName, or the whole name if that finds none.
+    Like LLVM this works on bytes: a one-byte version follows the last-but-one dot."""
+    name = text.encode(errors="surrogateescape")
+
+    def before(character, end):
+        return name.rfind(character, 0, end)
+
+    def without_version(library):
+        return library[:-2] if len(library) >= 3 and library[-2:-1] == b"." else library
+
+    def printed(library):
+        return library.decode(errors="surrogateescape") if library else text
+
+    a = name.rfind(b"/")
+    if a > 0:
+        leaf = name[a + 1 :]
+        underscore = leaf.rfind(b"_")
+        if underscore != -1 and len(leaf) >= 2 and leaf[underscore:] in IMAGE_SUFFIXES:
+            leaf = leaf[:underscore]
+
+        def framework(slash):
+            start = slash + 1
+            return name[start : start + len(leaf) + 11] == leaf + b".framework/"
+
+        b = before(b"/", a)
+        if framework(b):
+            return printed(leaf)
+        c = before(b"/", b) if b != -1 else -1
+        if c > 0 and name[c + 1 :].startswith(b"Versions/") and framework(before(b"/", c)):
+            return printed(leaf)
+    a = name.rfind(b".")
+    if a <= 0 or name[a:] not in (b".dylib", b".qtx"):
+        return text
+    if name[a:] == b".qtx":
+        return printed(without_version(name[before(b"/", a) + 1 : a]))
+    if a >= 3 and name[a - 2 : a - 1] == b".":
+        a -= 2
+    b = before(b"/", a) + 1
+    library = name[b:a]
+    underscore = name.rfind(b"_")
+    if underscore not in (-1, b) and name[underscore:a] in IMAGE_SUFFIXES:
+        library = name[b:underscore]
+    return printed(without_version(library))
+
+
+def names_one_provider(provider, dependencies):
+    matches = sum(llvm_library_name(dependency) == provider for dependency in dependencies)
+    return matches == (0 if provider in SPECIAL_PROVIDERS else 1)
+
+
+def record_write(binds, writes, location, binding, provider, lazy, path, dependencies):
+    write = (binding, provider, lazy)
+    previous = writes.get(location)
+    replaces = (
+        previous and binding[0] == "weak-bind" and previous[0][:3] == ("bind", *binding[1:])
+    )
+    if previous is not None and previous != write and not replaces:
+        sys.exit(f"{path}: conflicting binds at 0x{location:x}: {previous} and {write}")
+    if previous == write and provider and not names_one_provider(provider, dependencies):
+        sys.exit(f"{path}: repeated bind at 0x{location:x} from ambiguous library {provider}")
+    writes[location] = write
     binds[location] = binding
 
 
@@ -52,6 +128,29 @@ def decoded(inspect, path):
     return rebases, binds, sorted(markers)
 
 
+def lazy_pointer_sections(headers):
+    extents = []
+    for command in re.split(r"^Load command \d+\n", headers, flags=re.MULTILINE):
+        segment, *sections = command.split("\nSection\n")
+        if not sections:
+            continue
+        owner = re.search(r"^\s*segname (.+)$", segment, re.MULTILINE)[1]
+        for section in sections:
+            fields = dict(re.findall(r"^\s*(sectname|addr|size|type) (.*)$", section, re.MULTILINE))
+            start, size = int(fields["addr"], 16), int(fields["size"], 16)
+            if size:
+                end = start + size
+                lazy = fields["sectname"] == "__la_symbol_ptr" and fields["type"] == "S_LAZY_SYMBOL_POINTERS"
+                extents.append((start, end, owner, lazy and end < 1 << 64))
+
+    extents.sort()
+    previous_end = 0
+    for index, (start, end, owner, lazy) in enumerate(extents):
+        if lazy and previous_end <= start and (index + 1 == len(extents) or end <= extents[index + 1][0]):
+            yield owner, start, end
+        previous_end = max(previous_end, end)
+
+
 def reference(objdump, path):
     directory, name = os.path.split(objdump)
     nm = os.path.join(directory, name.replace("objdump", "nm"))
@@ -65,8 +164,16 @@ def reference(objdump, path):
     tables = run(
         objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
     )
+    lazy_sections = list(lazy_pointer_sections(headers))
+    dependencies = [
+        name
+        for command, name in re.findall(
+            r"cmd (LC_\w+_DYLIB)\n\s+cmdsize \d+\n\s+name (.+) \(offset \d+\)", headers
+        )
+        if command != "LC_ID_DYLIB"
+    ]
     table = None
-    rebases, binds, markers = set(), {}, []
+    rebases, binds, writes, markers = set(), {}, {}, []
     for line in tables.splitlines():
         if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
             table = line.split()[0].lower()
@@ -77,24 +184,33 @@ def reference(objdump, path):
         fields = line.split()
         if len(fields) < 4 or not fields[2].startswith("0x"):
             continue
-        location = int(fields[2], 16) - base
+        address = int(fields[2], 16)
+        location = address - base
         if table == "rebase":
             rebases.add(location)
         elif table == "bind":
             # segment section address type addend dylib symbol [(weak_import)]
             weak = fields[-1] == "(weak_import)"
-            symbol = fields[-2] if weak else fields[-1]
-            record_bind(binds, location, ("bind", symbol, int(fields[4]), weak), path)
+            tail = line.split(maxsplit=5)[5].removesuffix(" (weak_import)")
+            provider, symbol = tail.rsplit(maxsplit=1)
+            binding = ("bind", symbol, int(fields[4]), weak)
+            record_write(binds, writes, location, binding, provider, False, path, dependencies)
         elif table == "lazy":
             # segment section address dylib symbol
-            symbol = fields[-1]
-            record_bind(binds, location, ("bind", symbol, 0, symbol in weak_undefined), path)
+            provider, symbol = line.split(maxsplit=3)[3].rsplit(maxsplit=1)
+            lazy = any(
+                owner == fields[0] and start <= address and address + 8 <= end
+                for owner, start, end in lazy_sections
+            )
+            binding = ("bind", symbol, 0, symbol in weak_undefined)
+            record_write(binds, writes, location, binding, provider, lazy, path, dependencies)
         elif table == "weak":
             # segment section address type addend symbol
             if fields[3] != "pointer":
                 sys.exit(f"{path}: unsupported LLVM weak bind type {fields[3]} at {fields[2]}")
             symbol = line.split(maxsplit=5)[5]
-            record_bind(binds, location, ("weak-bind", symbol, int(fields[4])), path)
+            binding = ("weak-bind", symbol, int(fields[4]))
+            record_write(binds, writes, location, binding, None, False, path, dependencies)
     return rebases, binds, sorted(markers)
 
 

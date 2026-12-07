@@ -13,7 +13,7 @@ bool has_classic_weak_writes(std::span<const std::byte> slice, const Inspection&
 
 // Normalizes LC_DYLD_INFO rebase, bind and lazy-bind opcodes into the records
 // used for chained fixups. slice is the selected architecture slice. Lazy
-// binds are returned as ordinary binds and replace the rebase of their slot.
+// binds are returned with the other binds and replace the rebase of their slot.
 std::expected<ChainedFixups, ParseError> decode_dyld_info(std::span<const std::byte> slice,
                                                           const Inspection& image);
 

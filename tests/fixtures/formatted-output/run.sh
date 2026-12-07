@@ -12,6 +12,10 @@ mkdir "$scratch/stubs"
 "$writer" --stubs "$scratch/stubs"
 "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
     -Wall -Wextra -Wpedantic -Werror -c "$(dirname "$0")/main.c" -o "$scratch/main.o"
+for probe in snprintf vasprintf; do
+    "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
+        -Wall -Wextra -Wpedantic -Werror -c "$(dirname "$0")/$probe.c" -o "$scratch/$probe.o"
+done
 
 for name in orig file; do
     printf 'libc++abi: "tag" %s(-9223372036854775808/18446744073709551615) %% \000!\n[  wi] -7/8 (null)\n' \
@@ -27,4 +31,12 @@ for fixups in -no_fixup_chains -fixup_chains; do
     }
     cmp "$scratch/orig.expected" "$scratch/orig"
     cmp "$scratch/file.expected" "$scratch/file"
+    for probe in snprintf vasprintf; do
+        "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+            -o "$scratch/$probe" "$scratch/$probe.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+        status=0
+        "$launcher" "$scratch/$probe" || status=$?
+        echo "$probe ($fixups): $status"
+        test "$status" = 73
+    done
 done

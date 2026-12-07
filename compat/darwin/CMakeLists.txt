@@ -1,5 +1,5 @@
 find_package(Threads REQUIRED)
-add_library(logic_darwin assert.cpp formatted_output.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_error.cpp statfs.cpp)
+add_library(logic_darwin assert.cpp formatted_output.cpp formatted_string.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_stream.cpp statfs.cpp syslog.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
 target_include_directories(logic_darwin
     PUBLIC include
@@ -12,4 +12,11 @@ if(BUILD_TESTING)
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
     add_test(NAME darwin-io.unit COMMAND darwin-io-unit-tests)
     set_tests_properties(darwin-io.unit PROPERTIES LABELS "fast;unit")
+
+    add_executable(darwin-format-unit-tests tests/darwin_format_test.cpp)
+    target_link_libraries(darwin-format-unit-tests
+        PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
+    target_link_options(darwin-format-unit-tests PRIVATE "LINKER:--wrap=malloc" "LINKER:--wrap=realloc")
+    add_test(NAME darwin-format.unit COMMAND darwin-format-unit-tests)
+    set_tests_properties(darwin-format.unit PROPERTIES LABELS "fast;unit")
 endif()

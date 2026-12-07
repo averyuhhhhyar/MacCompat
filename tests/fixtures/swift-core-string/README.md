@@ -156,8 +156,37 @@ The [shutdown guest](../pthread-key/shutdown.c) returns from `main` with a key
 destructor waiting for a process exit handler. That handler and a second one
 registered by the worker both run before the launcher returns.
 
-Both unchanged Swift guests now exit 1 during binding at
-`libc++abi.dylib: missing strong import _pthread_mach_thread_np from host image /usr/lib/libSystem.B.dylib`.
+The next libc++abi import, `_pthread_mach_thread_np`, maps an Intel pthread
+handle to a 32-bit thread name. The guard uses that name to distinguish a
+recursive initializer from a contending thread. The [identity guest](../pthread-key/identity.c)
+checks the self pointer, writable cleanup-stack slot and both directions of
+lookup for three live threads. Names stay valid through a thread's exit destructors and
+stop resolving once the host thread is exiting or the launch ends. As in [Darling's pthread
+lookup](https://github.com/darlinghq/darling-libpthread/blob/a19a89daeb2dcc26bf98287830bbae15cf5d1277/src/pthread.c#L954-L979),
+looking up a name does not acquire a reference. MacCompat supports identity
+and reverse lookup; the names cannot send Mach messages or control a thread.
+
+The pinned libc++abi demangler imports `snprintf` for `%af`, `%a` and `%LaL`.
+The [bounded-format guest](../formatted-output/snprintf.c) checks the promoted `float`,
+`double` and stack-passed Intel `long double`, including the full return length after truncation.
+The [syslog guest](../syslog/message.c) exercises libc++abi’s two `LOG_ERR` diagnostics
+for inconsistent C++ type visibility using `_syslog$DARWIN_EXTSN`. With the
+[allocating formatter](../formatted-output/vasprintf.c) provided, both unchanged
+Swift guests reached libc++'s repeated classic binds. The [weak-import fixture](../weak-import/)
+checks that a weak bind supersedes the ordinary write without hiding a missing ordinary
+import. Compare the normalized slots of the actual library with LLVM:
+
+```sh
+scripts/compare-dyld-info.py "$BUILD/bin/macho-inspect" "$(command -v llvm-objdump-21)" \
+    "$ROOT/usr/lib/libc++.1.dylib"
+```
+
+The pinned library matches on 1,810 remaining rebase locations and 400 bound slots,
+including 10 classic weak binds. The [export-prefix fixture](../export-prefix/)
+checks a linker encoding used by libc++abi for `__Znwm` and other prefix names.
+The next missing data import was `___stdinp`. With [Darwin stdin and stdout](../run_stderr_fixture.sh)
+bound, the two guests exit 1 during binding:
+`libc++.1.dylib: missing strong import ____mb_cur_max_l from host image /usr/lib/libSystem.B.dylib`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout

@@ -39,7 +39,9 @@ namespace logic_compat::darwin
 [[nodiscard]] auto create_temporary_directory(char* path_template) noexcept -> char*;
 [[nodiscard]] auto create_temporary_file(char* path_template, i32 suffix_length) noexcept -> i32;
 
-// The writable Intel __stderrp slot. fopen handles are still opaque.
+// Writable pointer slots; the original Intel FILE objects retain their identity on reassignment.
+extern void* standard_input_pointer;
+extern void* standard_output_pointer;
 extern void* standard_error_pointer;
 // Close consumes a live handle even on error.
 [[nodiscard]] auto open_stream(const char* path, const char* mode) noexcept -> void*;
@@ -50,12 +52,33 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto write_stream(const void* data, usize size, usize count, void* stream) noexcept
     -> usize;
 [[nodiscard]] auto put_character(i32 character, void* stream) noexcept -> i32;
+[[nodiscard]] auto get_character(void* stream) noexcept -> i32;
+[[nodiscard]] auto unget_character(i32 character, void* stream) noexcept -> i32;
+[[nodiscard]] auto read_stream_line(char** line, usize* capacity, void* stream) noexcept -> i64;
+[[nodiscard]] auto flush_stream(void* stream) noexcept -> i32;
+void lock_stream(void* stream) noexcept;
+void unlock_stream(void* stream) noexcept;
 [[nodiscard]] auto put_string(const char* text, void* stream) noexcept -> i32;
+[[nodiscard]] auto put_line(const char* text) noexcept -> i32;
+[[nodiscard]] auto put_stdout_character(i32 character) noexcept -> i32;
 // Narrow character, string and integer diagnostics using the Intel variadic ABI.
+[[nodiscard]] auto print_stdout(const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_stdout(const char* format, std::va_list arguments) noexcept -> i32;
 [[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
 [[nodiscard]] auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept
     -> i32;
+// Bounded formatting returns the untruncated length. Unsupported formats fail with Darwin EINVAL
+// before consuming arguments and leave an empty string when size is nonzero.
+[[nodiscard]] auto print_string(char* buffer, usize size, const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_string(char* buffer, usize size, const char* format,
+                                 std::va_list arguments) noexcept -> i32;
+// Same supported conversions. The caller frees a successful result; failure stores null.
+[[nodiscard]] auto vprint_allocated_string(char** result, const char* format,
+                                           std::va_list arguments) noexcept -> i32;
+// syslog$DARWIN_EXTSN for unqualified priorities and the supported bounded formatter conversions.
+void syslog_ext(i32 priority, const char* format, ...) noexcept;
 [[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
+[[nodiscard]] auto stream_eof(void* stream) noexcept -> i32;
 void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;
 [[nodiscard]] auto tell_stream(void* stream) noexcept -> i64;
