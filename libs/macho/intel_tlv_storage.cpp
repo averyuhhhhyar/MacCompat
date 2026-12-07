@@ -10,8 +10,8 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <pthread.h>
 #include <stdexcept>
+#include <system_error>
 
 namespace logic_compat::macho::detail
 {
@@ -45,18 +45,24 @@ struct IntelTlvStorage::ThreadBlocks
         delete static_cast<ThreadBlocks*>(thread);
     }
 
-    static ThreadBlocks& current()
+    static pthread_key_t exit_key()
     {
         // On glibc, the key destructor runs after C++ TLS destructors that may use a live image.
         static const pthread_key_t key = []
         {
             pthread_key_t created;
-            if (::pthread_key_create(&created, destroy) != 0)
+            if (const int error = ::pthread_key_create(&created, destroy); error != 0)
             {
-                std::abort();
+                throw std::system_error(error, std::generic_category(),
+                                        "pthread_key_create for Intel TLV storage");
             }
             return created;
         }();
+        return key;
+    }
+
+    static ThreadBlocks& current(pthread_key_t key)
+    {
         auto* thread = static_cast<ThreadBlocks*>(::pthread_getspecific(key));
         if (!thread)
         {
@@ -84,7 +90,7 @@ struct IntelTlvStorage::ThreadBlocks
 };
 
 IntelTlvStorage::IntelTlvStorage(std::span<const std::byte> fixed_template, usize alignment)
-    : alignment_(std::max(alignment, sizeof(void*)))
+    : thread_key_(ThreadBlocks::exit_key()), alignment_(std::max(alignment, sizeof(void*)))
 {
     if (!std::has_single_bit(alignment))
     {
@@ -120,7 +126,7 @@ try
     {
         std::abort();
     }
-    auto& thread = ThreadBlocks::current();
+    auto& thread = ThreadBlocks::current(thread_key_);
     if (thread.cached_image.load() == this)
     {
         return thread.cached_base + offset;

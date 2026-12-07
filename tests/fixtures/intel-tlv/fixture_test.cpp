@@ -5,12 +5,15 @@
 
 #include <array>
 #include <barrier>
+#include <cerrno>
 #include <cstdlib>
 #include <filesystem>
+#include <string>
 #include <thread>
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <pthread.h>
 
 namespace
 {
@@ -97,6 +100,49 @@ void exercise_threads(const Accessors& getters, const Addresses& main)
     };
     std::jthread first(worker, 0);
     std::jthread second(worker, 1);
+}
+
+TEST(IntelTlvKeyExhaustion, BindReportsFailureAndRetriesAfterKeysAreReleased)
+{
+    const auto* root = std::getenv("MACCOMPAT_INTEL_TLV_FIXTURES");
+    ASSERT_NE(root, nullptr);
+    const auto directory = std::filesystem::path(root) / "classic";
+    const auto executable = directory / "standalone";
+    const auto hosts = runtime::host_images();
+
+    // Initialize the loader's source fingerprinting before it has to compete for pthread keys.
+    const auto warmup = macho::bind_graph(std::filesystem::path(root) / "no-tlv", root);
+    ASSERT_TRUE(warmup) << warmup.error().message;
+    const auto bind = [&]
+    {
+        return macho::bind_graph(executable, directory,
+                                 macho::AbsoluteInstallNames::under_provider_root, hosts);
+    };
+
+    std::vector<pthread_key_t> keys;
+    pthread_key_t key;
+    int error;
+    while ((error = ::pthread_key_create(&key, nullptr)) == 0)
+    {
+        keys.push_back(key);
+    }
+    const auto rejected = bind();
+    for (const auto owned_key : keys)
+    {
+        EXPECT_EQ(::pthread_key_delete(owned_key), 0);
+    }
+    ASSERT_EQ(error, EAGAIN);
+    ASSERT_FALSE(rejected);
+    EXPECT_NE(rejected.error().message.find("pthread_key_create"), std::string::npos)
+        << rejected.error().message;
+
+    const auto bound = bind();
+    ASSERT_TRUE(bound) << bound.error().message;
+    char name[] = "standalone";
+    char* arguments[] = {name, nullptr};
+    const auto result = runtime::run_main(*bound, 1, arguments);
+    ASSERT_TRUE(result) << result.error().message;
+    EXPECT_EQ(*result, guest_success);
 }
 
 class IntelTlv : public ::testing::TestWithParam<const char*>

@@ -2126,7 +2126,16 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     // Weak binds in __thread_data must be complete before taking its snapshot.
     for (const auto& [index, layout] : tlv_layouts)
     {
-        staged[index]->tlv_storage_ = detail::install_intel_tlv(layout);
+        try
+        {
+            staged[index]->tlv_storage_ = detail::install_intel_tlv(layout);
+        }
+        catch (const std::system_error& error)
+        {
+            return std::unexpected(
+                ParseError{ErrorCode::mapping_failed, inspections[index].slice_offset,
+                           graph->images[index].path.string() + ": " + error.what()});
+        }
     }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());

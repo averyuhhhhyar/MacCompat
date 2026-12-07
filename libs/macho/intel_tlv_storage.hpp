@@ -3,6 +3,7 @@
 
 #include <logic_compat/types.hpp>
 
+#include <pthread.h>
 #include <set>
 #include <span>
 #include <vector>
@@ -25,6 +26,7 @@ class IntelTlvStorage
   private:
     struct ThreadBlocks;
 
+    pthread_key_t thread_key_;
     usize alignment_;
     usize prefix_size_;
     std::vector<std::byte> template_;

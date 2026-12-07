@@ -6,9 +6,46 @@
 
 #include <dlfcn.h>
 
+namespace
+{
+bool check_reload_without_tls(const char* path)
+{
+    for (int load = 1; load <= 2; ++load)
+    {
+        void* module = dlopen(path, RTLD_NOW | RTLD_LOCAL);
+        if (!module)
+        {
+            std::fprintf(stderr, "non-TLS load %d: %s\n", load, dlerror());
+            return false;
+        }
+        const auto next_use = reinterpret_cast<unsigned (*)()>(dlsym(module, "next_non_tls_use"));
+        if (!next_use)
+        {
+            std::fprintf(stderr, "dlsym next_non_tls_use: %s\n", dlerror());
+            dlclose(module);
+            return false;
+        }
+        const unsigned first = next_use();
+        const unsigned second = next_use();
+        if (dlclose(module) != 0)
+        {
+            std::fprintf(stderr, "non-TLS close %d: %s\n", load, dlerror());
+            return false;
+        }
+        if (first != 1 || second != 2)
+        {
+            std::fprintf(stderr, "non-TLS load %d: expected uses 1, 2; got %u, %u\n", load, first,
+                         second);
+            return false;
+        }
+    }
+    return true;
+}
+} // namespace
+
 int main(int argc, char** argv)
 {
-    if (argc != 3)
+    if (argc != 3 || !check_reload_without_tls(argv[1]))
     {
         return EXIT_FAILURE;
     }

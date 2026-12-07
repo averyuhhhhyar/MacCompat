@@ -40,6 +40,9 @@ compile -DTLV_DYLIB "$fixtures/image.c" -o "$scratch/library.o"
 compile "$fixtures/main.c" -o "$scratch/standalone.o"
 compile -DTLV_TEST_HOST "$fixtures/main.c" -o "$scratch/threaded.o"
 "$clang" -target x86_64-apple-macos13 -c "$fixtures/registers.s" -o "$scratch/registers.o"
+echo 'int main(void) { return 0; }' | compile -x c - -o "$scratch/no-tlv.o"
+"$linker" -arch x86_64 -platform_version macos 13 13 -e _main \
+    -o "$scratch/no-tlv" "$scratch/no-tlv.o"
 
 for kind in classic chained; do
     fixups=-no_fixup_chains
@@ -59,7 +62,10 @@ for kind in classic chained; do
     done
 done
 
-MACCOMPAT_INTEL_TLV_FIXTURES=$scratch "$runner"
+export MACCOMPAT_INTEL_TLV_FIXTURES=$scratch
+# The first TLV bind in this process must still need to create the Intel TLV key.
+"$runner" --gtest_filter='IntelTlvKeyExhaustion.*'
+"$runner" --gtest_filter='-IntelTlvKeyExhaustion.*'
 for kind in classic chained; do
     status=0
     "$launcher" "$scratch/$kind/standalone" || status=$?
