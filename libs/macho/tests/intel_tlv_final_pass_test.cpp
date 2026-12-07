@@ -156,7 +156,7 @@ int run_late_scenario(bool worker, int first)
 }
 
 // Mirrors LateStorage in intel_tlv_storage.cpp: at most 8 images in 4096 bytes laid out from
-// a page boundary. Each image's prefix and inter-image padding count against the budget.
+// a page boundary. Template bytes and the padding before each template count against the budget.
 usize fill_alignment = 1;
 usize fill_prefix = 0;
 std::vector<usize> fill_sizes;
