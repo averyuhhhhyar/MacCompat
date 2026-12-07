@@ -53,37 +53,55 @@ int write_diagnostic_line(int descriptor, std::string_view line) noexcept
     return 0;
 }
 
+bool discard_write_signal(int signal) noexcept
+{
+    sigset_t one_signal;
+    ::sigemptyset(&one_signal);
+    ::sigaddset(&one_signal, signal);
+    constexpr timespec no_wait{};
+    int result;
+    do
+    {
+        result = ::sigtimedwait(&one_signal, nullptr, &no_wait);
+    } while (result < 0 && errno == EINTR);
+    return result == signal || (result < 0 && errno == EAGAIN);
+}
+
 void write_fatal_diagnostic(int descriptor, std::string_view line) noexcept
 {
-    sigset_t pipe_signal, previous_mask;
-    ::sigemptyset(&pipe_signal);
-    ::sigaddset(&pipe_signal, SIGPIPE);
-    if (::pthread_sigmask(SIG_BLOCK, &pipe_signal, &previous_mask) != 0)
+    sigset_t write_signals, previous_mask;
+    ::sigemptyset(&write_signals);
+    ::sigaddset(&write_signals, SIGPIPE);
+    ::sigaddset(&write_signals, SIGXFSZ);
+    if (::pthread_sigmask(SIG_BLOCK, &write_signals, &previous_mask) != 0)
     {
         return;
     }
 
     sigset_t pending;
     // sigpending reports the union of thread and process queues. If either
-    // already has SIGPIPE, leave both untouched rather than generating another.
+    // already contains a protected signal, leave both queues untouched.
     if (::sigpending(&pending) == 0 && ::sigismember(&pending, SIGPIPE) == 0 &&
-        write_diagnostic_line(descriptor, line) == EPIPE)
+        ::sigismember(&pending, SIGXFSZ) == 0)
     {
-        constexpr timespec no_wait{};
-        int signal;
-        do
+        const int error = write_diagnostic_line(descriptor, line);
+        if (error == EPIPE || error == EFBIG)
         {
-            signal = ::sigtimedwait(&pipe_signal, nullptr, &no_wait);
-        } while (signal < 0 && errno == EINTR);
-        if (signal < 0 && errno != EAGAIN)
-        {
-            return; // Cannot safely unblock after EPIPE.
+            const int generated = error == EPIPE ? SIGPIPE : SIGXFSZ;
+            if (!discard_write_signal(generated))
+            {
+                ::sigdelset(&write_signals, generated); // Unsafe to unblock this one before abort.
+            }
         }
     }
-    if (::sigismember(&previous_mask, SIGPIPE) == 0)
+    for (const int signal : {SIGPIPE, SIGXFSZ})
     {
-        ::pthread_sigmask(SIG_UNBLOCK, &pipe_signal, nullptr);
+        if (::sigismember(&previous_mask, signal) == 1)
+        {
+            ::sigdelset(&write_signals, signal);
+        }
     }
+    ::pthread_sigmask(SIG_UNBLOCK, &write_signals, nullptr);
 }
 
 void abort_if_assert_locks_stderr(std::string_view line) noexcept

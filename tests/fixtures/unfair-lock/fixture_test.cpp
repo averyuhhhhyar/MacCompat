@@ -17,6 +17,7 @@
 #include <gtest/gtest.h>
 #include <pthread.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <ucontext.h>
 #include <unistd.h>
 
@@ -30,7 +31,7 @@ int protected_count = 0;
 bool barged = false;
 volatile std::sig_atomic_t caught_abort = 0;
 volatile std::sig_atomic_t handler_output = STDERR_FILENO;
-enum PipeState : std::sig_atomic_t
+enum SignalState : std::sig_atomic_t
 {
     unchecked,
     unblocked,
@@ -40,7 +41,13 @@ enum PipeState : std::sig_atomic_t
 };
 constexpr int pending_payload = 0x4358;
 volatile std::sig_atomic_t pipe_at_entry = unchecked;
+volatile std::sig_atomic_t xfsz_at_entry = unchecked;
 volatile std::sig_atomic_t fault_tid = 0;
+volatile std::sig_atomic_t limited_fd = -1;
+volatile std::sig_atomic_t limited_offset = 0;
+volatile std::sig_atomic_t expected_bytes = 0;
+constexpr char nonowner_line[] = "os_unfair_lock: unlock by non-owner\n";
+int file_size_limit = -1;
 
 void hold_error_stream()
 {
@@ -84,16 +91,12 @@ void record_abort(int)
     }
 }
 
-void check_pipe_at_abort(int signal, siginfo_t*, void* context)
+void check_signal_state(int signal, std::sig_atomic_t state, const sigset_t& mask)
 {
-    // Check the mask at delivery. A signal trampoline (including TSan's)
-    // can block additional signals for the duration of the callback.
-    const sigset_t& mask = static_cast<const ucontext_t*>(context)->uc_sigmask;
     sigset_t pending;
-    const bool had_pending = pipe_at_entry == thread_pending || pipe_at_entry == process_pending;
-    if (::gettid() != fault_tid || ::sigpending(&pending) != 0 ||
-        ::sigismember(&mask, SIGPIPE) != (pipe_at_entry != unblocked) ||
-        ::sigismember(&pending, SIGPIPE) != had_pending)
+    const bool had_pending = state == thread_pending || state == process_pending;
+    if (::sigpending(&pending) != 0 || ::sigismember(&mask, signal) != (state != unblocked) ||
+        ::sigismember(&pending, signal) != had_pending)
     {
         std::_Exit(4);
     }
@@ -101,40 +104,80 @@ void check_pipe_at_abort(int signal, siginfo_t*, void* context)
     {
         // The observer, after C8 has finished, verifies the original queue entry
         // and that the diagnostic didn't leave a signal in the other queue.
-        sigset_t pipe_signal;
-        ::sigemptyset(&pipe_signal);
-        ::sigaddset(&pipe_signal, SIGPIPE);
+        sigset_t one_signal;
+        ::sigemptyset(&one_signal);
+        ::sigaddset(&one_signal, signal);
         siginfo_t info{};
         constexpr timespec no_wait{};
-        if (::sigtimedwait(&pipe_signal, &info, &no_wait) != SIGPIPE || info.si_code != SI_QUEUE ||
-            info.si_value.sival_int != pending_payload || ::sigpending(&pending) != 0 ||
-            ::sigismember(&pending, SIGPIPE) != 0)
+        if (::sigtimedwait(&one_signal, &info, &no_wait) != signal || info.si_code != SI_QUEUE ||
+            info.si_value.sival_int != pending_payload + signal || ::sigpending(&pending) != 0 ||
+            ::sigismember(&pending, signal) != 0)
         {
             std::_Exit(6);
+        }
+    }
+}
+
+void check_at_abort(int signal, siginfo_t*, void* context)
+{
+    // Check the interrupted mask; TSan's trampoline also blocks signals inside the callback.
+    const sigset_t& mask = static_cast<const ucontext_t*>(context)->uc_sigmask;
+    if (::gettid() != fault_tid)
+    {
+        std::_Exit(7);
+    }
+    check_signal_state(SIGPIPE, pipe_at_entry, mask);
+    check_signal_state(SIGXFSZ, xfsz_at_entry, mask);
+    if (limited_fd >= 0)
+    {
+        char contents[sizeof(nonowner_line)];
+        const ssize_t size = ::pread(limited_fd, contents, sizeof(contents), limited_offset);
+        if (size != expected_bytes ||
+            std::memcmp(contents, nonowner_line, static_cast<size_t>(size)) != 0)
+        {
+            std::_Exit(8);
         }
     }
     record_abort(signal);
 }
 
-void prepare_pipe_state()
+void prepare_signal(int signal, std::sig_atomic_t state)
+{
+    sigset_t one_signal;
+    ::sigemptyset(&one_signal);
+    ::sigaddset(&one_signal, signal);
+    sigval payload{};
+    payload.sival_int = pending_payload + signal;
+    if (::pthread_sigmask(state == unblocked ? SIG_UNBLOCK : SIG_BLOCK, &one_signal, nullptr) !=
+            0 ||
+        (state == thread_pending && ::pthread_sigqueue(::pthread_self(), signal, payload) != 0) ||
+        (state == process_pending && ::sigqueue(::getpid(), signal, payload) != 0))
+    {
+        std::_Exit(5);
+    }
+}
+
+void prepare_diagnostic_worker()
 {
     if (pipe_at_entry == unchecked)
     {
         return;
     }
     fault_tid = ::gettid();
-    sigset_t pipe_signal;
-    ::sigemptyset(&pipe_signal);
-    ::sigaddset(&pipe_signal, SIGPIPE);
-    sigval payload{};
-    payload.sival_int = pending_payload;
-    if (::pthread_sigmask(pipe_at_entry == unblocked ? SIG_UNBLOCK : SIG_BLOCK, &pipe_signal,
-                          nullptr) != 0 ||
-        (pipe_at_entry == thread_pending &&
-         ::pthread_sigqueue(::pthread_self(), SIGPIPE, payload) != 0) ||
-        (pipe_at_entry == process_pending && ::sigqueue(::getpid(), SIGPIPE, payload) != 0))
+    prepare_signal(SIGPIPE, pipe_at_entry);
+    prepare_signal(SIGXFSZ, xfsz_at_entry);
+    if (file_size_limit >= 0)
     {
-        std::_Exit(5);
+        rlimit size{};
+        if (::getrlimit(RLIMIT_FSIZE, &size) != 0)
+        {
+            std::_Exit(1);
+        }
+        size.rlim_cur = static_cast<rlim_t>(file_size_limit);
+        if (::setrlimit(RLIMIT_FSIZE, &size) != 0)
+        {
+            std::_Exit(1);
+        }
     }
 }
 
@@ -143,7 +186,7 @@ void start_worker(int (*callback)())
     workers.emplace_back(
         [callback]
         {
-            prepare_pipe_state();
+            prepare_diagnostic_worker();
             if (const int error = callback())
             {
                 std::fprintf(stderr, "unfair-lock worker failed: %d\n", error);
@@ -221,32 +264,61 @@ class UnfairLock : public ::testing::TestWithParam<const char*>
         run(mode);
     }
 
-    void run_broken_stream(PipeState state)
+    void run_on_stream(FILE* stream, SignalState pipe_state, SignalState size_state)
     {
-        int broken_pipe[2];
-        if (::pipe(broken_pipe) != 0 || ::close(broken_pipe[0]) != 0)
-        {
-            std::_Exit(1);
-        }
-        FILE* stream = ::fdopen(broken_pipe[1], "w");
         if (!stream)
         {
             std::_Exit(1);
         }
         stderr = stream; // Descriptor 2 remains the usable death-test capture.
         ::flockfile(stderr);
-        pipe_at_entry = state;
+        pipe_at_entry = pipe_state;
+        xfsz_at_entry = size_state;
         struct sigaction observer{};
         ::sigemptyset(&observer.sa_mask);
         observer.sa_flags = SA_SIGINFO;
-        observer.sa_sigaction = check_pipe_at_abort;
+        observer.sa_sigaction = check_at_abort;
         if (::sigaction(SIGABRT, &observer, nullptr) != 0 ||
-            std::signal(SIGPIPE, SIG_DFL) == SIG_ERR)
+            std::signal(SIGPIPE, SIG_DFL) == SIG_ERR || std::signal(SIGXFSZ, SIG_DFL) == SIG_ERR)
         {
             std::_Exit(1);
         }
         run_invalid("peer");
         ::funlockfile(stderr);
+    }
+
+    void run_broken_stream(SignalState state)
+    {
+        int broken_pipe[2];
+        if (::pipe(broken_pipe) != 0 || ::close(broken_pipe[0]) != 0)
+        {
+            std::_Exit(1);
+        }
+        run_on_stream(::fdopen(broken_pipe[1], "w"), state, blocked);
+    }
+
+    void run_limited_file(int room, int bytes, SignalState pipe_state, SignalState size_state)
+    {
+        const char* root = std::getenv("MACCOMPAT_UNFAIR_LOCK_FIXTURES");
+        ASSERT_NE(root, nullptr);
+        const auto path = std::filesystem::path(root) / "limited-stderr";
+        FILE* stream = ::fopen(path.c_str(), "w+");
+        if (!stream || ::unlink(path.c_str()) != 0)
+        {
+            std::_Exit(1);
+        }
+        limited_fd = ::fileno(stream);
+        // Leave room in the independent death-test capture file while placing the
+        // selected stderr stream at (or just below) the same child process limit.
+        file_size_limit = 65536;
+        limited_offset = file_size_limit - room;
+        if (limited_fd < 0 || ::ftruncate(limited_fd, limited_offset) != 0 ||
+            ::lseek(limited_fd, limited_offset, SEEK_SET) != limited_offset)
+        {
+            std::_Exit(1);
+        }
+        expected_bytes = ::strverscmp(::gnu_get_libc_version(), "2.43") < 0 ? bytes : 0;
+        run_on_stream(stream, pipe_state, size_state);
     }
 };
 
@@ -331,6 +403,33 @@ TEST_P(UnfairLock, BrokenHostErrorStreamPreservesFaultThreadPipeState)
     ::sigaddset(&pipe_signal, SIGPIPE);
     ASSERT_EQ(::pthread_sigmask(SIG_BLOCK, &pipe_signal, &saved), 0);
     EXPECT_EXIT(run_broken_stream(process_pending), ::testing::KilledBySignal(SIGABRT), output);
+    ASSERT_EQ(::pthread_sigmask(SIG_SETMASK, &saved, nullptr), 0);
+}
+
+TEST_P(UnfairLock, LimitedHostErrorFilePreservesFaultThreadSignalsAndPrefix)
+{
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    const char* output =
+        ::strverscmp(::gnu_get_libc_version(), "2.43") < 0
+            ? "^fixture: SIGABRT handler returned\n$"
+            : "os_unfair_lock: unlock by non-owner[^\n]*\nfixture: SIGABRT handler returned";
+    EXPECT_EXIT(run_limited_file(0, 0, blocked, unblocked), ::testing::KilledBySignal(SIGABRT),
+                output);
+    EXPECT_EXIT(run_limited_file(7, 7, unblocked, blocked), ::testing::KilledBySignal(SIGABRT),
+                output);
+    EXPECT_EXIT(run_limited_file(128, sizeof(nonowner_line) - 1, blocked, blocked),
+                ::testing::KilledBySignal(SIGABRT), output);
+    EXPECT_EXIT(run_limited_file(128, 0, unblocked, thread_pending),
+                ::testing::KilledBySignal(SIGABRT), output);
+
+    sigset_t size_signal, saved;
+    ::sigemptyset(&size_signal);
+    ::sigaddset(&size_signal, SIGXFSZ);
+    ASSERT_EQ(::pthread_sigmask(SIG_BLOCK, &size_signal, &saved), 0);
+    EXPECT_EXIT(run_limited_file(7, 0, unblocked, process_pending),
+                ::testing::KilledBySignal(SIGABRT), output);
+    EXPECT_EXIT(run_limited_file(7, 0, thread_pending, process_pending),
+                ::testing::KilledBySignal(SIGABRT), output);
     ASSERT_EQ(::pthread_sigmask(SIG_SETMASK, &saved, nullptr), 0);
 }
 
