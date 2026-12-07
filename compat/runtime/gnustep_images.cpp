@@ -375,6 +375,11 @@ struct Tables
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         system.push_back(function("__Unwind_Resume", &_Unwind_Resume));
         system.push_back(function("__Unwind_DeleteException", &_Unwind_DeleteException));
+        // Registered guest frames use contexts created and interpreted by the host unwinder.
+        system.push_back(function("__Unwind_GetIP", &_Unwind_GetIP));
+        system.push_back(function("__Unwind_GetRegionStart", &_Unwind_GetRegionStart));
+        system.push_back(
+            function("__Unwind_GetLanguageSpecificData", &_Unwind_GetLanguageSpecificData));
         // The process and descriptors are the host's; errno is Darwin's.
         system.push_back(function("_getpid", &logic_compat_darwin_getpid));
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));

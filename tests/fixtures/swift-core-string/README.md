@@ -95,8 +95,13 @@ operation the host unwinder matches [Darling's pinned libunwind](https://github.
 it calls a non-null cleanup function with reason 1 and the original exception
 header. Run `ctest --test-dir "$BUILD" -R '^objc\.compact-exception$' -V`
 to execute the [Intel callback and null-callback cases](../macho_unwind_delete.c).
+The next missing import, `__Unwind_GetIP`, reads an opaque unwind context.
+The same CTest runs a [separate Intel guest](../macho_unwind_context.m) that
+reads its saved return address, function start and catch table using three
+libSystem exports. Its context comes from the host unwinder while the guest
+frame is registered. Guest C++ personalities are not registered.
 Both unchanged Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import __Unwind_GetIP from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import __Unwind_RaiseException from host image /usr/lib/libSystem.B.dylib`.
 Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
 
 ## Runtime layout
