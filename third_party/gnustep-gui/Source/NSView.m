@@ -1460,6 +1460,7 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
         {
           (*invalidateImp)(self, invalidateSel);
         }
+      [[self _layoutEngine] refreshMaskScaleBelowView: self];
       [self resetCursorRects];
       if (_post_frame_changes)
         {
@@ -1758,6 +1759,7 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
         {
           (*invalidateImp)(self, invalidateSel);
         }
+      [[self _layoutEngine] refreshMaskScaleBelowView: self];
       [self resetCursorRects];
       if (_post_bounds_changes)
         {

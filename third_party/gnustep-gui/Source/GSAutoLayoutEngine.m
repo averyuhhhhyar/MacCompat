@@ -431,24 +431,40 @@ BOOL GSAutoLayoutEngineExists = NO;
     return constant;
 
   NSView *parent = [self parentForMaskConstraint: constraint];
-  if (parent == nil)
+  if (parent == nil || parent == _contentView)
     return constant;
   GSLayoutAttribute axis = [constraint firstAttribute];
   BOOL horizontal = axis == GSLayoutAttributeMinX || axis == GSLayoutAttributeMaxX ||
                     axis == GSLayoutAttributeWidth;
-  NSSize unit = horizontal ? NSMakeSize(1, 0) : NSMakeSize(0, 1);
-  unit = [parent convertSize: unit toView: _contentView];
-  return constant * hypot(unit.width, unit.height);
+  NSPoint origin = [parent convertPoint: NSZeroPoint toView: _contentView];
+  NSPoint x = [parent convertPoint: NSMakePoint(1, 0) toView: _contentView];
+  NSPoint y = [parent convertPoint: NSMakePoint(0, 1) toView: _contentView];
+  // These equations name content-space X and Y. Do not apply local-axis
+  // scales to them when the transform mixes the two axes.
+  CGFloat dx = x.x - origin.x;
+  CGFloat dy = y.y - origin.y;
+  BOOL invertedY = [parent isFlipped] != [_contentView isFlipped];
+  if (fabs(x.y - origin.y) > 1e-9 || fabs(y.x - origin.x) > 1e-9 ||
+      dx <= 0 || (invertedY ? dy >= 0 : dy <= 0))
+    return constant;
+  return constant * (horizontal ? dx : fabs(dy));
 }
 
 - (void) refreshMaskScaleBelowView: (NSView *)view
 {
+  if (view == _contentView || ![view isDescendantOf: _contentView])
+    return;
   NSMutableArray *changed = [NSMutableArray array];
   for (NSLayoutConstraint *constraint in [_constraintsByAutoLayoutConstaintHash keyEnumerator])
     {
       if ([constraint isKindOfClass: [NSAutoresizingMaskLayoutConstraint class]] &&
           [[self parentForMaskConstraint: constraint] isDescendantOf: view])
-        [changed addObject: constraint];
+        {
+          GSCSConstraint *installed = [self getExistingConstraintForAutolayoutConstraint: constraint];
+          GSCSConstraint *updated = [self solverConstraintForConstraint: constraint];
+          if ([[installed expression] constant] != [[updated expression] constant])
+            [changed addObject: constraint];
+        }
     }
   [self removeConstraints: changed];
   [self addConstraints: changed];

@@ -78,6 +78,16 @@ int main(void)
   [window layoutIfNeeded];
   PASS(NSEqualRects([scaledChild frame], NSMakeRect(20, 7, 160, 22)),
        "changing the scale preserves local margins and the fixed height");
+  [scaled setBoundsSize: NSMakeSize(100, 40)];
+  NSView *fixed = AUTORELEASE([[NSView alloc] initWithFrame: NSMakeRect(8, 9, 20, 12)]);
+  [fixed setAutoresizingMask: NSViewMaxXMargin | NSViewMaxYMargin];
+  [scaled addSubview: fixed];
+  [window layoutIfNeeded];
+  [scaled setFrameRotation: 90];
+  [window layoutIfNeeded];
+  NSRect projected = [scaled convertRect: [fixed frame] toView: root];
+  PASS(fabs(projected.size.width - 20) < 0.001 && fabs(projected.size.height - 12) < 0.001,
+       "a quarter turn does not apply a local scale to a different solver axis");
   END_SET("mixed mask and constrained tab page geometry")
   return 0;
 }
