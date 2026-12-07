@@ -170,9 +170,20 @@ The pinned libc++abi demangler imports `snprintf` for `%af`, `%a` and `%LaL`.
 The [bounded-format guest](../formatted-output/snprintf.c) checks the promoted `float`,
 `double` and stack-passed Intel `long double`, including the full return length after truncation.
 The [syslog guest](../syslog/message.c) exercises libc++abi’s two `LOG_ERR` diagnostics
-for inconsistent C++ type visibility using `_syslog$DARWIN_EXTSN`. Both unchanged Swift
-guests now exit 1 during binding at
-`libc++abi.dylib: missing strong import _vasprintf from host image /usr/lib/libSystem.B.dylib`.
+for inconsistent C++ type visibility using `_syslog$DARWIN_EXTSN`. With the
+[allocating formatter](../formatted-output/vasprintf.c) provided, both unchanged
+Swift guests reached libc++'s repeated classic binds. The [weak-import fixture](../weak-import/)
+checks that a weak bind supersedes the ordinary write without hiding a missing ordinary
+import. Compare the normalized slots of the actual library with LLVM:
+
+```sh
+scripts/compare-dyld-info.py "$BUILD/bin/macho-inspect" "$(command -v llvm-objdump-21)" \
+    "$ROOT/usr/lib/libc++.1.dylib"
+```
+
+The pinned library matches on 1,810 remaining rebase locations and 400 bound slots,
+including 10 classic weak binds. The two guests now exit 1 during binding at
+`libc++.1.dylib: invalid export edge label or child offset`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout

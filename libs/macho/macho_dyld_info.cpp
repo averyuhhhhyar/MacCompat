@@ -28,6 +28,9 @@ constexpr std::size_t max_name_bytes = 16 * 1024 * 1024;
 constexpr unsigned pointer_type = 1;
 constexpr unsigned weak_import_flag = 1;
 constexpr unsigned non_weak_definition_flag = 8;
+constexpr u32 section_type_mask = 0xff;
+constexpr u32 lazy_symbol_pointers = 0x07; // S_LAZY_SYMBOL_POINTERS
+constexpr std::string_view lazy_pointer_section_name = "__la_symbol_ptr";
 constexpr i32 weak_lookup_ordinal = -3;
 
 enum class BindStream
@@ -130,6 +133,13 @@ class Decoder
     using Failure = std::unexpected<ParseError>;
     using Status = std::expected<void, ParseError>;
 
+    struct LazyPointerRange
+    {
+        u64 address;
+        u64 size;
+        usize segment;
+    };
+
     struct BindState
     {
         bool has_segment = false;
@@ -157,9 +167,12 @@ class Decoder
                       std::uint64_t opcode_offset);
     auto charge_name(std::string_view name, u64 opcode_offset) -> Status;
     auto select_import(BindState& state, i64 addend, u64 opcode_offset) -> Status;
-    Status add_bind(BindState& state, std::uint64_t opcode_offset);
+    auto index_lazy_pointer_sections() -> void;
+    auto in_lazy_pointer_section(usize segment, u64 offset) const -> bool;
+    Status add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream);
     Status decode_rebases(const LinkEditData& data);
     auto decode_binds(const LinkEditData& data, BindStream stream) -> Status;
+    auto merge_repeated_binds() -> Status;
     Status reconcile();
 
     Bytes slice_;
@@ -170,6 +183,7 @@ class Decoder
     std::size_t dependency_count_ = 0;
     std::size_t name_bytes_ = 0;
     std::map<std::tuple<std::string_view, i32, bool, i64, bool>, u32> imports_;
+    std::vector<LazyPointerRange> lazy_pointer_ranges_;
     ChainedFixups fixups_;
 };
 
@@ -326,7 +340,70 @@ auto Decoder::select_import(BindState& state, i64 addend, u64 opcode_offset) -> 
     return {};
 }
 
-Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
+// A regular bind and a lazy-pointer bind of the same slot are not identical. Other
+// sections, such as __objc_classrefs, are read as data regardless of their type bits.
+// Count only unshared ranges with the linkers' name and type for lazy pointers.
+auto Decoder::index_lazy_pointer_sections() -> void
+{
+    struct Extent
+    {
+        u64 address;
+        u64 end;
+        usize segment;
+        bool lazy_pointers;
+    };
+    std::vector<Extent> extents;
+    for (usize segment = 0; segment < image_.segments.size(); ++segment)
+    {
+        for (const auto& section : image_.segments[segment].sections)
+        {
+            if (section.size == 0)
+            {
+                continue;
+            }
+            u64 end;
+            const bool wraps = add_overflows(section.address, section.size, end);
+            extents.push_back(
+                {section.address, wraps ? std::numeric_limits<u64>::max() : end, segment,
+                 !wraps && (section.flags & section_type_mask) == lazy_symbol_pointers &&
+                     section.name == lazy_pointer_section_name});
+        }
+    }
+    std::ranges::sort(extents, {}, &Extent::address);
+    u64 reached = 0;
+    for (usize index = 0; index < extents.size(); ++index)
+    {
+        const auto& extent = extents[index];
+        const bool shared = extent.address < reached ||
+                            (index + 1 < extents.size() && extents[index + 1].address < extent.end);
+        reached = std::max(reached, extent.end);
+        if (extent.lazy_pointers && !shared)
+        {
+            lazy_pointer_ranges_.push_back(
+                {extent.address, extent.end - extent.address, extent.segment});
+        }
+    }
+}
+
+auto Decoder::in_lazy_pointer_section(usize segment, u64 offset) const -> bool
+{
+    u64 address;
+    if (add_overflows(image_.segments[segment].virtual_address, offset, address))
+    {
+        return false;
+    }
+    const auto after =
+        std::ranges::upper_bound(lazy_pointer_ranges_, address, {}, &LazyPointerRange::address);
+    if (after == lazy_pointer_ranges_.begin())
+    {
+        return false;
+    }
+    const auto& range = *std::prev(after);
+    return range.segment == segment &&
+           byte_range_fits(range.size, address - range.address, pointer_size);
+}
+
+Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream)
 {
     const auto where = location(state.has_segment, state.segment, state.offset, opcode_offset);
     if (!where)
@@ -347,7 +424,8 @@ Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset)
     {
         return selected;
     }
-    fixups_.binds.push_back({*where, *state.import_index, 0});
+    fixups_.binds.push_back({*where, *state.import_index, 0,
+                             lazy_stream && in_lazy_pointer_section(state.segment, state.offset)});
     return {};
 }
 
@@ -473,6 +551,10 @@ auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Statu
     {
         state.type = pointer_type;
     }
+    if (lazy && !bytes->empty())
+    {
+        index_lazy_pointer_sections();
+    }
     bool pending_declaration = false;
     u64 declaration_offset = 0;
     const auto finish_declaration = [&]() -> Status
@@ -516,7 +598,7 @@ auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Statu
         {
             for (std::uint64_t index = 0; index < count; ++index)
             {
-                if (auto added = add_bind(state, opcode_offset); !added)
+                if (auto added = add_bind(state, opcode_offset, lazy); !added)
                 {
                     return added;
                 }
@@ -651,10 +733,46 @@ auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Statu
     return finish_declaration();
 }
 
+// dyld-1042.1 writes the regular, lazy and then weak streams in order, each write replacing
+// its slot (Loader::applyFixupsGeneric). Of two writes to one slot this keeps the last, and
+// accepts only a repeat of the same bind or a weak bind over an ordinary bind of the same
+// symbol and addend. A replaced import stays in the table and must still resolve, as in dyld.
+auto Decoder::merge_repeated_binds() -> Status
+{
+    std::ranges::sort(fixups_.binds, {},
+                      [&](const ChainedBind& bind)
+                      {
+                          return std::pair(bind.location,
+                                           fixups_.imports[bind.import_index].coalesced);
+                      });
+    auto end = fixups_.binds.begin();
+    for (const auto& bind : fixups_.binds)
+    {
+        if (end == fixups_.binds.begin() ||
+            bind.location - std::prev(end)->location >= pointer_size)
+        {
+            *end++ = bind;
+            continue;
+        }
+        auto& kept = *std::prev(end);
+        const auto& earlier = fixups_.imports[kept.import_index];
+        const auto& later = fixups_.imports[bind.import_index];
+        const bool repeated = bind.import_index == kept.import_index && bind.lazy == kept.lazy;
+        const bool overrides = later.coalesced && !earlier.coalesced &&
+                               later.symbol == earlier.symbol && later.addend == earlier.addend;
+        if (bind.location != kept.location || (!repeated && !overrides))
+        {
+            return fail(ErrorCode::malformed, 0, "duplicate or overlapping dyld-info fixups");
+        }
+        kept = bind;
+    }
+    fixups_.binds.erase(end, fixups_.binds.end());
+    return {};
+}
+
 Decoder::Status Decoder::reconcile()
 {
     std::ranges::sort(fixups_.rebases, {}, &ChainedRebase::location);
-    std::ranges::sort(fixups_.binds, {}, &ChainedBind::location);
     const auto overlapping = [](const auto& fixups)
     {
         return std::ranges::adjacent_find(fixups,
@@ -664,9 +782,13 @@ Decoder::Status Decoder::reconcile()
                                                      pointer_size;
                                           }) != fixups.end();
     };
-    if (overlapping(fixups_.rebases) || overlapping(fixups_.binds))
+    if (overlapping(fixups_.rebases))
     {
         return fail(ErrorCode::malformed, 0, "duplicate or overlapping dyld-info fixups");
+    }
+    if (auto merged = merge_repeated_binds(); !merged)
+    {
+        return merged;
     }
     std::vector<ChainedRebase> rebases;
     rebases.reserve(fixups_.rebases.size());

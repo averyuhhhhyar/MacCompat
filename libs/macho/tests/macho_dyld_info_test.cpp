@@ -7,8 +7,10 @@
 #include <array>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -82,8 +84,36 @@ void put_text(std::vector<std::byte>& bytes, std::size_t offset, std::string_vie
     std::memcpy(bytes.data() + offset, text.data(), text.size());
 }
 
+struct DataSection
+{
+    std::uint64_t address;
+    std::uint64_t size;
+    std::uint32_t flags;
+    std::string_view name = "__la_symbol_ptr";
+};
+
+constexpr std::uint32_t non_lazy_symbol_pointers = 6;
+constexpr std::uint32_t lazy_symbol_pointers = 7;
+
+// A lazy symbol pointer section covering whole __DATA slots.
+constexpr DataSection lazy_pointers(std::size_t first_slot, std::size_t slots)
+{
+    return {image_base + data_offset + first_slot * 8, slots * 8, lazy_symbol_pointers};
+}
+
+constexpr std::uint32_t regular_section = 0;
+constexpr std::uint32_t zero_fill = 1;
+
+// Another section over whole __DATA slots.
+constexpr DataSection other_section(std::string_view name, std::size_t first_slot,
+                                    std::size_t slots, std::uint32_t flags = regular_section)
+{
+    return {image_base + data_offset + first_slot * 8, slots * 8, flags, name};
+}
+
 // A dylib with __TEXT (one page holding the header), __DATA (two pages, 256
-// file-backed bytes) and __LINKEDIT holding five fixed-capacity tables.
+// file-backed bytes, at most one section) and __LINKEDIT holding five
+// fixed-capacity tables.
 struct LegacyImage
 {
     Opcodes rebase;
@@ -93,6 +123,10 @@ struct LegacyImage
     Opcodes exports;
     std::vector<std::string> dependencies;
     std::array<std::uint64_t, data_file_size / 8> data{};
+    std::optional<DataSection> data_section;
+    std::vector<DataSection> more_data_sections;
+    std::vector<DataSection> text_sections;
+    std::uint32_t flags = 0;
     bool add_chained_command = false;
     bool repeat_dyld_info = false;
     std::size_t linkedit_file_size = 5 * table_capacity;
@@ -128,9 +162,32 @@ struct LegacyImage
             command += size;
             ++count;
         };
+        // Appends sections to the segment command just written.
+        const auto sections = [&](std::string_view owner, std::span<const DataSection> list)
+        {
+            put_le(bytes, command - 72 + 4, 72 + 80 * list.size());
+            put_le(bytes, command - 72 + 64, list.size());
+            for (const auto& section : list)
+            {
+                put_text(bytes, command, section.name);
+                put_text(bytes, command + 16, owner);
+                put_le(bytes, command + 32, section.address, 8);
+                put_le(bytes, command + 40, section.size, 8);
+                put_le(bytes, command + 48, data_offset);
+                put_le(bytes, command + 64, section.flags);
+                command += 80;
+            }
+        };
         segment("__PAGEZERO", 0, image_base, 0, 0, 0);
         segment("__TEXT", image_base, 0x1000, 0, 0x1000, 5);
+        sections("__TEXT", text_sections);
         segment("__DATA", image_base + data_offset, 0x2000, data_offset, data_file_size, 3);
+        auto data_sections = more_data_sections;
+        if (data_section)
+        {
+            data_sections.insert(data_sections.begin(), *data_section);
+        }
+        sections("__DATA", data_sections);
         segment("__LINKEDIT", image_base + 0x3000, 0x1000, linkedit_offset, linkedit_file_size, 1);
         dylib(0x0d, "@loader_path/self");
         for (const auto& dependency : dependencies)
@@ -171,6 +228,7 @@ struct LegacyImage
         put_le(bytes, 12, 6);
         put_le(bytes, 16, count);
         put_le(bytes, 20, command - 32);
+        put_le(bytes, 24, flags);
         for (std::size_t index = 0; index < data.size(); ++index)
         {
             put_le(bytes, data_offset + index * 8, data[index], 8);
@@ -266,6 +324,311 @@ TEST(MachODyldInfo, LazyEntriesContinuePastTerminatorsAndReplaceTheirRebase)
     EXPECT_EQ(fixups->binds[1].location, data_offset + 16);
     EXPECT_EQ(fixups->imports[fixups->binds[1].import_index].library_ordinal, 0);
     EXPECT_TRUE(fixups->imports[fixups->binds[1].import_index].weak_import);
+}
+
+// One lazy bind of _lazy per listed __DATA byte offset below 128.
+Opcodes lazy_binds(std::initializer_list<std::uint8_t> offsets)
+{
+    Opcodes table;
+    for (const auto offset : offsets)
+    {
+        table = table + Opcodes{bind_segment | data_segment_index, offset, bind_ordinal | 1} +
+                symbol(0, "_lazy") + Opcodes{bind_do, done};
+    }
+    return table;
+}
+
+TEST(MachODyldInfo, MarksOnlyLazyStreamSlotsInsideALazyPointerSection)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.data_section = lazy_pointers(2, 2);
+    // Slot 1 ends where the section begins and slot 4 begins where it ends.
+    image.lazy_bind = lazy_binds({8, 16, 24, 32});
+    image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 40, bind_ordinal | 1} +
+                 symbol(0, "_lazy") + Opcodes{bind_do, done};
+    auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->imports.size(), 1);
+    ASSERT_EQ(fixups->binds.size(), 5);
+    const std::array expected{false, true, true, false, false};
+    for (std::size_t index = 0; index < expected.size(); ++index)
+    {
+        EXPECT_EQ(fixups->binds[index].location, data_offset + 8 + index * 8);
+        EXPECT_EQ(fixups->binds[index].lazy, expected[index]) << index;
+    }
+
+    // Slots straddling either end of the section are not lazy pointers.
+    image.bind.clear();
+    image.lazy_bind = lazy_binds({12, 28});
+    fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), 2);
+    EXPECT_FALSE(fixups->binds[0].lazy);
+    EXPECT_FALSE(fixups->binds[1].lazy);
+}
+
+TEST(MachODyldInfo, LazyStreamSlotsNeedALazyPointerSectionOfTheirOwnSegment)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.lazy_bind = lazy_binds({0, 120});
+    const auto lazy = [&]
+    {
+        const auto fixups = inspect_fixups(image.build());
+        EXPECT_TRUE(fixups) << fixups.error().message;
+        return fixups && fixups->binds.size() == 2
+                   ? std::pair{fixups->binds[0].lazy, fixups->binds[1].lazy}
+                   : std::pair{true, true};
+    };
+    EXPECT_EQ(lazy(), std::pair(false, false));
+    image.data_section = lazy_pointers(0, 16);
+    EXPECT_EQ(lazy(), std::pair(true, true));
+    image.data_section->flags = non_lazy_symbol_pointers;
+    EXPECT_EQ(lazy(), std::pair(false, false));
+    // Attribute bits above the section type do not change it.
+    image.data_section->flags = 0x8000'0000 | lazy_symbol_pointers;
+    EXPECT_EQ(lazy(), std::pair(true, true));
+    // An extent wrapping the address space covers no slot.
+    image.data_section = DataSection{~std::uint64_t{0} - 7, 16, lazy_symbol_pointers};
+    EXPECT_EQ(lazy(), std::pair(false, false));
+    image.data_section = DataSection{0, data_file_size, lazy_symbol_pointers};
+    EXPECT_EQ(lazy(), std::pair(false, false));
+}
+
+// Whether lazy binds of slots 0 to 3 are marked lazy.
+std::array<bool, 4> lazy_slots(const LegacyImage& image)
+{
+    std::array<bool, 4> lazy{};
+    const auto fixups = inspect_fixups(image.build());
+    EXPECT_TRUE(fixups) << fixups.error().message;
+    if (fixups && fixups->binds.size() == lazy.size())
+    {
+        std::ranges::transform(fixups->binds, lazy.begin(),
+                               &logic_compat::macho::ChainedBind::lazy);
+    }
+    else
+    {
+        ADD_FAILURE() << "expected four binds";
+    }
+    return lazy;
+}
+
+TEST(MachODyldInfo, OnlyASectionNamedForLazyPointersMarksItsSlotsLazy)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.lazy_bind = lazy_binds({0, 8, 16, 24});
+    const std::array yes{true, true, true, true};
+    const std::array no{false, false, false, false};
+    image.data_section = lazy_pointers(0, 4);
+    EXPECT_EQ(lazy_slots(image), yes);
+    // The loader reads these as data; a lazy pointer type does not make them call-only.
+    for (const std::string_view name :
+         {"__objc_classrefs", "__objc_data", "__objc_superrefs", "__got", "__nl_symbol_ptr",
+          "__data", "__la_symbol_pt", "__la_symbol_ptrs", "__LA_SYMBOL_PTR", ""})
+    {
+        image.data_section->name = name;
+        EXPECT_EQ(lazy_slots(image), no) << name;
+    }
+    // A section header of another segment cannot vouch for these slots.
+    image.data_section.reset();
+    image.text_sections = {lazy_pointers(0, 4)};
+    EXPECT_EQ(lazy_slots(image), no);
+}
+
+TEST(MachODyldInfo, ALazyPointerSectionSharingAnAddressMarksNoSlotLazy)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.lazy_bind = lazy_binds({0, 8, 16, 24});
+    image.data_section = lazy_pointers(0, 4);
+    const std::array yes{true, true, true, true};
+    const std::array no{false, false, false, false};
+    const auto address = image.data_section->address;
+    struct Case
+    {
+        const char* name;
+        DataSection other;
+        bool in_text;
+        std::array<bool, 4> expected;
+    };
+    const std::array cases{
+        Case{"class references over one slot", other_section("__objc_classrefs", 1, 1), false, no},
+        Case{"class references over the last byte",
+             {address + 31, 1, 0, "__objc_classrefs"},
+             false,
+             no},
+        Case{"section ending inside the first slot", {address - 8, 9, 0, "__data"}, false, no},
+        Case{"enclosing section", {address - 8, 64, 0, "__data"}, false, no},
+        Case{"zero-fill section with a wrapping extent",
+             {address - 8, ~std::uint64_t{0}, zero_fill, "__bss"},
+             false,
+             no},
+        Case{"a second lazy pointer section at the same address", lazy_pointers(0, 4), false, no},
+        Case{"a second lazy pointer section over one slot", lazy_pointers(3, 1), false, no},
+        Case{"section of another segment", other_section("__objc_classrefs", 2, 1), true, no},
+        Case{"section ending where the slots begin", {address - 8, 8, 0, "__data"}, false, yes},
+        Case{"section beginning where the slots end", other_section("__objc_classrefs", 4, 4),
+             false, yes},
+        Case{"empty section inside the slots", other_section("__objc_classrefs", 1, 0), false, yes},
+        Case{"empty section of another segment", other_section("__objc_classrefs", 1, 0), true,
+             yes},
+    };
+    for (const auto& entry : cases)
+    {
+        auto changed = image;
+        (entry.in_text ? changed.text_sections : changed.more_data_sections) = {entry.other};
+        EXPECT_EQ(lazy_slots(changed), entry.expected) << entry.name;
+        // The order of the section headers does not matter.
+        if (!entry.in_text)
+        {
+            changed.data_section = entry.other;
+            changed.more_data_sections = {*image.data_section};
+            EXPECT_EQ(lazy_slots(changed), entry.expected) << entry.name << ", listed first";
+        }
+    }
+}
+
+TEST(MachODyldInfo, ClassifiesEverySlotAmongManyUnorderedSections)
+{
+    constexpr std::size_t slots = data_file_size / 8;
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    // One section per slot, listed from the last slot to the first: every third is a lazy
+    // pointer section, the others are data.
+    for (std::size_t slot = slots; slot-- > 0;)
+    {
+        image.more_data_sections.push_back(slot % 3 == 0 ? lazy_pointers(slot, 1)
+                                                         : other_section("__got", slot, 1));
+    }
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                      symbol(0, "_lazy") + Opcodes(slots, bind_do);
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), slots);
+    for (std::size_t slot = 0; slot < slots; ++slot)
+    {
+        EXPECT_EQ(fixups->binds[slot].location, data_offset + slot * 8);
+        EXPECT_EQ(fixups->binds[slot].lazy, slot % 3 == 0) << slot;
+    }
+}
+
+// A dylib whose __DATA has one lazy pointer section per slot and whose lazy table binds
+// the last slot the given number of times.
+std::vector<std::byte> many_lazy_sections(std::size_t sections, std::size_t binds)
+{
+    constexpr std::size_t page = 0x1000;
+    const auto pages = [](std::size_t size)
+    {
+        return (size + page - 1) / page * page;
+    };
+    const std::size_t command_bytes = 4 * 72 + sections * 80 + 2 * 32 + 48;
+    const std::size_t text_size = pages(32 + command_bytes);
+    const std::size_t data_size = pages(sections * 8);
+    Opcodes last_slot{bind_segment | data_segment_index};
+    auto offset = (sections - 1) * 8;
+    do
+    {
+        const auto low = offset & 0x7f;
+        offset >>= 7;
+        last_slot.push_back(static_cast<std::uint8_t>(offset != 0 ? low | 0x80 : low));
+    } while (offset != 0);
+    last_slot.push_back(bind_do);
+    Opcodes table = Opcodes{bind_ordinal | 1} + symbol(0, "_lazy");
+    for (std::size_t bind = 0; bind < binds; ++bind)
+    {
+        table.insert(table.end(), last_slot.begin(), last_slot.end());
+    }
+
+    std::vector<std::byte> bytes(text_size + data_size + table.size());
+    std::size_t command = 32;
+    const auto segment = [&](std::string_view name, std::uint64_t address, std::uint64_t size,
+                             std::uint64_t file_offset, std::uint64_t file_size,
+                             unsigned protection, std::size_t section_count)
+    {
+        put_le(bytes, command, 0x19);
+        put_le(bytes, command + 4, 72 + 80 * section_count);
+        put_text(bytes, command + 8, name);
+        put_le(bytes, command + 24, address, 8);
+        put_le(bytes, command + 32, size, 8);
+        put_le(bytes, command + 40, file_offset, 8);
+        put_le(bytes, command + 48, file_size, 8);
+        put_le(bytes, command + 56, protection);
+        put_le(bytes, command + 60, protection);
+        put_le(bytes, command + 64, section_count);
+        command += 72;
+    };
+    segment("__PAGEZERO", 0, image_base, 0, 0, 0, 0);
+    segment("__TEXT", image_base, text_size, 0, text_size, 5, 0);
+    segment("__DATA", image_base + text_size, data_size, text_size, data_size, 3, sections);
+    for (std::size_t index = 0; index < sections; ++index)
+    {
+        put_text(bytes, command, "__la_symbol_ptr");
+        put_text(bytes, command + 16, "__DATA");
+        put_le(bytes, command + 32, image_base + text_size + index * 8, 8);
+        put_le(bytes, command + 40, 8, 8);
+        put_le(bytes, command + 48, text_size + index * 8);
+        put_le(bytes, command + 64, lazy_symbol_pointers);
+        command += 80;
+    }
+    segment("__LINKEDIT", image_base + text_size + data_size, pages(table.size()),
+            text_size + data_size, table.size(), 1, 0);
+    for (const std::uint32_t kind : {0x0d, 0x0c})
+    {
+        put_le(bytes, command, kind);
+        put_le(bytes, command + 4, 32);
+        put_le(bytes, command + 8, 24);
+        bytes[command + 24] = std::byte{'a'};
+        command += 32;
+    }
+    put_le(bytes, command, 0x80000022);
+    put_le(bytes, command + 4, 48);
+    put_le(bytes, command + 32, text_size + data_size);
+    put_le(bytes, command + 36, table.size());
+    command += 48;
+    put_le(bytes, 0, 0xfeedfacf);
+    put_le(bytes, 4, 0x01000007);
+    put_le(bytes, 8, 3);
+    put_le(bytes, 12, 6);
+    put_le(bytes, 16, 7);
+    put_le(bytes, 20, command - 32);
+    std::ranges::copy(table, reinterpret_cast<std::uint8_t*>(bytes.data()) + text_size + data_size);
+    return bytes;
+}
+
+// Processor time is compared between two images that differ only in their section count, so
+// machine speed and instrumentation cancel out. Scanning the sections for each bind made
+// the larger image over a hundred times slower.
+TEST(MachODyldInfo, ClassifyingALazyBindDoesNotScanEverySection)
+{
+    constexpr std::size_t binds = std::size_t{1} << 17;
+    const auto seconds = [](std::size_t sections)
+    {
+        const auto bytes = many_lazy_sections(sections, binds);
+        double best = 0;
+        for (int run = 0; run < 3; ++run)
+        {
+            const auto start = std::clock();
+            const auto fixups = inspect_fixups(bytes);
+            const auto elapsed = static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
+            best = run == 0 ? elapsed : std::min(best, elapsed);
+            EXPECT_TRUE(fixups) << fixups.error().message;
+            if (fixups)
+            {
+                EXPECT_EQ(fixups->binds.size(), 1);
+                EXPECT_TRUE(!fixups->binds.empty() && fixups->binds[0].lazy);
+                EXPECT_TRUE(!fixups->binds.empty() &&
+                            fixups->binds[0].location % 0x1000 == (sections - 1) * 8 % 0x1000);
+            }
+        }
+        return best;
+    };
+    const auto one = seconds(1);
+    const auto many = seconds(16384);
+    RecordProperty("one_section_seconds", std::to_string(one));
+    RecordProperty("many_sections_seconds", std::to_string(many));
+    EXPECT_LT(many, 16 * one + 0.05) << one << " s with one section, " << many << " s with 16384";
 }
 
 TEST(MachODyldInfo, WeakDefinitionMarkerNeedsNoPointerStateAndEmitsNoFixup)
@@ -371,6 +734,124 @@ TEST(MachODyldInfo, RejectsWeakUsesOverlappingOtherFixups)
         ASSERT_FALSE(fixups);
         EXPECT_EQ(fixups.error().code, ErrorCode::malformed) << fixups.error().message;
     }
+}
+
+// Binds the current slot, steps back over it and binds it again, as ld64 encoded the
+// operator new and delete slots of the pinned libc++.1.dylib in both of its bind streams.
+const Opcodes bind_twice{bind_then_add, 0xf8, 0xff, 0xff, 0xff, 0xff,
+                         0xff,          0xff, 0xff, 0xff, 0x01, bind_do};
+const Opcodes weak_prefix =
+    symbol(0, "_first") + Opcodes{bind_type | 1, bind_segment | data_segment_index, 0};
+
+TEST(MachODyldInfo, KeepsTheWeakBindOfASlotBoundTwiceInBothStreams)
+{
+    auto image = rebasing_image();
+    image.dependencies = {"@loader_path/a"};
+    image.rebase = rebase_prefix + Opcodes{rebase_times | 3, done};
+    image.bind = bind_prefix + bind_twice + symbol(0, "_second") + Opcodes{bind_addend, 3} +
+                 bind_twice + Opcodes{done};
+    image.weak_bind = weak_prefix + bind_twice + symbol(0, "_second") + Opcodes{bind_addend, 3} +
+                      bind_twice + Opcodes{done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), 2);
+    const std::array<std::pair<std::string_view, std::int64_t>, 2> expected{
+        {{"_first", 0}, {"_second", 3}}};
+    for (std::size_t index = 0; index < expected.size(); ++index)
+    {
+        EXPECT_EQ(fixups->binds[index].location, data_offset + index * 8);
+        EXPECT_FALSE(fixups->binds[index].lazy);
+        ASSERT_LT(fixups->binds[index].import_index, fixups->imports.size());
+        const auto& import = fixups->imports[fixups->binds[index].import_index];
+        EXPECT_TRUE(import.coalesced);
+        EXPECT_EQ(import.library_ordinal, -3);
+        EXPECT_EQ(import.symbol, expected[index].first);
+        EXPECT_EQ(import.addend, expected[index].second);
+    }
+    // The replaced ordinary imports are still reported, so binding still has to resolve them.
+    ASSERT_EQ(fixups->imports.size(), 4);
+    EXPECT_EQ(std::ranges::count(fixups->imports, 1,
+                                 &logic_compat::macho::ChainedImport::library_ordinal),
+              2);
+    ASSERT_EQ(fixups->rebases.size(), 1);
+    EXPECT_EQ(fixups->rebases[0].location, data_offset + 16);
+}
+
+TEST(MachODyldInfo, CollapsesARepeatedBindWithinOneStream)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.data_section = lazy_pointers(2, 1);
+    // 2^64 - 8 as the skip binds slot 0 three times before a single bind of slot 1.
+    image.bind = bind_prefix + Opcodes{bind_times_skipping,
+                                       3,
+                                       0xf8,
+                                       0xff,
+                                       0xff,
+                                       0xff,
+                                       0xff,
+                                       0xff,
+                                       0xff,
+                                       0xff,
+                                       0xff,
+                                       0x01,
+                                       bind_add,
+                                       8,
+                                       bind_do,
+                                       done};
+    image.lazy_bind = lazy_binds({16, 16});
+    image.weak_bind = symbol(0, "_coalesced") +
+                      Opcodes{bind_type | 1, bind_segment | data_segment_index, 24} + bind_twice +
+                      Opcodes{done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), 4);
+    const std::array<std::string_view, 4> symbols{"_first", "_first", "_lazy", "_coalesced"};
+    for (std::size_t index = 0; index < symbols.size(); ++index)
+    {
+        EXPECT_EQ(fixups->binds[index].location, data_offset + index * 8);
+        EXPECT_EQ(fixups->binds[index].lazy, index == 2);
+        EXPECT_EQ(fixups->imports[fixups->binds[index].import_index].symbol, symbols[index]);
+    }
+    EXPECT_EQ(fixups->binds[0].import_index, fixups->binds[1].import_index);
+    EXPECT_EQ(fixups->imports.size(), 3);
+}
+
+TEST(MachODyldInfo, AWeakBindReplacesALazyBindOfTheSameSymbol)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.data_section = lazy_pointers(0, 1);
+    image.lazy_bind = lazy_binds({0});
+    image.weak_bind = symbol(0, "_lazy") +
+                      Opcodes{bind_type | 1, bind_segment | data_segment_index, 0, bind_do, done};
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), 1);
+    EXPECT_FALSE(fixups->binds[0].lazy);
+    EXPECT_TRUE(fixups->imports[fixups->binds[0].import_index].coalesced);
+    EXPECT_EQ(fixups->imports.size(), 2);
+}
+
+TEST(MachODyldInfo, RepeatedWritesOfOneSlotCountTowardTheFixupLimit)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    // 2^20 binds of slot 0 reach the limit; each uses a skip of 2^64 - 8.
+    const Opcodes skip_back{0xf8, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x01};
+    image.bind = bind_prefix + Opcodes{bind_times_skipping, 0x80, 0x80, 0x40} + skip_back;
+    auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), 1);
+    EXPECT_EQ(fixups->binds[0].location, data_offset);
+    EXPECT_EQ(fixups->imports.size(), 1);
+
+    image.weak_bind = weak_prefix + Opcodes{bind_do, done};
+    fixups = inspect_fixups(image.build());
+    ASSERT_FALSE(fixups);
+    EXPECT_EQ(fixups.error().code, ErrorCode::unsupported_fixups) << fixups.error().message;
+    EXPECT_NE(fixups.error().message.find("fixup count exceeds limit"), std::string::npos)
+        << fixups.error().message;
 }
 
 std::size_t command_offset(const std::vector<std::byte>& bytes, std::uint32_t id)
@@ -609,6 +1090,72 @@ TEST(MachODyldInfo, RejectsMalformedAndUnsupportedOpcodeStreams)
                   {
                       image.bind = bind_prefix +
                                    Opcodes{bind_do, bind_segment | data_segment_index, 4, bind_do};
+                  }},
+        Rejection{"repeated bind of another symbol", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix +
+                                   Opcodes{bind_do, bind_segment | data_segment_index, 0} +
+                                   symbol(0, "_second") + Opcodes{bind_do};
+                  }},
+        Rejection{"repeated bind from another library", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix + Opcodes{bind_do, bind_segment | data_segment_index,
+                                                         0, bind_special, bind_do};
+                  }},
+        Rejection{"repeated bind with another addend", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix + Opcodes{bind_do, bind_segment | data_segment_index,
+                                                         0,       bind_addend,
+                                                         1,       bind_do};
+                  }},
+        Rejection{"repeated bind as a weak import", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix +
+                                   Opcodes{bind_do, bind_segment | data_segment_index, 0} +
+                                   symbol(1, "_first") + Opcodes{bind_do};
+                  }},
+        Rejection{"repeated weak bind of another symbol", malformed, "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.weak_bind = weak_prefix +
+                                        Opcodes{bind_do, bind_segment | data_segment_index, 0} +
+                                        symbol(0, "_second") + Opcodes{bind_do};
+                  }},
+        Rejection{"weak bind over a bind with another addend", malformed,
+                  "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix + Opcodes{bind_do};
+                      image.weak_bind = weak_prefix + Opcodes{bind_addend, 1, bind_do};
+                  }},
+        Rejection{"weak bind partially overlapping its ordinary bind", malformed,
+                  "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix + Opcodes{bind_do};
+                      image.weak_bind = weak_prefix + Opcodes{bind_add, 4, bind_do};
+                  }},
+        Rejection{"weak bind over two different ordinary binds", malformed,
+                  "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.bind = bind_prefix + Opcodes{bind_do, bind_segment | data_segment_index,
+                                                         0, bind_special, bind_do};
+                      image.weak_bind = weak_prefix + Opcodes{bind_do};
+                  }},
+        Rejection{"regular and lazy bind of one lazy pointer", malformed,
+                  "duplicate or overlapping",
+                  [](LegacyImage& image)
+                  {
+                      image.data_section = lazy_pointers(0, 1);
+                      image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 0,
+                                           bind_ordinal | 1} +
+                                   symbol(0, "_lazy") + Opcodes{bind_do};
+                      image.lazy_bind = lazy_binds({0});
                   }},
         Rejection{"bind partially overlapping a rebase", malformed, "partially overlaps a rebase",
                   [](LegacyImage& image)
@@ -911,6 +1458,107 @@ TEST_F(MachODyldInfoGraph, ReportsAMissingStrongImportFromEitherBindTable)
         ASSERT_FALSE(bound);
         EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol) << bound.error().message;
     }
+}
+
+class MachORepeatedBindGraph : public MachODyldInfoGraph
+{
+  protected:
+    static constexpr std::uint32_t weak_defines = 0x8000; // MH_WEAK_DEFINES
+    static constexpr std::size_t first_flags = 20;        // in provider().exports
+    static constexpr std::uint8_t weak_definition = 4;
+
+    // Slot 12 is bound twice to _first from the last dependency and twice more by weak lookup.
+    static LegacyImage consumer(std::vector<std::string> dependencies)
+    {
+        LegacyImage image;
+        const auto ordinal = static_cast<std::uint8_t>(bind_ordinal | dependencies.size());
+        image.dependencies = std::move(dependencies);
+        image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 96, ordinal} +
+                     symbol(0, "_first") + bind_twice + Opcodes{done};
+        image.weak_bind = symbol(0, "_first") +
+                          Opcodes{bind_type | 1, bind_segment | data_segment_index, 96} +
+                          bind_twice + Opcodes{done};
+        return image;
+    }
+
+    // Defines _first weakly at 0x1048 where provider() has it at 0x1040.
+    static LegacyImage early()
+    {
+        auto image = provider();
+        image.flags = weak_defines;
+        image.exports[first_flags] = weak_definition;
+        image.exports[first_flags + 1] = 0xc8;
+        return image;
+    }
+
+    auto bind()
+    {
+        write("consumer", consumer({"@loader_path/early", "@loader_path/provider"}));
+        return logic_compat::macho::bind_graph(root_ / "consumer", root_);
+    }
+
+    static std::uintptr_t base(const logic_compat::macho::BoundGraph& graph, std::size_t index)
+    {
+        return reinterpret_cast<std::uintptr_t>(graph.mappings()[index].host_base());
+    }
+};
+
+TEST_F(MachORepeatedBindGraph, TheWeakBindSelectsTheFirstWeakDefinitionNotTheOrdinaryProvider)
+{
+    write("early", early());
+    auto ordinary = provider();
+    ordinary.flags = weak_defines;
+    ordinary.exports[first_flags] = weak_definition;
+    write("provider", ordinary);
+    auto bound = bind();
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 3);
+    EXPECT_EQ(slot(bound->mappings()[0], 12), base(*bound, 1) + 0x1048);
+
+    // A later definition that is not weak wins.
+    ordinary.exports[first_flags] = 0;
+    write("provider", ordinary);
+    bound = bind();
+    ASSERT_TRUE(bound) << bound.error().message;
+    EXPECT_EQ(slot(bound->mappings()[0], 12), base(*bound, 2) + 0x1040);
+
+    // An image without MH_WEAK_DEFINES is not searched.
+    ordinary.exports[first_flags] = weak_definition;
+    write("provider", ordinary);
+    auto unmarked = early();
+    unmarked.flags = 0;
+    write("early", unmarked);
+    bound = bind();
+    ASSERT_TRUE(bound) << bound.error().message;
+    EXPECT_EQ(slot(bound->mappings()[0], 12), base(*bound, 2) + 0x1040);
+}
+
+TEST_F(MachORepeatedBindGraph, TheReplacedOrdinaryImportMustStillResolve)
+{
+    write("early", early());
+    auto ordinary = provider();
+    ordinary.flags = weak_defines;
+    *std::next(std::ranges::find(ordinary.exports, '_')) = 'x';
+    write("provider", ordinary);
+    const auto bound = bind();
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol) << bound.error().message;
+    EXPECT_NE(bound.error().message.find("missing strong import _first"), std::string::npos)
+        << bound.error().message;
+}
+
+// dyld would keep the ordinary bind here; this loader does not retain it.
+TEST_F(MachORepeatedBindGraph, AWeakBindWithoutAnyWeakDefiningImageIsRejected)
+{
+    auto unmarked = early();
+    unmarked.flags = 0;
+    write("early", unmarked);
+    write("provider", provider());
+    const auto bound = bind();
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol) << bound.error().message;
+    EXPECT_NE(bound.error().message.find("missing coalesced definition _first"), std::string::npos)
+        << bound.error().message;
 }
 
 } // namespace
