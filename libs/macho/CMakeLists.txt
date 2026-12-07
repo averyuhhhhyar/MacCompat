@@ -45,6 +45,7 @@ if(BUILD_TESTING)
 
     add_executable(macho-inspector-unit-tests
         tests/intel_tlv_storage_test.cpp
+        tests/macho_exports_fuzz.cpp
         tests/macho_compact_unwind_test.cpp tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp
         tests/macho_inspector_test.cpp tests/macho_lazy_traps_test.cpp tests/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests PRIVATE

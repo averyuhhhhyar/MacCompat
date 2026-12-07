@@ -67,6 +67,9 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/libSystem.tbd"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/Client" "$scratch/main.o" "$provider" "$scratch/libSystem.tbd"
+    "$inspect" --symbols --fixups --exports "$scratch/Client" >"$scratch/client-report"
+    grep -Fq ' ordinal 1 _ab addend 0' "$scratch/client-report" || fail 'missing _ab bind'
+    grep -Eq '^  _main 0x[[:xdigit:]]+$' "$scratch/client-report" || fail 'missing _main export'
     expect 'interior terminal'
     "$python" "$here/ld64_trie.py" rewrite "$provider" _export_prefix_spare
     expect 'empty edge'

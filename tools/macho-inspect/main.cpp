@@ -1,20 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/logging.hpp>
-#include <logic_compat/macho/exports.hpp>
-#include <logic_compat/macho/fixups.hpp>
-#include <logic_compat/macho/inspector.hpp>
+#include <logic_compat/macho/inspection_snapshot.hpp>
 #include <logic_compat/platform.hpp>
 
 #include <cstdlib>
-#include <fstream>
 #include <iomanip>
 #include <iostream>
-#include <iterator>
-#include <optional>
-#include <span>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace
 {
@@ -25,29 +18,10 @@ void print_usage()
               << "Inspect a little-endian Intel x86_64 Mach-O binary without executing it.\n";
 }
 
-std::optional<std::vector<std::byte>> read_file(const std::string& path)
-{
-    std::ifstream input(path, std::ios::binary);
-    const std::vector<char> contents{std::istreambuf_iterator<char>(input),
-                                     std::istreambuf_iterator<char>()};
-    if (!input)
-    {
-        logic_compat::log_error("{}: cannot read file", path);
-        return std::nullopt;
-    }
-    const auto bytes = std::as_bytes(std::span{contents});
-    return std::vector<std::byte>{bytes.begin(), bytes.end()};
-}
-
 // Locations and rebase targets are printed relative to the image base.
-bool print_fixups(const std::string& path)
+bool print_fixups(std::string_view path, const logic_compat::macho::InspectionSnapshot& snapshot)
 {
-    const auto bytes = read_file(path);
-    if (!bytes)
-    {
-        return false;
-    }
-    const auto fixups = logic_compat::macho::inspect_fixups(*bytes);
+    const auto fixups = snapshot.fixups();
     if (!fixups)
     {
         logic_compat::log_error("{} at offset {}: {}", path, fixups.error().offset,
@@ -103,15 +77,10 @@ std::string escaped(std::string_view text)
 }
 
 // Values are image offsets, except absolute values.
-bool print_exports(const std::string& path)
+bool print_exports(std::string_view path, const logic_compat::macho::InspectionSnapshot& snapshot)
 {
     using logic_compat::macho::ExportKind;
-    const auto bytes = read_file(path);
-    if (!bytes)
-    {
-        return false;
-    }
-    const auto exports = logic_compat::macho::list_exports(*bytes);
+    const auto exports = snapshot.exports();
     if (!exports)
     {
         logic_compat::log_error("{} at offset {}: {}", path, exports.error().offset,
@@ -334,18 +303,17 @@ int main(int argc, char** argv)
         return EXIT_FAILURE;
     }
 
-    const auto inspection =
-        logic_compat::macho::inspect_file(file_path, {.collect_symbols = include_symbols});
-    if (!inspection)
+    const auto snapshot = logic_compat::macho::InspectionSnapshot::read(
+        file_path, {.collect_symbols = include_symbols});
+    if (!snapshot)
     {
-        logic_compat::log_error("{} at offset {}: {}", file_path, inspection.error().offset,
-                                inspection.error().message);
+        logic_compat::log_error("{} at offset {}: {}", file_path, snapshot.error().offset,
+                                snapshot.error().message);
         return EXIT_FAILURE;
     }
 
-    print_inspection(*inspection);
-    const std::string path(file_path);
-    const auto fixups_printed = !include_fixups || print_fixups(path);
-    const auto exports_printed = !include_exports || print_exports(path);
+    print_inspection(snapshot->header());
+    const auto fixups_printed = !include_fixups || print_fixups(file_path, *snapshot);
+    const auto exports_printed = !include_exports || print_exports(file_path, *snapshot);
     return fixups_printed && exports_printed ? EXIT_SUCCESS : EXIT_FAILURE;
 }

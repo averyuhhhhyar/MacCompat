@@ -5,6 +5,7 @@
 #include <string>
 
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 TEST(MachOInspectorCli, PrintsUsage)
@@ -90,4 +91,20 @@ TEST(MachOInspectorCli, ReportsInputErrorsOnStderr)
             std::_Exit(127);
         },
         ::testing::ExitedWithCode(EXIT_FAILURE), "at offset 0: cannot open file");
+}
+
+TEST(MachOInspectorCli, RejectsFifoWithoutOpeningItForReports)
+{
+    const auto path = std::filesystem::temp_directory_path() /
+                      ("logic-compat-cli-fifo-" + std::to_string(getpid()));
+    ASSERT_EQ(mkfifo(path.c_str(), 0600), 0);
+    EXPECT_EXIT(
+        {
+            alarm(5);
+            execl("./macho-inspect", "macho-inspect", "--fixups", "--exports", path.c_str(),
+                  static_cast<char*>(nullptr));
+            std::_Exit(127);
+        },
+        ::testing::ExitedWithCode(EXIT_FAILURE), "Mach-O source is not a regular file");
+    std::filesystem::remove(path);
 }
