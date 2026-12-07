@@ -15,6 +15,9 @@ extern "C" [[nodiscard]] auto logic_compat_darwin_write(i32 descriptor, const vo
 namespace logic_compat::darwin
 {
 
+// Translate a failed host call to Darwin errno and restore the caller's host errno.
+void finish_io_call(i32 saved_errno, bool failed) noexcept;
+
 [[nodiscard]] auto read_descriptor(i32 descriptor, void* buffer, usize length) noexcept -> i64;
 
 // Closes a host descriptor once. On failure returns -1 and sets Darwin errno.

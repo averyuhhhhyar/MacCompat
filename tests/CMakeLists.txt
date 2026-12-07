@@ -106,6 +106,9 @@ target_link_libraries(unwind-install-fixture-test PRIVATE logic_warnings logic_o
 add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
     "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_executable(darwin-vm-fixture-test fixtures/darwin-vm/observer.cpp)
+target_link_libraries(darwin-vm-fixture-test PRIVATE logic_warnings logic_options MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.mmap darwin-vm/run.sh "$<TARGET_FILE:darwin-vm-fixture-test>")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
 add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)
 add_executable(syslog-capture ../tools/macho-run/main.cpp fixtures/syslog/capture.c)
