@@ -16,6 +16,8 @@
 #include <type_traits>
 
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -31,6 +33,8 @@ constexpr i32 darwin_efault = 14;
 constexpr i32 darwin_erange = 34;
 constexpr i32 darwin_enametoolong = 63;
 constexpr i32 darwin_enoattr = 93;
+constexpr i32 darwin_o_shlock = 0x10;
+constexpr i32 darwin_o_exlock = 0x20;
 constexpr i32 darwin_o_creat = 0x200;
 constexpr i32 darwin_o_symlink = 0x200000;
 constexpr i32 darwin_o_cloexec = 0x1000000;
@@ -91,6 +95,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return 23;
     case EMFILE:
         return 24;
+    case ETXTBSY:
+        return 26;
     case EFBIG:
         return 27;
     case ENOSPC:
@@ -115,6 +121,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return darwin_enametoolong;
     case EDQUOT:
         return 69;
+    case ENOLCK:
+        return 77;
     case EOVERFLOW:
         return 84;
     case ENODATA:
@@ -153,6 +161,178 @@ template <typename... Arguments> auto io_syscall(i64 number, Arguments... argume
     const auto result = ::syscall(number, arguments...);
     logic_compat::darwin::finish_io_call(saved_errno, result == -1);
     return result;
+}
+
+void close_preserving_errno(int fd) noexcept
+{
+    const int error = errno;
+    ::syscall(SYS_close, fd);
+    errno = error;
+}
+
+bool verify_mapped_owner(int fd) noexcept
+{
+    const int flags = ::fcntl(fd, F_GETFL);
+    if (flags < 0)
+    {
+        return false;
+    }
+    // Only an off-to-on transition checks ownership in the mount's ID mapping.
+    if ((flags & O_NOATIME) && ::fcntl(fd, F_SETFL, flags & ~O_NOATIME) < 0)
+    {
+        return false;
+    }
+    return ::fcntl(fd, F_SETFL, flags | O_NOATIME) == 0 && ::fcntl(fd, F_SETFL, flags) == 0;
+}
+
+int open_regular_reference(int fd, int flags) noexcept
+{
+    struct stat original{};
+    if (::fstat(fd, &original) < 0)
+    {
+        return -1;
+    }
+    if (!S_ISREG(original.st_mode))
+    {
+        errno = S_ISLNK(original.st_mode) ? ELOOP : EOPNOTSUPP;
+        return -1;
+    }
+    const bool check_owner = flags & O_CREAT;
+    if (check_owner)
+    {
+        // A procfd reopen cannot authorize O_CREAT in the original sticky directory.
+        // Linux's protected_regular check always permits the inode's filesystem owner.
+        const auto fsuid = ::syscall(SYS_setfsuid, static_cast<uid_t>(-1));
+        if (fsuid < 0 || original.st_uid != static_cast<uid_t>(fsuid))
+        {
+            errno = EACCES;
+            return -1;
+        }
+    }
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
+    const int reopened_flags = flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_TRUNC);
+    // A writable open can copy up an OverlayFS file. Check mapped ownership
+    // during may_open, before the filesystem's writable open handler runs.
+    const bool guard_open = check_owner && (flags & O_ACCMODE) != O_RDONLY;
+    const int open_mode = guard_open ? reopened_flags | O_NOATIME : reopened_flags;
+    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, open_mode, 0));
+    if (opened < 0)
+    {
+        return -1;
+    }
+    struct stat status{};
+    if (::fstat(opened, &status) == 0)
+    {
+        if (status.st_dev != original.st_dev || status.st_ino != original.st_ino)
+        {
+            errno = EOPNOTSUPP;
+        }
+        else if (check_owner && status.st_uid != original.st_uid)
+        {
+            errno = EACCES;
+        }
+        else if (!check_owner)
+        {
+            return opened;
+        }
+        else if (guard_open ? ::fcntl(opened, F_SETFL, reopened_flags) == 0
+                            : verify_mapped_owner(opened))
+        {
+            return opened;
+        }
+    }
+    close_preserving_errno(opened);
+    return -1;
+}
+
+int open_lock_target(const char* path, int flags, u32 mode, bool& truncate) noexcept
+{
+    const int pin_flags = O_PATH | O_CLOEXEC | (flags & (O_NOFOLLOW | O_DIRECTORY));
+    constexpr int max_attempts = 8;
+    for (int attempt = 0; attempt < max_attempts; ++attempt)
+    {
+        if (flags & O_CREAT)
+        {
+            const int created = static_cast<int>(
+                ::syscall(SYS_openat, AT_FDCWD, path, (flags & ~O_TRUNC) | O_EXCL, mode));
+            if (created >= 0)
+            {
+                truncate = false;
+                return created;
+            }
+            if (errno != EEXIST || (flags & O_EXCL))
+            {
+                return -1;
+            }
+        }
+        // O_PATH doesn't invoke a device's open method or wait on a FIFO or lease.
+        const int pin = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, pin_flags, 0));
+        if (pin >= 0)
+        {
+            const int result = open_regular_reference(pin, flags);
+            close_preserving_errno(pin);
+            return result;
+        }
+        if (!(flags & O_CREAT) || errno != ENOENT)
+        {
+            return -1;
+        }
+        // Retry a vanished entry, but not a dangling final symlink.
+        struct stat entry{};
+        if (::fstatat(AT_FDCWD, path, &entry, AT_SYMLINK_NOFOLLOW) < 0)
+        {
+            if (errno != ENOENT)
+            {
+                return -1;
+            }
+        }
+        else if (S_ISLNK(entry.st_mode))
+        {
+            errno = ENOENT;
+            return -1;
+        }
+    }
+    errno = EAGAIN;
+    return -1;
+}
+
+int open_with_lock(const char* path, int flags, u32 mode, int lock_bits) noexcept
+{
+    bool truncate = flags & O_TRUNC;
+    const int fd = open_lock_target(path, flags, mode, truncate);
+    if (fd < 0)
+    {
+        return -1;
+    }
+    // XNU authorizes truncation separately from the returned fd's access mode.
+    int writer = fd;
+    if (truncate && (flags & O_ACCMODE) == O_RDONLY)
+    {
+        writer = open_regular_reference(fd, O_WRONLY | O_CLOEXEC | (flags & O_NONBLOCK));
+        if (writer < 0)
+        {
+            close_preserving_errno(fd);
+            return -1;
+        }
+    }
+    int operation = (lock_bits & darwin_o_exlock) ? LOCK_EX : LOCK_SH;
+    if (flags & O_NONBLOCK)
+    {
+        operation |= LOCK_NB;
+    }
+    const bool failed = ::syscall(SYS_flock, fd, operation) < 0 ||
+                        (truncate && ::syscall(SYS_ftruncate, writer, 0) < 0);
+    if (writer != fd)
+    {
+        close_preserving_errno(writer);
+    }
+    if (failed)
+    {
+        close_preserving_errno(fd);
+        return -1;
+    }
+    return fd;
 }
 
 auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
@@ -239,7 +419,8 @@ auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept 
         return -1;
     }
     i32 translated = flags & access_mask;
-    i32 remaining = flags & ~(access_mask | darwin_o_symlink);
+    const i32 lock = flags & (darwin_o_shlock | darwin_o_exlock);
+    i32 remaining = flags & ~(access_mask | darwin_o_symlink | lock);
     for (const auto [guest, host] : open_flags)
     {
         if ((remaining & guest) != 0)
@@ -263,6 +444,12 @@ auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept 
         va_end(arguments);
     }
     const i32 saved_errno = errno;
+    if (lock)
+    {
+        const int result = open_with_lock(path, translated, mode, lock);
+        finish_io_call(saved_errno, result == -1);
+        return result;
+    }
     auto result =
         ::syscall(SYS_openat, AT_FDCWD, path, symlink ? translated | O_NOFOLLOW : translated, mode);
     if (symlink && result == -1 && errno == ELOOP)

@@ -14,7 +14,7 @@ if(BUILD_TESTING)
     add_test(NAME darwin-file-status.unit COMMAND darwin-file-status-unit-tests)
     set_tests_properties(darwin-file-status.unit PROPERTIES LABELS "fast;unit")
 
-    add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp)
+    add_executable(darwin-io-unit-tests tests/darwin_io_test.cpp tests/open_lock_test.cpp)
     target_link_libraries(darwin-io-unit-tests
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
     add_test(NAME darwin-io.unit COMMAND darwin-io-unit-tests)

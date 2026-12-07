@@ -333,6 +333,7 @@ for fixups in -fixup_chains -no_fixup_chains; do
         test ! -e absent-target
         test "$(stat -c %a -- open-created)" = 640
         test "$(cat open-created)" = ab
+        "$python" "$fixtures/open_lock_peer.py" "$launcher" "$scratch/$name/Open"
     )
     echo "libSystem ($fixups): open verifies Darwin flags, variadic mode and dangling-link descriptors"
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
