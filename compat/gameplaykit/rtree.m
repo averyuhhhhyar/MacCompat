@@ -18,6 +18,7 @@ typedef float Point2 __attribute__((ext_vector_type(2)));
 @end
 
 @interface GKRTree : NSObject
++ (instancetype)treeWithMaxNumberOfChildren:(NSUInteger)capacity;
 - (instancetype)initWithMaxNumberOfChildren:(NSUInteger)capacity;
 - (void)addElement:(id)object
     boundingRectMin:(Point2)low
@@ -30,6 +31,11 @@ typedef float Point2 __attribute__((ext_vector_type(2)));
 @implementation GKRTree
 {
     NSMutableArray<LCSpatialEntry*>* _entries;
+}
+
++ (instancetype)treeWithMaxNumberOfChildren:(NSUInteger)capacity
+{
+    return [[self alloc] initWithMaxNumberOfChildren:capacity];
 }
 
 - (instancetype)init
@@ -53,6 +59,10 @@ typedef float Point2 __attribute__((ext_vector_type(2)));
     boundingRectMax:(Point2)high
       splitStrategy:(NSInteger)strategy
 {
+    if (!object)
+    {
+        return;
+    }
     LCSpatialEntry* entry = [LCSpatialEntry new];
     entry->element = object;
     entry->minimum = low;

@@ -15,6 +15,9 @@ for fixups in -fixup_chains -no_fixup_chains; do
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/libSystem.B.dylib.tbd"
     status=0
     "$1" "$scratch/Client" || status=$?
-    test "$status" = 73
-    echo "GKRTree $fixups: overlap, disjoint bounds, contained removal and ownership passed"
+    if [ "$status" != 73 ]; then
+        echo "GKRTree $fixups: expected 73, got $status" >&2
+        exit 1
+    fi
+    echo "GKRTree $fixups: init, factory, spatial queries, ownership and nil rejection passed"
 done
