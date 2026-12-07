@@ -20,11 +20,12 @@ compile() {
         -fexceptions -fobjc-exceptions -Wall -Wextra -Wpedantic -Werror \
         "$@" -c "$source" -o "$scratch/$(basename "$source").o"
 }
-for source in "$fixtures/main.m" "$fixtures/class.m" "$fixtures/../macho_unwind_cleanup.m"; do
+for source in "$fixtures/main.m" "$fixtures/class.m"; do
     compile "$source"
 done
 # Older Intel LLVM used udata4 call-site offsets; exercise it beside modern ULEB128.
 compile "$fixtures/catch.m" -mllvm -use-leb128-directives=false
+compile "$fixtures/../macho_unwind_cleanup.m" -mllvm -use-leb128-directives=false
 compile "$fixtures/foreign.m" -ffreestanding
 for fixups in fixup_chains no_fixup_chains; do
     "$ld" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "-$fixups" \

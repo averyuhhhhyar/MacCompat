@@ -84,8 +84,8 @@ SingleTypeTable read_table(Bytes bytes, u32 code_size, bool allow_nonnull)
     }
     const auto encoding = bytes[pos++];
     const bool typed_handler = allow_nonnull && displacement != 0;
-    if ((encoding != std::byte{1} && !(typed_handler && encoding == std::byte{3})) ||
-        !uleb(bytes, pos, length) || !byte_range_fits(bytes.size(), pos, length))
+    if ((encoding != std::byte{1} && encoding != std::byte{3}) || !uleb(bytes, pos, length) ||
+        !byte_range_fits(bytes.size(), pos, length))
     {
         return {};
     }
