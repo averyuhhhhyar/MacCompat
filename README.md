@@ -5,7 +5,7 @@ little-endian 64-bit Intel Mach-O files and universal binaries without executing
 `macho-run EXECUTABLE [ARG ...]` loads an Intel macOS executable and runs it on
 host-implemented system libraries: Objective-C, Foundation and AppKit come from the
 vendored GNUstep libraries; GUI applications need an X11 display. It runs
-compiled AppKit fixtures, an Intel build of GNUstep Calculator,
+compiled AppKit fixtures, a [source-built Intel GNUstep Calculator](tests/fixtures/gnustep-calculator/),
 and the unmodified KeepingYouAwake login helper; see the
 [defect ledger](DEFECTS.md). Logic Pro has not been started. The project is licensed under GPL-3.0-or-later;
 vendored components retain their upstream licenses.
