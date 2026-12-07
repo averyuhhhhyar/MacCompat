@@ -1,6 +1,9 @@
-add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp image_queries.cpp launch.cpp process_vars.cpp pthread_keys.cpp)
+add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp image_queries.cpp launch.cpp
+    process_vars.cpp pthread_keys.cpp timezone.cpp timezone_rules.c)
 add_library(MacCompat::runtime ALIAS logic_runtime)
 target_include_directories(logic_runtime PUBLIC include)
+target_include_directories(logic_runtime SYSTEM PRIVATE
+    "$<$<COMPILE_LANGUAGE:C>:${PROJECT_SOURCE_DIR}/third_party/gnustep-base/Source>")
 target_link_libraries(logic_runtime
     PUBLIC MacCompat::macho
     PRIVATE logic_warnings logic_options MacCompat::apple_archive MacCompat::application_services

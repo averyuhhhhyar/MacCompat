@@ -115,6 +115,11 @@ target_link_libraries(process-vars-fixture-test PRIVATE logic_warnings logic_opt
     MacCompat::runtime GTest::gtest_main)
 add_runtime_fixture(libsystem.process-vars process-vars/run.sh "$<TARGET_FILE:process-vars-fixture-test>")
 
+add_executable(timezone-fixture-test fixtures/timezone/fixture_test.cpp)
+target_link_libraries(timezone-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main Threads::Threads)
+add_runtime_fixture(libsystem.timezone timezone/run.sh "$<TARGET_FILE:timezone-fixture-test>")
+
 add_executable(image-queries-fixture-test fixtures/image-queries/fixture_test.cpp)
 target_link_libraries(image-queries-fixture-test PRIVATE logic_warnings logic_options
     MacCompat::runtime GTest::gtest_main)
