@@ -156,8 +156,18 @@ The [shutdown guest](../pthread-key/shutdown.c) returns from `main` with a key
 destructor waiting for a process exit handler. That handler and a second one
 registered by the worker both run before the launcher returns.
 
+The next libc++abi import, `_pthread_mach_thread_np`, maps an Intel pthread
+handle to a 32-bit thread name. The guard uses that name to distinguish a
+recursive initializer from a contending thread. The [identity guest](../pthread-key/identity.c)
+checks the self pointer, writable cleanup-stack slot and both directions of
+lookup for three live threads. Names stay valid through a thread's exit destructors and
+stop resolving once the host thread is exiting or the launch ends. As in [Darling's pthread
+lookup](https://github.com/darlinghq/darling-libpthread/blob/a19a89daeb2dcc26bf98287830bbae15cf5d1277/src/pthread.c#L954-L979),
+looking up a name does not acquire a reference. MacCompat supports identity
+and reverse lookup; the names cannot send Mach messages or control a thread.
+
 Both unchanged Swift guests now exit 1 during binding at
-`libc++abi.dylib: missing strong import _pthread_mach_thread_np from host image /usr/lib/libSystem.B.dylib`.
+`libc++abi.dylib: missing strong import _snprintf from host image /usr/lib/libSystem.B.dylib`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout

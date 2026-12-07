@@ -423,6 +423,13 @@ struct Tables
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
+        if (GuestThreadKeys::identity_available())
+        {
+            system.push_back(function("_pthread_self", &GuestThreadKeys::self));
+            system.push_back(function("_pthread_mach_thread_np", &GuestThreadKeys::mach_thread));
+            system.push_back(
+                function("_pthread_from_mach_thread_np", &GuestThreadKeys::from_mach_thread));
+        }
         system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
         system.push_back(function("_pthread_key_create", &GuestThreadKeys::create));
         system.push_back(function("_pthread_key_delete", &GuestThreadKeys::remove));
