@@ -127,7 +127,13 @@ cat >"$fake/headers" <<'TEXT'
          name @rpath/first/libTwin.dylib (offset 24)
           cmd LC_LOAD_WEAK_DYLIB
       cmdsize 56
-         name @rpath/second/libTwin.A.dylib (offset 24)
+         name @rpath/second/libTwin_debug.dylib (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 64
+         name /Library/Frameworks/Foo.framework/Foo (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 80
+         name /Library/Frameworks/Foo.Bar.framework/Versions/A/Foo.Bar (offset 24)
 Section
   sectname __la_symbol_ptr
    segname __DATA
@@ -179,9 +185,12 @@ B __DATA __data 0x00001000 pointer 0 libTwin _f
 B __DATA __data 0x00001000 pointer 0 libTwin _f
 ROWS
 repeated 'repeated bind' 'bind 0x1000 ordinal 3 _f addend 0'
-sed 's/libTwin/libB/' "$fake/rows" >"$fake/moved"
-mv "$fake/moved" "$fake/rows"
-repeated MATCH 'bind 0x1000 ordinal 2 _f addend 0'
+# libB.1.dylib, Foo and Foo.Bar each have a name of their own.
+for provider in libB:2 Foo:5 Foo.Bar:6; do
+    sed "s/ [^ ]* _f\$/ ${provider%:*} _f/" "$fake/rows" >"$fake/moved"
+    mv "$fake/moved" "$fake/rows"
+    repeated MATCH "bind 0x1000 ordinal ${provider#*:} _f addend 0"
+done
 cat >"$fake/rows" <<'ROWS'
 B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
 L __DATA __la_symbol_ptr 0x00002000 libA _f

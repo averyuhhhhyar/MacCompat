@@ -14,8 +14,8 @@ LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
 weak bind), a repeated identical entry and a weak bind over a bind of the same
 symbol and addend leave the later entry; any other repeat is reported. Entries
 are identical only if they also name the same library and agree on being a lazy
-bind of a lazy symbol pointer. LLVM prints a library's leaf name without version
-or extension, so a repeat is also reported when that name fits several dependencies.
+bind of a lazy symbol pointer. LLVM prints a short library name that several
+dependencies can share, so a repeat is also reported unless exactly one has it.
 """
 import os
 import re
@@ -34,13 +34,53 @@ def record_bind(binds, location, binding, path):
 
 
 SPECIAL_PROVIDERS = {"this-image", "main-executable", "flat-namespace", "weak"}
+IMAGE_SUFFIXES = ("_debug", "_profile")
+
+
+def llvm_library_name(name):
+    """The name llvm-objdump prints for a dependency: LLVM 21.1.8's
+    MachOObjectFile::guessLibraryShortName, or the whole name if that finds none."""
+
+    def before(character, end):
+        return name.rfind(character, 0, end)
+
+    def without_version(library):
+        return library[:-2] if len(library) >= 3 and library[-2] == "." else library
+
+    a = name.rfind("/")
+    if a > 0:
+        leaf = name[a + 1 :]
+        underscore = leaf.rfind("_")
+        if underscore != -1 and len(leaf) >= 2 and leaf[underscore:] in IMAGE_SUFFIXES:
+            leaf = leaf[:underscore]
+
+        def framework(slash):
+            start = slash + 1
+            return name[start : start + len(leaf) + 11] == leaf + ".framework/"
+
+        b = before("/", a)
+        if framework(b):
+            return leaf
+        c = before("/", b) if b != -1 else -1
+        if c > 0 and name[c + 1 :].startswith("Versions/") and framework(before("/", c)):
+            return leaf
+    a = name.rfind(".")
+    if a <= 0 or name[a:] not in (".dylib", ".qtx"):
+        return name
+    if name[a:] == ".qtx":
+        return without_version(name[before("/", a) + 1 : a]) or name
+    if a >= 3 and name[a - 2] == ".":
+        a -= 2
+    b = before("/", a) + 1
+    library = name[b:a]
+    underscore = name.rfind("_")
+    if underscore not in (-1, b) and name[underscore:a] in IMAGE_SUFFIXES:
+        library = name[b:underscore]
+    return without_version(library) or name
 
 
 def names_one_provider(provider, dependencies):
-    matches = sum(
-        leaf == provider or leaf.startswith(provider + ".")
-        for leaf in (dependency.rsplit("/", 1)[-1] for dependency in dependencies)
-    )
+    matches = sum(llvm_library_name(dependency) == provider for dependency in dependencies)
     return matches == (0 if provider in SPECIAL_PROVIDERS else 1)
 
 
