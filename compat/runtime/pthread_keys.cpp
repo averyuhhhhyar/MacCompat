@@ -7,13 +7,13 @@
 #include <cerrno>
 #include <cstdlib>
 #include <ctime>
+#include <fcntl.h>
 #include <limits>
 #include <linux/futex.h>
 #include <mutex>
 #include <new>
 #include <poll.h>
 #include <signal.h>
-#include <sys/pidfd.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 #include <utility>
@@ -212,7 +212,16 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
     // The fork caller becomes the child leader, retaining its descriptor and TLS.
     // The group leader's TID cannot be recycled within this process.
     const pid_t leader = ::getpid();
-    if (matches_nptl_owner(leader, registered_name).value())
+    const auto leader_match = matches_nptl_owner(leader, registered_name);
+    if (!leader_match)
+    {
+        if (check == LivenessCheck::reclaim)
+        {
+            return false;
+        }
+        std::abort();
+    }
+    if (*leader_match)
     {
         return false;
     }
@@ -225,8 +234,12 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
     // suffices to defer reclamation, but not to return the handle to a guest.
     const auto definitely_gone = [&]
     {
-        return !local_thread(leader, owner_tid) ||
-               !matches_nptl_owner(owner_tid, registered_name).value_or(true);
+        if (!local_thread(leader, owner_tid))
+        {
+            return true;
+        }
+        const auto match = matches_nptl_owner(owner_tid, registered_name);
+        return match.has_value() && !*match;
     };
     if (check == LivenessCheck::reclaim)
     {
@@ -235,7 +248,11 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
 
     // Bind the membership, robust registration and TLS comparisons to one task, not
     // several incarnations of a numeric TID. The pin lasts only for this lookup.
-    const int fd = static_cast<int>(::syscall(SYS_pidfd_open, owner_tid, PIDFD_THREAD));
+#ifdef SYS_pidfd_open
+    // Linux 6.9 UAPI: PIDFD_THREAD is O_EXCL, including on hosts whose libc
+    // headers predate the flag. An older kernel rejects it and takes the fallback.
+    constexpr unsigned pidfd_thread = O_EXCL;
+    const int fd = static_cast<int>(::syscall(SYS_pidfd_open, owner_tid, pidfd_thread));
     if (fd >= 0)
     {
         const bool member = local_thread(leader, owner_tid);
@@ -257,6 +274,7 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
     {
         return true;
     }
+#endif
 
     // Without an FD, Linux's encoded per-thread scheduler clock selects only members
     // of this thread group. The disarmed timer pins the selected struct pid.
