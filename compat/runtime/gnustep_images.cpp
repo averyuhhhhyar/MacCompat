@@ -456,6 +456,10 @@ struct Tables
         system.push_back(function("_fwrite", &darwin::write_stream));
         system.push_back(function("_fputc", &darwin::put_character));
         system.push_back(function("_fputs", &darwin::put_string));
+        system.push_back(function("_putchar", &darwin::put_stdout_character));
+        system.push_back(function("_puts", &darwin::put_line));
+        system.push_back(function("_printf", &darwin::print_stdout));
+        system.push_back(function("_vprintf", &darwin::vprint_stdout));
         system.push_back(function("_fprintf", &darwin::print_stream));
         system.push_back(function("_snprintf", &darwin::print_string));
         system.push_back(function("_vasprintf", &darwin::vprint_allocated_string));
