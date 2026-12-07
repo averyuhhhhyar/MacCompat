@@ -71,7 +71,9 @@ four GNUstep revisions in the table are the commits referenced by the upstream r
 retained) constructs exact degree-quadrant matrices. This avoids introducing
 spurious cross-axis terms when the transform includes unequal scales. Other
 degree angles, radians overrides and runtime replacements retain the upstream
-radians path.
+radians path. On the x86_64 ELF Clang build, the built-in radians method is
+identified by its private code section; without that identity the provider
+keeps normal dispatch.
 
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
