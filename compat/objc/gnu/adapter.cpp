@@ -599,6 +599,7 @@ auto libobjc_symbols() -> std::span<const macho::HostSymbol>
             function("_objc_retain", &::objc_retain),
             function("_objc_release", &::objc_release),
             function("_objc_autorelease", &::objc_autorelease),
+            function("__objc_rootAutorelease", &::objc_root_autorelease_np),
             function("_objc_autoreleaseReturnValue", &::objc_autoreleaseReturnValue),
             function("_objc_retainAutoreleasedReturnValue", &::objc_retainAutoreleasedReturnValue),
             function("_objc_retainAutoreleaseReturnValue", &::objc_retainAutoreleaseReturnValue),

@@ -98,6 +98,11 @@ The TSan build also instruments libobjc2's `arc.mm` so it can see the
 atomic retain/release ordering when those invocations cross threads.
 This does not change the normal runtime or add suppressions.
 
+`libobjc2/arc.mm` and `objc/objc-arc.h` (MIT per `libobjc2/COPYING`, no
+separate file notices) expose a local root autorelease operation. It shares
+the native ARC pool insertion code, or calls the legacy pool's `+addObject:`
+when selected by libobjc2. Neither path resends `-autorelease` to the object.
+
 Licence notes from a scan of the imported files: in `gnustep-base/Source` and `Headers`, 516 of
 554 C and Objective-C files carry the LGPL notice, none is GPL-only, and the remaining 38 are
 small tables, compatibility shims or files with permissive (MIT, BSD or ISC style) notices.
