@@ -98,3 +98,69 @@ fi
 for image in "$images"/*; do
     "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" "$objdump" "$image"
 done
+
+# The comparison itself must not hide a repeated slot that the decoder has to reject.
+# Canned tables stand in for LLVM, and a canned listing for a decoder that accepted them.
+fake=$scratch/fake
+mkdir "$fake"
+cat >"$fake/llvm-objdump" <<'SH'
+#!/bin/sh
+case " $* " in
+*" --private-headers "*) cat "$(dirname "$0")/headers" ;;
+*) cat "$(dirname "$0")/tables" ;;
+esac
+SH
+printf '#!/bin/sh\n' >"$fake/llvm-nm"
+printf '#!/bin/sh\ncat "$(dirname "$0")/decoded"\n' >"$fake/inspect"
+chmod +x "$fake/llvm-objdump" "$fake/llvm-nm" "$fake/inspect"
+cat >"$fake/headers" <<'TEXT'
+  segname __TEXT
+   vmaddr 0x0000000000000000
+Section
+  sectname __la_symbol_ptr
+   segname __DATA
+      addr 0x0000000000002000
+      size 0x0000000000000008
+      type S_LAZY_SYMBOL_POINTERS
+TEXT
+# repeated EXPECTED DECODED-LINE: compares the B, L and W table rows in $fake/rows.
+repeated() {
+    {
+        echo 'Bind table:'
+        sed -n 's/^B //p' "$fake/rows"
+        echo 'Lazy bind table:'
+        sed -n 's/^L //p' "$fake/rows"
+        echo 'Weak bind table:'
+        sed -n 's/^W //p' "$fake/rows"
+    } >"$fake/tables"
+    echo "  $2" >"$fake/decoded"
+    outcome=MATCH
+    "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$fake/inspect" "$fake/llvm-objdump" \
+        "$fake/image" >"$fake/log" 2>&1 || outcome=$(sed -n 's/.*: \(conflicting binds\) .*/\1/p' "$fake/log")
+    cat "$fake/log"
+    if [ "$outcome" != "$1" ]; then
+        echo "comparison of a repeated slot: expected $1" >&2
+        exit 1
+    fi
+}
+cat >"$fake/rows" <<'ROWS'
+B __DATA __data 0x00001000 pointer 0 libA _f
+B __DATA __data 0x00001000 pointer 0 libA _f
+W __DATA __data 0x00001000 pointer 0 _f
+W __DATA __data 0x00001000 pointer 0 _f
+ROWS
+repeated MATCH 'weak-bind 0x1000 ordinal -3 _f addend 0'
+cat >"$fake/rows" <<'ROWS'
+B __DATA __data 0x00001000 pointer 0 libA _f
+B __DATA __data 0x00001000 pointer 0 libB _f
+ROWS
+repeated 'conflicting binds' 'bind 0x1000 ordinal 2 _f addend 0'
+cat >"$fake/rows" <<'ROWS'
+B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
+L __DATA __la_symbol_ptr 0x00002000 libA _f
+ROWS
+repeated 'conflicting binds' 'bind 0x2000 ordinal 1 _f addend 0'
+# Outside a lazy symbol pointer section a lazy-table entry is an ordinary bind.
+sed 's/0x00002000/0x00001000/' "$fake/rows" >"$fake/moved"
+mv "$fake/moved" "$fake/rows"
+repeated MATCH 'bind 0x1000 ordinal 1 _f addend 0'

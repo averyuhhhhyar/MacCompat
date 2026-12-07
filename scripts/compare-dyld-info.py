@@ -12,7 +12,9 @@ For classic weak binds LLVM reports the slot, symbol and addend, but not the
 weak-import bit. Strong-definition markers have names only and do not write slots.
 LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
 weak bind), a repeated identical entry and a weak bind over a bind of the same
-symbol and addend leave the later entry; any other repeat is reported.
+symbol and addend leave the later entry; any other repeat is reported. Entries
+are identical only if they also name the same library and agree on being a lazy
+bind of a lazy symbol pointer.
 """
 import os
 import re
@@ -30,11 +32,15 @@ def record_bind(binds, location, binding, path):
     binds[location] = binding
 
 
-def record_write(binds, location, binding, path):
-    previous = binds.get(location)
-    replaces = previous and binding[0] == "weak-bind" and previous[:3] == ("bind", *binding[1:])
-    if previous is not None and previous != binding and not replaces:
-        sys.exit(f"{path}: conflicting binds at 0x{location:x}: {previous} and {binding}")
+def record_write(binds, writes, location, binding, provider, lazy, path):
+    write = (binding, provider, lazy)
+    previous = writes.get(location)
+    replaces = (
+        previous and binding[0] == "weak-bind" and previous[0][:3] == ("bind", *binding[1:])
+    )
+    if previous is not None and previous != write and not replaces:
+        sys.exit(f"{path}: conflicting binds at 0x{location:x}: {previous} and {write}")
+    writes[location] = write
     binds[location] = binding
 
 
@@ -76,8 +82,16 @@ def reference(objdump, path):
     tables = run(
         objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
     )
+    lazy_sections = [
+        (int(address, 16) - base, int(size, 16))
+        for address, size in re.findall(
+            r"addr (0x[0-9a-f]+)\n\s+size (0x[0-9a-f]+)\n(?:(?!Section\n).*\n)*?"
+            r"\s+type S_LAZY_SYMBOL_POINTERS\n",
+            headers,
+        )
+    ]
     table = None
-    rebases, binds, markers = set(), {}, []
+    rebases, binds, writes, markers = set(), {}, {}, []
     for line in tables.splitlines():
         if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
             table = line.split()[0].lower()
@@ -95,17 +109,23 @@ def reference(objdump, path):
             # segment section address type addend dylib symbol [(weak_import)]
             weak = fields[-1] == "(weak_import)"
             symbol = fields[-2] if weak else fields[-1]
-            record_write(binds, location, ("bind", symbol, int(fields[4]), weak), path)
+            binding = ("bind", symbol, int(fields[4]), weak)
+            record_write(binds, writes, location, binding, fields[5], False, path)
         elif table == "lazy":
             # segment section address dylib symbol
             symbol = fields[-1]
-            record_write(binds, location, ("bind", symbol, 0, symbol in weak_undefined), path)
+            lazy = any(
+                start <= location and location + 8 <= start + size for start, size in lazy_sections
+            )
+            binding = ("bind", symbol, 0, symbol in weak_undefined)
+            record_write(binds, writes, location, binding, fields[3], lazy, path)
         elif table == "weak":
             # segment section address type addend symbol
             if fields[3] != "pointer":
                 sys.exit(f"{path}: unsupported LLVM weak bind type {fields[3]} at {fields[2]}")
             symbol = line.split(maxsplit=5)[5]
-            record_write(binds, location, ("weak-bind", symbol, int(fields[4])), path)
+            binding = ("weak-bind", symbol, int(fields[4]))
+            record_write(binds, writes, location, binding, None, False, path)
     return rebases, binds, sorted(markers)
 
 
