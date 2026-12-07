@@ -22,25 +22,36 @@ void send_record(int facility, int level, char* body, usize size) noexcept
 {
     if (size > 4096)
     {
+        if ((::setlogmask(0) & LOG_MASK(level)) == 0)
+        {
+            return;
+        }
         const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
         if (fd >= 0)
         {
             sockaddr_un address{.sun_family = AF_UNIX, .sun_path = "/dev/log"};
-            char header[32];
-            const int count =
-                std::snprintf(header, sizeof(header), "<%d>MacCompat: ", facility | level);
-            iovec parts[]{{header, static_cast<usize>(count)}, {body, size}};
+            char header[16];
+            const int count = std::snprintf(header, sizeof(header), "<%d>", facility | level);
+            char separator[] = ": ";
+            char* ident = ::program_invocation_short_name;
+            iovec parts[]{{header, static_cast<usize>(count)},
+                          {ident, std::strlen(ident)},
+                          {separator, sizeof(separator) - 1},
+                          {body, size}};
             msghdr packet{};
-            packet.msg_name = &address;
-            packet.msg_namelen = sizeof(address);
             packet.msg_iov = parts;
-            packet.msg_iovlen = 2;
-            ssize_t sent;
-            do
+            packet.msg_iovlen = std::size(parts);
+            ssize_t sent = -1;
+            int error = 0;
+            // Unconnected sendmsg can report EMSGSIZE before checking the receiver type.
+            if (::connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0)
             {
-                sent = ::sendmsg(fd, &packet, MSG_NOSIGNAL);
-            } while (sent < 0 && errno == EINTR);
-            const int error = errno;
+                do
+                {
+                    sent = ::sendmsg(fd, &packet, MSG_NOSIGNAL);
+                } while (sent < 0 && errno == EINTR);
+                error = errno;
+            }
             ::close(fd);
             if (sent >= 0)
             {
