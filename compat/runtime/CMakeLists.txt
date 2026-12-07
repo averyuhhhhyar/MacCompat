@@ -13,10 +13,12 @@ if(LOGIC_GNUSTEP_GUI)
     target_link_libraries(logic_runtime PRIVATE MacCompat::appkit logic_gnustep_gui)
 endif()
 
+# A disabled lookup leaves an enclosing project's result untouched.
+set(BZip2_FOUND FALSE)
 find_package(BZip2 1.0.8 QUIET MODULE)
 set_property(TARGET logic_runtime PROPERTY LOGIC_HAVE_BZIP2 0)
 # FindBZip2 can retain paths in the cache after a development package is removed.
-if(TARGET BZip2::BZip2 AND EXISTS "${BZIP2_INCLUDE_DIR}/bzlib.h"
+if(BZip2_FOUND AND TARGET BZip2::BZip2 AND EXISTS "${BZIP2_INCLUDE_DIR}/bzlib.h"
         AND (NOT BZIP2_LIBRARY_RELEASE OR EXISTS "${BZIP2_LIBRARY_RELEASE}")
         AND (NOT BZIP2_LIBRARY_DEBUG OR EXISTS "${BZIP2_LIBRARY_DEBUG}"))
     target_link_libraries(logic_runtime PRIVATE BZip2::BZip2)
