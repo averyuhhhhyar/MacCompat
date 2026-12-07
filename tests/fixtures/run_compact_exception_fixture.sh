@@ -16,6 +16,8 @@ for frame in cleanup catch main; do
         -fobjc-exceptions -Wall -Wextra -Wpedantic -Werror \
         -c "$fixtures/macho_unwind_$frame.m" -o "$scratch/$frame.o"
 done
+"$clang" -target x86_64-apple-macos13 -ffreestanding -nostdlibinc -std=c11 -O1 \
+    -Wall -Wextra -Wpedantic -Werror -c "$fixtures/macho_unwind_delete.c" -o "$scratch/delete.o"
 for fixups in fixup_chains no_fixup_chains; do
     "$ld" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "-$fixups" \
         -o "$scratch/ExceptionApp" "$scratch/main.o" "$scratch/cleanup.o" "$scratch/catch.o" \
@@ -24,4 +26,9 @@ for fixups in fixup_chains no_fixup_chains; do
     "$launcher" "$scratch/ExceptionApp" || status=$?
     test "$status" -eq 73 || { echo "$fixups: expected 73, got $status" >&2; exit 1; }
     echo "$fixups: one cleanup, continued after catch, returned 73"
+    "$ld" -arch x86_64 -platform_version macos 13.0 13.0 -e _main "-$fixups" \
+        -o "$scratch/DeleteException" "$scratch/delete.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    status=0
+    "$launcher" "$scratch/DeleteException" || status=$?
+    test "$status" -eq 73 || { echo "$fixups: DeleteException returned $status" >&2; exit 1; }
 done

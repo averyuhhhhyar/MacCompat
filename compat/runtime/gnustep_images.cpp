@@ -27,6 +27,7 @@
 #include <algorithm>
 #include <array>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -51,6 +52,11 @@ namespace
 // Darwin's LP64 NSRect stores x, y, width, and height as consecutive doubles.
 constexpr std::array<f64, 4> ns_zero_rect{};
 static_assert(sizeof(ns_zero_rect) == 32 && alignof(decltype(ns_zero_rect)) == 8);
+
+// The Intel foreign-exception header and cleanup reason match the host unwinder.
+static_assert(sizeof(_Unwind_Exception) == 32 && alignof(_Unwind_Exception) == 16 &&
+              offsetof(_Unwind_Exception, exception_cleanup) == 8 &&
+              _URC_FOREIGN_EXCEPTION_CAUGHT == 1);
 
 using objc::gnu::implementation;
 using objc::gnu::message;
@@ -368,6 +374,7 @@ struct Tables
     {
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
         system.push_back(function("__Unwind_Resume", &_Unwind_Resume));
+        system.push_back(function("__Unwind_DeleteException", &_Unwind_DeleteException));
         // The process and descriptors are the host's; errno is Darwin's.
         system.push_back(function("_getpid", &logic_compat_darwin_getpid));
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));

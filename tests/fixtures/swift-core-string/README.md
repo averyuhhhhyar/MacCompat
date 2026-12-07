@@ -90,9 +90,14 @@ the loader prepares local descriptors before running initializers. The Linux
 storage and [Intel accessor](../../../libs/macho/intel_tlv.S) are project code. The [Intel
 TLS fixture](../intel-tlv/) and its [layout checks](../intel-tlv-negative/) run with
 `ctest --test-dir "$BUILD" -R 'intel-tlv' --output-on-failure`.
-Both original Swift guests now exit 1 before `LC_MAIN` at
-`libc++abi.dylib: missing strong import __Unwind_DeleteException from host image /usr/lib/libSystem.B.dylib`.
-Neither has used the stream, accessed a thread-local variable or returned a string length.
+Both original Swift guests next needed `__Unwind_DeleteException`. For this
+operation the host unwinder matches [Darling's pinned libunwind](https://github.com/darlinghq/darling-libunwind/blob/25178d1991d1cf022daf27ea1e58e38783343036/libunwind/src/UnwindLevel1.c#L468-L479):
+it calls a non-null cleanup function with reason 1 and the original exception
+header. Run `ctest --test-dir "$BUILD" -R '^objc\.compact-exception$' -V`
+to execute the [Intel callback and null-callback cases](../macho_unwind_delete.c).
+Both unchanged Swift guests now exit 1 before `LC_MAIN` at
+`libc++abi.dylib: missing strong import __Unwind_GetIP from host image /usr/lib/libSystem.B.dylib`.
+Neither has used the stream, accessed a thread-local variable, unwound a frame or returned a string length.
 
 ## Runtime layout
 
