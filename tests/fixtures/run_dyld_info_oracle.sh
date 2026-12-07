@@ -169,6 +169,31 @@ print(runpy.run_path(sys.argv[1])["llvm_companion"](sys.argv[2], sys.argv[3]))
 PY
 }
 nm=$(llvm_companion llvm-nm)
+mkdir "$scratch/thin-tools"
+cat > "$scratch/thin-tools/obj2yaml" <<'SH'
+#!/bin/sh
+set -eu
+test "$(od -An -tx1 -N4 "$1" | tr -d ' \n')" = cffaedfe
+exec "$REAL_YAML" "$@"
+SH
+printf '#!/bin/sh\nexec "$REAL_OBJDUMP" "$@"\n' > "$scratch/thin-tools/llvm-objdump"
+chmod +x "$scratch/thin-tools/obj2yaml" "$scratch/thin-tools/llvm-objdump"
+"$python" - "$scratch" <<'PY'
+from pathlib import Path
+from struct import pack, unpack_from
+import sys
+
+root = Path(sys.argv[1])
+intel = (root / "equal").read_bytes()
+arm = pack("<8I", 0xfeedfacf, 0x0100000c, 0, 1, 0, 0, 0, 0)
+offset = (4096 + len(intel) + 4095) & ~4095
+header = pack(">II", 0xcafebabe, 2) + pack(">5I", *unpack_from("<II", intel, 4), 4096, len(intel), 12)
+header += pack(">5I", 0x0100000c, 0, offset, len(arm), 12)
+(root / "two-arch").write_bytes((header.ljust(4096, b"\0") + intel).ljust(offset, b"\0") + arm)
+PY
+REAL_OBJDUMP="$objdump" REAL_YAML="$(llvm_companion obj2yaml)" \
+    "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$inspector" \
+    "$scratch/thin-tools/llvm-objdump" "$scratch/two-arch"
 for image in equal mixed; do
     "$objdump" --macho --lazy-bind "$scratch/$image" | sed -n '/Lazy bind table:/,$p' >"$scratch/$image.rows"
     "$nm" --arch=x86_64 -m -u "$scratch/$image" >"$scratch/$image.nm"
@@ -361,6 +386,22 @@ if PATH="$fake:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyl
     exit 1
 fi
 grep -F "missing $fake/obj2yaml" "$fake/log"
+
+mkdir "$fake/mixed-bin"
+ln -s "$fake/llvm-objdump" "$fake/mixed-bin/llvm-objdump"
+ln -s "$fake/other/obj2yaml" "$fake/mixed-bin/obj2yaml"
+if (objdump="$fake/mixed-bin/llvm-objdump"; llvm_companion obj2yaml) > "$fake/log" 2>&1; then
+    echo 'used a mismatched physical fallback companion' >&2
+    exit 1
+fi
+grep -F 'is not a physical sibling' "$fake/log"
+"$python" - "$fixtures/../../scripts/compare-dyld-info.py" <<'PY'
+import runpy
+import sys
+bind_rows = runpy.run_path(sys.argv[1])["bind_rows"]
+if list(bind_rows("Weak bind table:\n  strong" + " " * 17 + "\n")) != [("strong", "   ", None)]:
+    sys.exit("lost the whitespace-only strong symbol")
+PY
 
 ORACLE_OBJDUMP=$objdump
 ORACLE_YAML=$(llvm_companion obj2yaml)

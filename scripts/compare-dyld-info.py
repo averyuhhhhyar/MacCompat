@@ -23,6 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 
 
 def run(*command):
@@ -156,6 +157,9 @@ def llvm_companion(objdump, companion):
             continue
         tool = os.path.join(directory, name.replace("llvm-objdump", companion, 1))
         if shutil.which(tool):
+            if (directory != target_dir and
+                    os.path.dirname(os.path.realpath(tool)) != os.path.realpath(target_dir)):
+                sys.exit(f"{tool} is not a physical sibling of {executable}")
             return tool
         if tool not in missing:
             missing.append(tool)
@@ -164,8 +168,7 @@ def llvm_companion(objdump, companion):
     sys.exit(f"cannot infer {companion} from {objdump}")
 
 
-def lazy_write_flags(objdump, path):
-    tool = llvm_companion(objdump, "obj2yaml")
+def read_lazy_flags(tool, path):
     flags = []
     with subprocess.Popen([tool, path], stdout=subprocess.PIPE, text=True) as dump:
         intel = False
@@ -202,13 +205,41 @@ def lazy_write_flags(objdump, path):
     return flags
 
 
+def lazy_write_flags(objdump, path, headers):
+    tool = llvm_companion(objdump, "obj2yaml")
+    if not headers.startswith("Fat headers\n"):
+        return read_lazy_flags(tool, path)
+    # Use LLVM's universal header, independently of the inspector's slice selection.
+    records = re.findall(r"^architecture x86_64\n((?:[ \t]+[^\n]*\n)+)", headers, re.M)
+    if len(records) != 1:
+        sys.exit(f"{path}: expected one LLVM x86_64 slice record")
+    extent = re.search(r"^\s*offset (\d+)\n\s*size (\d+)$", records[0], re.M)
+    if not extent:
+        sys.exit(f"{path}: missing LLVM x86_64 slice extent")
+    offset, size = map(int, extent.groups())
+    with open(path, "rb") as image, tempfile.TemporaryDirectory() as scratch:
+        if offset + size > os.fstat(image.fileno()).st_size:
+            sys.exit(f"{path}: x86_64 slice outside input")
+        image.seek(offset)
+        target = os.path.join(scratch, "intel.macho")
+        with open(target, "wb") as thin:
+            while size:
+                block = image.read(min(size, 1024 * 1024))
+                if not block:
+                    sys.exit(f"{path}: truncated x86_64 slice")
+                thin.write(block)
+                size -= len(block)
+        return read_lazy_flags(tool, target)
+
+
 def bind_rows(tables):
     table = None
     for line in tables.splitlines():
         if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
             table = line.split()[0].lower()
-        elif table == "weak" and re.fullmatch(r"\s+strong\s+(.+)", line):
-            yield "strong", line.split(maxsplit=1)[1], None
+        # LLVM 21 pads "strong" to a fixed column; leading spaces after it belong to the name.
+        elif table == "weak" and (marker := re.fullmatch(r"\s+strong(?: {14}|\s+)(.+)", line)):
+            yield "strong", marker[1], None
         else:
             fields = line.split()
             if len(fields) >= 4 and fields[2].startswith("0x"):
@@ -256,7 +287,7 @@ def decoded(inspect, path):
 
 def reference(objdump, path):
     objdump = llvm_launcher(objdump)
-    headers = run(objdump, "--macho", "--arch=x86_64", "--private-headers", path)
+    headers = run(objdump, "--macho", "--arch=x86_64", "--universal-headers", "--private-headers", path)
     base = int(re.search(r"segname __TEXT\n\s+vmaddr (0x[0-9a-f]+)", headers)[1], 16)
     tables = run(
         objdump, "--macho", "--arch=x86_64", "--rebase", "--bind", "--lazy-bind", "--weak-bind", path
@@ -274,7 +305,7 @@ def reference(objdump, path):
     prefixes = {p: p + " " * (max(0, 16 - len(p.encode())) + 1) for p in providers}
     rows = list(bind_rows(tables))
     lazy_count = sum(table == "lazy" for table, _, _ in rows)
-    flags = lazy_write_flags(objdump, path) if lazy_count else []
+    flags = lazy_write_flags(objdump, path, headers) if lazy_count else []
     if len(flags) != lazy_count:
         sys.exit(f"{path}: LLVM listed {lazy_count} lazy rows but {len(flags)} flag records")
     lazy_flags = iter(flags)
