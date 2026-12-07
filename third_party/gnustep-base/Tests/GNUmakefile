@@ -43,6 +43,14 @@ include $(GNUSTEP_MAKEFILES)/common.make
 
 TOP_DIR := $(shell dirname $(CURDIR))
 
+# The buffered-category test must open the same Base image this build links.
+base_test_objdir = $(if $(filter /%,$(GNUSTEP_OBJ_DIR)),$(GNUSTEP_OBJ_DIR),$(TOP_DIR)/Source/$(GNUSTEP_OBJ_DIR))
+ifeq ($(strip $(GSTEST_AFFINE_BASE)),)
+  override GSTEST_AFFINE_BASE := $(base_test_objdir)/libgnustep-base$(SHARED_LIBEXT)
+endif
+export GSTEST_AFFINE_BASE
+export GSTEST_AFFINE_PROBE_DIR := $(GNUSTEP_OBJ_DIR)
+
 # This message is also printed when you type 'make' top-level.  It is
 # the last message printed (since 'Tests' is the last directory in
 # SUBPROJECTS top-level), which is good as it becomes a recommendation

@@ -30,6 +30,7 @@
 
 #import "common.h"
 #include <math.h>
+#include <stdint.h>
 
 #define	EXPOSE_NSAffineTransform_IVARS	1
 
@@ -38,6 +39,7 @@
 #import "Foundation/NSException.h"
 #import "Foundation/NSAffineTransform.h"
 #import "Foundation/NSCoder.h"
+#import <objc/runtime.h>
 
 /* Private definitions */
 #define A _matrix.m11
@@ -93,6 +95,29 @@ matrix_multiply (NSAffineTransformStruct MA, NSAffineTransformStruct MB)
 static NSAffineTransformStruct identityTransform = {
    1.0, 0.0, 0.0, 1.0, 0.0, 0.0
 };
+
+// Categories may already be attached before +load. Identify the built-in
+// code itself on the ELF provider, rather than snapshotting mutable dispatch.
+#if defined(__ELF__) && defined(__clang__) && defined(__x86_64__)
+#define GS_RADIANS_BODY __attribute__((section("gs_base_affine_radians")))
+extern const char __start_gs_base_affine_radians[] __attribute__((weak, visibility("hidden")));
+extern const char __stop_gs_base_affine_radians[] __attribute__((weak, visibility("hidden")));
+#else
+#define GS_RADIANS_BODY
+#endif
+
+static BOOL usesBuiltinRadians(NSAffineTransform *transform)
+{
+#if defined(__ELF__) && defined(__clang__) && defined(__x86_64__)
+  uintptr_t address = (uintptr_t)class_getMethodImplementation(object_getClass(transform),
+                                                               @selector(rotateByRadians:));
+  return __start_gs_base_affine_radians != NULL &&
+    address >= (uintptr_t)__start_gs_base_affine_radians &&
+    address < (uintptr_t)__stop_gs_base_affine_radians;
+#else
+  return NO;
+#endif
+}
 
 /**
  * Return an autoreleased instance of this class.
@@ -347,7 +372,29 @@ static NSAffineTransformStruct identityTransform = {
  */
 - (void) rotateByDegrees: (CGFloat)angle
 {
-  [self rotateByRadians: pi * angle / 180];
+  static const NSAffineTransformStruct turns[] = {
+    { 1,  0,  0,  1, 0, 0},
+    { 0,  1, -1,  0, 0, 0},
+    {-1,  0,  0, -1, 0, 0},
+    { 0, -1,  1,  0, 0, 0}
+  };
+  int quarters;
+  // An exact quarter turn must not introduce a sine/cosine residual.
+  // Preserve the radians dispatch for other angles, overrides and replacements.
+  if (!isfinite(angle) || remquo(angle, 90.0, &quarters) != 0.0 ||
+      !usesBuiltinRadians(self))
+    {
+      [self rotateByRadians: pi * angle / 180];
+      return;
+    }
+  unsigned int index = (unsigned int)quarters % 4;
+  if (index != 0)
+    {
+      _matrix = matrix_multiply(turns[index], _matrix);
+      _isIdentity = NO;
+      _isFlipY = NO;
+      check();
+    }
 }
 
 /**
@@ -355,7 +402,7 @@ static NSAffineTransformStruct identityTransform = {
  * with the transformation matrix of the receiver are rotated counter-clockwise 
  * by the number of radians specified by angle.
  */
-- (void) rotateByRadians: (CGFloat)angleRad
+- (void) rotateByRadians: (CGFloat)angleRad GS_RADIANS_BODY
 {
   if (angleRad != 0.0)
     {

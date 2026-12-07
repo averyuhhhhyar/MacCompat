@@ -1,0 +1,1 @@
+# make check exports GSTEST_AFFINE_BASE. Set it explicitly for gnustep-tests alone.

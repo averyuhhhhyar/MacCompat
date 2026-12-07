@@ -93,6 +93,13 @@ The direct object branches in GNUstep Base's `Source/Additions/GSObjCRuntime.m`
 and the getter-slot construction in `Source/NSKeyValueCoding+Caching.m` (both
 LGPL-2.1-or-later) then use the runtime's ownership-aware get/set operations.
 Ordinary native ivars keep the existing KVC paths.
+`gnustep-base/Source/NSAffineTransform.m` (LGPL-2.0-or-later, upstream notice
+retained) constructs exact degree-quadrant matrices. This avoids introducing
+spurious cross-axis terms when the transform includes unequal scales. Other
+degree angles, radians overrides and runtime replacements retain the upstream
+radians path. On the x86_64 ELF Clang build, the built-in radians method is
+identified by its private code section; without that identity the provider
+keeps normal dispatch.
 
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
@@ -114,8 +121,8 @@ a parse error when a tag's attribute name or value cannot be read. The
 raised `NSInvalidArgumentException` out of `NSPropertyListSerialization`
 and leaked the tag and its attributes. A libFuzzer run against the
 CFBundle info reader found it with an unterminated quoted value in the
-XML declaration. The build refreshes this file on change like the four
-above. Not reported upstream.
+XML declaration. The build refreshes this file on change like the other
+patched Base sources. Not reported upstream.
 `NSURLSession.m` creates operations for the main delegate queue on the
 main thread, so the transport thread's autorelease pool cannot tear down
 their synchronization objects.
