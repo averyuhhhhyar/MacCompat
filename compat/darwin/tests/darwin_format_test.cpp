@@ -16,8 +16,10 @@
 #include <limits>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 #include <gtest/gtest.h>
+#include <sys/types.h>
 #include <xmmintrin.h>
 
 namespace
@@ -30,6 +32,15 @@ constexpr int darwin_efault = 14;
 constexpr int darwin_einval = 22;
 constexpr int darwin_eoverflow = 84;
 constexpr int preserved_errno = 123;
+
+// Intel Darwin's intmax_t, ssize_t, size_t and ptrdiff_t are these types (clang's
+// x86_64-apple-macos type macros, xnu bsd/i386/_types.h), so the host arguments below
+// have exactly the types a Darwin caller passes. Its int64_t is long long, unlike the host's.
+// An unsigned conversion with t takes the unsigned counterpart of ptrdiff_t.
+using UnsignedPtrdiff = std::make_unsigned_t<std::ptrdiff_t>;
+static_assert(std::is_same_v<std::intmax_t, long> && std::is_same_v<std::uintmax_t, unsigned long>);
+static_assert(std::is_same_v<std::size_t, unsigned long> && std::is_same_v<ssize_t, long> &&
+              std::is_same_v<std::ptrdiff_t, long>);
 
 template <typename... Arguments>
 auto format(const char* pattern, Arguments... arguments) -> std::string
@@ -78,7 +89,7 @@ TEST(DarwinFormat, SignedIntegersFollowFlagsWidthPrecisionAndLength)
     EXPECT_EQ(format("[%.0d][%5.0d][%.d][%+.0d]", 0, 0, 0, 0), "[][     ][][+]");
     EXPECT_EQ(format("%hhd %hd", 0x1ff, 0x18000), "-1 -32768");
     EXPECT_EQ(format("%ld %lld", LONG_MIN, LLONG_MAX), "-9223372036854775808 9223372036854775807");
-    EXPECT_EQ(format("%jd %zd %td %li", INTMAX_MIN, std::ptrdiff_t{-3}, std::ptrdiff_t{-4}, 5L),
+    EXPECT_EQ(format("%jd %zd %td %li", INTMAX_MIN, ssize_t{-3}, std::ptrdiff_t{-4}, 5L),
               "-9223372036854775808 -3 -4 5");
 }
 
@@ -87,7 +98,7 @@ TEST(DarwinFormat, UnsignedIntegersIgnoreSignFlagsAndPrefixNonzeroValues)
     EXPECT_EQ(format("%u %+u % u", UINT_MAX, 1U, 2U), "4294967295 1 2");
     EXPECT_EQ(format("%hhu %hu", 0x1ff, 0x1ffff), "255 65535");
     EXPECT_EQ(format("%lu %llu %ju %zu %tu", ULONG_MAX, ULLONG_MAX, UINTMAX_MAX, std::size_t{7},
-                     std::ptrdiff_t{-1}),
+                     UnsignedPtrdiff{ULONG_MAX}),
               "18446744073709551615 18446744073709551615 18446744073709551615 7 "
               "18446744073709551615");
     EXPECT_EQ(format("%o|%#o|%#o|%#.0o|%.0o|%#.3o|%#5o", 8U, 8U, 0U, 0U, 0U, 1U, 8U),
@@ -97,9 +108,30 @@ TEST(DarwinFormat, UnsignedIntegersIgnoreSignFlagsAndPrefixNonzeroValues)
               "0x000000ff|0xff      |0x00ff|    0x00ff");
     EXPECT_EQ(format("$SwiftEmergencyPlaceholderClassName%016lx", 0x7ff812345678UL),
               "$SwiftEmergencyPlaceholderClassName00007ff812345678");
-    EXPECT_EQ(format("%0.16lx %0.16tx %llX %#zx %#llx", 0xabcUL, std::ptrdiff_t{0x12}, 0xbeefULL,
+    EXPECT_EQ(format("%0.16lx %0.16tx %llX %#zx %#llx", 0xabcUL, UnsignedPtrdiff{0x12}, 0xbeefULL,
                      std::size_t{16}, 0ULL),
               "0000000000000abc 0000000000000012 BEEF 0x10 0");
+}
+
+TEST(DarwinFormat, EachLengthModifierReadsItsOwnType)
+{
+    // Twenty integers: all but three are read from the overflow area.
+    EXPECT_EQ(format("%ld %lld %jd %zd %td|%lu %llu %ju %zu %tu|%lx %llX %jo %zx %tx|"
+                     "%li %lli %ji %zi %ti",
+                     long{-1}, static_cast<long long>(-2), std::intmax_t{-3}, ssize_t{-4},
+                     std::ptrdiff_t{-5}, 1UL, 2ULL, std::uintmax_t{3}, std::size_t{4},
+                     UnsignedPtrdiff{5}, 0xaUL, 0xbULL, std::uintmax_t{8}, std::size_t{0xd},
+                     UnsignedPtrdiff{0xe}, long{6}, static_cast<long long>(-7), std::intmax_t{8},
+                     ssize_t{-9}, std::ptrdiff_t{10}),
+              "-1 -2 -3 -4 -5|1 2 3 4 5|a B 10 d e|6 -7 8 -9 10");
+    EXPECT_EQ(format("%ld %lld %jd %zd %td", LONG_MIN, LLONG_MIN, INTMAX_MIN,
+                     std::numeric_limits<ssize_t>::min(), PTRDIFF_MIN),
+              "-9223372036854775808 -9223372036854775808 -9223372036854775808 "
+              "-9223372036854775808 -9223372036854775808");
+    EXPECT_EQ(format("%lx %llx %jx %zx %tx", ULONG_MAX, ULLONG_MAX, UINTMAX_MAX, SIZE_MAX,
+                     UnsignedPtrdiff{ULONG_MAX}),
+              "ffffffffffffffff ffffffffffffffff ffffffffffffffff ffffffffffffffff "
+              "ffffffffffffffff");
 }
 
 TEST(DarwinFormat, PointersAlwaysCarryThePrefix)
@@ -133,6 +165,14 @@ TEST(DarwinFormat, CharactersAndStringsZeroPadAndKeepNullText)
               "plain|tru|     tru|left    |000ab||");
     const char* missing = nullptr;
     EXPECT_EQ(format("%s|%.3s|%8s", missing, missing, missing), "(null)|(nu|  (null)");
+    char writable[] = "writable";
+    char* mutable_text = writable;
+    const char* constant_text = "constant";
+    const std::string owned = "owned";
+    unsigned char bytes[] = {'b', 'y', 't', 'e', 's', '\0'};
+    EXPECT_EQ(
+        format("%s %s %s %.4s %s", mutable_text, constant_text, owned.c_str(), writable, bytes),
+        "writable constant owned writ bytes");
     EXPECT_EQ(format("100%% %s%%", "done"), "100% done%");
     EXPECT_EQ(format("%s:%d: %s", "file.cpp", 12, "message"), "file.cpp:12: message");
     EXPECT_EQ(format(""), "");
@@ -481,13 +521,36 @@ TEST(DarwinFormat, FailsWithOverflowOnceTheLengthReachesIntMax)
     *logic_compat_darwin_error() = preserved_errno;
     EXPECT_EQ(darwin::print_string(nullptr, 0, "%*s", INT_MIN, ""), -1);
     EXPECT_EQ(*logic_compat_darwin_error(), darwin_eoverflow);
-    for (const char* pattern : {"%2147483647d", "%.2147483647d", "%99999999999999999999d",
-                                "%2147483647a", "%.2147483647f", "%2147483647c"})
+    for (const char* pattern :
+         {"%2147483647d", "%.2147483647d", "%99999999999999999999d", "%2147483647c"})
     {
         *logic_compat_darwin_error() = preserved_errno;
         EXPECT_EQ(darwin::print_string(nullptr, 0, pattern, 0), -1) << pattern;
         EXPECT_EQ(*logic_compat_darwin_error(), darwin_eoverflow) << pattern;
     }
+    for (const char* pattern :
+         {"%2147483647a", "%2147483647f", "%.2147483647f", "%.2147483647e", "%#.2147483646f"})
+    {
+        *logic_compat_darwin_error() = preserved_errno;
+        EXPECT_EQ(darwin::print_string(nullptr, 0, pattern, 0.0), -1) << pattern;
+        EXPECT_EQ(*logic_compat_darwin_error(), darwin_eoverflow) << pattern;
+    }
+    for (const char* pattern : {"%2147483647La", "%.2147483647Lf", "%.2147483647LE"})
+    {
+        *logic_compat_darwin_error() = preserved_errno;
+        EXPECT_EQ(darwin::print_string(nullptr, 0, pattern, 0.0L), -1) << pattern;
+        EXPECT_EQ(*logic_compat_darwin_error(), darwin_eoverflow) << pattern;
+    }
+
+    // Libc drops the precision of an infinity or NaN, so only their width can overflow.
+    const auto quiet = std::numeric_limits<double>::quiet_NaN();
+    const auto infinity = std::numeric_limits<long double>::infinity();
+    *logic_compat_darwin_error() = preserved_errno;
+    EXPECT_EQ(darwin::print_string(nullptr, 0, "%.2147483647f", quiet), 3);
+    EXPECT_EQ(darwin::print_string(nullptr, 0, "%.2147483647LE", -infinity), 4);
+    EXPECT_EQ(*logic_compat_darwin_error(), preserved_errno);
+    EXPECT_EQ(darwin::print_string(nullptr, 0, "%2147483647f", quiet), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_eoverflow);
 
     // Everything before the failing piece stays in the buffer.
     std::array<char, 16> buffer;
