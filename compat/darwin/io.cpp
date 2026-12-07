@@ -16,6 +16,8 @@
 #include <type_traits>
 
 #include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
 
@@ -31,6 +33,8 @@ constexpr i32 darwin_efault = 14;
 constexpr i32 darwin_erange = 34;
 constexpr i32 darwin_enametoolong = 63;
 constexpr i32 darwin_enoattr = 93;
+constexpr i32 darwin_o_shlock = 0x10;
+constexpr i32 darwin_o_exlock = 0x20;
 constexpr i32 darwin_o_creat = 0x200;
 constexpr i32 darwin_o_symlink = 0x200000;
 constexpr i32 darwin_o_cloexec = 0x1000000;
@@ -91,6 +95,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return 23;
     case EMFILE:
         return 24;
+    case ETXTBSY:
+        return 26;
     case EFBIG:
         return 27;
     case ENOSPC:
@@ -115,6 +121,8 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
         return darwin_enametoolong;
     case EDQUOT:
         return 69;
+    case ENOLCK:
+        return 77;
     case EOVERFLOW:
         return 84;
     case ENODATA:
@@ -153,6 +161,88 @@ template <typename... Arguments> auto io_syscall(i64 number, Arguments... argume
     const auto result = ::syscall(number, arguments...);
     logic_compat::darwin::finish_io_call(saved_errno, result == -1);
     return result;
+}
+
+// XNU authorizes O_TRUNC separately from the access mode of the returned fd.
+// Linux ftruncate needs write access. Resolve only the held descriptor, never
+// the guest pathname, and verify identity before allowing a destructive call.
+int writable_reference(int fd, const struct stat& original) noexcept
+{
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
+    const int writer = static_cast<int>(
+        ::syscall(SYS_openat, AT_FDCWD, path, O_WRONLY | O_CLOEXEC | O_NONBLOCK | O_NOCTTY, 0));
+    if (writer < 0)
+    {
+        return -1;
+    }
+    struct stat status{};
+    if (::fstat(writer, &status) == 0)
+    {
+        if (status.st_dev == original.st_dev && status.st_ino == original.st_ino)
+        {
+            return writer;
+        }
+        errno = EOPNOTSUPP;
+    }
+    const int error = errno;
+    ::syscall(SYS_close, writer);
+    errno = error;
+    return -1;
+}
+
+int lock_regular_file(int fd, int flags, int operation) noexcept
+{
+    struct stat status{};
+    if (::fstat(fd, &status) < 0)
+    {
+        return errno;
+    }
+    if (!S_ISREG(status.st_mode))
+    {
+        return EOPNOTSUPP;
+    }
+    if (!(flags & O_NONBLOCK) && ::fcntl(fd, F_SETFL, flags) < 0)
+    {
+        return errno;
+    }
+    bool truncate = flags & O_TRUNC;
+    if (truncate && (flags & O_CREAT))
+    {
+        // A new file needs no truncate, even when created read-only with mode 0400.
+        truncate = !(flags & O_EXCL);
+#ifdef F_CREATED_QUERY
+        if (truncate)
+        {
+            const int created = ::fcntl(fd, F_CREATED_QUERY);
+            if (created < 0 && errno != EINVAL)
+            {
+                return errno;
+            }
+            truncate = created != 1;
+        }
+#endif
+    }
+    int writer = fd;
+    if (truncate && (flags & O_ACCMODE) == O_RDONLY)
+    {
+        writer = writable_reference(fd, status);
+        if (writer < 0)
+        {
+            return errno;
+        }
+    }
+    int error = 0;
+    if (::syscall(SYS_flock, fd, operation) < 0 ||
+        (truncate && ::syscall(SYS_ftruncate, writer, 0) < 0))
+    {
+        error = errno;
+    }
+    if (writer != fd)
+    {
+        ::syscall(SYS_close, writer);
+    }
+    return error;
 }
 
 auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
@@ -233,7 +323,8 @@ auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept 
         return -1;
     }
     i32 translated = flags & access_mask;
-    i32 remaining = flags & ~(access_mask | darwin_o_symlink);
+    const i32 lock = flags & (darwin_o_shlock | darwin_o_exlock);
+    i32 remaining = flags & ~(access_mask | darwin_o_symlink | lock);
     for (const auto [guest, host] : open_flags)
     {
         if ((remaining & guest) != 0)
@@ -257,13 +348,33 @@ auto logic_compat::darwin::open_path(const char* path, i32 flags, ...) noexcept 
         va_end(arguments);
     }
     const i32 saved_errno = errno;
-    auto result =
-        ::syscall(SYS_openat, AT_FDCWD, path, symlink ? translated | O_NOFOLLOW : translated, mode);
+    int open_flags_host = symlink ? translated | O_NOFOLLOW : translated;
+    if (lock)
+    {
+        // Check the opened file type without waiting on a FIFO or acquiring a controlling tty.
+        open_flags_host = (translated & ~O_TRUNC) | O_NONBLOCK | O_NOCTTY;
+    }
+    auto result = ::syscall(SYS_openat, AT_FDCWD, path, open_flags_host, mode);
     if (symlink && result == -1 && errno == ELOOP)
     {
         // Never follow a substituted final component between these calls.
         result = ::syscall(SYS_openat, AT_FDCWD, path,
                            O_PATH | O_NOFOLLOW | (translated & O_CLOEXEC), 0);
+    }
+    if (result >= 0 && lock)
+    {
+        int operation = (lock & darwin_o_exlock) ? LOCK_EX : LOCK_SH;
+        if (translated & O_NONBLOCK)
+        {
+            operation |= LOCK_NB;
+        }
+        const int error = lock_regular_file(static_cast<int>(result), translated, operation);
+        if (error != 0)
+        {
+            ::syscall(SYS_close, result);
+            errno = error;
+            result = -1;
+        }
     }
     finish_io_call(saved_errno, result == -1);
     return static_cast<i32>(result);
