@@ -6,9 +6,12 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
+
+#include <unistd.h>
 
 namespace logic_compat::runtime
 {
@@ -23,7 +26,10 @@ static_assert(sizeof(u32) == 4 && Word::required_alignment == 4 && Word::is_alwa
 
 [[noreturn]] void invalid_lock(const char* message) noexcept
 {
-    std::fprintf(stderr, "os_unfair_lock: %s\n", message);
+    // Another thread may hold a FILE lock while waiting for this peer. Report
+    // to the descriptor and deliver SIGABRT before any libc or runtime flush.
+    ::dprintf(STDERR_FILENO, "os_unfair_lock: %s\n", message);
+    std::raise(SIGABRT);
     std::abort();
 }
 

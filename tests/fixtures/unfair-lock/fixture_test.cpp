@@ -3,6 +3,7 @@
 
 #include <array>
 #include <atomic>
+#include <cerrno>
 #include <csignal>
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +13,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <sys/prctl.h>
 #include <unistd.h>
 
 namespace
@@ -92,6 +94,18 @@ class UnfairLock : public ::testing::TestWithParam<const char*>
         join_workers();
         ::alarm(0);
     }
+
+    void run_invalid(const char* mode)
+    {
+        // Piped core handlers can ignore RLIMIT_CORE. These subprocesses must die by SIGABRT.
+        if (::prctl(PR_SET_DUMPABLE, 0L) != 0)
+        {
+            // Keep the fallback visible in the test log, separate from captured death diagnostics.
+            ::dprintf(STDOUT_FILENO, "fixture: retaining inherited dumpability (errno %d)\n",
+                      errno);
+        }
+        run(mode);
+    }
 };
 
 TEST_P(UnfairLock, PublishesOwnerAndProtectedDataAcrossWaitAndWake)
@@ -115,13 +129,24 @@ TEST_P(UnfairLock, ExitHandlerReleasesWaiterInWorkerKeyDestructor)
 TEST_P(UnfairLock, RejectsInvalidOperations)
 {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    EXPECT_EXIT(run("recursive"), ::testing::KilledBySignal(SIGABRT), "recursive lock");
-    EXPECT_EXIT(run("peer"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
-    EXPECT_EXIT(run("empty"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
-    EXPECT_EXIT(run("zero-pointer"), ::testing::KilledBySignal(SIGABRT), "aligned four-byte lock");
-    EXPECT_EXIT(run("misaligned"), ::testing::KilledBySignal(SIGABRT), "aligned four-byte lock");
-    EXPECT_EXIT(run("bad-tag"), ::testing::KilledBySignal(SIGABRT), "invalid owner tag");
-    EXPECT_EXIT(run("abandon"), ::testing::KilledBySignal(SIGABRT), "not a live guest thread");
+    EXPECT_EXIT(run_invalid("recursive"), ::testing::KilledBySignal(SIGABRT), "recursive lock");
+    EXPECT_EXIT(run_invalid("peer"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
+    EXPECT_EXIT(
+        {
+            ::flockfile(stderr);
+            std::fputs("fixture owner holds stderr\n", stderr);
+            run_invalid("peer");
+            ::funlockfile(stderr);
+        },
+        ::testing::KilledBySignal(SIGABRT), "os_unfair_lock: unlock by non-owner");
+    EXPECT_EXIT(run_invalid("empty"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
+    EXPECT_EXIT(run_invalid("zero-pointer"), ::testing::KilledBySignal(SIGABRT),
+                "aligned four-byte lock");
+    EXPECT_EXIT(run_invalid("misaligned"), ::testing::KilledBySignal(SIGABRT),
+                "aligned four-byte lock");
+    EXPECT_EXIT(run_invalid("bad-tag"), ::testing::KilledBySignal(SIGABRT), "invalid owner tag");
+    EXPECT_EXIT(run_invalid("abandon"), ::testing::KilledBySignal(SIGABRT),
+                "not a live guest thread");
 }
 
 INSTANTIATE_TEST_SUITE_P(Fixups, UnfairLock, ::testing::Values("classic", "chained"));
