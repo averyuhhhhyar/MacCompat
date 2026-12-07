@@ -164,6 +164,27 @@ void* darwin_bzero(void* destination, std::size_t length) noexcept
     return length == 0 ? destination : std::memset(destination, 0, length);
 }
 
+void darwin_memset_pattern16(void* destination, const void* pattern, std::size_t length) noexcept
+{
+    auto* out = static_cast<std::byte*>(destination);
+    std::array<std::byte, 16> block;
+    if (length >= block.size())
+    {
+        std::memcpy(block.data(), pattern, block.size());
+        do
+        {
+            std::memcpy(out, block.data(), block.size());
+            out += block.size();
+            length -= block.size();
+        } while (length >= block.size());
+        pattern = block.data();
+    }
+    if (length != 0)
+    {
+        std::memmove(out, pattern, length);
+    }
+}
+
 // C library functions with the same types, calling convention and contract
 // on Darwin and Linux x86_64. Anything that differs gets its own adapter.
 void append_shared_c_library(std::vector<macho::HostSymbol>& system)
@@ -174,6 +195,8 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
         {function("_memcpy", static_cast<void* (*)(void*, const void*, Size)>(&std::memcpy)),
          function("_memmove", static_cast<void* (*)(void*, const void*, Size)>(&std::memmove)),
          function("_memset", static_cast<void* (*)(void*, int, Size)>(&std::memset)),
+         function("_memset_pattern16", &darwin_memset_pattern16),
+         function("_bzero", &darwin_bzero),
          function("___bzero", &darwin_bzero),
          function("_memcmp", static_cast<int (*)(const void*, const void*, Size)>(&std::memcmp)),
          function("_memchr", static_cast<void* (*)(void*, int, Size)>(&std::memchr)),
