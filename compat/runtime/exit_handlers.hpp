@@ -19,11 +19,18 @@ class GuestExitScope
     ~GuestExitScope();
     GuestExitScope(const GuestExitScope&) = delete;
     GuestExitScope& operator=(const GuestExitScope&) = delete;
+    void drain_before_pool_pop() noexcept;
 
   private:
     friend int guest_cxa_atexit(void (*)(void*), void*, void*) noexcept;
     friend void guest_cxa_finalize(const void*) noexcept;
-    static void drain(const void* dso, bool close) noexcept;
+    enum class Drain
+    {
+        pending,
+        before_pool_pop,
+        close
+    };
+    static void drain(const void* dso, Drain mode) noexcept;
 
     struct Handler
     {

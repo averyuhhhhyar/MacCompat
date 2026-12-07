@@ -37,7 +37,12 @@ GuestExitScope::GuestExitScope()
 
 GuestExitScope::~GuestExitScope()
 {
-    drain(nullptr, true);
+    drain(nullptr, Drain::close);
+}
+
+void GuestExitScope::drain_before_pool_pop() noexcept
+{
+    drain(nullptr, Drain::before_pool_pop);
 }
 
 int guest_cxa_atexit(void (*function)(void*), void* argument, void* dso) noexcept
@@ -72,7 +77,7 @@ int guest_cxa_atexit(void (*function)(void*), void* argument, void* dso) noexcep
     }
 }
 
-void GuestExitScope::drain(const void* dso, bool close) noexcept
+void GuestExitScope::drain(const void* dso, Drain mode) noexcept
 {
     std::unique_lock lock(handlers_mutex);
     auto* scope = active_scope;
@@ -86,7 +91,7 @@ void GuestExitScope::drain(const void* dso, bool close) noexcept
         const auto next = dso ? std::ranges::find(pending, dso, &Handler::dso) : pending.begin();
         if (next == pending.end())
         {
-            if (close && scope->running_ != 0)
+            if (mode != Drain::pending && scope->running_ != 0)
             {
                 scope->callbacks_finished_.wait(lock,
                                                 [&]
@@ -95,7 +100,7 @@ void GuestExitScope::drain(const void* dso, bool close) noexcept
                                                 });
                 continue;
             }
-            if (close)
+            if (mode == Drain::close)
             {
                 active_scope = nullptr;
             }
@@ -116,7 +121,7 @@ void GuestExitScope::drain(const void* dso, bool close) noexcept
 
 void guest_cxa_finalize(const void* dso) noexcept
 {
-    GuestExitScope::drain(dso, false);
+    GuestExitScope::drain(dso, GuestExitScope::Drain::pending);
 }
 
 void guest_exit(int status) noexcept

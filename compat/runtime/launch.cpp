@@ -35,10 +35,13 @@ class AutoreleasePool
 
     ~AutoreleasePool()
     {
+        // Pool teardown may call guest -dealloc and register another destructor.
+        exit_handlers_.drain_before_pool_pop();
         objc::darwin::pool_pop(token_);
     }
 
   private:
+    GuestExitScope exit_handlers_;
     void* token_ = objc::darwin::pool_push();
 };
 
@@ -176,7 +179,6 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
     // Guest deallocators can still consult envp and apple while the pool drains.
     const char* empty[] = {nullptr};
     const AutoreleasePool pool;
-    const GuestExitScope exit_handlers;
     set_main_executable(graph.images.front().path);
     for (const auto index : order)
     {

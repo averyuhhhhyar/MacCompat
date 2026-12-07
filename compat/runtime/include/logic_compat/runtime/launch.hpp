@@ -22,7 +22,7 @@ namespace logic_compat::runtime
 // Registers each file image's Objective-C metadata (sending +load) and runs
 // its initializers, dependencies first, then calls the executable's LC_MAIN
 // entry inside an autorelease pool. Guest C++ exit handlers run before the pool
-// drains and the function returns. The graph must
+// drains; handlers registered during pool teardown run before return. The graph must
 // stay alive afterwards: registered classes are never unregistered.
 [[nodiscard]] auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
     -> std::expected<int, macho::ParseError>;
