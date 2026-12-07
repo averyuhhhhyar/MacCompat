@@ -19,7 +19,8 @@ printf '%s long:%%:' "$priority" > "$scratch/long"
 awk 'BEGIN { for (i=0; i<702; ++i) printf "A"; print "" }' >> "$scratch/long"
 printf '%s before NUL\n' "$priority" >> "$scratch/long"
 printf '%s %4096s\n' "$priority" end > "$scratch/limits"
-printf '%s guest syslog message exceeds size limit\n' "$((priority - 1))" "$((priority - 1))" >> "$scratch/limits"
+printf '%s %4097s\n%s %5120s\n' "$priority" end "$priority" end >> "$scratch/limits"
+printf '%s guest syslog message exceeds transport limit\n' "$((priority - 1))" >> "$scratch/limits"
 for fixups in -fixup_chains -no_fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/Guest" "$scratch/message.o" "$scratch/stubs/libSystem.B.dylib.tbd"

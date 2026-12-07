@@ -2,9 +2,13 @@
 #include <logic_compat/darwin/io.hpp>
 
 #include <array>
+#include <cerrno>
+#include <cstdio>
 #include <cstring>
 #include <memory>
 #include <new>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include <syslog.h>
 #include <unistd.h>
 
@@ -12,6 +16,47 @@ namespace logic_compat::darwin
 {
 namespace
 {
+// libc's void syslog() cannot report a datagram size failure. Try the packet for
+// large records so that a transport which accepts it retains the original priority and text.
+void send_record(int facility, int level, char* body, usize size) noexcept
+{
+    if (size > 4096)
+    {
+        const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+        if (fd >= 0)
+        {
+            sockaddr_un address{.sun_family = AF_UNIX, .sun_path = "/dev/log"};
+            char header[32];
+            const int count =
+                std::snprintf(header, sizeof(header), "<%d>MacCompat: ", facility | level);
+            iovec parts[]{{header, static_cast<usize>(count)}, {body, size}};
+            msghdr packet{};
+            packet.msg_name = &address;
+            packet.msg_namelen = sizeof(address);
+            packet.msg_iov = parts;
+            packet.msg_iovlen = 2;
+            ssize_t sent;
+            do
+            {
+                sent = ::sendmsg(fd, &packet, MSG_NOSIGNAL);
+            } while (sent < 0 && errno == EINTR);
+            const int error = errno;
+            ::close(fd);
+            if (sent >= 0)
+            {
+                return;
+            }
+            if (error == EMSGSIZE)
+            {
+                ::syslog(facility | LOG_CRIT, "%s", "guest syslog message exceeds transport limit");
+                return;
+            }
+        }
+    }
+    // Also supports syslog receivers configured for a stream socket.
+    ::syslog(facility | level, "%s", body);
+}
+
 void vlog_message(i32 priority, const char* format, std::va_list arguments) noexcept
 {
     constexpr std::array levels{LOG_EMERG,   LOG_ALERT,  LOG_CRIT, LOG_ERR,
@@ -27,9 +72,8 @@ void vlog_message(i32 priority, const char* format, std::va_list arguments) noex
     {
         return;
     }
-    // Leave room for the Linux transport header. syslog() cannot report EMSGSIZE
-    // if a Darwin-sized record exceeds the Unix datagram send buffer.
-    constexpr i32 max_body_bytes = 4096;
+    // Desktop ASL limits the entire serialized record; this bound is on the body alone.
+    constexpr i32 max_body_bytes = 8192000;
     if (length > max_body_bytes)
     {
         ::syslog(facility | LOG_CRIT, "%s", "guest syslog message exceeds size limit");
@@ -53,7 +97,7 @@ void vlog_message(i32 priority, const char* format, std::va_list arguments) noex
     {
         message[--end] = '\0';
     }
-    ::syslog(facility | levels[priority], "%s", message);
+    send_record(facility, levels[priority], message, end);
 }
 } // namespace
 

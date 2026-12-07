@@ -111,6 +111,7 @@ add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)
 add_executable(syslog-capture ../tools/macho-run/main.cpp fixtures/syslog/capture.c)
 target_link_libraries(syslog-capture PRIVATE logic_warnings logic_options MacCompat::runtime
     MacCompat::bundle MacCompat::logging)
+target_link_options(syslog-capture PRIVATE "LINKER:--wrap=sendmsg")
 add_runtime_fixture(libsystem.syslog syslog/run.sh "$<TARGET_FILE:syslog-capture>")
 add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
 add_runtime_fixture(libsystem.dlopen-noload dlopen-noload/run.sh)

@@ -8,6 +8,7 @@ int main(int argc, char** argv)
     {
         guest_syslog(3, "%4096s", "end");
         guest_syslog(3, "%4097s", "end");
+        guest_syslog(3, "%5120s", "end");
         guest_syslog(3, "%262144s", "end");
         return 73;
     }
