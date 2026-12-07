@@ -4,7 +4,7 @@ target_include_directories(logic_objc_host INTERFACE host/include)
 target_link_libraries(logic_objc_host INTERFACE logic_gnustep_base)
 
 add_library(logic_objc darwin/image.cpp darwin/messenger.S darwin/exception_table.cpp
-    gnu/adapter.cpp gnu/exception_frames.cpp)
+    darwin/image_notifications.cpp gnu/adapter.cpp gnu/exception_frames.cpp)
 add_library(MacCompat::objc ALIAS logic_objc)
 target_include_directories(logic_objc PUBLIC include)
 target_link_libraries(logic_objc

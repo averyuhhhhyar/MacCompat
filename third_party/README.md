@@ -17,6 +17,18 @@ compressed upstream archives, before extraction and the documented local patches
 | `gnustep-back/` — X11 window server and cairo drawing backend for gnustep-gui | `back-0_33_0` · `6e815e92b4892322e259d1fdc8a2f5307d29f3b7` | [gnustep-back-0.33.0.tar.gz](https://github.com/gnustep/libs-back/releases/download/back-0_33_0/gnustep-back-0.33.0.tar.gz) · `e8f7cd9cd3cbc9d76547806c02bcdb6f1d5470fd65695fe3eab2fc33110f7643` | [LGPL-2.1-or-later](gnustep-back/COPYING.LIB); tools: [GPL-3.0-or-later](gnustep-back/COPYING) |
 | `SDL/` — optional SDL 3 window, input and presentation library | `release-3.4.22` · `4efb4a0d95e8187a77f2574d197e6843e483c5bf` | [SDL3-3.4.22.tar.gz](https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz) · `60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427` | [zlib](SDL/LICENSE.txt); upstream component notices retained |
 
+**Swift image inspection (test only):** `swift-image-inspection/` contains the
+unmodified [`stdlib/public/runtime/ImageInspectionMachO.cpp` and
+`ImageInspectionCommon.h`](https://github.com/swiftlang/swift/tree/064859e41d68596f486c5d724401cb370f260409/stdlib/public/runtime)
+from `swift-6.3.3-RELEASE`, commit `064859e41d68596f486c5d724401cb370f260409`.
+Both carry the [Apache-2.0 license with Swift Runtime Library Exception](swift-image-inspection/LICENSE.txt).
+Fetched as individual source files; SHA-256 respectively
+`4476d77be1abf375961145c7b5bdb282aafdeb9e210bf8145370df23dd4bed24` and
+`0fcdaa9f4692015e75eec4012d9935521433e25d0515998c60c4728515938884`.
+The [Intel image notification fixture](../tests/fixtures/image-notifications/) compiles
+the upstream registration functions and callbacks with SDK-free ABI declarations
+and checking consumers. No local patches or production runtime dependency.
+
 **Import:** unpack each archive into its directory with `tar --strip-components=1`.
 Two Git metadata files are deliberately omitted: `spdlog/.gitattributes` interfered
 with byte-preserving imports (including its PNG), and `SDL/src/render/gpu/shaders/.gitignore`
