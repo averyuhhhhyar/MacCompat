@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <cstdlib>
 #include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <latch>
 #include <pthread.h>
@@ -13,6 +14,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -157,6 +159,101 @@ TEST(PthreadIdentity, JoiningWithoutLookingUpRetiredHandlesDoesNotAccumulateTime
         }
     }
     EXPECT_EQ(process_timer_count(), before);
+}
+
+TEST(PthreadIdentity, JoinedBatchReleasesTimerQuotaWithoutFurtherIdentityCalls)
+{
+    GuestThreadKeys keys;
+    const int before = process_timer_count();
+    std::latch release(1);
+    std::vector<std::jthread> workers;
+    for (int i = 0; i < 4; ++i)
+    {
+        std::latch published(1);
+        workers.emplace_back(
+            [&]
+            {
+                EXPECT_NE(self_at_fd_limit(), nullptr);
+                published.count_down();
+                release.wait();
+            });
+        published.wait();
+    }
+    release.count_down();
+    workers.clear();
+    EXPECT_EQ(process_timer_count(), before);
+}
+
+int process_fd_count()
+{
+    return std::distance(std::filesystem::directory_iterator("/proc/self/fd"),
+                         std::filesystem::directory_iterator{});
+}
+
+TEST(PthreadIdentity, JoinedBatchReleasesFdsWithoutFurtherIdentityCalls)
+{
+    GuestThreadKeys keys;
+    const int before = process_fd_count();
+    constexpr int count = 8;
+    std::latch published(count), release(1);
+    std::vector<std::jthread> workers;
+    for (int i = 0; i < count; ++i)
+    {
+        workers.emplace_back(
+            [&]
+            {
+                GuestThreadKeys::self();
+                published.count_down();
+                release.wait();
+            });
+    }
+    published.wait();
+    release.count_down();
+    workers.clear();
+    EXPECT_EQ(process_fd_count(), before);
+}
+
+TEST(PthreadIdentity, PublicationNeedsNeitherQuotaAndPeerLookupWorksAtEmfile)
+{
+    GuestThreadKeys keys;
+    std::latch parked(1), release(1);
+    void* peer = nullptr;
+    u32 name = 0;
+    std::jthread worker(
+        [&]
+        {
+            peer = GuestThreadKeys::self();
+            name = GuestThreadKeys::mach_thread(peer);
+            parked.count_down();
+            release.wait();
+        });
+    parked.wait();
+    rlimit fds{}, signals{};
+    if (::getrlimit(RLIMIT_NOFILE, &fds) || ::getrlimit(RLIMIT_SIGPENDING, &signals))
+    {
+        std::abort();
+    }
+    const rlimit no_fds{0, fds.rlim_max}, no_signals{0, signals.rlim_max};
+    if (::setrlimit(RLIMIT_NOFILE, &no_fds) || ::setrlimit(RLIMIT_SIGPENDING, &no_signals))
+    {
+        std::abort();
+    }
+    void* self = GuestThreadKeys::self();
+    if (::setrlimit(RLIMIT_SIGPENDING, &signals))
+    {
+        std::abort();
+    }
+    void* resolved = GuestThreadKeys::from_mach_thread(name);
+    const auto reverse = GuestThreadKeys::mach_thread(peer);
+    if (::setrlimit(RLIMIT_NOFILE, &fds))
+    {
+        std::abort();
+    }
+    release.count_down();
+    EXPECT_NE(self, nullptr);
+    EXPECT_NE(name, 0U);
+    EXPECT_EQ(resolved, peer);
+    EXPECT_EQ(reverse, name);
 }
 
 struct KeyPhases
