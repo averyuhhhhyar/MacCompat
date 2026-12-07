@@ -38,30 +38,38 @@ fd = os.open(device, os.O_PATH)
 os.dup2(fd, 8)
 guest = subprocess.run([*sys.argv[1:3], "target", "link", ".", "absent", "dangling", "loop",
                         "hardlink", device], pass_fds=(8, 9))
-assert guest.returncode == 73, f"guest returned {guest.returncode} (expected 73)"
+if guest.returncode != 73:
+    sys.exit(f"guest returned {guest.returncode} (expected 73)")
 
-def check_device(word, native):
+def check(actual, expected, field):
+    if actual != expected:
+        sys.exit(f"{field}: expected {expected!r}, got {actual!r}")
+
+def check_device(word, native, field):
     major, minor = word >> 24, word & 0xffffff
-    assert ((minor >> 20) << 8) | major == os.major(native)
-    assert minor & 0xfffff == os.minor(native)
+    check((((minor >> 20) << 8) | major, minor & 0xfffff),
+          (os.major(native), os.minor(native)), field)
 
 data = Path(sys.argv[3]).read_bytes()
 paths = ("target", "link", ".", "/dev/null", "target", "link", "dangling", "/dev/null",
          "target", "hardlink", device, device, device)
-assert len(data) == len(paths) * 144
+check(len(data), len(paths) * 144, "output length")
 for index, path in enumerate(paths):
     host = os.lstat(path)
     record = data[index * 144:(index + 1) * 144]
     dev, mode, links, inode, uid, gid, rdev = struct.unpack_from("<IHHQIII", record)
-    check_device(dev, host.st_dev)
-    check_device(rdev, host.st_rdev)
-    assert (mode, links, inode, uid, gid) == (
-        host.st_mode, min(host.st_nlink, 65535), host.st_ino, host.st_uid, host.st_gid)
-    assert struct.unpack_from("<qqi", record, 96) == (host.st_size, host.st_blocks, host.st_blksize)
+    check_device(dev, host.st_dev, f"{path} st_dev")
+    check_device(rdev, host.st_rdev, f"{path} st_rdev")
+    check((mode, links, inode, uid, gid),
+          (host.st_mode, min(host.st_nlink, 65535), host.st_ino, host.st_uid, host.st_gid),
+          f"{path} mode, links, inode, uid, gid")
+    check(struct.unpack_from("<qqi", record, 96), (host.st_size, host.st_blocks, host.st_blksize),
+          f"{path} size, blocks, blksize")
     if path == "target":
         for offset, ns in ((32, host.st_atime_ns), (48, host.st_mtime_ns), (64, host.st_ctime_ns)):
-            assert struct.unpack_from("<qq", record, offset) == divmod(ns, 10**9)
-    assert record[28:32] == bytes(4) and record[120:] == bytes(24)
+            check(struct.unpack_from("<qq", record, offset), divmod(ns, 10**9), f"{path} time at {offset}")
+    check(record[28:32], bytes(4), f"{path} alignment padding")
+    check(record[120:], bytes(24), f"{path} generation and spares")
 print(f"{device}: guest rdev {struct.unpack_from('<I', record, 24)[0]:#010x}, "
       f"Linux {os.major(host.st_rdev)}:{os.minor(host.st_rdev)}")
 PY
