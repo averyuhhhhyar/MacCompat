@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <mutex>
 
+#include <pthread.h>
 #include <unistd.h>
 
 namespace logic_compat::runtime
@@ -29,6 +30,15 @@ static_assert(sizeof(u32) == 4 && Word::required_alignment == 4 && Word::is_alwa
     // Another thread may hold a FILE lock while waiting for this peer. Report
     // to the descriptor and deliver SIGABRT before any libc or runtime flush.
     ::dprintf(STDERR_FILENO, "os_unfair_lock: %s\n", message);
+    std::raise(SIGABRT);
+
+    // A returning handler is called once. If SIGABRT was masked, unblocking
+    // the pending signal with its default action terminates the faulting process.
+    std::signal(SIGABRT, SIG_DFL);
+    sigset_t abort_signal;
+    ::sigemptyset(&abort_signal);
+    ::sigaddset(&abort_signal, SIGABRT);
+    ::pthread_sigmask(SIG_UNBLOCK, &abort_signal, nullptr);
     std::raise(SIGABRT);
     std::abort();
 }

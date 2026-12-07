@@ -13,6 +13,7 @@
 #include <vector>
 
 #include <gtest/gtest.h>
+#include <pthread.h>
 #include <sys/prctl.h>
 #include <unistd.h>
 
@@ -24,6 +25,21 @@ std::vector<std::jthread> workers;
 std::atomic<int> cleanups{0};
 int protected_count = 0;
 bool barged = false;
+volatile std::sig_atomic_t caught_abort = 0;
+
+void record_abort(int)
+{
+    if (caught_abort)
+    {
+        std::_Exit(2);
+    }
+    caught_abort = 1;
+    constexpr char marker[] = "fixture: SIGABRT handler returned\n";
+    if (::write(STDERR_FILENO, marker, sizeof(marker) - 1) != sizeof(marker) - 1)
+    {
+        std::_Exit(3);
+    }
+}
 
 void start_worker(int (*callback)())
 {
@@ -134,17 +150,35 @@ TEST_P(UnfairLock, RejectsInvalidOperations)
     EXPECT_EXIT(
         {
             ::flockfile(stderr);
-            std::fputs("fixture owner holds stderr\n", stderr);
+            struct sigaction observer{};
+            observer.sa_handler = record_abort;
+            ::sigemptyset(&observer.sa_mask);
+            if (::sigaction(SIGABRT, &observer, nullptr) != 0)
+            {
+                std::_Exit(1);
+            }
             run_invalid("peer");
             ::funlockfile(stderr);
         },
-        ::testing::KilledBySignal(SIGABRT), "os_unfair_lock: unlock by non-owner");
+        ::testing::KilledBySignal(SIGABRT),
+        "os_unfair_lock: unlock by non-owner\nfixture: SIGABRT handler returned");
     EXPECT_EXIT(run_invalid("empty"), ::testing::KilledBySignal(SIGABRT), "unlock by non-owner");
     EXPECT_EXIT(run_invalid("zero-pointer"), ::testing::KilledBySignal(SIGABRT),
                 "aligned four-byte lock");
     EXPECT_EXIT(run_invalid("misaligned"), ::testing::KilledBySignal(SIGABRT),
                 "aligned four-byte lock");
-    EXPECT_EXIT(run_invalid("bad-tag"), ::testing::KilledBySignal(SIGABRT), "invalid owner tag");
+    EXPECT_EXIT(
+        {
+            sigset_t masked;
+            ::sigemptyset(&masked);
+            ::sigaddset(&masked, SIGABRT);
+            if (::pthread_sigmask(SIG_BLOCK, &masked, nullptr) != 0)
+            {
+                std::_Exit(1);
+            }
+            run_invalid("bad-tag");
+        },
+        ::testing::KilledBySignal(SIGABRT), "invalid owner tag");
     EXPECT_EXIT(run_invalid("abandon"), ::testing::KilledBySignal(SIGABRT),
                 "not a live guest thread");
 }
