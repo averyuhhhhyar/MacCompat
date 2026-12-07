@@ -155,6 +155,9 @@ static Point exercise_strip(void)
 }
 
 @interface SceneDelegate : NSObject
+// The shared scene can also connect its menu and its About item.
+@property(nonatomic, strong) id fixtureMenu;
+@property(nonatomic, strong) id aboutMenuItem;
 @end
 @implementation SceneDelegate
 - (void)applicationDidFinishLaunching:(id)notification
