@@ -237,9 +237,13 @@ def bind_rows(tables):
     for line in tables.splitlines():
         if line in ("Rebase table:", "Bind table:", "Lazy bind table:", "Weak bind table:"):
             table = line.split()[0].lower()
-        # LLVM 21 pads "strong" to a fixed column; leading spaces after it belong to the name.
-        elif table == "weak" and (marker := re.fullmatch(r"\s+strong(?: {14}|\s+)(.+)", line)):
-            yield "strong", marker[1], None
+        elif table == "weak" and (marker := re.fullmatch(r"\s+strong([ \t].*)", line)):
+            # LLVM 21 pads "strong" to a fixed column; subsequent spaces belong to the name.
+            field = marker[1]
+            symbol = field[14:] if field.startswith(" " * 14) else field.lstrip()
+            if not symbol:
+                sys.exit("empty strong symbol in LLVM weak bind table")
+            yield "strong", symbol, None
         else:
             fields = line.split()
             if len(fields) >= 4 and fields[2].startswith("0x"):

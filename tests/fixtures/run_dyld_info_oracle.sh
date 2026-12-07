@@ -399,8 +399,17 @@ grep -F 'is not a physical sibling' "$fake/log"
 import runpy
 import sys
 bind_rows = runpy.run_path(sys.argv[1])["bind_rows"]
-if list(bind_rows("Weak bind table:\n  strong" + " " * 17 + "\n")) != [("strong", "   ", None)]:
-    sys.exit("lost the whitespace-only strong symbol")
+row = "Weak bind table:\n  strong" + " " * 14
+for name in (" ", "   ", " name", "_normal"):
+    if list(bind_rows(row + name + "\n")) != [("strong", name, None)]:
+        sys.exit(f"changed the strong symbol {name!r}")
+try:
+    list(bind_rows(row + "\n"))
+except SystemExit as error:
+    if str(error) != "empty strong symbol in LLVM weak bind table":
+        raise
+else:
+    sys.exit("accepted a strong marker without a symbol")
 PY
 
 ORACLE_OBJDUMP=$objdump
