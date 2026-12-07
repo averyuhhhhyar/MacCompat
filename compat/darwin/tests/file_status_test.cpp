@@ -120,6 +120,18 @@ TEST(FileStatus, ErrorsBeforeCopyLeaveOutputAlone)
     EXPECT_EQ(output, initial);
 }
 
+TEST(FileStatus, UsesLegacyAtimeWhenHostMarksItAsADummy)
+{
+    struct statx host{};
+    host.stx_mask = STATX_BASIC_STATS & ~STATX_ATIME;
+    host.stx_mode = S_IFREG;
+    host.stx_atime = {101, 123456789, 0};
+    Record output{};
+    ASSERT_EQ(copy_file_status(host, output.data()), 0);
+    EXPECT_EQ(field<i64>(output, 32), 101);
+    EXPECT_EQ(field<i64>(output, 40), 123456789);
+}
+
 TEST(FileStatus, HostAndGuestErrnoAndLiveBirthTime)
 {
     constexpr auto path = "/dev/null";

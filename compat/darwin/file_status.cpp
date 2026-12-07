@@ -116,7 +116,8 @@ auto query_path(const char* path, i32 flags, void* output) noexcept -> i32
 
 auto logic_compat::darwin::copy_file_status(const struct statx& host, void* output) noexcept -> i32
 {
-    constexpr auto required = STATX_BASIC_STATS & ~STATX_NLINK;
+    // On SB_NOATIME Linux clears STATX_ATIME but returns the same dummy time as stat(2).
+    constexpr auto required = STATX_BASIC_STATS & ~(STATX_ATIME | STATX_NLINK);
     if ((host.stx_mask & required) != required)
     {
         return EOPNOTSUPP;
