@@ -11,11 +11,18 @@ work=$(realpath "$work")
 trap 'rm -rf -- "$work"' EXIT
 export SDK_MODULE_DIR=$work/sdk-module SWIFT_MODULE_CACHE=${SWIFT_MODULE_CACHE:-$work/cache}
 bash "$src/sdk-module.sh" "$SDK_MODULE_DIR"
+mkdir -p "$work/provider-module"
+args=(-target x86_64-apple-macosx13.5 -sdk "$SDKROOT" -module-cache-path "$SWIFT_MODULE_CACHE"
+      -I "$SDKROOT/usr/lib/swift" -swift-version 5 -parse-as-library)
+if [[ -n ${SWIFT_RESOURCE_DIR:-} ]]; then args+=(-resource-dir "$SWIFT_RESOURCE_DIR"); fi
+"$SWIFT_FRONTEND" "${args[@]}" -enable-library-evolution -module-name Charts -emit-module \
+    "$src/../../../compat/charts/Chart.swift" -o "$work/provider-module/Charts.swiftmodule"
+"$SWIFT_FRONTEND" "${args[@]}" -I "$work/provider-module" -typecheck "$src/Construction.swift"
+mkdir -p "$work/env"/{artifacts,home,prefix,shm,tmp}
 for f in fixup_chains no_fixup_chains; do
-    bash "$src/build-client.sh" "$work/$f" "$f"
-    bash "$src/../../../compat/charts/build-guest.sh" "$work/$f" "$f"
+    bash "$src/build-client.sh" "$work/env/artifacts/$f" "$f"
+    bash "$src/../../../compat/charts/build-guest.sh" "$work/env/artifacts/$f" "$f"
 done
-mkdir -p "$work/env"/{home,prefix,shm,tmp}
 timeout -k 2 70 bwrap --die-with-parent --ro-bind / / --dev /dev --bind "$work/env/shm" /dev/shm \
     --unshare-pid --proc /proc --unshare-net --unshare-ipc --bind "$work/env" /var/tmp \
     --chdir /var/tmp env -i PATH=/usr/bin:/bin HOME=/var/tmp/home TMPDIR=/var/tmp/tmp \
@@ -28,4 +35,4 @@ timeout -k 2 70 bwrap --die-with-parent --ro-bind / / --dev /dev --bind "$work/e
             cp "$2/$f/Charts" "prefix/$member"
             status=0; "$1" exec "$2/$f/Client" || status=$?
             echo "Charts ($f): guest returned $status"; test "$status" = 73
-        done' bash "$darling" "$work"
+        done' bash "$darling" /var/tmp/artifacts

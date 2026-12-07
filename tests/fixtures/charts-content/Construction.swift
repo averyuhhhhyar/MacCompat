@@ -18,7 +18,7 @@ private func checkedEmpty<C: ChartContent>(_ content: C) -> Bool {
 
 @inline(never)
 private func makeChart<C: ChartContent>(_ make: () -> C) -> Chart<C> {
-    Chart(content: make)
+    Chart { make() }
 }
 
 @inline(never)

@@ -10,7 +10,7 @@ mkdir -p "$out/Charts.swiftmodule"
 # Keep the SDK's frozen empty content, full ChartContent requirement list, and empty/single
 # builder bodies. Omit the View conformance and the type-eraser attribute (never used here).
 sed -n -e '1,3p;5p;10,24p' -e '216,218{s/ : SwiftUI.View where/ where/;p;}' -e '230p' \
-    -e '316,336{s/@_typeEraser(AnyChartContent) //;p;}' -e '889,897p;914,925p;935,949p' \
+    -e '316,336{s/@_typeEraser(AnyChartContent) //;p;}' -e '889,900p;914,925p;935,949p;972,1002p;1292,1298p' \
     "$interface" > "$out/Charts.swiftinterface"
 args=(-target x86_64-apple-macosx13.5 -sdk "$SDKROOT" -module-cache-path "${SWIFT_MODULE_CACHE:-$out/cache}" -I "$SDKROOT/usr/lib/swift")
 if [[ -n ${SWIFT_RESOURCE_DIR:-} ]]; then args+=(-resource-dir "$SWIFT_RESOURCE_DIR"); fi

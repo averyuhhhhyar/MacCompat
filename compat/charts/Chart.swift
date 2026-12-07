@@ -48,6 +48,10 @@ extension Never: ChartContent {
         BuilderEmpty()
     }
 
+    @_alwaysEmitIntoClient public static func buildBlock<T: ChartContent>(_ content: T) -> T {
+        content
+    }
+
     @_alwaysEmitIntoClient public static func buildPartialBlock<T: ChartContent>(first content: T) -> T {
         content
     }
