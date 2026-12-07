@@ -69,6 +69,8 @@ typedef struct
 + (instancetype)processInfo;
 - (NSArray*)arguments;
 @end
+extern int* _NSGetArgc(void);
+extern char*** _NSGetArgv(void);
 @interface NSNumber : NSObject
 + (instancetype)numberWithBool:(signed char)value;
 @end
@@ -322,7 +324,8 @@ int main(int argc, const char** argv)
         {
             return 7;
         }
-        if (!check_process_arguments(argc, argv))
+        if (*_NSGetArgc() != argc || (const void*)*_NSGetArgv() != argv ||
+            !check_process_arguments(argc, argv))
         {
             return 8;
         }

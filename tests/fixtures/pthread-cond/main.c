@@ -22,6 +22,8 @@ extern int pthread_cond_wait_nocancel(GuestCond*,
                                       GuestMutex*) __asm__("_pthread_cond_wait$NOCANCEL");
 extern int pthread_cond_broadcast(GuestCond*);
 extern int* __error(void);
+extern int* _NSGetArgc(void);
+extern char*** _NSGetArgv(void);
 extern void run_waiters(int (*worker)(int), int (*broadcaster)(void));
 
 static GuestMutex mutex = {0x32AAABA7, {0}};
@@ -32,9 +34,15 @@ enum
 };
 static _Atomic int waiting_phase[2];
 static int phase, release_phase, completed;
+static int* launch_argc;
+static char*** launch_argv;
 
 static int worker(int index)
 {
+    if (_NSGetArgc() != launch_argc || _NSGetArgv() != launch_argv)
+    {
+        return __LINE__;
+    }
     const int marker = 81 + index;
     int* const error = __error();
     *error = marker;
@@ -200,8 +208,11 @@ static int check_direct_errors(void)
     return 0;
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    launch_argc = _NSGetArgc();
+    launch_argv = _NSGetArgv();
+    REQUIRE(launch_argc && *launch_argc == argc && launch_argv && *launch_argv == argv);
     int* const error = __error();
     *error = 97;
     // First release both waiters with one broadcast. Then wake them while the
