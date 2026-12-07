@@ -6,7 +6,6 @@
 
 #include <array>
 #include <cstddef>
-#include <ctime>
 #include <expected>
 #include <map>
 #include <sys/types.h>
@@ -68,31 +67,28 @@ class GuestThreadKeys
     static_assert(offsetof(Pthread, signature) == 0 && offsetof(Pthread, cleanup_stack) == 8);
     static_assert(offsetof(Pthread, self) == 224 && offsetof(Pthread, name) == 248);
     static_assert(offsetof(Pthread, values) == 224 + first_key * sizeof(void*));
+    enum class LivenessCheck
+    {
+        reclaim,
+        resolve
+    };
     struct Thread
     {
         Pthread pthread;
-        struct TimerOwner
-        {
-            pid_t tid;
-            timer_t timer;
-        };
-        TimerOwner* timer_owner = nullptr;
+        pid_t owner_tid = 0;
         void* owner_robust_head = nullptr;
         u32* owner_tls_name = nullptr;
-        int stat_fd = -1;
         bool keys_armed = false;
 
         Thread() = default;
         Thread(const Thread&) = delete;
         Thread& operator=(const Thread&) = delete;
-        ~Thread();
-        bool inherited_timer() const noexcept;
-        bool fork_owner_exited(u32 registered_name) const noexcept;
         bool published() const noexcept
         {
-            return timer_owner || stat_fd >= 0;
+            return owner_tid != 0;
         }
-        bool exited(u32 registered_name) const noexcept;
+        std::expected<bool, int> matches_nptl_owner(pid_t tid, u32 registered_name) const noexcept;
+        bool exited(u32 registered_name, LivenessCheck check) const noexcept;
         void publish_identity() noexcept;
     };
     enum class Registration
