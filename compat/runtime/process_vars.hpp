@@ -3,7 +3,6 @@
 
 #include <logic_compat/macho/host_image.hpp>
 
-#include <array>
 #include <cstddef>
 #include <filesystem>
 #include <span>
@@ -30,6 +29,7 @@ class GuestProcessVars
   private:
     std::vector<std::string> argument_strings_;
     std::string executable_parameter_;
+    std::vector<char*> startup_pointers_;
 
   public:
     GuestProcessVars(const std::byte* header, const std::filesystem::path& executable,
@@ -39,9 +39,9 @@ class GuestProcessVars
     GuestProcessVars& operator=(const GuestProcessVars&) = delete;
 
     // The original startup vectors are independent of reassignment of the CRT globals.
-    std::vector<char*> argv;
-    std::array<char*, 1> envp{};
-    std::array<char*, 2> apple;
+    char** const argv;
+    char** const envp;
+    char** const apple;
     const ProgramVars variables;
 };
 

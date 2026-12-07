@@ -422,7 +422,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         log_warn("guest exception frames unavailable: {}", installed.error().message);
     }
     GuestProcessVars process(header, graph.images.front().path, arguments);
-    prepare_guest_process(argc, process.argv.data());
+    prepare_guest_process(argc, process.argv);
     const AutoreleasePool pool;
     set_main_executable(graph.images.front().path);
     for (const auto index : order)
@@ -446,16 +446,14 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
             {
                 auto* const target =
                     bound.mappings()[index].host_base() + initializer.target_offset;
-                reinterpret_cast<Initializer>(target)(argc, process.argv.data(),
-                                                      process.envp.data(), process.apple.data(),
-                                                      &process.variables);
+                reinterpret_cast<Initializer>(target)(argc, process.argv, process.envp,
+                                                      process.apple, &process.variables);
             }
         }
     }
     auto* const target = bound.mappings().front().host_base() + (*entry)->target_offset;
     log_info("starting {} at LC_MAIN", graph.images.front().path.string());
-    return reinterpret_cast<Entry>(target)(argc, process.argv.data(), process.envp.data(),
-                                           process.apple.data());
+    return reinterpret_cast<Entry>(target)(argc, process.argv, process.envp, process.apple);
 }
 
 } // namespace logic_compat::runtime

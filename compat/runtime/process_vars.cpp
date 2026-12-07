@@ -68,20 +68,20 @@ GuestProcessVars::GuestProcessVars(const std::byte* header, const std::filesyste
                                    std::span<char*> arguments)
     : argument_strings_(arguments.begin(), arguments.end()),
       executable_parameter_("executable_path=" + executable.native()),
-      apple{executable_parameter_.data(), nullptr},
+      // argc argument pointers, three vector terminators, and one Apple parameter.
+      startup_pointers_(arguments.size() + 4), argv(startup_pointers_.data()),
+      envp(argv + arguments.size() + 1), apple(envp + 1),
       variables{header, &globals.argc, &globals.argv, &globals.environment, &globals.program_name}
 {
-    argv.reserve(arguments.size() + 1);
-    for (auto& argument : argument_strings_)
+    for (usize i = 0; i < arguments.size(); ++i)
     {
-        argv.push_back(argument.data());
+        argv[i] = argument_strings_[i].data();
     }
-    argv.push_back(nullptr);
+    apple[0] = executable_parameter_.data();
     // dyld derives progname from the executable_path Apple parameter, regardless of argv[0].
     char* const path = executable_parameter_.data() + std::string_view("executable_path=").size();
     char* const slash = std::strrchr(path, '/');
-    globals = {static_cast<int>(arguments.size()), argv.data(), envp.data(),
-               slash ? slash + 1 : path, header};
+    globals = {static_cast<int>(arguments.size()), argv, envp, slash ? slash + 1 : path, header};
 }
 
 GuestProcessVars::~GuestProcessVars()

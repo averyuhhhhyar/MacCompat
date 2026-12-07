@@ -57,9 +57,10 @@ __attribute__((constructor)) static void startup(int argc, char** argv, char** e
         !vars->header->commands || !vars->header->command_bytes || argc != 3 ||
         *vars->argc != argc || *vars->argv != argv || !argv[0] || !argv[1] || !argv[2] || argv[3] ||
         *vars->environment != envp || !envp || envp[0] || !apple || !apple[0] || apple[1] ||
-        envp == apple || strncmp(apple[0], "executable_path=/", 17) ||
-        strcmp(apple[0] + 16, argv[2]) || !__progname || strcmp(__progname, "ProcessVars") ||
-        getenv("MACCOMPAT_HOST_ONLY") || getenv("executable_path"))
+        envp != argv + argc + 1 || apple != envp + 1 ||
+        strncmp(apple[0], "executable_path=/", 17) || strcmp(apple[0] + 16, argv[2]) ||
+        !__progname || strcmp(__progname, "ProcessVars") || getenv("MACCOMPAT_HOST_ONLY") ||
+        getenv("executable_path"))
     {
         return;
     }
