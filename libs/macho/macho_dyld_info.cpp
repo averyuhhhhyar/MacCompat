@@ -30,6 +30,7 @@ constexpr unsigned weak_import_flag = 1;
 constexpr unsigned non_weak_definition_flag = 8;
 constexpr u32 section_type_mask = 0xff;
 constexpr u32 lazy_symbol_pointers = 0x07; // S_LAZY_SYMBOL_POINTERS
+constexpr std::string_view lazy_pointer_section_name = "__la_symbol_ptr";
 constexpr i32 weak_lookup_ordinal = -3;
 
 enum class BindStream
@@ -132,6 +133,13 @@ class Decoder
     using Failure = std::unexpected<ParseError>;
     using Status = std::expected<void, ParseError>;
 
+    struct LazyPointerRange
+    {
+        u64 address;
+        u64 size;
+        usize segment;
+    };
+
     struct BindState
     {
         bool has_segment = false;
@@ -159,6 +167,7 @@ class Decoder
                       std::uint64_t opcode_offset);
     auto charge_name(std::string_view name, u64 opcode_offset) -> Status;
     auto select_import(BindState& state, i64 addend, u64 opcode_offset) -> Status;
+    auto index_lazy_pointer_sections() -> void;
     auto in_lazy_pointer_section(usize segment, u64 offset) const -> bool;
     Status add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream);
     Status decode_rebases(const LinkEditData& data);
@@ -174,6 +183,7 @@ class Decoder
     std::size_t dependency_count_ = 0;
     std::size_t name_bytes_ = 0;
     std::map<std::tuple<std::string_view, i32, bool, i64, bool>, u32> imports_;
+    std::vector<LazyPointerRange> lazy_pointer_ranges_;
     ChainedFixups fixups_;
 };
 
@@ -330,22 +340,68 @@ auto Decoder::select_import(BindState& state, i64 addend, u64 opcode_offset) -> 
     return {};
 }
 
+// A deferred import is only safe behind a call stub, and the loader reads other sections,
+// such as __objc_classrefs, as data whatever their type says. So only a section with the
+// linkers' name and type for lazy pointers counts, and only if no section of any segment
+// shares an address with it. The ranges are sorted and disjoint.
+auto Decoder::index_lazy_pointer_sections() -> void
+{
+    struct Extent
+    {
+        u64 address;
+        u64 end;
+        usize segment;
+        bool lazy_pointers;
+    };
+    std::vector<Extent> extents;
+    for (usize segment = 0; segment < image_.segments.size(); ++segment)
+    {
+        for (const auto& section : image_.segments[segment].sections)
+        {
+            if (section.size == 0)
+            {
+                continue;
+            }
+            u64 end;
+            const bool wraps = add_overflows(section.address, section.size, end);
+            extents.push_back(
+                {section.address, wraps ? std::numeric_limits<u64>::max() : end, segment,
+                 !wraps && (section.flags & section_type_mask) == lazy_symbol_pointers &&
+                     section.name == lazy_pointer_section_name});
+        }
+    }
+    std::ranges::sort(extents, {}, &Extent::address);
+    u64 reached = 0;
+    for (usize index = 0; index < extents.size(); ++index)
+    {
+        const auto& extent = extents[index];
+        const bool shared = extent.address < reached ||
+                            (index + 1 < extents.size() && extents[index + 1].address < extent.end);
+        reached = std::max(reached, extent.end);
+        if (extent.lazy_pointers && !shared)
+        {
+            lazy_pointer_ranges_.push_back(
+                {extent.address, extent.end - extent.address, extent.segment});
+        }
+    }
+}
+
 auto Decoder::in_lazy_pointer_section(usize segment, u64 offset) const -> bool
 {
-    const auto& target = image_.segments[segment];
     u64 address;
-    if (add_overflows(target.virtual_address, offset, address))
+    if (add_overflows(image_.segments[segment].virtual_address, offset, address))
     {
         return false;
     }
-    return std::ranges::any_of(
-        target.sections,
-        [&](const Section& section)
-        {
-            return (section.flags & section_type_mask) == lazy_symbol_pointers &&
-                   address >= section.address &&
-                   byte_range_fits(section.size, address - section.address, pointer_size);
-        });
+    const auto after =
+        std::ranges::upper_bound(lazy_pointer_ranges_, address, {}, &LazyPointerRange::address);
+    if (after == lazy_pointer_ranges_.begin())
+    {
+        return false;
+    }
+    const auto& range = *std::prev(after);
+    return range.segment == segment &&
+           byte_range_fits(range.size, address - range.address, pointer_size);
 }
 
 Decoder::Status Decoder::add_bind(BindState& state, std::uint64_t opcode_offset, bool lazy_stream)
@@ -495,6 +551,10 @@ auto Decoder::decode_binds(const LinkEditData& data, BindStream stream) -> Statu
     if (stream != BindStream::regular)
     {
         state.type = pointer_type;
+    }
+    if (lazy && !bytes->empty())
+    {
+        index_lazy_pointer_sections();
     }
     bool pending_declaration = false;
     u64 declaration_offset = 0;

@@ -21,8 +21,9 @@ struct ChainedBind
     std::uint64_t location;
     std::uint32_t import_index;
     std::uint8_t inline_addend;
-    // Written by a classic lazy-bind stream into an S_LAZY_SYMBOL_POINTERS section,
-    // so the slot is only reached through a call stub. Never set for chained fixups.
+    // Written by a classic lazy-bind stream into a __la_symbol_ptr section of type
+    // S_LAZY_SYMBOL_POINTERS that shares no address with another section, so the slot
+    // is only reached through a call stub. Never set for chained fixups.
     bool lazy = false;
 };
 

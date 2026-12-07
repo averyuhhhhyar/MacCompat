@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <optional>
@@ -102,6 +103,16 @@ constexpr DataSection lazy_pointers(std::size_t first_slot, std::size_t slots)
     return {image_base + data_offset + first_slot * 8, slots * 8, lazy_symbol_pointers};
 }
 
+constexpr std::uint32_t regular_section = 0;
+constexpr std::uint32_t zero_fill = 1;
+
+// Another section over whole __DATA slots.
+constexpr DataSection other_section(std::string_view name, std::size_t first_slot,
+                                    std::size_t slots, std::uint32_t flags = regular_section)
+{
+    return {image_base + data_offset + first_slot * 8, slots * 8, flags, name};
+}
+
 // A dylib with __TEXT (one page holding the header), __DATA (two pages, 256
 // file-backed bytes, at most one section) and __LINKEDIT holding five
 // fixed-capacity tables.
@@ -115,6 +126,8 @@ struct LegacyImage
     std::vector<std::string> dependencies;
     std::array<std::uint64_t, data_file_size / 8> data{};
     std::optional<DataSection> data_section;
+    std::vector<DataSection> more_data_sections;
+    std::vector<DataSection> text_sections;
     std::uint32_t flags = 0;
     bool add_chained_command = false;
     bool repeat_dyld_info = false;
@@ -151,21 +164,32 @@ struct LegacyImage
             command += size;
             ++count;
         };
+        // Appends sections to the segment command just written.
+        const auto sections = [&](std::string_view owner, std::span<const DataSection> list)
+        {
+            put_le(bytes, command - 72 + 4, 72 + 80 * list.size());
+            put_le(bytes, command - 72 + 64, list.size());
+            for (const auto& section : list)
+            {
+                put_text(bytes, command, section.name);
+                put_text(bytes, command + 16, owner);
+                put_le(bytes, command + 32, section.address, 8);
+                put_le(bytes, command + 40, section.size, 8);
+                put_le(bytes, command + 48, data_offset);
+                put_le(bytes, command + 64, section.flags);
+                command += 80;
+            }
+        };
         segment("__PAGEZERO", 0, image_base, 0, 0, 0);
         segment("__TEXT", image_base, 0x1000, 0, 0x1000, 5);
+        sections("__TEXT", text_sections);
         segment("__DATA", image_base + data_offset, 0x2000, data_offset, data_file_size, 3);
+        auto data_sections = more_data_sections;
         if (data_section)
         {
-            put_le(bytes, command - 72 + 4, 72 + 80);
-            put_le(bytes, command - 72 + 64, 1);
-            put_text(bytes, command, data_section->name);
-            put_text(bytes, command + 16, "__DATA");
-            put_le(bytes, command + 32, data_section->address, 8);
-            put_le(bytes, command + 40, data_section->size, 8);
-            put_le(bytes, command + 48, data_offset);
-            put_le(bytes, command + 64, data_section->flags);
-            command += 80;
+            data_sections.insert(data_sections.begin(), *data_section);
         }
+        sections("__DATA", data_sections);
         segment("__LINKEDIT", image_base + 0x3000, 0x1000, linkedit_offset, linkedit_file_size, 1);
         dylib(0x0d, "@loader_path/self");
         for (const auto& dependency : dependencies)
@@ -372,6 +396,241 @@ TEST(MachODyldInfo, LazyStreamSlotsNeedALazyPointerSectionOfTheirOwnSegment)
     EXPECT_EQ(lazy(), std::pair(false, false));
     image.data_section = DataSection{0, data_file_size, lazy_symbol_pointers};
     EXPECT_EQ(lazy(), std::pair(false, false));
+}
+
+// Whether lazy binds of slots 0 to 3 are marked lazy.
+std::array<bool, 4> lazy_slots(const LegacyImage& image)
+{
+    std::array<bool, 4> lazy{};
+    const auto fixups = inspect_fixups(image.build());
+    EXPECT_TRUE(fixups) << fixups.error().message;
+    if (fixups && fixups->binds.size() == lazy.size())
+    {
+        std::ranges::transform(fixups->binds, lazy.begin(),
+                               &logic_compat::macho::ChainedBind::lazy);
+    }
+    else
+    {
+        ADD_FAILURE() << "expected four binds";
+    }
+    return lazy;
+}
+
+TEST(MachODyldInfo, OnlyASectionNamedForLazyPointersMarksItsSlotsLazy)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.lazy_bind = lazy_binds({0, 8, 16, 24});
+    const std::array yes{true, true, true, true};
+    const std::array no{false, false, false, false};
+    image.data_section = lazy_pointers(0, 4);
+    EXPECT_EQ(lazy_slots(image), yes);
+    // The loader reads these as data; a lazy pointer type does not make them call-only.
+    for (const std::string_view name :
+         {"__objc_classrefs", "__objc_data", "__objc_superrefs", "__got", "__nl_symbol_ptr",
+          "__data", "__la_symbol_pt", "__la_symbol_ptrs", "__LA_SYMBOL_PTR", ""})
+    {
+        image.data_section->name = name;
+        EXPECT_EQ(lazy_slots(image), no) << name;
+    }
+    // A section header of another segment cannot vouch for these slots.
+    image.data_section.reset();
+    image.text_sections = {lazy_pointers(0, 4)};
+    EXPECT_EQ(lazy_slots(image), no);
+}
+
+TEST(MachODyldInfo, ALazyPointerSectionSharingAnAddressMarksNoSlotLazy)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.lazy_bind = lazy_binds({0, 8, 16, 24});
+    image.data_section = lazy_pointers(0, 4);
+    const std::array yes{true, true, true, true};
+    const std::array no{false, false, false, false};
+    const auto address = image.data_section->address;
+    struct Case
+    {
+        const char* name;
+        DataSection other;
+        bool in_text;
+        std::array<bool, 4> expected;
+    };
+    const std::array cases{
+        Case{"class references over one slot", other_section("__objc_classrefs", 1, 1), false, no},
+        Case{"class references over the last byte",
+             {address + 31, 1, 0, "__objc_classrefs"},
+             false,
+             no},
+        Case{"section ending inside the first slot", {address - 8, 9, 0, "__data"}, false, no},
+        Case{"enclosing section", {address - 8, 64, 0, "__data"}, false, no},
+        Case{"zero-fill section with a wrapping extent",
+             {address - 8, ~std::uint64_t{0}, zero_fill, "__bss"},
+             false,
+             no},
+        Case{"a second lazy pointer section at the same address", lazy_pointers(0, 4), false, no},
+        Case{"a second lazy pointer section over one slot", lazy_pointers(3, 1), false, no},
+        Case{"section of another segment", other_section("__objc_classrefs", 2, 1), true, no},
+        Case{"section ending where the slots begin", {address - 8, 8, 0, "__data"}, false, yes},
+        Case{"section beginning where the slots end", other_section("__objc_classrefs", 4, 4),
+             false, yes},
+        Case{"empty section inside the slots", other_section("__objc_classrefs", 1, 0), false, yes},
+        Case{"empty section of another segment", other_section("__objc_classrefs", 1, 0), true,
+             yes},
+    };
+    for (const auto& entry : cases)
+    {
+        auto changed = image;
+        (entry.in_text ? changed.text_sections : changed.more_data_sections) = {entry.other};
+        EXPECT_EQ(lazy_slots(changed), entry.expected) << entry.name;
+        // The order of the section headers does not matter.
+        if (!entry.in_text)
+        {
+            changed.data_section = entry.other;
+            changed.more_data_sections = {*image.data_section};
+            EXPECT_EQ(lazy_slots(changed), entry.expected) << entry.name << ", listed first";
+        }
+    }
+}
+
+TEST(MachODyldInfo, ClassifiesEverySlotAmongManyUnorderedSections)
+{
+    constexpr std::size_t slots = data_file_size / 8;
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    // One section per slot, listed from the last slot to the first: every third is a lazy
+    // pointer section, the others are data.
+    for (std::size_t slot = slots; slot-- > 0;)
+    {
+        image.more_data_sections.push_back(slot % 3 == 0 ? lazy_pointers(slot, 1)
+                                                         : other_section("__got", slot, 1));
+    }
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                      symbol(0, "_lazy") + Opcodes(slots, bind_do);
+    const auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), slots);
+    for (std::size_t slot = 0; slot < slots; ++slot)
+    {
+        EXPECT_EQ(fixups->binds[slot].location, data_offset + slot * 8);
+        EXPECT_EQ(fixups->binds[slot].lazy, slot % 3 == 0) << slot;
+    }
+}
+
+// A dylib whose __DATA has one lazy pointer section per slot and whose lazy table binds
+// the last slot the given number of times.
+std::vector<std::byte> many_lazy_sections(std::size_t sections, std::size_t binds)
+{
+    constexpr std::size_t page = 0x1000;
+    const auto pages = [](std::size_t size)
+    {
+        return (size + page - 1) / page * page;
+    };
+    const std::size_t command_bytes = 4 * 72 + sections * 80 + 2 * 32 + 48;
+    const std::size_t text_size = pages(32 + command_bytes);
+    const std::size_t data_size = pages(sections * 8);
+    Opcodes last_slot{bind_segment | data_segment_index};
+    auto offset = (sections - 1) * 8;
+    do
+    {
+        const auto low = offset & 0x7f;
+        offset >>= 7;
+        last_slot.push_back(static_cast<std::uint8_t>(offset != 0 ? low | 0x80 : low));
+    } while (offset != 0);
+    last_slot.push_back(bind_do);
+    Opcodes table = Opcodes{bind_ordinal | 1} + symbol(0, "_lazy");
+    for (std::size_t bind = 0; bind < binds; ++bind)
+    {
+        table.insert(table.end(), last_slot.begin(), last_slot.end());
+    }
+
+    std::vector<std::byte> bytes(text_size + data_size + table.size());
+    std::size_t command = 32;
+    const auto segment = [&](std::string_view name, std::uint64_t address, std::uint64_t size,
+                             std::uint64_t file_offset, std::uint64_t file_size,
+                             unsigned protection, std::size_t section_count)
+    {
+        put_le(bytes, command, 0x19);
+        put_le(bytes, command + 4, 72 + 80 * section_count);
+        put_text(bytes, command + 8, name);
+        put_le(bytes, command + 24, address, 8);
+        put_le(bytes, command + 32, size, 8);
+        put_le(bytes, command + 40, file_offset, 8);
+        put_le(bytes, command + 48, file_size, 8);
+        put_le(bytes, command + 56, protection);
+        put_le(bytes, command + 60, protection);
+        put_le(bytes, command + 64, section_count);
+        command += 72;
+    };
+    segment("__PAGEZERO", 0, image_base, 0, 0, 0, 0);
+    segment("__TEXT", image_base, text_size, 0, text_size, 5, 0);
+    segment("__DATA", image_base + text_size, data_size, text_size, data_size, 3, sections);
+    for (std::size_t index = 0; index < sections; ++index)
+    {
+        put_text(bytes, command, "__la_symbol_ptr");
+        put_text(bytes, command + 16, "__DATA");
+        put_le(bytes, command + 32, image_base + text_size + index * 8, 8);
+        put_le(bytes, command + 40, 8, 8);
+        put_le(bytes, command + 48, text_size + index * 8);
+        put_le(bytes, command + 64, lazy_symbol_pointers);
+        command += 80;
+    }
+    segment("__LINKEDIT", image_base + text_size + data_size, pages(table.size()),
+            text_size + data_size, table.size(), 1, 0);
+    for (const std::uint32_t kind : {0x0d, 0x0c})
+    {
+        put_le(bytes, command, kind);
+        put_le(bytes, command + 4, 32);
+        put_le(bytes, command + 8, 24);
+        bytes[command + 24] = std::byte{'a'};
+        command += 32;
+    }
+    put_le(bytes, command, 0x80000022);
+    put_le(bytes, command + 4, 48);
+    put_le(bytes, command + 32, text_size + data_size);
+    put_le(bytes, command + 36, table.size());
+    command += 48;
+    put_le(bytes, 0, 0xfeedfacf);
+    put_le(bytes, 4, 0x01000007);
+    put_le(bytes, 8, 3);
+    put_le(bytes, 12, 6);
+    put_le(bytes, 16, 7);
+    put_le(bytes, 20, command - 32);
+    std::ranges::copy(table, reinterpret_cast<std::uint8_t*>(bytes.data()) + text_size + data_size);
+    return bytes;
+}
+
+// Processor time is compared between two images that differ only in their section count, so
+// machine speed and instrumentation cancel out. Scanning the sections for each bind made
+// the larger image over a hundred times slower.
+TEST(MachODyldInfo, ClassifyingALazyBindDoesNotScanEverySection)
+{
+    constexpr std::size_t binds = std::size_t{1} << 17;
+    const auto seconds = [](std::size_t sections)
+    {
+        const auto bytes = many_lazy_sections(sections, binds);
+        double best = 0;
+        for (int run = 0; run < 3; ++run)
+        {
+            const auto start = std::clock();
+            const auto fixups = inspect_fixups(bytes);
+            const auto elapsed = static_cast<double>(std::clock() - start) / CLOCKS_PER_SEC;
+            best = run == 0 ? elapsed : std::min(best, elapsed);
+            EXPECT_TRUE(fixups) << fixups.error().message;
+            if (fixups)
+            {
+                EXPECT_EQ(fixups->binds.size(), 1);
+                EXPECT_TRUE(!fixups->binds.empty() && fixups->binds[0].lazy);
+                EXPECT_TRUE(!fixups->binds.empty() &&
+                            fixups->binds[0].location % 0x1000 == (sections - 1) * 8 % 0x1000);
+            }
+        }
+        return best;
+    };
+    const auto one = seconds(1);
+    const auto many = seconds(16384);
+    RecordProperty("one_section_seconds", std::to_string(one));
+    RecordProperty("many_sections_seconds", std::to_string(many));
+    EXPECT_LT(many, 16 * one + 0.05) << one << " s with one section, " << many << " s with 16384";
 }
 
 TEST(MachODyldInfo, WeakDefinitionMarkerNeedsNoPointerStateAndEmitsNoFixup)
@@ -1301,27 +1560,51 @@ TEST_F(MachOLazyImports, EveryOtherMissingStrongImportStillFailsTheBind)
     }
 }
 
-TEST_F(MachOLazyImports, AnEntryIsNeverSnapshottedAsAnObjectiveCClass)
+TEST_F(MachOLazyImports, AMissingClassReferenceIsNeverDeferredWhateverItsSectionType)
 {
     using logic_compat::macho::HostImage;
     using logic_compat::macho::HostSymbol;
     auto image = lazy_consumer();
-    image.data_section->name = "__objc_classrefs";
     image.bind.clear();
     image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
                       symbol(0, "_OBJC_CLASS_$_Gone") + Opcodes{bind_do, done};
-    write("consumer", image);
     const std::array symbols{HostSymbol{"_OBJC_CLASS_$_Gone", address(first)}};
-    for (const bool provided : {true, false})
+    const auto bind_with = [&](bool provided)
     {
+        write("consumer", image);
         const std::array hosts{HostImage{host_name, std::span(symbols).first(provided ? 1 : 0)}};
-        const auto bound = logic_compat::macho::bind_graph(
+        return logic_compat::macho::bind_graph(
             root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
             &report_missing);
-        ASSERT_TRUE(bound) << bound.error().message;
-        EXPECT_EQ(bound->class_imports().size(), provided ? 1U : 0U);
-        EXPECT_EQ(bound->missing_lazy_imports().size(), provided ? 0U : 1U);
-    }
+    };
+    const auto expect_strict = [&](const char* what)
+    {
+        const auto provided = bind_with(true);
+        ASSERT_TRUE(provided) << what << ": " << provided.error().message;
+        EXPECT_EQ(provided->class_imports().size(), 1) << what;
+        EXPECT_TRUE(provided->missing_lazy_imports().empty()) << what;
+        const auto missing = bind_with(false);
+        ASSERT_FALSE(missing) << what;
+        EXPECT_EQ(missing.error().code, ErrorCode::unresolved_symbol) << what;
+        EXPECT_NE(missing.error().message.find("missing strong import _OBJC_CLASS_$_Gone"),
+                  std::string::npos)
+            << what << ": " << missing.error().message;
+    };
+
+    // In a real lazy pointer section the slot is not a class reference and may be deferred.
+    auto deferred = bind_with(false);
+    ASSERT_TRUE(deferred) << deferred.error().message;
+    EXPECT_TRUE(deferred->class_imports().empty());
+    EXPECT_EQ(deferred->missing_lazy_imports().size(), 1);
+
+    image.data_section->name = "__objc_classrefs";
+    expect_strict("class references typed as lazy pointers");
+    image.data_section->flags = regular_section;
+    expect_strict("class references");
+    image.more_data_sections = {lazy_pointers(0, 1)};
+    expect_strict("class references under a lazy pointer section");
+    std::swap(*image.data_section, image.more_data_sections.front());
+    expect_strict("a lazy pointer section over class references");
 }
 
 TEST_F(MachOLazyImports, ADeferredHostImageStillRejectsALazyPointerImport)
