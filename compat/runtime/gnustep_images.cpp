@@ -464,6 +464,19 @@ struct Tables
         system.push_back(function("_putc", &darwin::put_character));
         system.push_back(function("_ferror", &darwin::stream_error));
         system.push_back(function("_clearerr", &darwin::clear_stream_error));
+        system.push_back(function("_getc", &darwin::get_character));
+        system.push_back(function("_ungetc", &darwin::unget_character));
+        system.push_back(function("_getline", &darwin::read_stream_line));
+        system.push_back(function("_fflush", &darwin::flush_stream));
+        system.push_back(function("_flockfile", &darwin::lock_stream));
+        system.push_back(function("_funlockfile", &darwin::unlock_stream));
+        system.push_back(function("_feof", &darwin::stream_eof));
+        system.push_back(function("_fseeko", &darwin::seek_stream));
+        system.push_back(function("_ftello", &darwin::tell_stream));
+        system.push_back({"___stdinp", reinterpret_cast<uptr>(&darwin::standard_input_pointer),
+                          sizeof(darwin::standard_input_pointer)});
+        system.push_back({"___stdoutp", reinterpret_cast<uptr>(&darwin::standard_output_pointer),
+                          sizeof(darwin::standard_output_pointer)});
         system.push_back({"___stderrp", reinterpret_cast<uptr>(&darwin::standard_error_pointer),
                           sizeof(darwin::standard_error_pointer)});
         system.push_back(macho::intel_tlv_bootstrap_export());

@@ -1,5 +1,5 @@
 find_package(Threads REQUIRED)
-add_library(logic_darwin assert.cpp formatted_output.cpp formatted_string.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_error.cpp statfs.cpp syslog.cpp)
+add_library(logic_darwin assert.cpp formatted_output.cpp formatted_string.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_stream.cpp statfs.cpp syslog.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
 target_include_directories(logic_darwin
     PUBLIC include

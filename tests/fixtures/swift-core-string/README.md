@@ -184,8 +184,9 @@ scripts/compare-dyld-info.py "$BUILD/bin/macho-inspect" "$(command -v llvm-objdu
 The pinned library matches on 1,810 remaining rebase locations and 400 bound slots,
 including 10 classic weak binds. The [export-prefix fixture](../export-prefix/)
 checks a linker encoding used by libc++abi for `__Znwm` and other prefix names.
-With those names readable, the two guests exit 1 during binding:
-`libc++.1.dylib: missing strong import ___stdinp from host image /usr/lib/libSystem.B.dylib`.
+The next missing data import was `___stdinp`. With [Darwin stdin and stdout](../run_stderr_fixture.sh)
+bound, the two guests exit 1 during binding:
+`libc++.1.dylib: missing strong import ____mb_cur_max_l from host image /usr/lib/libSystem.B.dylib`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout
