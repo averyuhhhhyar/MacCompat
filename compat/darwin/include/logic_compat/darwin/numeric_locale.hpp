@@ -29,6 +29,7 @@ class NumericLocaleScope
                                                    LocaleHandle locale) noexcept;
 
 [[nodiscard]] auto multibyte_max_length(LocaleHandle locale) noexcept -> int;
+[[nodiscard]] auto mask_rune(int rune, unsigned long mask, LocaleHandle locale) noexcept -> int;
 [[nodiscard]] auto lowercase_rune(int rune, LocaleHandle locale) noexcept -> int;
 [[nodiscard]] auto uppercase_rune(int rune, LocaleHandle locale) noexcept -> int;
 

@@ -34,7 +34,7 @@ done
 test "$failed" -eq 0
 ```
 
-On the combined strict launcher, the pinned dylibs still fail to bind `___maskrune_l`
-in libc++ before either guest enters `main`. With `--defer-missing-lazy`, initialization
-reaches a call to the unprovided `_mbtowc_l` instead. Neither is a successful
+On the strict launcher, both guests pass `___maskrune_l` but fail to bind `___tolower`
+in libc++ before either enters `main`. In the earlier `8c5ea49` replay with
+`--defer-missing-lazy`, initialization reached a call to `_mbtowc_l`. Neither is a successful
 `wstring` result. The pinned Darling reference returned 73 for both encodings.

@@ -314,6 +314,16 @@ auto multibyte_max_length(LocaleHandle locale) noexcept -> i32
     return supports_locale(locale) ? 1 : 0;
 }
 
+auto mask_rune(i32 rune, unsigned long mask, LocaleHandle locale) noexcept -> i32
+{
+    // Negative runes bypass locale lookup. C/POSIX has no extended rune ranges.
+    if (rune < 0 || !supports_locale(locale) || rune >= 256)
+    {
+        return 0;
+    }
+    return static_cast<i32>(default_rune_locale.rune_type[rune] & static_cast<u32>(mask));
+}
+
 auto lowercase_rune(i32 rune, LocaleHandle locale) noexcept -> i32
 {
     return map_rune(rune, locale, default_rune_locale.map_lower);

@@ -1,6 +1,6 @@
 # CTest name<TAB>symbols exercised<TAB>observable contract. Includes guest-visible data and runtime entry points.
 libsystem.process-vars	__NSGetArgc __NSGetArgv __NSGetEnviron __NSGetMachExecuteHeader __NSGetProgname ___progname _environ _getenv	Writable launch-owned cells, original startup vectors, header identity and environment lookup
-libsystem.ctype-locale	____mb_cur_max_l ____tolower_l ____toupper_l _newlocale _freelocale	C/POSIX multibyte width and signed rune maps with live, expired and global locale handles
+libsystem.ctype-locale	____mb_cur_max_l ___maskrune_l ____tolower_l ____toupper_l _newlocale _freelocale	C/POSIX multibyte width, rune property masks and case maps with live, expired and global locale handles
 libsystem.numeric-locale	_strtod_l _strtof_l _strtold_l	C locale floating conversions, Intel return values, end pointers and error state
 libsystem.integer-conversion	_strtol _strtoll _strtoul _strtoull _wcstol _wcstoll _wcstoul _wcstoull _atoi _atol _strtonum	Narrow and wide integer end pointers, base rules, saturation, decimal and bounded conversions
 libsystem.string-operations	_strcat _strncat _strnlen _wcslen	Append with zero termination, bounded scans and wide element counts

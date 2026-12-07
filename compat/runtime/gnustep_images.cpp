@@ -559,6 +559,7 @@ struct Tables
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
         system.push_back(function("___assert_rtn", &logic_compat_darwin_assert_rtn));
         system.push_back(function("____mb_cur_max_l", &darwin::multibyte_max_length));
+        system.push_back(function("___maskrune_l", &darwin::mask_rune));
         system.push_back(function("____tolower_l", &darwin::lowercase_rune));
         system.push_back(function("____toupper_l", &darwin::uppercase_rune));
         system.push_back({"__DefaultRuneLocale",
