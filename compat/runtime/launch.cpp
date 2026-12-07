@@ -2,6 +2,7 @@
 #include <logic_compat/runtime/launch.hpp>
 
 #include "exit_handlers.hpp"
+#include "guest_mappings.hpp"
 #include "host_images_internal.hpp"
 #include "image_queries.hpp"
 #include "process_vars.hpp"
@@ -458,6 +459,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
                                                  "another guest is already running"});
     }
+    const GuestMappings mappings(bound);
     objc::darwin::ExceptionFrames frames;
     if (const auto installed = frames.install(bound); !installed)
     {

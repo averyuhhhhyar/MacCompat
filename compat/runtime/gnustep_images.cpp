@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "exit_handlers.hpp"
+#include "guest_mappings.hpp"
 #include "host_images_internal.hpp"
 #include "image_queries.hpp"
 #include "process_vars.hpp"
@@ -476,6 +477,9 @@ struct Tables
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
         system.push_back(function("_os_unfair_lock_lock", &unfair_lock_lock));
         system.push_back(function("_os_unfair_lock_unlock", &unfair_lock_unlock));
+        system.push_back(function("_mmap", &GuestMappings::map));
+        system.push_back(function("_mprotect", &GuestMappings::protect));
+        system.push_back(function("_munmap", &GuestMappings::unmap));
         if (GuestThreadKeys::identity_available())
         {
             system.push_back(function("_pthread_self", &GuestThreadKeys::self));
