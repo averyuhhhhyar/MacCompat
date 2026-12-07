@@ -1,6 +1,7 @@
 find_package(Threads REQUIRED)
 add_library(logic_darwin assert.cpp formatted_output.cpp formatted_string.cpp io.cpp math.cpp process.cpp pthread.cpp rune_locale.cpp standard_error.cpp statfs.cpp)
 add_library(MacCompat::darwin ALIAS logic_darwin)
+target_sources(logic_darwin PRIVATE integer_conversion.cpp)
 target_include_directories(logic_darwin
     PUBLIC include
     PRIVATE "${PROJECT_SOURCE_DIR}/third_party/darling-libc")
@@ -24,4 +25,10 @@ if(BUILD_TESTING)
         PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
     add_test(NAME darwin-format.unit COMMAND darwin-format-unit-tests)
     set_tests_properties(darwin-format.unit PROPERTIES LABELS "fast;unit")
+
+    add_executable(darwin-integer-unit-tests tests/integer_conversion_test.cpp)
+    target_link_libraries(darwin-integer-unit-tests
+        PRIVATE logic_warnings logic_options MacCompat::darwin GTest::gtest_main)
+    add_test(NAME darwin-integer.unit COMMAND darwin-integer-unit-tests)
+    set_tests_properties(darwin-integer.unit PROPERTIES LABELS "fast;unit")
 endif()

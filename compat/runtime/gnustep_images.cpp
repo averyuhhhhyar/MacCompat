@@ -10,6 +10,7 @@
 #include <logic_compat/corefoundation/cf_preferences.h>
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
+#include <logic_compat/darwin/integer_conversion.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
 #include <logic_compat/darwin/process.hpp>
@@ -182,6 +183,10 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
+         function("_strtol", &darwin::parse_long),
+         function("_strtoll", &darwin::parse_long_long),
+         function("_strtoul", &darwin::parse_unsigned_long),
+         function("_strtoull", &darwin::parse_unsigned_long_long),
          function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
          function("_aligned_alloc", &darwin_aligned_alloc),
          function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
