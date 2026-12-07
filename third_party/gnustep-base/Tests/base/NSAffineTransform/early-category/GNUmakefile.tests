@@ -1,12 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-probe_dir := $(or $(GNUSTEP_OBJ_DIR),obj)
+probe_dir := $(or $(GSTEST_AFFINE_PROBE_DIR),$(GNUSTEP_OBJ_DIR),obj)
 all: probe
 
 .PHONY: all probe clean
-# gnustep-tests executes ./obj/probe regardless of the build directory.
+# gnustep-tests executes ./obj/probe regardless of the build directory. The
+# last-built link is for manual launches without a configuration environment.
 probe: $(probe_dir)/buffered-affine-probe
 	mkdir -p obj
-	ln -sf "$(abspath $<)" obj/probe
+	ln -sf "$(realpath $<)" obj/standalone-affine-probe
+	ln -sf ../run-probe.sh obj/probe
 
 $(probe_dir)/buffered-affine-probe: probe.m
 	mkdir -p "$(@D)"
@@ -15,4 +17,4 @@ $(probe_dir)/buffered-affine-probe: probe.m
 	  $(ADDITIONAL_LIB_DIRS) $(ADDITIONAL_LDFLAGS) $(shell gnustep-config --objc-libs) -ldl
 
 clean:
-	rm -f "$(probe_dir)/buffered-affine-probe" "$(probe_dir)/buffered-affine-probe.d" obj/probe
+	rm -f "$(probe_dir)/buffered-affine-probe" "$(probe_dir)/buffered-affine-probe.d"

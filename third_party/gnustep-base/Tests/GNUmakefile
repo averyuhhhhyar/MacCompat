@@ -49,6 +49,7 @@ ifeq ($(strip $(GSTEST_AFFINE_BASE)),)
   override GSTEST_AFFINE_BASE := $(base_test_objdir)/libgnustep-base$(SHARED_LIBEXT)
 endif
 export GSTEST_AFFINE_BASE
+export GSTEST_AFFINE_PROBE_DIR := $(GNUSTEP_OBJ_DIR)
 
 # This message is also printed when you type 'make' top-level.  It is
 # the last message printed (since 'Tests' is the last directory in
