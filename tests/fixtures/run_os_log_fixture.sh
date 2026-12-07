@@ -19,20 +19,55 @@ for fixups in -fixup_chains -no_fixup_chains; do
         -o "$scratch/Log" "$scratch/log.o" "$scratch/stubs/libSystem.B.dylib.tbd" \
         "$scratch/stubs/libobjc.A.dylib.tbd" "$scratch/stubs/Foundation.tbd" \
         "$scratch/stubs/CoreFoundation.tbd"
-    for level in info error off; do
+    for level in info error off trace; do
         LOGIC_COMPAT_LOG_LEVEL=$level "$launcher" "$scratch/Log" "$level" \
             >"$scratch/stdout" 2>"$scratch/stderr" || { cat "$scratch/stderr" >&2; exit 1; }
         test ! -s "$scratch/stdout"
         sed -n 's/^.*\] \(\[[a-z]*\] os_log .*\)$/\1/p' "$scratch/stderr" >"$scratch/actual"
         : > "$scratch/expected"
-        if [ "$level" = info ]; then
+        if [ "$level" = info ] || [ "$level" = trace ]; then
             echo '[info] os_log fixture.sparkle/updates: update {available} at 100%' >>"$scratch/expected"
         fi
         if [ "$level" != off ]; then
             echo '[error] os_log fixture.sparkle/updates: request failed' >>"$scratch/expected"
             echo '[error] os_log fixture.sparkle/updates: (null)' >>"$scratch/expected"
         fi
+        if [ "$level" = trace ]; then
+            echo '[debug] os_log fixture.sparkle/updates: DISABLED DEBUG' >>"$scratch/expected"
+        fi
         diff -u "$scratch/expected" "$scratch/actual"
+        python3 -I - "$scratch/stderr" "$level" <<'PY'
+import re
+import sys
+from pathlib import Path
+
+log = Path(sys.argv[1]).read_text()
+assert "PRIVATE TYPE NAME" not in log and "123456789abcdef0" not in log.lower()
+rows = [line.split("] os_signpost ", 1)[1] for line in log.splitlines() if "] os_signpost " in line]
+if sys.argv[2] != "trace":
+    assert not rows, rows
+else:
+    pattern = r"com\.apple\.swift/(\w+) (begin|end) section_scan id=([0-9a-f]{32}) (.+)"
+    records = []
+    for row in rows:
+        match = re.fullmatch(pattern, row)
+        assert match, row
+        records.append(match.groups())
+    assert len(records) == 10, records
+    assert [category for category, *_ in records] == ["SectionScan"] * 8 + ["OtherScan"] * 2
+    records = [r[1:] for r in records]
+    begin = "metadata scan for <private>"
+    labels = [records[i][1] for i in (0, 1, 4, 6, 8)]
+    assert len(set(labels)) == 5
+    a, b, address, exclusive, other = labels
+    assert records == [
+        ("begin", a, begin), ("begin", b, begin),
+        ("end", a, "result=<non-null>"), ("end", b, "result=<null>"),
+        ("begin", address, begin), ("end", address, "result=<null>"),
+        ("begin", exclusive, begin), ("end", exclusive, "result=<null>"),
+        ("begin", other, "no arguments"), ("end", other, "no arguments"),
+    ], records
+PY
     done
     echo "Unified logging ($fixups): ARC handles, public strings, level filtering and private/invalid records checked"
 done

@@ -3,13 +3,22 @@
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 #include <logic_compat/os_log/exports.hpp>
 
+#include <openssl/hmac.h>
+#include <openssl/rand.h>
+
+#include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <utility>
 
@@ -157,14 +166,167 @@ void emit_log(const void*, ::id handle, std::uint8_t type, const char* format,
         // Diagnostics must not throw through the guest's C ABI.
     }
 }
+
+constexpr auto invalid_id = std::numeric_limits<std::uint64_t>::max();
+constexpr std::uint64_t exclusive_id = 0xeeeeb0b5b2b2eeee;
+
+std::uint64_t generate_signpost_id(::id handle) noexcept
+{
+    try
+    {
+        if (handle && find_log(handle))
+        {
+            static std::atomic<std::uint64_t> next{1};
+            for (;;)
+            {
+                const auto value = next.fetch_add(1, std::memory_order_relaxed);
+                if (value != 0 && value != invalid_id && value != exclusive_id)
+                {
+                    return value;
+                }
+            }
+        }
+    }
+    catch (...)
+    {
+    }
+    return invalid_id;
+}
+
+bool signpost_enabled(::id handle) noexcept
+{
+    try
+    {
+        return handle && should_log(LogLevel::trace) && find_log(handle);
+    }
+    catch (...)
+    {
+        return false;
+    }
+}
+
+// IDs can be cast guest addresses. A keyed label correlates endpoints without exposing
+// addresses or retaining an unbounded table of unfinished intervals.
+auto signpost_label(::id handle, std::uint64_t id) -> std::optional<std::array<std::uint64_t, 2>>
+{
+    static const auto key = []
+    {
+        std::array<unsigned char, 32> bytes;
+        if (RAND_priv_bytes(bytes.data(), bytes.size()) != 1)
+        {
+            throw std::runtime_error("signpost correlation key unavailable");
+        }
+        return bytes;
+    }();
+    const std::array<std::uint64_t, 2> input{reinterpret_cast<std::uintptr_t>(handle), id};
+    std::array<unsigned char, 32> digest;
+    if (!HMAC(EVP_sha256(), key.data(), key.size(),
+              reinterpret_cast<const unsigned char*>(input.data()), sizeof(input), digest.data(),
+              nullptr))
+    {
+        return std::nullopt;
+    }
+    std::array<std::uint64_t, 2> label;
+    std::memcpy(label.data(), digest.data(), sizeof(label));
+    return label;
+}
+
+bool trace_text(std::string_view text)
+{
+    return text.size() <= 256 && std::ranges::none_of(text,
+                                                      [](unsigned char c)
+                                                      {
+                                                          return c < 0x20 || c == 0x7f;
+                                                      });
+}
+
+auto signpost_message(std::string_view format, const std::uint8_t* data, std::uint32_t size)
+    -> std::optional<std::string>
+{
+    const auto arg = format.find('%');
+    if (arg == format.npos)
+    {
+        if ((!data && size == 0) || (size == 2 && data && data[0] == 0 && data[1] == 0))
+        {
+            return std::string{format};
+        }
+        return std::nullopt;
+    }
+    if (!data || size != 12 || data[1] != 1 || data[3] != 8 ||
+        format.find('%', arg + 1) != format.npos)
+    {
+        return std::nullopt;
+    }
+    const auto conversion = format.substr(arg, 2);
+    std::string_view replacement;
+    if (conversion == "%s" && data[0] == 2 && data[2] == 0x20)
+    {
+        replacement = "<private>";
+    }
+    else if (conversion == "%p" && data[0] == 0 && data[2] == 0)
+    {
+        std::uint64_t address;
+        std::memcpy(&address, data + 4, sizeof(address));
+        replacement = address ? "<non-null>" : "<null>";
+    }
+    else
+    {
+        return std::nullopt;
+    }
+    std::string text{format};
+    text.replace(arg, 2, replacement);
+    return text;
+}
+
+void emit_signpost(const void*, ::id handle, std::uint8_t type, std::uint64_t id, const char* name,
+                   const char* format, const std::uint8_t* data, std::uint32_t size) noexcept
+{
+    try
+    {
+        if (!handle || !name || !should_log(LogLevel::trace) || id == 0 || id == invalid_id ||
+            (type != 1 && type != 2))
+        {
+            return;
+        }
+        const auto* log = find_log(handle);
+        if (!log)
+        {
+            return;
+        }
+        const std::string_view interval{name, strnlen(name, 257)};
+        const std::string_view pattern{format ? format : "", format ? strnlen(format, 257) : 0};
+        if (interval.empty() || !trace_text(interval) || !trace_text(pattern) ||
+            !trace_text(log->first) || !trace_text(log->second))
+        {
+            return;
+        }
+        if (const auto text = signpost_message(pattern, data, size))
+        {
+            if (const auto label = signpost_label(handle, id))
+            {
+                log_runtime(LogLevel::trace, "os_signpost {}/{} {} {} id={:016x}{:016x} {}",
+                            log->first, log->second, type == 1 ? "begin" : "end", interval,
+                            (*label)[0], (*label)[1], *text);
+            }
+        }
+    }
+    catch (...)
+    {
+        // No exception may escape to the Swift runtime.
+    }
+}
 } // namespace
 
 auto exports() noexcept -> std::span<const macho::HostSymbol>
 {
-    static const std::array symbols{macho::host_function("_os_log_create", &create_log),
-                                    macho::host_function("_os_log_type_enabled", &log_type_enabled),
-                                    macho::host_function("__os_log_impl", &emit_log),
-                                    macho::host_function("__os_log_error_impl", &emit_log)};
+    static const std::array symbols{
+        macho::host_function("_os_log_create", &create_log),
+        macho::host_function("_os_log_type_enabled", &log_type_enabled),
+        macho::host_function("__os_log_impl", &emit_log),
+        macho::host_function("__os_log_error_impl", &emit_log),
+        macho::host_function("_os_signpost_id_generate", &generate_signpost_id),
+        macho::host_function("_os_signpost_enabled", &signpost_enabled),
+        macho::host_function("__os_signpost_emit_with_name_impl", &emit_signpost)};
     return symbols;
 }
 } // namespace logic_compat::os_log
