@@ -20,15 +20,22 @@ target_link_libraries(logic_macho PUBLIC MacCompat::utils MacCompat::macho_host
 # pthread keys do not retain callback code. Keep only this host DSO resident,
 # including when an unloadable client links the static loader archive.
 add_library(logic_macho_tlv_storage SHARED intel_tlv_storage.cpp)
+target_include_directories(logic_macho_tlv_storage PRIVATE include)
 target_link_libraries(logic_macho_tlv_storage PRIVATE
     logic_warnings logic_options MacCompat::utils Threads::Threads)
 set(tlv_exports "${CMAKE_CURRENT_SOURCE_DIR}/intel_tlv_storage.map")
 target_link_options(logic_macho_tlv_storage PRIVATE "LINKER:-z,nodelete"
     "LINKER:--version-script=${tlv_exports}")
 set_property(TARGET logic_macho_tlv_storage APPEND PROPERTY LINK_DEPENDS "${tlv_exports}")
-target_link_libraries(logic_macho PRIVATE logic_macho_tlv_storage)
+target_link_libraries(logic_macho PUBLIC logic_macho_tlv_storage)
 
 if(BUILD_TESTING)
+    add_executable(macho-thread-exit-tests tests/thread_exit_test.cpp)
+    target_link_libraries(macho-thread-exit-tests PRIVATE
+        logic_warnings logic_options MacCompat::macho GTest::gtest_main Threads::Threads)
+    add_test(NAME macho-inspector.thread-exit COMMAND macho-thread-exit-tests)
+    set_tests_properties(macho-inspector.thread-exit PROPERTIES LABELS "fast;unit" TIMEOUT 30)
+
     add_executable(macho-inspector-unit-tests
         tests/intel_tlv_storage_test.cpp
         tests/macho_compact_unwind_test.cpp tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp

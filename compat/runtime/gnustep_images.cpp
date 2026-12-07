@@ -2,6 +2,7 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "pthread_keys.hpp"
 
 #include <logic_compat/application_services/image.hpp>
 #include <logic_compat/coredata/descriptors.h>
@@ -418,6 +419,10 @@ struct Tables
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
         system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
+        system.push_back(function("_pthread_key_create", &GuestThreadKeys::create));
+        system.push_back(function("_pthread_key_delete", &GuestThreadKeys::remove));
+        system.push_back(function("_pthread_getspecific", &GuestThreadKeys::get));
+        system.push_back(function("_pthread_setspecific", &GuestThreadKeys::set));
         system.push_back(function("_pthread_mutex_unlock", &darwin::mutex_unlock));
         system.push_back(function("_pthread_cond_wait$NOCANCEL", &darwin::condition_wait_nocancel));
         system.push_back(function("_pthread_cond_broadcast", &darwin::condition_broadcast));

@@ -5,6 +5,10 @@
             logic_compat::macho::detail::IntelTlvStorage::IntelTlvStorage*;
             "logic_compat::macho::detail::IntelTlvStorage::~IntelTlvStorage()";
             logic_compat::macho::detail::IntelTlvStorage::address*;
+            logic_compat::macho::ThreadExitObserver::ThreadExitObserver*;
+            "logic_compat::macho::ThreadExitObserver::~ThreadExitObserver()";
+            "logic_compat::macho::ThreadExitObserver::arm_current_thread()";
+            "logic_compat::macho::ThreadExitObserver::close()";
         };
     local: *;
 };

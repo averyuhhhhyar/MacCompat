@@ -11,6 +11,8 @@
 namespace logic_compat::macho::detail
 {
 
+struct ThreadBlocks;
+
 class IntelTlvStorage
 {
   public:
@@ -24,7 +26,7 @@ class IntelTlvStorage
     [[nodiscard]] void* address(usize offset) noexcept;
 
   private:
-    struct ThreadBlocks;
+    friend struct ThreadBlocks;
 
     pthread_key_t thread_key_;
     usize alignment_;

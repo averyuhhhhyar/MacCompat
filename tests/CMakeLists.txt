@@ -66,6 +66,16 @@ add_test(NAME libsystem.pthread-cond
 set_tests_properties(libsystem.pthread-cond PROPERTIES LABELS "integration" TIMEOUT 60
     ENVIRONMENT "${gnustep_test_environment}")
 
+add_executable(pthread-key-fixture-test fixtures/pthread-key/fixture_test.cpp)
+target_link_libraries(pthread-key-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main Threads::Threads)
+add_test(NAME libsystem.pthread-key
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pthread-key/run.sh"
+        "$<TARGET_FILE:pthread-key-fixture-test>" "$<TARGET_FILE:objc-fixture-test>"
+        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+set_tests_properties(libsystem.pthread-key PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")

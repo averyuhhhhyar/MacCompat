@@ -3,6 +3,7 @@
 
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "pthread_keys.hpp"
 
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
@@ -62,6 +63,7 @@ class AutoreleasePool
 
     ~AutoreleasePool()
     {
+        thread_keys_.stop_thread_exits();
         for (;;)
         {
             exit_handlers_.drain_before_pool_pop();
@@ -76,6 +78,7 @@ class AutoreleasePool
     }
 
   private:
+    GuestThreadKeys thread_keys_;
     GuestExitScope exit_handlers_;
     void* token_ = objc::darwin::pool_push();
 };

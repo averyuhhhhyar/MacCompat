@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "intel_tlv_storage.hpp"
 
+#include <logic_compat/macho/thread_exit.hpp>
+
 #include <algorithm>
 #include <atomic>
 #include <bit>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <map>
 #include <memory>
@@ -13,14 +16,19 @@
 #include <stdexcept>
 #include <system_error>
 
-namespace logic_compat::macho::detail
+namespace logic_compat::macho
 {
 namespace
 {
 
+constinit std::mutex observer_mutex;
+ThreadExitObserver* active_observer = nullptr;
+u64 observer_epoch = 0;
+
 // Either endpoint can retire a block. Both indexes change under the same lock.
 constinit std::mutex membership_mutex;
 constinit thread_local bool thread_blocks_retired = false;
+constinit thread_local detail::ThreadBlocks* exiting_blocks = nullptr;
 
 struct FreeBlock
 {
@@ -32,17 +40,49 @@ struct FreeBlock
 
 } // namespace
 
-struct IntelTlvStorage::ThreadBlocks
+namespace detail
+{
+
+struct ThreadBlocks
 {
     std::map<IntelTlvStorage*, std::unique_ptr<std::byte, FreeBlock>> blocks;
     // Only the owner uses cached_base. Image teardown invalidates the tag under membership_mutex.
     std::atomic<IntelTlvStorage*> cached_image = nullptr;
     std::byte* cached_base = nullptr;
+    u64 armed_epoch = 0;
+
+    void notify_observer() const noexcept
+    {
+        if (!armed_epoch)
+        {
+            return;
+        }
+        std::unique_lock lock(observer_mutex);
+        auto* observer = active_observer;
+        if (armed_epoch != observer_epoch || !observer || !observer->callback_)
+        {
+            return;
+        }
+        const auto callback = observer->callback_;
+        ++observer->running_;
+        lock.unlock();
+        callback();
+        lock.lock();
+        if (--observer->running_ == 0)
+        {
+            observer->callbacks_finished_.notify_all();
+        }
+    }
 
     static void destroy(void* thread) noexcept
     {
+        // pthread has cleared the key. Recursive TLV access or arming must use these same blocks.
+        auto* blocks = static_cast<ThreadBlocks*>(thread);
+        exiting_blocks = blocks;
+        blocks->notify_observer();
+        exiting_blocks = nullptr;
         thread_blocks_retired = true;
-        delete static_cast<ThreadBlocks*>(thread);
+        delete blocks;
     }
 
     static pthread_key_t exit_key()
@@ -61,22 +101,22 @@ struct IntelTlvStorage::ThreadBlocks
         return key;
     }
 
-    static ThreadBlocks& current(pthread_key_t key)
+    static ThreadBlocks* current(pthread_key_t key)
     {
-        auto* thread = static_cast<ThreadBlocks*>(::pthread_getspecific(key));
-        if (!thread)
+        if (auto* thread = static_cast<ThreadBlocks*>(::pthread_getspecific(key)))
         {
-            if (thread_blocks_retired)
-            {
-                std::abort();
-            }
-            thread = new ThreadBlocks;
-            if (::pthread_setspecific(key, thread) != 0)
-            {
-                std::abort();
-            }
+            return thread;
         }
-        return *thread;
+        if (exiting_blocks || thread_blocks_retired)
+        {
+            return exiting_blocks;
+        }
+        auto thread = std::make_unique<ThreadBlocks>();
+        if (::pthread_setspecific(key, thread.get()) != 0)
+        {
+            return nullptr;
+        }
+        return thread.release();
     }
 
     ~ThreadBlocks()
@@ -126,7 +166,12 @@ try
     {
         std::abort();
     }
-    auto& thread = ThreadBlocks::current(thread_key_);
+    auto* current = ThreadBlocks::current(thread_key_);
+    if (!current)
+    {
+        std::abort();
+    }
+    auto& thread = *current;
     if (thread.cached_image.load() == this)
     {
         return thread.cached_base + offset;
@@ -154,4 +199,58 @@ catch (...)
     std::abort();
 }
 
-} // namespace logic_compat::macho::detail
+} // namespace detail
+
+ThreadExitObserver::ThreadExitObserver(void (*callback)() noexcept) : callback_(callback)
+{
+    const std::scoped_lock lock(observer_mutex);
+    if (!callback || active_observer || observer_epoch == std::numeric_limits<u64>::max())
+    {
+        std::terminate();
+    }
+    ++observer_epoch;
+    active_observer = this;
+}
+
+ThreadExitObserver::~ThreadExitObserver()
+{
+    close();
+}
+
+bool ThreadExitObserver::arm_current_thread() noexcept
+try
+{
+    const std::scoped_lock lock(observer_mutex);
+    if (!callback_)
+    {
+        return true;
+    }
+    auto* thread = detail::ThreadBlocks::current(detail::ThreadBlocks::exit_key());
+    if (!thread)
+    {
+        return false;
+    }
+    thread->armed_epoch = observer_epoch;
+    return true;
+}
+catch (...)
+{
+    return false;
+}
+
+void ThreadExitObserver::close() noexcept
+{
+    std::unique_lock lock(observer_mutex);
+    callback_ = nullptr;
+    callbacks_finished_.wait(lock,
+                             [this]
+                             {
+                                 return running_ == 0;
+                             });
+    if (active_observer == this)
+    {
+        active_observer = nullptr;
+    }
+}
+
+} // namespace logic_compat::macho

@@ -139,9 +139,23 @@ unlock, and a second round in which both workers have to wait again. Run it with
 ctest --test-dir "$BUILD" -R '^libsystem\.pthread-cond$' -V
 ```
 
+The next import was `_pthread_key_create`. The pinned libc++abi creates a
+dynamic key with `run_dtors` as its destructor and sets its value to the
+address of the key. The callback drains a list in the exiting thread's TLV.
+[Darling libpthread](https://github.com/darlinghq/darling-libpthread/blob/a19a89daeb2dcc26bf98287830bbae15cf5d1277/src/pthread_tsd.c)
+uses a Darwin pthread object, `%gs` slots and its own thread list. MacCompat
+implements the public dynamic-key operations using its resident thread-exit
+hook; it does not import that code or provide the private TSD layout.
+
+Run `ctest --test-dir "$BUILD" -R 'libsystem\.pthread-key|macho-inspector\.thread-exit' -V`.
+The [Intel fixture](../pthread-key/main.c) uses two native workers: its guest
+destructors see their own mutated TLV, read their key as null, and reinstall a
+new value on each pass. After joining the workers, guest `main` verifies the
+two callback traces (`ABCD` and `abcd`), key deletion/reuse and exhaustion.
+
 Both unchanged Swift guests now exit 1 during binding at
-`libc++abi.dylib: missing strong import _pthread_key_create from host image /usr/lib/libSystem.B.dylib`.
-Neither guest reached initializers or `LC_MAIN`, executed a guard or returned a string length.
+`libc++abi.dylib: missing strong import _pthread_mach_thread_np from host image /usr/lib/libSystem.B.dylib`.
+Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout
 
