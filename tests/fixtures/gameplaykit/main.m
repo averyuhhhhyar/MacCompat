@@ -1,25 +1,19 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-typedef float Point2 __attribute__((ext_vector_type(2)));
+#import "guest.h"
 
-__attribute__((objc_root_class))
-@interface NSObject
-+ (instancetype)alloc;
-+ (instancetype)new;
+int check_spatial_model(void);
+
+static unsigned long initializedCapacity;
+
+@interface ConstructionProbe : GKRTree
 @end
 
-@interface NSArray : NSObject
-- (unsigned long)count;
-- (id)objectAtIndex:(unsigned long)index;
-@end
-
-@interface GKRTree : NSObject
-- (instancetype)initWithMaxNumberOfChildren:(unsigned long)capacity;
-- (void)addElement:(id)object
-    boundingRectMin:(Point2)low
-    boundingRectMax:(Point2)high
-      splitStrategy:(long)strategy;
-- (NSArray*)elementsInBoundingRectMin:(Point2)low rectMax:(Point2)high;
-- (void)removeElement:(id)object boundingRectMin:(Point2)low boundingRectMax:(Point2)high;
+@implementation ConstructionProbe
+- (instancetype)initWithMaxNumberOfChildren:(unsigned long)capacity
+{
+    initializedCapacity = capacity;
+    return [super initWithMaxNumberOfChildren:capacity];
+}
 @end
 
 static int check_tree(void)
@@ -88,10 +82,59 @@ static int check_tree(void)
     return inserted ? 5 : 73;
 }
 
-int main(void)
+// The SDK requires a nonnull element. Ignoring nil is the adapter's policy.
+static int check_nil_rejection(GKRTree* tree)
+{
+    Point2 low = {1, 2};
+    Point2 high = {3, 4};
+    id existing = [NSObject new];
+    [tree addElement:existing boundingRectMin:low boundingRectMax:high splitStrategy:3];
+    [tree addElement:(id)0 boundingRectMin:low boundingRectMax:high splitStrategy:3];
+    NSArray* hits = [tree elementsInBoundingRectMin:low rectMax:high];
+    if (hits.count != 1 || [hits objectAtIndex:0] != existing)
+    {
+        return 9;
+    }
+    [tree removeElement:existing boundingRectMin:low boundingRectMax:high];
+    NSArray* empty = [tree elementsInBoundingRectMin:low rectMax:high];
+    return empty && empty.count == 0 ? 73 : 10;
+}
+
+int main(int argc, char** argv)
 {
     @autoreleasepool
     {
-        return check_tree();
+        if (argc != 2 || !argv[1][0] || argv[1][1])
+        {
+            return 12;
+        }
+        switch (argv[1][0])
+        {
+        case '0': // Same guest image and startup path for leak-control runs.
+            return 75;
+        case 'm':
+            return check_spatial_model();
+        case 'c':
+            break;
+        default:
+            return 12;
+        }
+        int status = check_tree();
+        if (status != 73)
+        {
+            return status;
+        }
+        __weak GKRTree* factoryTree;
+        @autoreleasepool
+        {
+            GKRTree* tree = [ConstructionProbe treeWithMaxNumberOfChildren:16];
+            if (!tree || initializedCapacity != 16)
+            {
+                return 8;
+            }
+            factoryTree = tree;
+            status = check_nil_rejection(tree);
+        }
+        return factoryTree ? 11 : status;
     }
 }
