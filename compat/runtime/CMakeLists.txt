@@ -20,4 +20,10 @@ if(BUILD_TESTING)
         MacCompat::runtime GTest::gtest_main Threads::Threads)
     add_test(NAME runtime.exit-handlers COMMAND runtime-exit-unit-tests)
     set_tests_properties(runtime.exit-handlers PROPERTIES LABELS "fast;unit" TIMEOUT 30)
+
+    add_executable(runtime-pthread-identity-tests tests/pthread_identity_test.cpp)
+    target_link_libraries(runtime-pthread-identity-tests PRIVATE logic_warnings logic_options
+        MacCompat::runtime GTest::gtest Threads::Threads)
+    add_test(NAME runtime.pthread-identity COMMAND runtime-pthread-identity-tests)
+    set_tests_properties(runtime.pthread-identity PROPERTIES LABELS "fast;unit" TIMEOUT 30)
 endif()

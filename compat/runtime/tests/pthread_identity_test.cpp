@@ -92,25 +92,44 @@ int process_timer_count()
     return count;
 }
 
+void* fork_handle = nullptr;
+u32 fork_name = 0;
+
+bool worker_resolves(void* handle, u32 name)
+{
+    bool resolved = false;
+    std::jthread worker(
+        [&]
+        {
+            resolved = GuestThreadKeys::from_mach_thread(name) == handle &&
+                       GuestThreadKeys::mach_thread(handle) == name;
+        });
+    worker.join();
+    return resolved;
+}
+
+void early_child_handler()
+{
+    if (fork_handle && !worker_resolves(fork_handle, fork_name))
+    {
+        ::_exit(42);
+    }
+}
+
 TEST(PthreadIdentity, ChildWorkerCanResolveForkCallerBeforeItReenters)
 {
     GuestThreadKeys keys;
     void* handle = self_at_fd_limit();
     const u32 name = GuestThreadKeys::mach_thread(handle);
     ASSERT_NE(name, 0U);
+    fork_name = name;
+    fork_handle = handle;
     const pid_t child = ::fork();
+    fork_handle = nullptr;
     ASSERT_GE(child, 0);
     if (child == 0)
     {
-        bool resolved = false;
-        std::jthread worker(
-            [&]
-            {
-                resolved = GuestThreadKeys::from_mach_thread(name) == handle &&
-                           GuestThreadKeys::mach_thread(handle) == name;
-            });
-        worker.join();
-        ::_exit(resolved ? 0 : 1);
+        ::_exit(worker_resolves(handle, name) ? 0 : 1);
     }
     int status = 0;
     ASSERT_EQ(::waitpid(child, &status, 0), child);
@@ -192,3 +211,14 @@ TEST(PthreadIdentity, NativeReentryCannotRestartFinishedGuestKeyDestruction)
 
 } // namespace
 } // namespace logic_compat::runtime
+
+int main(int argc, char** argv)
+{
+    // Register before *any* test publishes an identity, independent of test order.
+    if (::pthread_atfork(nullptr, nullptr, logic_compat::runtime::early_child_handler) != 0)
+    {
+        return EXIT_FAILURE;
+    }
+    ::testing::InitGoogleTest(&argc, argv);
+    return RUN_ALL_TESTS();
+}

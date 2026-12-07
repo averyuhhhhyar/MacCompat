@@ -4,16 +4,15 @@
 #include "exit_handlers.hpp"
 
 #include <algorithm>
-#include <atomic>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <limits>
+#include <linux/futex.h>
 #include <mutex>
 #include <new>
-#include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/syscall.h>
@@ -34,29 +33,28 @@ constexpr int darwin_enomem = 12;
 // Start above the Linux PID range. Never reissue a name, including across launches.
 u32 last_name = 0x01000003;
 constexpr u32 name_step = 0x100;
-constinit thread_local u32 current_name = 0;
+// Static ELF TLS keeps this word at a fixed offset from the NPTL thread descriptor,
+// including when glibc reuses a descriptor for a thread that never enters the runtime.
+[[gnu::tls_model("initial-exec")]] constinit thread_local u32 current_name = 0;
 constinit thread_local bool keys_retired = false;
-constinit std::atomic<u32> fork_survivor = 0;
-static_assert(std::atomic<u32>::is_always_lock_free);
-
-void record_fork_survivor() noexcept
-{
-    fork_survivor.store(current_name, std::memory_order_relaxed);
-}
 
 // Read the kernel's registration, never the glibc list or any of its mutexes. Linux
 // exit_mm_release clears this head in futex_exit_release before waking CLONE_CHILD_CLEARTID.
 // The fallback requires NPTL's normal registration throughout user-mode execution; a
 // native component replacing/unregistering glibc's robust list is outside this contract.
-auto has_robust_list(pid_t tid) noexcept -> std::expected<bool, int>
+auto robust_list_head(pid_t tid) noexcept -> std::expected<void*, int>
 {
     void* head = nullptr;
     size_t size = 0;
     if (::syscall(SYS_get_robust_list, tid, &head, &size) != 0)
     {
+        if (errno == ESRCH)
+        {
+            return nullptr;
+        }
         return std::unexpected(errno);
     }
-    return head != nullptr;
+    return head;
 }
 } // namespace
 
@@ -176,26 +174,51 @@ bool GuestThreadKeys::Thread::inherited_timer() const noexcept
     return timer_owner && timer_owner->tid == 0;
 }
 
-bool GuestThreadKeys::Thread::exited() const noexcept
+bool GuestThreadKeys::Thread::fork_owner_exited(u32 registered_name) const noexcept
+{
+    // NPTL registers the fork caller's own robust head before child callbacks. The child
+    // leader cannot be replaced, but its descriptor might have belonged to an exited
+    // parent thread. Check our TLS name as well as the registered address.
+    const pid_t leader = ::getpid();
+    const auto head = robust_list_head(leader);
+    if (!head)
+    {
+        std::abort();
+    }
+    if (*head != owner_robust_head)
+    {
+        return true;
+    }
+    // A concurrent leader exit may unmap its TLS. With both counts zero CMP_REQUEUE
+    // only compares the word: no waiter sleeps, wakes or moves to the unused target.
+    u32 unused_target = 0;
+    long result;
+    do
+    {
+        result = ::syscall(SYS_futex, owner_tls_name, FUTEX_CMP_REQUEUE_PRIVATE, 0, 0,
+                           &unused_target, registered_name);
+    } while (result < 0 && errno == EINTR);
+    if (result == 0)
+    {
+        return false;
+    }
+    if (errno == EAGAIN || errno == EFAULT)
+    {
+        return true;
+    }
+    std::abort();
+}
+
+bool GuestThreadKeys::Thread::exited(u32 registered_name) const noexcept
 {
     if (timer_owner)
     {
-        const bool inherited = inherited_timer();
-        pid_t tid = timer_owner->tid;
-        if (inherited)
+        if (inherited_timer())
         {
-            // The sole survivor is the child's group leader. Its TID cannot be recycled
-            // while this process exists, so it needs no replacement timer. In earlier
-            // atfork callbacks the leader already has its own current_name.
-            tid = ::getpid();
-            const u32 survivor = ::gettid() == tid ? current_name : fork_survivor.load();
-            if (pthread.name != survivor)
-            {
-                return true;
-            }
+            return fork_owner_exited(registered_name);
         }
-        const auto registered = has_robust_list(tid);
-        if ((registered && !*registered) || (!registered && registered.error() == ESRCH))
+        const auto registered = robust_list_head(timer_owner->tid);
+        if (registered && !*registered)
         {
             return true;
         }
@@ -203,7 +226,7 @@ bool GuestThreadKeys::Thread::exited() const noexcept
         // posix_cpu_timer_set tests the timer's pinned struct pid. Check it *after* the
         // numeric lookup, even on EPERM (a recycled TID may no longer be inspectable).
         constexpr itimerspec disarmed{};
-        if (!inherited && ::timer_settime(timer_owner->timer, 0, &disarmed, nullptr) != 0)
+        if (::timer_settime(timer_owner->timer, 0, &disarmed, nullptr) != 0)
         {
             if (errno == ESRCH)
             {
@@ -258,7 +281,7 @@ void GuestThreadKeys::Thread::publish_identity() noexcept
     } while (stat_fd < 0 && errno == EINTR);
     if (stat_fd >= 0)
     {
-        if (exited())
+        if (exited(current_name))
         {
             std::abort();
         }
@@ -277,8 +300,9 @@ void GuestThreadKeys::Thread::publish_identity() noexcept
         std::abort();
     }
     timer_owner = new (page) TimerOwner{};
-    static const int fork_error = ::pthread_atfork(nullptr, nullptr, record_fork_survivor);
-    if (fork_error || !has_robust_list(tid).value_or(false) ||
+    owner_tls_name = &current_name;
+    owner_robust_head = robust_list_head(tid).value_or(nullptr);
+    if (!owner_robust_head ||
         ::timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &timer_owner->timer) != 0)
     {
         std::abort();
@@ -308,7 +332,7 @@ auto GuestThreadKeys::ensure_current(Registration use) noexcept -> std::expected
     std::erase_if(threads_,
                   [](const auto& member)
                   {
-                      return member.first != current_name && member.second.exited();
+                      return member.first != current_name && member.second.exited(member.first);
                   });
     if (entry == threads_.end())
     {
@@ -372,7 +396,7 @@ auto GuestThreadKeys::live_pthread(Threads::iterator entry) noexcept -> Pthread*
     {
         return nullptr;
     }
-    if (entry->first != current_name && entry->second.exited())
+    if (entry->first != current_name && entry->second.exited(entry->first))
     {
         threads_.erase(entry);
         return nullptr;
