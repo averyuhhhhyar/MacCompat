@@ -15,6 +15,8 @@
 
 #include <fcntl.h>
 #include <gtest/gtest.h>
+#include <poll.h>
+#include <pty.h>
 #include <unistd.h>
 
 namespace
@@ -338,6 +340,59 @@ TEST(DarwinStandardStreams, RecursiveLockKeepsPushbackAndReadTogether)
     round_trip('y');
     worker.join();
     EXPECT_TRUE(matched.load());
+}
+
+TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerminalRead)
+{
+    using namespace logic_compat::darwin;
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    ASSERT_EXIT(
+        {
+            int master = -1;
+            int slave = -1;
+            termios mode{};
+            if (::openpty(&master, &slave, nullptr, nullptr, nullptr) ||
+                ::fcntl(master, F_SETFL, O_NONBLOCK) < 0 || ::tcgetattr(slave, &mode))
+            {
+                std::_Exit(1);
+            }
+            ::cfmakeraw(&mode);
+            if (::tcsetattr(slave, TCSANOW, &mode) || ::dup2(slave, STDOUT_FILENO) < 0 ||
+                ::dup2(slave, STDIN_FILENO) < 0)
+            {
+                std::_Exit(2);
+            }
+            auto* out = standard_output_pointer;
+            pollfd available{};
+            available.fd = master;
+            available.events = POLLIN;
+            char bytes[8]{};
+            if (put_character('?', out) != '?' || ::read(master, bytes, sizeof(bytes)) != -1 ||
+                errno != EAGAIN || put_character('\n', out) != '\n' ||
+                ::poll(&available, 1, 1000) != 1 || ::read(master, bytes, sizeof(bytes)) != 2 ||
+                std::string_view(bytes, 2) != "?\n")
+            {
+                std::_Exit(3);
+            }
+            if (put_character('!', out) != '!')
+            {
+                std::_Exit(4);
+            }
+            int input = EOF;
+            std::jthread reader(
+                [&]
+                {
+                    input = get_character(standard_input_pointer);
+                });
+            if (::poll(&available, 1, 2000) != 1 || ::read(master, bytes, sizeof(bytes)) != 1 ||
+                bytes[0] != '!' || ::write(master, "x", 1) != 1)
+            {
+                std::_Exit(5);
+            }
+            reader.join();
+            std::_Exit(input == 'x' ? 0 : 6);
+        },
+        ::testing::ExitedWithCode(0), "");
 }
 
 TEST(DarwinScan, DistinguishesEndOfInputFromInvalidPointers)

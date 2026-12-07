@@ -32,6 +32,8 @@ static_assert(offsetof(StandardStream, cookie) == 48 && offsetof(StandardStream,
 static_assert(offsetof(StandardStream, close_fd) == 56 && offsetof(StandardStream, read_fd) == 64 &&
               offsetof(StandardStream, seek_fd) == 72);
 static_assert(offsetof(StandardStream, unbuffered_byte) == 119);
+static_assert(offsetof(StandardStream, pushback) == 88 &&
+              offsetof(StandardStream, saved_read_space) == 112);
 
 auto cookie_fd(void* cookie) noexcept -> i32
 {
@@ -95,6 +97,8 @@ constinit StandardStream files[]{{.flags = StandardStream::readable,
                                   .write_fd = write_fd}};
 std::array<std::recursive_mutex, 3> stream_locks;
 std::array<std::array<u8, 1024>, 2> buffers;
+std::array<u8, 1024> input_pushback;
+u8* saved_input_next{};
 
 struct FlushOnExit
 {
@@ -278,6 +282,11 @@ auto StandardStream::write(const void* source, usize bytes) noexcept -> usize
 
 auto StandardStream::refill() noexcept -> bool
 {
+    if (read_space <= 0)
+    {
+        read_space = 0;
+        restore_read_buffer();
+    }
     if (read_space > 0)
     {
         return true;
@@ -287,6 +296,16 @@ auto StandardStream::refill() noexcept -> bool
         return false;
     }
     prepare_buffer();
+    if (flags & line_buffered)
+    {
+        // A terminal read should expose a pending prompt without reversing explicit guest locks.
+        auto& output = files[1];
+        const std::unique_lock output_lock(output.mutex(), std::try_to_lock);
+        if (output_lock && (output.flags & line_buffered))
+        {
+            (void)output.flush_output();
+        }
+    }
     next = buffer.base;
     const auto count = read_fd(cookie, reinterpret_cast<char*>(next), buffer.size);
     if (count <= 0)
@@ -297,6 +316,18 @@ auto StandardStream::refill() noexcept -> bool
     }
     read_space = count;
     return true;
+}
+
+void StandardStream::restore_read_buffer() noexcept
+{
+    if (pushback.base)
+    {
+        next = saved_input_next;
+        read_space = saved_read_space;
+        pushback = {};
+        saved_input_next = nullptr;
+        saved_read_space = 0;
+    }
 }
 
 auto StandardStream::read(void* destination, usize size) noexcept -> usize
@@ -323,11 +354,15 @@ auto StandardStream::put_back(i32 character) noexcept -> i32
         return EOF;
     }
     prepare_buffer();
-    if (!read_space)
+    if (!pushback.base)
     {
-        next = buffer.base + buffer.size;
+        saved_input_next = next;
+        saved_read_space = read_space;
+        pushback = {input_pushback.data(), static_cast<i32>(input_pushback.size())};
+        next = pushback.base + pushback.size;
+        read_space = 0;
     }
-    if (next == buffer.base)
+    if (next == pushback.base)
     {
         return EOF;
     }
@@ -343,10 +378,11 @@ auto StandardStream::flush() noexcept -> i32
     {
         return flush_output();
     }
-    if (read_space > 0)
+    const auto unread = read_space + saved_read_space;
+    if (unread > 0)
     {
         const auto saved_error = *logic_compat_darwin_error();
-        if (seek_fd(cookie, -read_space, SEEK_CUR) < 0)
+        if (seek_fd(cookie, -unread, SEEK_CUR) < 0)
         {
             if (*logic_compat_darwin_error() != 29) // ESPIPE: unread bytes must stay in the buffer.
             {
@@ -355,6 +391,7 @@ auto StandardStream::flush() noexcept -> i32
             *logic_compat_darwin_error() = saved_error;
             return 0;
         }
+        restore_read_buffer();
         read_space = 0;
         next = buffer.base;
     }
@@ -379,6 +416,7 @@ auto StandardStream::close() noexcept -> i32
     const std::scoped_lock lock(mutex());
     const auto flush_status = flags & writable ? flush_output() : 0;
     const auto status = close_fd(cookie);
+    restore_read_buffer();
     flags = 0;
     fd = -1;
     read_space = write_space = line_buffer_limit = 0;
@@ -394,7 +432,8 @@ auto StandardStream::seek(i64 offset, i32 origin) noexcept -> i32
     {
         return -1;
     }
-    if (origin == SEEK_CUR && __builtin_sub_overflow(offset, read_space, &offset))
+    if (origin == SEEK_CUR &&
+        __builtin_sub_overflow(offset, read_space + saved_read_space, &offset))
     {
         *logic_compat_darwin_error() = 84;
         return -1;
@@ -403,6 +442,7 @@ auto StandardStream::seek(i64 offset, i32 origin) noexcept -> i32
     {
         return -1;
     }
+    restore_read_buffer();
     read_space = 0;
     next = buffer.base;
     flags &= ~end_of_file;
@@ -417,7 +457,8 @@ auto StandardStream::tell() noexcept -> i64
     {
         return -1;
     }
-    const i64 adjustment = (flags & writable) && buffer.base ? next - buffer.base : -read_space;
+    const i64 adjustment =
+        (flags & writable) && buffer.base ? next - buffer.base : -(read_space + saved_read_space);
     if (__builtin_add_overflow(offset, adjustment, &offset))
     {
         *logic_compat_darwin_error() = 84;

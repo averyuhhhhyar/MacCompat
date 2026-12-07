@@ -34,7 +34,10 @@ struct StandardStream
     i32 (*read_fd)(void*, char*, i32);
     i64 (*seek_fd)(void*, i64, i32);
     i32 (*write_fd)(void*, const char*, i32);
-    std::array<u8, 31> reserved_before_byte{};
+    StdioBuffer pushback{};
+    void* private_extension{};
+    i32 saved_read_space{};
+    std::array<u8, 3> reserved_before_byte{};
     u8 unbuffered_byte{};
     std::array<u8, 32> reserved_tail{};
 
@@ -54,6 +57,7 @@ struct StandardStream
     void prepare_buffer() noexcept;
     void reset_write_space() noexcept;
     auto refill() noexcept -> bool;
+    void restore_read_buffer() noexcept;
     auto write_bytes(const u8* data, usize size) noexcept -> usize;
     auto flush_output() noexcept -> i32;
     auto allow(i16 mode) noexcept -> bool;

@@ -253,6 +253,12 @@ static int check_standard_streams(const char* path)
     {
         return 44;
     }
+    if (fseeko(in, 0, 0) || getc(in) != 'A' || ungetc('Y', in) != 'Y' || ungetc('X', in) != 'X' ||
+        getc(in) != 'X' || getc(in) != 'Y' || getc(in) != 0xff || ftello(in) != 2 || fflush(0) ||
+        in->seek_fd(in, 0, 1) != 2)
+    {
+        return 50;
+    }
     GuestStream* const observer = fopen(path, "rb");
     if (!observer || ftell(out) != 0 || fprintf(out, "%c:%d", 'A', 1) != 3 ||
         out->write_space < 1 || out->next != out->buffer.base + 3)
