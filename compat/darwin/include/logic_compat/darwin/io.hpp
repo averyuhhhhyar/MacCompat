@@ -72,6 +72,7 @@ void unlock_stream(void* stream) noexcept;
 [[nodiscard]] auto print_string(char* buffer, usize size, const char* format, ...) noexcept -> i32;
 [[nodiscard]] auto vprint_string(char* buffer, usize size, const char* format,
                                  std::va_list arguments) noexcept -> i32;
+[[nodiscard]] auto print_allocated_string(char** result, const char* format, ...) noexcept -> i32;
 // Same supported conversions. The caller frees a successful result; failure stores null.
 [[nodiscard]] auto vprint_allocated_string(char** result, const char* format,
                                            std::va_list arguments) noexcept -> i32;

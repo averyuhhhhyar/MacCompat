@@ -16,6 +16,8 @@ extern "C"
     // AppKit inside this process: distributed notifications stay local and
     // NSWorkspace does not start other programs.
     void logic_compat_appkit_prepare(void);
+    bool logic_compat_appkit_load_storyboard(const char* bundle, const char* name,
+                                             void* application);
 
     extern const void* const logic_compat_application_icon_name;
     void logic_compat_appkit_set_icon_bundle(const char* canonical_path);

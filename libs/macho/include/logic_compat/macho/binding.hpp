@@ -6,7 +6,9 @@
 #include <logic_compat/macho/mapping.hpp>
 #include <logic_compat/types.hpp>
 
+#include <memory>
 #include <span>
+#include <string>
 #include <string_view>
 
 namespace logic_compat::macho
@@ -16,7 +18,9 @@ class BoundImage;
 namespace detail
 {
 class GraphBinder;
-}
+struct ImageQueries;
+class MissingLazyTraps;
+} // namespace detail
 
 enum class InitializerKind
 {
@@ -58,6 +62,14 @@ struct BoundClassImport
     uptr target;
 };
 
+struct ImageAddressInfo
+{
+    const char* path;
+    const std::byte* header;
+    const char* symbol;
+    const std::byte* symbol_address;
+};
+
 enum class ObjcDataBindKind
 {
     class_object,
@@ -74,6 +86,22 @@ struct BoundObjcDataImport
     uptr target;
 };
 
+// A strong import with no provider whose only slots are lazy symbol pointers
+// (ChainedBind::lazy), so it can only be reached by calling it.
+struct MissingLazyImport
+{
+    // Mach-O spelling.
+    std::string symbol;
+    // Graph path of the importing image.
+    std::string importer;
+    // Graph path of the image its library ordinal names; a host image's is its install name.
+    std::string provider;
+};
+
+// Runs on the guest thread that called the import, with an aligned stack. It
+// reports and must not return; the process is aborted if it does.
+using MissingLazyHandler = void (*)(const MissingLazyImport&) noexcept;
+
 // A TAPI version 4 text stub (.tbd) naming every symbol of the image, so a
 // Mach-O linker can link an x86_64 macOS image against it.
 [[nodiscard]] std::string text_stub(const HostImage& image);
@@ -84,8 +112,9 @@ struct BoundObjcDataImport
 class BoundGraph
 {
   public:
-    BoundGraph(BoundGraph&&) noexcept = default;
-    BoundGraph& operator=(BoundGraph&&) noexcept = default;
+    BoundGraph(BoundGraph&&) noexcept;
+    BoundGraph& operator=(BoundGraph&&) noexcept;
+    ~BoundGraph();
 
     [[nodiscard]] const DependencyGraph& graph() const noexcept
     {
@@ -124,6 +153,9 @@ class BoundGraph
     {
         return objc_data_imports_;
     }
+    // Imports bound to an entry that reports to the graph's MissingLazyHandler.
+    // The entries are unmapped with the graph.
+    [[nodiscard]] auto missing_lazy_imports() const noexcept -> std::span<const MissingLazyImport>;
     // Resolve a regular data export in the mapped image and bound the whole write.
     [[nodiscard]] std::expected<std::byte*, ParseError>
     writable_export(usize image_index, std::string_view name, usize width) const;
@@ -145,6 +177,14 @@ class BoundGraph
     [[nodiscard]] auto find_unwind_sections(uptr pc) const
         -> std::expected<std::optional<UnwindSections>, ParseError>;
 
+    // Results borrow validated guest mappings and immutable graph data.
+    [[nodiscard]] const std::byte* image_header(usize image_index) const noexcept;
+    [[nodiscard]] auto section_data(const void* header, std::string_view segment,
+                                    std::string_view section) const noexcept
+        -> std::optional<std::span<std::byte>>;
+    [[nodiscard]] auto address_info(const void* address) const noexcept
+        -> std::optional<ImageAddressInfo>;
+
   private:
     using HostExports = std::vector<std::pair<std::string, uptr>>;
 
@@ -156,7 +196,8 @@ class BoundGraph
                std::vector<Inspection> inspections, InitializerPlan initializers,
                MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
                std::vector<BoundObjcDataImport> objc_data_imports,
-               std::vector<HostExports> host_exports) noexcept;
+               std::vector<HostExports> host_exports, std::vector<detail::ImageQueries> queries,
+               std::unique_ptr<detail::MissingLazyTraps> lazy_traps) noexcept;
 
     DependencyGraph graph_;
     std::vector<MappedImage> mappings_;
@@ -166,6 +207,8 @@ class BoundGraph
     std::vector<BoundClassImport> class_imports_;
     std::vector<BoundObjcDataImport> objc_data_imports_;
     std::vector<HostExports> host_exports_;
+    std::vector<detail::ImageQueries> queries_;
+    std::unique_ptr<detail::MissingLazyTraps> lazy_traps_;
 };
 
 // Discovers and stages the supported dependency graph. Mapping indices match graph
@@ -185,6 +228,14 @@ bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allo
 [[nodiscard]] std::expected<BoundGraph, ParseError>
 bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root,
            AbsoluteInstallNames absolute_names, std::span<const HostImage> host_images);
+// As above, but a MissingLazyImport does not fail the bind: its slots are bound
+// to an entry that calls on_missing_call and never returns to the guest. Imports
+// with any other slot or an addend, imports from an absent or deferred library
+// and chained-fixup images stay strict. More than 16384 such imports fail the bind.
+[[nodiscard]] std::expected<BoundGraph, ParseError>
+bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root,
+           AbsoluteInstallNames absolute_names, std::span<const HostImage> host_images,
+           MissingLazyHandler on_missing_call);
 
 class MappedProvider
 {

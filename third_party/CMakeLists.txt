@@ -74,6 +74,11 @@ if(LOGIC_GNUSTEP)
             -DCMAKE_DISABLE_FIND_PACKAGE_tsl-robin-map=ON -DFETCHCONTENT_FULLY_DISCONNECTED=ON
             -DFETCHCONTENT_SOURCE_DIR_ROBINMAP=${CMAKE_CURRENT_SOURCE_DIR}/robin-map
         BUILD_BYPRODUCTS "${gnustep_objc}")
+    ExternalProject_Add_Step(vendored_libobjc2 track_local_patches
+        COMMAND ${CMAKE_COMMAND} -E true
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/runtime.c")
 
     set(gnustep_dispatch "${gnustep_prefix}/lib/libdispatch.so")
     set(dispatch_sanitizer "")
@@ -242,6 +247,12 @@ if(LOGIC_GNUSTEP)
         add_dependencies(logic_gnustep_gui_library vendored_gnustep_gui vendored_gnustep_back)
     endif()
 
+    ExternalProject_Add_Step(vendored_libobjc2 track_root_autorelease
+        COMMAND ${CMAKE_COMMAND} -E true
+        DEPENDEES configure
+        DEPENDERS build
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/arc.mm"
+            "${CMAKE_CURRENT_SOURCE_DIR}/libobjc2/objc/objc-arc.h")
     add_library(logic_gnustep_objc SHARED IMPORTED GLOBAL)
     set_target_properties(logic_gnustep_objc PROPERTIES
         IMPORTED_LOCATION "${gnustep_objc}" IMPORTED_SONAME libobjc.so.4.6)

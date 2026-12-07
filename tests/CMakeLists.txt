@@ -45,6 +45,11 @@ function(add_runtime_fixture name script)
         ENVIRONMENT "${gnustep_test_environment}")
 endfunction()
 
+add_executable(random-buffer-fixture-test fixtures/random-buffer/fixture_test.cpp)
+target_link_libraries(random-buffer-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.random-buffer random-buffer/run.sh "$<TARGET_FILE:random-buffer-fixture-test>")
+
 add_executable(intel-tlv-fixture-test fixtures/intel-tlv/fixture_test.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(intel-tlv-fixture-test PRIVATE logic_warnings logic_options
@@ -87,6 +92,23 @@ target_link_libraries(pthread-identity-capability-probe PRIVATE logic_warnings l
 add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capability/run.sh
     "$<TARGET_FILE:pthread-identity-unavailable>" "$<TARGET_FILE:pthread-identity-capability-probe>")
 
+add_executable(libm-exports-test fixtures/libm/exports_test.cpp)
+target_link_libraries(libm-exports-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_test(NAME libsystem.math-exports COMMAND libm-exports-test)
+set_tests_properties(libsystem.math-exports PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
+add_executable(process-vars-fixture-test fixtures/process-vars/fixture_test.cpp)
+target_link_libraries(process-vars-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.process-vars process-vars/run.sh "$<TARGET_FILE:process-vars-fixture-test>")
+
+add_executable(image-queries-fixture-test fixtures/image-queries/fixture_test.cpp)
+target_link_libraries(image-queries-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.image-queries image-queries/run.sh "$<TARGET_FILE:image-queries-fixture-test>")
+
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
 add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh)
@@ -97,9 +119,13 @@ add_runtime_fixture(launch.reexport-cycle reexport-cycle/run.sh)
 add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")
 if(LOGIC_FIXTURE_OBJDUMP)
     add_runtime_fixture(launch.weak-definition run_weak_definition_fixture.sh "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.chained-weak-lookup run_chained_weak_lookup_fixture.sh
+        "${LOGIC_FIXTURE_OBJDUMP}")
+    add_runtime_fixture(launch.lazy-missing lazy-missing/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(launch.weak-import weak-import/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
     add_runtime_fixture(launch.export-prefix export-prefix/run.sh "${LOGIC_FIXTURE_OBJDUMP}"
         "${LOGIC_FIXTURE_PYTHON}" "$<TARGET_FILE:macho-inspect>")
+    add_runtime_fixture(libsystem.math libm/run.sh "${LOGIC_FIXTURE_OBJDUMP}")
 endif()
 add_executable(unwind-context-fixture-test integration/macho_unwind_context_fixture.cpp)
 target_link_libraries(unwind-context-fixture-test PRIVATE logic_warnings logic_options MacCompat::runtime)
@@ -108,6 +134,9 @@ target_link_libraries(unwind-install-fixture-test PRIVATE logic_warnings logic_o
     MacCompat::runtime MacCompat::elf)
 add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
     "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
+add_runtime_fixture(objc.typed-exception typed-exception/run.sh "$<TARGET_FILE:macho-inspect>")
+add_runtime_fixture(objc.root-autorelease root-autorelease/run.sh "$<TARGET_FILE:logic_gnustep_objc>")
+add_runtime_fixture(libsystem.file-status file-status/run.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
 add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)
@@ -120,6 +149,8 @@ add_runtime_fixture(libsystem.syslog syslog/run.sh "$<TARGET_FILE:syslog-capture
 add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
 add_runtime_fixture(libsystem.dlopen-noload dlopen-noload/run.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)
+add_runtime_fixture(libsystem.integer-conversion integer-conversion/run.sh)
+add_runtime_fixture(libsystem.numeric-locale numeric-locale/run.sh)
 add_runtime_fixture(security.fixture run_security_fixture.sh)
 add_runtime_fixture(service-management.fixture run_service_management_fixture.sh)
 add_runtime_fixture(libsystem.dispatch run_dispatch_fixture.sh)

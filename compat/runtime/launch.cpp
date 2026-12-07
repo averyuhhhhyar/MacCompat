@@ -3,14 +3,18 @@
 
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "image_queries.hpp"
+#include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
+#include <logic_compat/darwin/numeric_locale.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/exception_frames.hpp>
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -24,9 +28,8 @@ namespace logic_compat::runtime
 namespace
 {
 
-struct ProgramVars;
-using Entry = int (*)(int, char**, const char**, const char**);
-using Initializer = void (*)(int, const char* const*, const char**, const char**,
+using Entry = int (*)(int, char**, char**, char**);
+using Initializer = void (*)(int, const char* const*, const char* const*, const char* const*,
                              const ProgramVars*);
 
 class ExportScope;
@@ -235,7 +238,41 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
     }
 }
 
+bool exports_host_libsystem(const macho::DependencyGraph& graph, usize index,
+                            std::vector<std::optional<bool>>& known)
+{
+    if (!known[index])
+    {
+        const auto& image = graph.images[index];
+        // Dependency discovery has already bounded the depth and excluded cycles.
+        known[index] = image.host_provided
+                           ? image.path == "/usr/lib/libSystem.B.dylib"
+                           : std::ranges::any_of(image.dependencies,
+                                                 [&](const auto& edge)
+                                                 {
+                                                     return edge.reexport && edge.image_index &&
+                                                            exports_host_libsystem(
+                                                                graph, *edge.image_index, known);
+                                                 });
+    }
+    return *known[index];
+}
+
 } // namespace
+
+std::byte* guest_getsectiondata(const void* header, const char* segment, const char* section,
+                                u64* size) noexcept
+{
+    const std::scoped_lock lock(export_scope_mutex);
+    return active_scope ? query_section(active_scope->graph, header, segment, section, size)
+                        : nullptr;
+}
+
+int guest_dladdr(const void* address, macho::ImageAddressInfo* info) noexcept
+{
+    const std::scoped_lock lock(export_scope_mutex);
+    return active_scope ? query_address(active_scope->graph, address, info) : 0;
+}
 
 void* guest_dlopen(const char* path, int mode) noexcept
 {
@@ -338,6 +375,13 @@ void* guest_dlsym(void* handle, const char* symbol) noexcept
     }
 }
 
+void missing_lazy_import_called(const macho::MissingLazyImport& import) noexcept
+{
+    log_critical("missing symbol called: {} (referenced from {}, expected in {})", import.symbol,
+                 import.importer, import.provider);
+    std::abort();
+}
+
 auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
     -> std::expected<int, macho::ParseError>
 {
@@ -357,7 +401,52 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
             macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
                               "expected an executable with LC_MAIN and the default stack size"});
     }
+    if (argc < 1 || !argv)
+    {
+        return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
+                                                 "expected a guest argument vector with argv[0]"});
+    }
+    const std::span arguments(argv, static_cast<usize>(argc));
+    if (std::ranges::contains(arguments, nullptr))
+    {
+        return std::unexpected(macho::ParseError{macho::ErrorCode::unsupported_entry_point, 0,
+                                                 "null guest argument before argc"});
+    }
+    const auto* header = bound.image_header(0);
+    if (!header)
+    {
+        return std::unexpected(macho::ParseError{
+            macho::ErrorCode::malformed, 0, "missing mapped executable header or load commands"});
+    }
     const auto& graph = bound.graph();
+    if (const auto missing = bound.missing_lazy_imports();
+        !missing.empty() && !GuestThreadKeys::identity_available())
+    {
+        std::vector<std::optional<bool>> known(graph.images.size());
+        for (const auto& import : missing)
+        {
+            if (import.symbol != "_pthread_self" && import.symbol != "_pthread_mach_thread_np" &&
+                import.symbol != "_pthread_from_mach_thread_np")
+            {
+                continue;
+            }
+            const auto provider =
+                std::ranges::find_if(graph.images,
+                                     [&](const auto& image)
+                                     {
+                                         return image.path.native() == import.provider;
+                                     });
+            if (provider != graph.images.end() &&
+                exports_host_libsystem(graph, provider - graph.images.begin(), known))
+            {
+                return std::unexpected(macho::ParseError{
+                    macho::ErrorCode::unsupported_binding, 0,
+                    import.importer + ": " + import.symbol + " from " + import.provider +
+                        " requires host libSystem pthread identity (PR_GET_TID_ADDRESS "
+                        "unavailable)"});
+            }
+        }
+    }
     std::vector<bool> visited(graph.images.size());
     std::vector<std::size_t> order;
     append_dependencies_first(graph, 0, visited, order);
@@ -377,9 +466,9 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         }
         log_warn("guest exception frames unavailable: {}", installed.error().message);
     }
-    prepare_guest_process(argc, argv);
-    // Guest deallocators can still consult envp and apple while the pool drains.
-    const char* empty[] = {nullptr};
+    const darwin::NumericLocaleScope numeric_locales;
+    GuestProcessVars process(header, graph.images.front().path, arguments);
+    prepare_guest_process(argc, process.argv);
     const AutoreleasePool pool;
     set_main_executable(graph.images.front().path);
     for (const auto index : order)
@@ -403,13 +492,14 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
             {
                 auto* const target =
                     bound.mappings()[index].host_base() + initializer.target_offset;
-                reinterpret_cast<Initializer>(target)(argc, argv, empty, empty, nullptr);
+                reinterpret_cast<Initializer>(target)(argc, process.argv, process.envp,
+                                                      process.apple, &process.variables);
             }
         }
     }
     auto* const target = bound.mappings().front().host_base() + (*entry)->target_offset;
     log_info("starting {} at LC_MAIN", graph.images.front().path.string());
-    return reinterpret_cast<Entry>(target)(argc, argv, empty, empty);
+    return reinterpret_cast<Entry>(target)(argc, process.argv, process.envp, process.apple);
 }
 
 } // namespace logic_compat::runtime

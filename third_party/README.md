@@ -32,7 +32,9 @@ upstream release-asset digest. For spdlog the hash was measured on the official 
 ### System OpenSSL
 
 `logic_macho` privately links the system Crypto component of OpenSSL 3 for
-SHA-256 fingerprints of the bounded inputs to graph binding. Verified with
+SHA-256 fingerprints of the bounded inputs to graph binding. `logic_os_log`
+also uses Crypto to generate a random key and derive opaque signpost correlation
+labels with HMAC-SHA-256. Verified with
 Ubuntu `libssl-dev` `3.5.5-1ubuntu3.8` amd64 (package SHA-256
 `36ad6773e4c7bd038a7dcc45d1f23934ae1d0b3e3adb8d591c7d41a89fc22c5d`),
 based on [OpenSSL 3.5.5](https://github.com/openssl/openssl/tree/67b5686b4419b4cb8caa502711c41815f5279751),
@@ -67,6 +69,10 @@ in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-
 The make and base release tarballs were not checked against their `.sig` files. The
 four GNUstep revisions in the table are the commits referenced by the upstream release tags.
 
+Local MIT patch: `libobjc2/runtime.c` records the supplied size and log2 alignment in
+`class_addIvar` and initializes all other flag bits to zero. The API takes no ownership
+qualifier. Upstream `d0b8a0401d030a23e1ca1218290b83b9ba892ed6` still has the v2.3 code.
+
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
 unsafe schemes/downgrades. It handles empty successful downloads and
@@ -95,6 +101,11 @@ their synchronization objects.
 The TSan build also instruments libobjc2's `arc.mm` so it can see the
 atomic retain/release ordering when those invocations cross threads.
 This does not change the normal runtime or add suppressions.
+
+`libobjc2/arc.mm` and `objc/objc-arc.h` (MIT per `libobjc2/COPYING`, no
+separate file notices) expose a local root autorelease operation. It shares
+the native ARC pool insertion code, or calls the legacy pool's `+addObject:`
+when selected by libobjc2. Neither path resends `-autorelease` to the object.
 
 Licence notes from a scan of the imported files: in `gnustep-base/Source` and `Headers`, 516 of
 554 C and Objective-C files carry the LGPL notice, none is GPL-only, and the remaining 38 are
@@ -200,6 +211,15 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
 
 ## Adapted Darling source
 
+* [`darling-libc/strtointeger.hpp`](darling-libc/strtointeger.hpp) adapts
+  [`stdlib/FreeBSD/strtol.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdlib/FreeBSD/strtol.c)
+  and [`strtoul.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdlib/FreeBSD/strtoul.c)
+  from Darling Libc `47cb739db04b209e0f6d981dbaaadc3f685dc363`, pinned by CI
+  parent `4e7da7330ff7192b940cebb001f46dfec4c7c1e0`. The shared parser uses
+  C-locale whitespace, type-specific integer limits and the guest errno slot
+  in place of Darwin's private locale and errno machinery. Include the
+  [Regents' three-clause BSD notice](darling-libc/INTEGER-CONVERSION-NOTICE)
+  with binary distributions; it also records the two source hashes.
 * [`darling-libc/default_rune_locale.inc`](darling-libc/default_rune_locale.inc) supplies
   the Intel libSystem data export `__DefaultRuneLocale`. It adapts only the first
   initializer in Darling Libc's [`locale/FreeBSD/table.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/locale/FreeBSD/table.c#L46-L249).

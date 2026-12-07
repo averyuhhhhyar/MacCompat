@@ -587,6 +587,12 @@ TEST(DarwinFormat, RejectsUnvettedFormatsBeforeTouchingArgumentsOrOutput)
         *logic_compat_darwin_error() = preserved_errno;
         EXPECT_EQ(darwin::print_string(nullptr, 0, pattern, &untouched), -1) << pattern;
         EXPECT_EQ(*logic_compat_darwin_error(), darwin_einval) << pattern;
+
+        char* allocated = buffer.data();
+        *logic_compat_darwin_error() = preserved_errno;
+        EXPECT_EQ(darwin::print_allocated_string(&allocated, pattern, &untouched), -1) << pattern;
+        EXPECT_EQ(*logic_compat_darwin_error(), darwin_einval) << pattern;
+        EXPECT_EQ(allocated, nullptr) << pattern;
     }
     EXPECT_EQ(untouched, 37);
 }
@@ -601,6 +607,49 @@ TEST(DarwinFormat, ReportsNullPointersAsFaults)
     *logic_compat_darwin_error() = preserved_errno;
     EXPECT_EQ(darwin::print_string(nullptr, 4, "text"), -1);
     EXPECT_EQ(*logic_compat_darwin_error(), darwin_efault);
+
+    *logic_compat_darwin_error() = preserved_errno;
+    EXPECT_EQ(darwin::print_allocated_string(nullptr, "text"), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_efault);
+    char* allocated = buffer.data();
+    *logic_compat_darwin_error() = preserved_errno;
+    EXPECT_EQ(darwin::print_allocated_string(&allocated, nullptr), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_efault);
+    EXPECT_EQ(allocated, nullptr);
+}
+
+TEST(DarwinFormat, AllocatesAResultTheCallerFrees)
+{
+    char* text = nullptr;
+    *logic_compat_darwin_error() = preserved_errno;
+    ASSERT_EQ(darwin::print_allocated_string(&text, "%s %d %a", "value", 7, 0x1p-1074), 17);
+    EXPECT_STREQ(text, "value 7 0x1p-1074");
+    std::free(text);
+
+    ASSERT_EQ(darwin::print_allocated_string(&text, ""), 0);
+    ASSERT_NE(text, nullptr);
+    EXPECT_STREQ(text, "");
+    std::free(text);
+
+    ASSERT_EQ(darwin::print_allocated_string(&text, "%s%05000d|%-3000s|", "grow", 7, "x"), 8006);
+    ASSERT_NE(text, nullptr);
+    EXPECT_EQ(std::strlen(text), 8006U);
+    EXPECT_EQ(std::string_view(text, 6), "grow00");
+    EXPECT_EQ(std::string_view(text + 5002, 5), "07|x ");
+    EXPECT_EQ(std::string_view(text + 8003, 3), "  |");
+    std::free(text);
+    EXPECT_EQ(*logic_compat_darwin_error(), preserved_errno);
+}
+
+// Libc's vasprintf replaces every failure with ENOMEM and a null result.
+TEST(DarwinFormat, AllocatingOverflowStoresNullAndReportsNoMemory)
+{
+    std::array<char, 1> sentinel{};
+    char* text = sentinel.data();
+    *logic_compat_darwin_error() = preserved_errno;
+    EXPECT_EQ(darwin::print_allocated_string(&text, "%*s", INT_MAX, ""), -1);
+    EXPECT_EQ(*logic_compat_darwin_error(), darwin_enomem);
+    EXPECT_EQ(text, nullptr);
 }
 
 auto forward(char* buffer, std::size_t size, const char* pattern, ...) -> int
@@ -712,6 +761,13 @@ TEST(DarwinFormat, ArgumentListsCrossRegistersAndTheStack)
                       -9LL),
               static_cast<int>(std::strlen(expected)));
     EXPECT_STREQ(buffer.data(), expected);
+
+    char* text = nullptr;
+    ASSERT_EQ(allocate(&text, pattern, 1, 2L, 3U, 4, 5, 6, 7, "eight", 1.0, 2.0, 3.0, 4.0,
+                                5.0, 6.0, 7.0, 8.0, 9.5, 10.0, extended(1, 0), 2.5L, 'z', -9LL),
+              static_cast<int>(std::strlen(expected)));
+    EXPECT_STREQ(text, expected);
+    std::free(text);
 
     // swift_asprintf measures with a null buffer, then formats the same list again.
     const auto measured =

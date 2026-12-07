@@ -58,3 +58,5 @@ for symbol in keys _pthread_self _pthread_mach_thread_np _pthread_from_mach_thre
     done
     index=$((index + 1))
 done
+
+sh "$(dirname "$0")/facade.sh" "$launcher" "$unavailable" "$clang" "$linker" "$scratch" "$native_identity"

@@ -73,13 +73,19 @@ class ObjcDarwinFixture : public ::testing::TestWithParam<const char*>
 {
 };
 
-[[noreturn]] void run_program(const char* variant)
+[[noreturn]] void run_program(const char* variant, bool pad_derived = false)
 {
     const auto bound = bind(variant);
     if (!bound)
     {
         std::fprintf(stderr, "%s\n", bound.error().message.c_str());
         _exit(250);
+    }
+    if (pad_derived)
+    {
+        // Grow the trailing instance size, leaving all compiler-emitted field offsets intact.
+        auto* const ro = reinterpret_cast<std::uint32_t*>(class_named(*bound, "Derived")->data);
+        ro[2] += 16;
     }
     char name[] = "app";
     char* arguments[] = {name, nullptr};
@@ -125,6 +131,11 @@ bool registered_as(const char* name, const ClassObject* record)
 TEST_P(ObjcDarwinFixture, RunsTheCompiledProgramToCompletion)
 {
     EXPECT_EXIT(run_program(GetParam()), ::testing::ExitedWithCode(0), "");
+}
+
+TEST_P(ObjcDarwinFixture, ReflectsOnlyDeclaredFieldsWhenTheBridgeAddsPadding)
+{
+    EXPECT_EXIT(run_program(GetParam(), true), ::testing::ExitedWithCode(0), "");
 }
 
 TEST_P(ObjcDarwinFixture, RegistersTheImageOnceAndReportsItsContents)
@@ -184,6 +195,12 @@ TEST_P(ObjcDarwinFixture, RejectsCorruptedMetadataWithoutRegisteringAnything)
          {
              class_named(bound, "Base")->data |= 2;
          }},
+        {"untagged class with a Swift layout initializer", ErrorCode::unsupported_objc_metadata,
+         "Swift layout initializer",
+         [](const BoundGraph& bound)
+         {
+             class_ro(bound, "Base")[0] |= 1U << 6;
+         }},
         {"unregistered superclass", malformed, "not a registered class",
          [](const BoundGraph& bound)
          {
@@ -235,6 +252,14 @@ TEST_P(ObjcDarwinFixture, RejectsCorruptedMetadataWithoutRegisteringAnything)
          {
              auto* const list = reinterpret_cast<std::uintptr_t*>(class_ro(bound, "Derived")[6]);
              list[1] = reinterpret_cast<std::uintptr_t>(bound.mappings().front().host_base());
+         }},
+        {"compiled ivar offset incompatible with class layout",
+         ErrorCode::unsupported_objc_metadata, "compiled ivar layout",
+         [](const BoundGraph& bound)
+         {
+             const auto* list =
+                 reinterpret_cast<const std::uintptr_t*>(class_ro(bound, "Derived")[6]);
+             ++*reinterpret_cast<std::int32_t*>(list[1]);
          }},
         {"protocol list past the image", malformed, "protocol list",
          [](const BoundGraph& bound)

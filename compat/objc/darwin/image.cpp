@@ -89,6 +89,7 @@ constexpr std::uint32_t list_flag_mask = 0xffff0000;
 constexpr std::uintptr_t swift_class_bits = 3;
 constexpr std::uintptr_t class_data_mask = ~std::uintptr_t{7};
 constexpr std::uint32_t ro_meta = 1;
+constexpr std::uint32_t ro_has_swift_initializer = 1U << 6;
 
 struct Rejection
 {
@@ -430,6 +431,12 @@ Staged<detail::StagedImage> stage(const ImageView& view)
             ro->instance_start > ro->instance_size || ro->instance_size > max_instance_size)
         {
             return malformed("invalid Objective-C class data");
+        }
+        // A Swift @objc @implementation can have an untagged class data pointer.
+        if ((ro->flags & ro_has_swift_initializer) != 0)
+        {
+            return unsupported("class " + std::string(name) +
+                               " requires a Swift layout initializer");
         }
         LOGIC_TRY(instance_methods, methods(view, ro->base_methods));
         LOGIC_TRY(class_methods, methods(view, meta_ro->base_methods));

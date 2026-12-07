@@ -16,6 +16,8 @@ for probe in snprintf vasprintf; do
     "$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
         -Wall -Wextra -Wpedantic -Werror -c "$(dirname "$0")/$probe.c" -o "$scratch/$probe.o"
 done
+"$clang" -target x86_64-apple-macos13 -std=c11 -O1 -fno-builtin -nostdlibinc \
+    -Wall -Wextra -Wpedantic -Werror -c "$(dirname "$0")/strings.c" -o "$scratch/strings.o"
 
 for name in orig file; do
     printf 'libc++abi: "tag" %s(-9223372036854775808/18446744073709551615) %% \000!\n[  wi] -7/8 (null)\n' \
@@ -39,4 +41,11 @@ for fixups in -no_fixup_chains -fixup_chains; do
         echo "$probe ($fixups): $status"
         test "$status" = 73
     done
+
+    "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
+        -o "$scratch/Strings" "$scratch/strings.o" "$scratch/stubs/libSystem.B.dylib.tbd"
+    LOGIC_COMPAT_LOG_LEVEL=error "$launcher" "$scratch/Strings" || {
+        echo "formatted strings ($fixups): status $? (guest failures report strings.c line)" >&2
+        exit 1
+    }
 done

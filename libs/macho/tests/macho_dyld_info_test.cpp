@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <array>
+#include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <ctime>
@@ -1402,6 +1404,221 @@ TEST_F(MachODyldInfoGraph, DeferredHostRejectsLazyImportsAndCannotSupplyAnExport
     const auto contradictory = bind();
     ASSERT_FALSE(contradictory);
     EXPECT_EQ(contradictory.error().code, ErrorCode::unsupported_binding);
+}
+
+// Returns, which a real handler must not: the entry still may not return.
+void report_missing(const logic_compat::macho::MissingLazyImport& import) noexcept
+{
+    std::fprintf(stderr, "missing %s for %s in %s\n", import.symbol.c_str(),
+                 import.importer.c_str(), import.provider.c_str());
+}
+
+class MachOLazyImports : public MachODyldInfoGraph
+{
+  protected:
+    static constexpr std::string_view host_name = "/maccompat-test/libhost.dylib";
+    static inline std::array<char, 16> first{};
+    static inline const char second = 0;
+
+    template <typename Object> static std::uintptr_t address(const Object& object)
+    {
+        return reinterpret_cast<std::uintptr_t>(&object);
+    }
+
+    // consumer() with its lazy pointer to _second in a lazy symbol pointer section.
+    static LegacyImage lazy_consumer()
+    {
+        auto image = consumer();
+        image.dependencies = {std::string(host_name)};
+        image.data_section = lazy_pointers(0, 1);
+        return image;
+    }
+
+    auto bind(const LegacyImage& image, bool provide_second,
+              logic_compat::macho::MissingLazyHandler handler = &report_missing)
+    {
+        using logic_compat::macho::HostImage;
+        using logic_compat::macho::HostSymbol;
+        write("consumer", image);
+        const std::array symbols{HostSymbol{"_first", address(first), sizeof(first)},
+                                 HostSymbol{"_second", address(second)}};
+        const std::array hosts{
+            HostImage{host_name, std::span(symbols).first(provide_second ? 2 : 1)}};
+        return logic_compat::macho::bind_graph(
+            root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
+            handler);
+    }
+};
+
+TEST_F(MachOLazyImports, DefersAMissingLazyPointerImportUntilItIsCalled)
+{
+    const auto bound = bind(lazy_consumer(), false);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto missing = bound->missing_lazy_imports();
+    ASSERT_EQ(missing.size(), 1);
+    EXPECT_EQ(missing[0].symbol, "_second");
+    EXPECT_EQ(missing[0].importer, bound->graph().images[0].path.string());
+    EXPECT_EQ(missing[0].provider, host_name);
+    const auto& mapping = bound->mappings()[0];
+    EXPECT_EQ(slot(mapping, 12), address(first) + 5);
+    EXPECT_EQ(slot(mapping, 13), 0);
+    const auto entry = slot(mapping, 0);
+    ASSERT_NE(entry, 0);
+    EXPECT_EXIT(reinterpret_cast<void (*)()>(entry)(), ::testing::KilledBySignal(SIGABRT),
+                "^missing _second for .*/consumer in /maccompat-test/libhost.dylib\n$");
+
+    const auto strict = bind(lazy_consumer(), false, nullptr);
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(strict.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(strict.error().message.find(
+                  "missing strong import _second from host image /maccompat-test/libhost.dylib"),
+              std::string::npos)
+        << strict.error().message;
+}
+
+TEST_F(MachOLazyImports, ProvidedAndWeakLazyImportsGetNoEntry)
+{
+    const auto provided = bind(lazy_consumer(), true);
+    ASSERT_TRUE(provided) << provided.error().message;
+    EXPECT_TRUE(provided->missing_lazy_imports().empty());
+    EXPECT_EQ(slot(provided->mappings()[0], 0), address(second));
+
+    auto image = lazy_consumer();
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                      symbol(1, "_second") + Opcodes{bind_do, done};
+    const auto weak = bind(image, false);
+    ASSERT_TRUE(weak) << weak.error().message;
+    EXPECT_TRUE(weak->missing_lazy_imports().empty());
+    EXPECT_EQ(slot(weak->mappings()[0], 0), 0);
+}
+
+TEST_F(MachOLazyImports, EveryOtherMissingStrongImportStillFailsTheBind)
+{
+    struct Case
+    {
+        const char* name;
+        void (*mutate)(LegacyImage&);
+    };
+    const std::array cases{
+        Case{"lazy stream outside a lazy pointer section",
+             [](LegacyImage& image)
+             {
+                 image.data_section.reset();
+             }},
+        Case{"lazy stream into a non-lazy pointer section",
+             [](LegacyImage& image)
+             {
+                 image.data_section->flags = non_lazy_symbol_pointers;
+             }},
+        Case{"lazy pointer section ending inside the slot",
+             [](LegacyImage& image)
+             {
+                 image.data_section->size = 7;
+             }},
+        Case{"import also bound through a non-lazy slot",
+             [](LegacyImage& image)
+             {
+                 image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 24,
+                                      bind_ordinal | 1} +
+                              symbol(0, "_second") + Opcodes{bind_do, done};
+             }},
+        Case{"lazy import with an addend",
+             [](LegacyImage& image)
+             {
+                 image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1,
+                                           bind_addend, 1} +
+                                   symbol(0, "_second") + Opcodes{bind_do, done};
+             }},
+        Case{"import in the regular bind table",
+             [](LegacyImage& image)
+             {
+                 image.lazy_bind.clear();
+                 image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 0,
+                                      bind_ordinal | 1} +
+                              symbol(0, "_second") + Opcodes{bind_do, done};
+             }},
+        // dyld would defer this one too; the weak bind leaves the lazy import without a slot.
+        Case{"lazy pointer replaced by a weak bind",
+             [](LegacyImage& image)
+             {
+                 image.weak_bind =
+                     symbol(0, "_second") +
+                     Opcodes{bind_type | 1, bind_segment | data_segment_index, 0, bind_do, done};
+             }},
+    };
+    for (const auto& entry : cases)
+    {
+        auto image = lazy_consumer();
+        entry.mutate(image);
+        const auto bound = bind(image, false);
+        ASSERT_FALSE(bound) << entry.name;
+        EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol) << entry.name;
+        EXPECT_NE(bound.error().message.find("missing strong import _second from host image " +
+                                             std::string(host_name)),
+                  std::string::npos)
+            << entry.name << ": " << bound.error().message;
+    }
+}
+
+TEST_F(MachOLazyImports, AMissingClassReferenceIsNeverDeferredWhateverItsSectionType)
+{
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::HostSymbol;
+    auto image = lazy_consumer();
+    image.bind.clear();
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                      symbol(0, "_OBJC_CLASS_$_Gone") + Opcodes{bind_do, done};
+    const std::array symbols{HostSymbol{"_OBJC_CLASS_$_Gone", address(first)}};
+    const auto bind_with = [&](bool provided)
+    {
+        write("consumer", image);
+        const std::array hosts{HostImage{host_name, std::span(symbols).first(provided ? 1 : 0)}};
+        return logic_compat::macho::bind_graph(
+            root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
+            &report_missing);
+    };
+    const auto expect_strict = [&](const char* what)
+    {
+        const auto provided = bind_with(true);
+        ASSERT_TRUE(provided) << what << ": " << provided.error().message;
+        EXPECT_EQ(provided->class_imports().size(), 1) << what;
+        EXPECT_TRUE(provided->missing_lazy_imports().empty()) << what;
+        const auto missing = bind_with(false);
+        ASSERT_FALSE(missing) << what;
+        EXPECT_EQ(missing.error().code, ErrorCode::unresolved_symbol) << what;
+        EXPECT_NE(missing.error().message.find("missing strong import _OBJC_CLASS_$_Gone"),
+                  std::string::npos)
+            << what << ": " << missing.error().message;
+    };
+
+    // In a real lazy pointer section the slot is not a class reference and may be deferred.
+    auto deferred = bind_with(false);
+    ASSERT_TRUE(deferred) << deferred.error().message;
+    EXPECT_TRUE(deferred->class_imports().empty());
+    EXPECT_EQ(deferred->missing_lazy_imports().size(), 1);
+
+    image.data_section->name = "__objc_classrefs";
+    expect_strict("class references typed as lazy pointers");
+    image.data_section->flags = regular_section;
+    expect_strict("class references");
+    image.more_data_sections = {lazy_pointers(0, 1)};
+    expect_strict("class references under a lazy pointer section");
+    std::swap(*image.data_section, image.more_data_sections.front());
+    expect_strict("a lazy pointer section over class references");
+}
+
+TEST_F(MachOLazyImports, ADeferredHostImageStillRejectsALazyPointerImport)
+{
+    using logic_compat::macho::HostImage;
+    write("consumer", lazy_consumer());
+    const std::array hosts{HostImage{.install_name = host_name, .symbols = {}, .deferred = true}};
+    const auto bound = logic_compat::macho::bind_graph(
+        root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
+        &report_missing);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(bound.error().message.find("cannot defer"), std::string::npos)
+        << bound.error().message;
 }
 
 TEST(MachOTextStub, ListsSymbolsAndFoldsClassPairsIntoObjcClasses)

@@ -340,9 +340,10 @@ auto Decoder::select_import(BindState& state, i64 addend, u64 opcode_offset) -> 
     return {};
 }
 
-// A regular bind and a lazy-pointer bind of the same slot are not identical. Other
-// sections, such as __objc_classrefs, are read as data regardless of their type bits.
-// Count only unshared ranges with the linkers' name and type for lazy pointers.
+// A deferred import is only safe behind a call stub, and the loader reads other sections,
+// such as __objc_classrefs, as data whatever their type says. So only a section with the
+// linkers' name and type for lazy pointers counts, and only if no section of any segment
+// shares an address with it. The ranges are sorted and disjoint.
 auto Decoder::index_lazy_pointer_sections() -> void
 {
     struct Extent

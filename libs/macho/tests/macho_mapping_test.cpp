@@ -7,6 +7,7 @@
 #include "../macho_binding_internal.hpp"
 #include "../macho_dependencies_internal.hpp"
 #include "../macho_file_internal.hpp"
+#include "../macho_image_queries_internal.hpp"
 #include "../macho_objc_imports_internal.hpp"
 
 #include <algorithm>
@@ -275,6 +276,72 @@ std::uintptr_t pointer_at(const std::byte* location)
     std::uintptr_t pointer = 0;
     std::memcpy(&pointer, location, sizeof(pointer));
     return pointer;
+}
+
+TEST(MachOImageQueries, ChargesAllIndexCapacitiesAndValidatesSectionExtents)
+{
+    using namespace logic_compat;
+    auto bytes = binding_provider(false);
+    constexpr u32 record = fixup_payload + 208;
+    constexpr u32 strings = record + 16;
+    put_le(bytes, record, 1);
+    put_le(bytes, record + 4, 0x0f, 1);
+    put_le(bytes, record + 5, 1, 1);
+    put_le(bytes, record + 8, image_base + 3 * page, 8);
+    std::memcpy(bytes.data() + strings, "\0_name", 7);
+    const auto mapping = map_image(bytes);
+    ASSERT_TRUE(mapping) << mapping.error().message;
+    auto inspection = macho::inspect_bytes(bytes);
+    ASSERT_TRUE(inspection);
+    auto& segment = inspection->segments[2];
+    ASSERT_EQ(segment.name, "__DATA");
+    macho::Section section{};
+    section.name = "__marker";
+    section.segment_name = segment.name;
+    section.address = segment.virtual_address;
+    section.size = segment.file_size;
+    section.file_offset = segment.file_offset;
+    section.has_file_contents = true;
+    segment.sections.push_back(section);
+    section.name = "__bad_offset";
+    ++section.file_offset;
+    segment.sections.push_back(section);
+    section.name = "__bad_owner";
+    section.segment_name = "__TEXT";
+    segment.sections.push_back(section);
+    section.name = "__too_big";
+    section.segment_name = segment.name;
+    section.has_file_contents = false;
+    section.size = segment.virtual_size + 1;
+    segment.sections.push_back(section);
+    section.name = "__empty";
+    section.address += segment.virtual_size;
+    section.size = 0;
+    segment.sections.push_back(section);
+    macho::detail::ImageSource source{macho::detail::SourceBytes(bytes.size()),
+                                      std::move(*inspection),
+                                      {record, 1, strings, 7, {0, 0, 0, 1}}};
+    std::ranges::copy(bytes, source.slice.writable().begin());
+    u64 budget = 4096;
+    const auto queries = macho::detail::prepare_image_queries(source, *mapping, budget);
+    ASSERT_TRUE(queries);
+    ASSERT_EQ(queries->named_sections.size(), 2U);
+    EXPECT_EQ(queries->named_sections.front()->name, "__empty");
+    EXPECT_EQ(queries->named_sections.back()->name, "__marker");
+    EXPECT_EQ(queries->symbols.size(), 1U);
+    const auto cost = queries->segments.capacity() * sizeof(const macho::Segment*) +
+                      (queries->named_sections.capacity() + queries->symbol_sections.capacity()) *
+                          sizeof(const macho::Section*) +
+                      queries->symbols.capacity() * sizeof(u32);
+    EXPECT_EQ(4096 - budget, cost);
+    budget = cost - 1;
+    const auto short_index = macho::detail::prepare_image_queries(source, *mapping, budget);
+    ASSERT_FALSE(short_index);
+    EXPECT_EQ(short_index.error().code, macho::ErrorCode::dependency_limit);
+    EXPECT_EQ(budget, cost - 1);
+    budget = cost;
+    EXPECT_TRUE(macho::detail::prepare_image_queries(source, *mapping, budget));
+    EXPECT_EQ(budget, 0U);
 }
 
 std::string permissions_at(std::uintptr_t target)
@@ -552,6 +619,81 @@ TEST(MachOFixups, DecodesThreeImportFormatsAndTwoBindSlots)
     }
 }
 
+TEST(MachOFixups, DecodesWeakLookupOrdinalInThreeImportFormats)
+{
+    using logic_compat::macho::inspect_chained_fixups;
+    constexpr std::int64_t expected_addends[][2]{{0, 0}, {257, -99}, {1LL << 34, -12345678901LL}};
+    for (unsigned format = 1; format <= 3; ++format)
+    {
+        SCOPED_TRACE(format);
+        auto bytes = binding_image(format);
+        const auto first_import = fixup_payload + 80;
+        const auto second_import = first_import + (format == 1 ? 4 : (format == 2 ? 8 : 16));
+        // The ordinal is the low byte of a narrow import and the low 16 bits of a wide one.
+        put_le(bytes, first_import, 0xfd, 1);
+        put_le(bytes, second_import, 0xfd, 1);
+        if (format == 3)
+        {
+            put_le(bytes, first_import + 1, 0xff, 1);
+        }
+        const auto fixups = inspect_chained_fixups(bytes);
+        ASSERT_TRUE(fixups) << fixups.error().message;
+        ASSERT_EQ(fixups->imports.size(), 2);
+        ASSERT_EQ(fixups->binds.size(), 2);
+        for (std::size_t index = 0; index < 2; ++index)
+        {
+            const auto& import = fixups->imports[index];
+            EXPECT_EQ(import.symbol, index == 0 ? "_first" : "_second");
+            EXPECT_EQ(import.library_ordinal, -3);
+            EXPECT_EQ(import.weak_import, index == 1);
+            EXPECT_FALSE(import.coalesced);
+            EXPECT_EQ(import.addend, expected_addends[format - 1][index]);
+            EXPECT_EQ(fixups->binds[index].import_index, index);
+        }
+        const auto generic = logic_compat::macho::inspect_fixups(bytes);
+        ASSERT_TRUE(generic) << generic.error().message;
+        EXPECT_EQ(generic->imports[0].library_ordinal, -3);
+    }
+}
+
+TEST(MachOFixups, BoundsSpecialOrdinalsByImportFormatWidth)
+{
+    using logic_compat::macho::inspect_chained_fixups;
+    const auto ordinal =
+        [](unsigned format,
+           std::uint64_t encoded) -> std::expected<std::int32_t, logic_compat::macho::ParseError>
+    {
+        auto bytes = binding_image(format);
+        put_le(bytes, fixup_payload + 80, encoded, format == 3 ? 2 : 1);
+        return inspect_chained_fixups(bytes).transform(
+            [](const auto& fixups)
+            {
+                return fixups.imports[0].library_ordinal;
+            });
+    };
+    const auto rejected = [&](unsigned format, std::uint64_t encoded)
+    {
+        const auto result = ordinal(format, encoded);
+        return !result && result.error().code == ErrorCode::malformed &&
+               result.error().offset == fixup_payload + 80;
+    };
+    for (const unsigned format : {1U, 2U})
+    {
+        SCOPED_TRACE(format);
+        EXPECT_EQ(ordinal(format, 0xfd), -3);
+        EXPECT_EQ(ordinal(format, 0xff), -1);
+        EXPECT_EQ(ordinal(format, 0), 0);
+        EXPECT_TRUE(rejected(format, 0xfc)); // -4 names no lookup
+        EXPECT_TRUE(rejected(format, 0xf1)); // the lowest reserved value, -15
+        EXPECT_TRUE(rejected(format, 0xf0)); // regular ordinal 240 of two dependencies
+    }
+    EXPECT_EQ(ordinal(3, 0xfffd), -3);
+    EXPECT_EQ(ordinal(3, 0xffff), -1);
+    EXPECT_TRUE(rejected(3, 0xfffc));
+    EXPECT_TRUE(rejected(3, 0xfff1));
+    EXPECT_TRUE(rejected(3, 0x00fd)); // not sign-extended from eight bits: ordinal 253
+}
+
 TEST(MachOFixups, RejectsMalformedImportTablesAndBindSlots)
 {
     using logic_compat::macho::inspect_chained_fixups;
@@ -777,6 +919,62 @@ auto classic_weak_image(WeakRecord record,
     return bytes;
 }
 
+constexpr auto chained_first_export_flags = graph_exports + 20;
+constexpr auto chained_first_slot = 3 * page + 4;
+constexpr auto chained_second_slot = 3 * page + 16;
+constexpr auto second_export = 3 * page + 64;
+constexpr std::uint32_t mh_weak_defines = 0x8000;
+constexpr std::uint8_t weak_lookup = 0xfd; // BIND_SPECIAL_DYLIB_WEAK_LOOKUP in a narrow import
+
+// A chained dylib marked MH_WEAK_DEFINES that looks up _first and, as a weak import,
+// _second through the weak-lookup ordinal. It exports both as regular symbols.
+auto chained_weak_image(std::initializer_list<std::string_view> dependencies = {},
+                        unsigned format = 2) -> std::vector<std::byte>
+{
+    auto bytes = binding_provider(true);
+    const auto imports = binding_image(format);
+    const unsigned entry_size = format == 1 ? 4 : (format == 2 ? 8 : 16);
+    const auto payload_size = 80 + 2 * entry_size + 15;
+    std::copy_n(imports.begin() + fixup_payload, payload_size, bytes.begin() + fixup_payload);
+    std::copy_n(imports.begin() + first_fixup, 20, bytes.begin() + first_fixup);
+    put_le(bytes, fixups_command + 12, payload_size);
+    graph_dependency_commands(bytes, dependencies, true);
+    put_le(bytes, 24, mh_weak_defines);
+    put_le(bytes, data + 60, 3);
+    const auto first_import = fixup_payload + 80;
+    const auto second_import = first_import + entry_size;
+    if (format == 3)
+    {
+        put_le(bytes, first_import, 0xff00 | weak_lookup, 8);
+        put_le(bytes, first_import + 8, 257, 8);
+        put_le(bytes, second_import,
+               0xff00 | weak_lookup | (std::uint64_t{1} << 16) | (std::uint64_t{7} << 32), 8);
+        put_le(bytes, second_import + 8, 0, 8);
+    }
+    else
+    {
+        put_le(bytes, first_import, weak_lookup);
+        put_le(bytes, second_import, weak_lookup | (1U << 8) | (7U << 9));
+        if (format == 2)
+        {
+            put_le(bytes, first_import + 4, 257);
+            put_le(bytes, second_import + 4, 0);
+        }
+    }
+    put_le(bytes, second_fixup, (std::uint64_t{1} << 63) | 1, 8);
+    return bytes;
+}
+
+void rename_first_export(std::vector<std::byte>& bytes)
+{
+    bytes[graph_exports + 2] = std::byte{'x'};
+}
+
+void rename_second_export(std::vector<std::byte>& bytes)
+{
+    bytes[graph_exports + 11] = std::byte{'x'};
+}
+
 class MachOGraph : public ::testing::Test
 {
   protected:
@@ -852,6 +1050,24 @@ class MachOGraph : public ::testing::Test
 
     std::filesystem::path root_;
 };
+
+TEST_F(MachOGraph, AddressQueryExcludesReservationHolesAndPagePadding)
+{
+    auto bytes = binding_provider(true);
+    graph_dependency_commands(bytes, {}, true);
+    write("library", bytes);
+    const auto graph = logic_compat::macho::bind_graph(root_ / "library", root_);
+    ASSERT_TRUE(graph) << graph.error().message;
+    const auto& mapping = graph->mappings().front();
+    const auto* header = graph->image_header(0);
+    ASSERT_EQ(header, mapping.host_base());
+    EXPECT_FALSE(graph->address_info(nullptr));
+    EXPECT_FALSE(graph->address_info(header + page));
+    EXPECT_TRUE(graph->address_info(header + 3 * page));
+    EXPECT_TRUE(graph->address_info(header + 4 * page));
+    EXPECT_FALSE(graph->address_info(header + 4 * page + 1));
+    EXPECT_FALSE(graph->address_info(header + mapping.size()));
+}
 
 TEST_F(MachOGraph, LaterStrongMarkerOverridesWeakUsesAcrossImages)
 {
@@ -1099,16 +1315,231 @@ TEST_F(MachOGraph, ChecksWeakUseAddendAgainstWinningSegment)
     EXPECT_NE(bound.error().message.find("addend"), std::string::npos) << bound.error().message;
 }
 
-TEST_F(MachOGraph, ExplicitChainedWeakLookupDoesNotUseClassicCoalescing)
+TEST_F(MachOGraph, ChainedWeakLookupBindsEveryImageToTheFirstFlaggedDefinitionInLoadOrder)
 {
-    auto entry = single_dependency_consumer();
-    graph_dependency_commands(entry, {"@loader_path/weak"}, false);
-    put_le(entry, fixup_payload + 80, 0xfd); // explicit BIND_SPECIAL_DYLIB_WEAK_LOOKUP
+    for (unsigned format = 1; format <= 3; ++format)
+    {
+        SCOPED_TRACE(format);
+        auto entry = chained_weak_image({"@loader_path/first", "@loader_path/second"}, format);
+        rename_first_export(entry);
+        rename_second_export(entry);
+        write("entry", entry);
+        auto first = chained_weak_image({}, format);
+        first[chained_first_export_flags] = std::byte{0x04}; // EXPORT_SYMBOL_FLAGS_WEAK_DEFINITION
+        rename_second_export(first);
+        write("first", first);
+        auto second = chained_weak_image({}, format);
+        second[chained_first_export_flags] = std::byte{0x04};
+        write("second", second);
+
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        ASSERT_TRUE(bound) << bound.error().message;
+        ASSERT_EQ(bound->mappings().size(), 3U);
+        const auto addend = (format == 1 ? 0U : 257U) + 255U;
+        const auto first_target = reinterpret_cast<std::uintptr_t>(
+            bound->mappings()[1].host_base() + weak_export + addend);
+        const auto second_target =
+            reinterpret_cast<std::uintptr_t>(bound->mappings()[2].host_base() + second_export);
+        for (const auto& mapping : bound->mappings())
+        {
+            EXPECT_EQ(pointer_at(mapping.host_base() + chained_first_slot), first_target);
+            EXPECT_EQ(pointer_at(mapping.host_base() + chained_second_slot), second_target);
+        }
+    }
+}
+
+TEST_F(MachOGraph, ChainedWeakLookupPrefersAStrongDefinitionOnlyFromAnImageMarkedWeakDefines)
+{
+    auto entry = chained_weak_image({"@loader_path/later"});
+    entry[chained_first_export_flags] = std::byte{0x04};
     write("entry", entry);
-    write("weak", classic_weak_image(WeakRecord::declaration));
+    auto later = chained_weak_image();
+    write("later", later);
+    const auto slots = [&]
+    {
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        EXPECT_TRUE(bound) << bound.error().message;
+        std::array<std::ptrdiff_t, 2> owners{-1, -1};
+        if (bound && bound->mappings().size() == 2)
+        {
+            for (std::size_t image = 0; image < 2; ++image)
+            {
+                const auto slot =
+                    pointer_at(bound->mappings()[image].host_base() + chained_first_slot);
+                for (std::size_t owner = 0; owner < 2; ++owner)
+                {
+                    const auto* base = bound->mappings()[owner].host_base();
+                    if (slot == reinterpret_cast<std::uintptr_t>(base + weak_export + 512))
+                    {
+                        owners[image] = static_cast<std::ptrdiff_t>(owner);
+                    }
+                }
+            }
+        }
+        return owners;
+    };
+    EXPECT_EQ(slots(), (std::array<std::ptrdiff_t, 2>{1, 1})) << "later strong definition";
+
+    later[chained_first_export_flags] = std::byte{0x04};
+    write("later", later);
+    EXPECT_EQ(slots(), (std::array<std::ptrdiff_t, 2>{0, 0})) << "two weak definitions";
+
+    later[chained_first_export_flags] = std::byte{0};
+    put_le(later, 24, 0x10000); // MH_BINDS_TO_WEAK without MH_WEAK_DEFINES
+    write("later", later);
+    EXPECT_EQ(slots(), (std::array<std::ptrdiff_t, 2>{0, 0})) << "unmarked strong definition";
+}
+
+TEST_F(MachOGraph, ChainedWeakLookupMissFailsUnlessTheImportIsWeak)
+{
+    auto entry = chained_weak_image({"@loader_path/unmarked"});
+    put_le(entry, 24, 0); // the importer's own exports are searched only if it is marked
+    write("entry", entry);
+    auto unmarked = chained_weak_image();
+    put_le(unmarked, 24, 0x10000); // MH_BINDS_TO_WEAK alone does not make a provider
+    write("unmarked", unmarked);
+    const auto missing = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::unresolved_symbol) << missing.error().message;
+    EXPECT_NE(missing.error().message.find("_first"), std::string::npos) << missing.error().message;
+
+    // With the weak-import flag and no addend the same miss binds null, as for _second.
+    const auto optional_first = [](std::vector<std::byte> image)
+    {
+        put_le(image, fixup_payload + 80, weak_lookup | (1U << 8));
+        put_le(image, fixup_payload + 84, 0);
+        put_le(image, first_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{3} << 51), 8);
+        return image;
+    };
+    write("entry", optional_first(entry));
+    write("unmarked", optional_first(unmarked));
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->mappings().size(), 2U);
+    for (const auto& mapping : bound->mappings())
+    {
+        EXPECT_EQ(pointer_at(mapping.host_base() + chained_first_slot), 0U);
+        EXPECT_EQ(pointer_at(mapping.host_base() + chained_second_slot), 0U);
+    }
+
+    auto offset = entry;
+    put_le(offset, fixup_payload + 80, weak_lookup | (1U << 8)); // keeps its addend of 257
+    write("entry", offset);
+    const auto addend = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(addend);
+    EXPECT_EQ(addend.error().code, ErrorCode::unsupported_binding) << addend.error().message;
+}
+
+TEST_F(MachOGraph, ChainedWeakLookupWithoutASlotIsStillResolved)
+{
+    auto entry = chained_weak_image();
+    rename_first_export(entry);
+    // Both slots now name _second, leaving the _first import unused.
+    put_le(entry, first_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{3} << 51) | 1, 8);
+    write("entry", entry);
+    const auto missing = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(missing);
+    EXPECT_EQ(missing.error().code, ErrorCode::unresolved_symbol) << missing.error().message;
+    EXPECT_NE(missing.error().message.find("_first"), std::string::npos) << missing.error().message;
+
+    const auto binds_both_slots_to_second = [&]
+    {
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        ASSERT_TRUE(bound) << bound.error().message;
+        const auto* base = bound->mappings()[0].host_base();
+        const auto second = reinterpret_cast<std::uintptr_t>(base + second_export);
+        EXPECT_EQ(pointer_at(base + chained_first_slot), second);
+        EXPECT_EQ(pointer_at(base + chained_second_slot), second);
+    };
+    // No pointer carries the addend of a missing weak import that has no slot.
+    auto optional = entry;
+    put_le(optional, fixup_payload + 80, weak_lookup | (1U << 8));
+    write("entry", optional);
+    binds_both_slots_to_second();
+
+    entry[graph_exports + 2] = std::byte{'_'};
+    write("entry", entry);
+    binds_both_slots_to_second();
+}
+
+TEST_F(MachOGraph, ChainedWeakLookupRejectsReadOnlySlotsAndUnsupportedWinners)
+{
+    auto entry = chained_weak_image();
+    put_le(entry, data + 60, 1); // the slot's segment is mapped read-only
+    write("entry", entry);
+    const auto read_only = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(read_only);
+    EXPECT_EQ(read_only.error().code, ErrorCode::unsupported_binding) << read_only.error().message;
+    EXPECT_NE(read_only.error().message.find("writable"), std::string::npos)
+        << read_only.error().message;
+
+    // The requirement does not depend on the lookup: these slots would both stay null.
+    auto unbound = entry;
+    rename_first_export(unbound);
+    rename_second_export(unbound);
+    put_le(unbound, fixup_payload + 80, weak_lookup | (1U << 8));
+    put_le(unbound, fixup_payload + 84, 0);
+    put_le(unbound, first_fixup, (std::uint64_t{1} << 63) | (std::uint64_t{3} << 51), 8);
+    write("entry", unbound);
+    const auto null_slots = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(null_slots);
+    EXPECT_EQ(null_slots.error().code, ErrorCode::unsupported_binding)
+        << null_slots.error().message;
+    EXPECT_NE(null_slots.error().message.find("writable"), std::string::npos)
+        << null_slots.error().message;
+    put_le(unbound, data + 60, 3);
+    write("entry", unbound);
+    const auto writable = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(writable) << writable.error().message;
+    EXPECT_EQ(pointer_at(writable->mappings()[0].host_base() + chained_first_slot), 0U);
+    EXPECT_EQ(pointer_at(writable->mappings()[0].host_base() + chained_second_slot), 0U);
+
+    put_le(entry, data + 60, 3);
+    entry[chained_first_export_flags] = std::byte{1}; // thread-local export
+    write("entry", entry);
+    const auto thread_local_winner = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(thread_local_winner);
+    EXPECT_EQ(thread_local_winner.error().code, ErrorCode::unsupported_binding)
+        << thread_local_winner.error().message;
+
+    entry[chained_first_export_flags] = std::byte{0};
+    put_le(entry, fixup_payload + 84, 2 * page); // leaves the winner's segment
+    write("entry", entry);
+    const auto addend = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_FALSE(addend);
+    EXPECT_EQ(addend.error().code, ErrorCode::unsupported_binding) << addend.error().message;
+    EXPECT_NE(addend.error().message.find("addend"), std::string::npos) << addend.error().message;
+}
+
+TEST_F(MachOGraph, OtherSpecialOrdinalsAndClassicExplicitWeakLookupStayUnsupported)
+{
+    for (const unsigned ordinal : {0x00U, 0xffU, 0xfeU}) // self, main executable, flat lookup
+    {
+        SCOPED_TRACE(ordinal);
+        auto entry = chained_weak_image();
+        put_le(entry, fixup_payload + 80, ordinal);
+        write("entry", entry);
+        const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+        ASSERT_FALSE(bound);
+        EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding) << bound.error().message;
+        EXPECT_NE(bound.error().message.find("library ordinal"), std::string::npos)
+            << bound.error().message;
+    }
+
+    auto classic = classic_weak_image(WeakRecord::declaration);
+    constexpr auto bind_table = fixup_payload + 64;
+    // SET_DYLIB_SPECIAL_IMM(-3), pointer type, __DATA+8, _first, DO_BIND, DONE
+    constexpr std::array<std::uint8_t, 14> bind{0x3d, 0x51, 0x72, 8,   0x40, '_',  'f',
+                                                'i',  'r',  's',  't', 0,    0x90, 0};
+    std::memcpy(classic.data() + bind_table, bind.data(), bind.size());
+    put_le(classic, fixups_command + 16, bind_table);
+    put_le(classic, fixups_command + 20, bind.size());
+    write("entry", classic);
     const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
     ASSERT_FALSE(bound);
     EXPECT_EQ(bound.error().code, ErrorCode::unsupported_binding) << bound.error().message;
+    EXPECT_NE(bound.error().message.find("library ordinal"), std::string::npos)
+        << bound.error().message;
 }
 
 TEST(MachOBinding, DirectBindingAcceptsWeakDeclarationsAndStrongMarkersWithoutWrites)
@@ -2601,6 +3032,16 @@ TEST_F(MachOGraph, MissingWeakLibraryNullsOnlyWeakImports)
     ASSERT_FALSE(rejected);
     EXPECT_EQ(rejected.error().code, ErrorCode::unresolved_symbol);
     EXPECT_NE(rejected.error().message.find("missing strong import _second"), std::string::npos);
+
+    // A missing-lazy handler does not excuse an import from an absent library.
+    const auto strict = bind_graph(root_ / "entry", root_,
+                                   logic_compat::macho::AbsoluteInstallNames::host_paths, {},
+                                   [](const logic_compat::macho::MissingLazyImport&) noexcept
+                                   {
+                                   });
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(strict.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(strict.error().message.find("missing strong import _second"), std::string::npos);
 }
 
 TEST_F(MachOGraph, PlansRebasedPointersAndOffsetsInDependencyOrder)
@@ -2685,6 +3126,16 @@ TEST_F(MachOGraph, ReleasesBothStagedProvidersWhenTheRootHasAMissingStrongImport
     {
         EXPECT_TRUE(permissions_at(pages[index]).empty());
     }
+
+    // Chained binds carry no lazy bit, so a missing-lazy handler defers nothing.
+    const auto strict = logic_compat::macho::bind_graph(
+        root_ / "entry", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, {},
+        [](const logic_compat::macho::MissingLazyImport&) noexcept
+        {
+        });
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(strict.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(strict.error().message.find("missing strong import xfirst"), std::string::npos);
 }
 
 TEST_F(MachOGraph, BoundsUnwindLookupToFileBackedCodeAndMatchingSectionOffsets)

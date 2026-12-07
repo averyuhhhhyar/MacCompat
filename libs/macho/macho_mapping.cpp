@@ -11,7 +11,9 @@
 #include "macho_dependencies_internal.hpp"
 #include "macho_dyld_info_internal.hpp"
 #include "macho_exports_internal.hpp"
+#include "macho_image_queries_internal.hpp"
 #include "macho_initializers_internal.hpp"
+#include "macho_lazy_traps_internal.hpp"
 #include "macho_objc_imports_internal.hpp"
 #include "macho_tlv_internal.hpp"
 
@@ -44,6 +46,7 @@ constexpr std::size_t max_provider_trie_size = 16 * 1024 * 1024;
 constexpr u64 max_graph_metadata_bytes = 128 * 1024 * 1024;
 constexpr usize max_graph_reexport_probes = 1'048'576;
 constexpr u32 mh_weak_defines = 0x8000;
+constexpr i32 weak_lookup_ordinal = -3;
 constexpr usize pending_weak_provider = std::numeric_limits<usize>::max();
 
 struct Region
@@ -434,6 +437,17 @@ std::unexpected<ParseError> os_failure(std::uint64_t offset, const char* operati
 }
 
 } // namespace
+
+bool detail::has_chained_weak_lookups(std::span<const std::byte> slice, const Inspection& image)
+{
+    if (image.dyld_info || !image.chained_fixups)
+    {
+        return false;
+    }
+    const auto fixups = decode_chained_fixups(slice, image, false);
+    return fixups && std::ranges::contains(fixups->imports, weak_lookup_ordinal,
+                                           &ChainedImport::library_ordinal);
+}
 
 class detail::ImageStager
 {
@@ -1220,6 +1234,8 @@ struct WeakImport
     std::string name;
     i64 addend;
     std::optional<BindTarget> winner;
+    // A chained weak-lookup import flagged weak-import binds to null when nothing defines it.
+    bool optional = false;
 };
 
 struct WeakUses
@@ -1228,14 +1244,22 @@ struct WeakUses
     std::vector<ChainedBind> slots;
 };
 
+// Classic weak-bind uses always wait for the graph. An explicit weak-lookup ordinal does so
+// only in a chained image; dyld resolves both through the same search of the loaded images.
+auto binds_through_graph(const ChainedImport& import, bool chained) -> bool
+{
+    return import.coalesced || (chained && import.library_ordinal == weak_lookup_ordinal);
+}
+
 // Keep just the names and locations with actual writes, not the active image or its opcode tables.
-auto collect_weak_uses(const ChainedFixups& fixups, u64& budget, u64 file_offset)
+// dyld resolves every chained import, so a chained weak lookup is kept even without a slot.
+auto collect_weak_uses(const ChainedFixups& fixups, bool chained, u64& budget, u64 file_offset)
     -> std::expected<WeakUses, ParseError>
 {
     WeakUses result;
     const auto weak_slot = [&](const ChainedBind& bind)
     {
-        return fixups.imports[bind.import_index].coalesced;
+        return binds_through_graph(fixups.imports[bind.import_index], chained);
     };
     const auto limit = [&]
     {
@@ -1246,6 +1270,17 @@ auto collect_weak_uses(const ChainedFixups& fixups, u64& budget, u64 file_offset
     std::vector<u32> indices(fixups.imports.size(), unseen);
     usize import_count = 0;
     usize count = 0;
+    if (chained)
+    {
+        for (usize i = 0; i < indices.size(); ++i)
+        {
+            if (fixups.imports[i].library_ordinal == weak_lookup_ordinal)
+            {
+                indices[i] = 0;
+                ++import_count;
+            }
+        }
+    }
     for (const auto& slot : fixups.binds)
     {
         if (!weak_slot(slot))
@@ -1278,7 +1313,8 @@ auto collect_weak_uses(const ChainedFixups& fixups, u64& budget, u64 file_offset
         {
             const auto& import = fixups.imports[i];
             indices[i] = static_cast<u32>(result.imports.size());
-            auto& saved = result.imports.emplace_back(import.symbol, import.addend, std::nullopt);
+            auto& saved = result.imports.emplace_back(import.symbol, import.addend, std::nullopt,
+                                                      !import.coalesced && import.weak_import);
             const auto bytes = saved.name.capacity() + 1;
             if (bytes > budget)
             {
@@ -1376,6 +1412,10 @@ auto apply_weak_uses(WeakUses& uses, const MappedImage& mapping, std::span<const
         }
         if (!winner)
         {
+            if (import.optional)
+            {
+                continue;
+            }
             return std::unexpected(ParseError{ErrorCode::unresolved_symbol, file_offset,
                                               "missing coalesced definition " + import.name});
         }
@@ -1389,22 +1429,61 @@ auto apply_weak_uses(WeakUses& uses, const MappedImage& mapping, std::span<const
     for (const auto& slot : uses.slots)
     {
         const auto& import = uses.imports[slot.import_index];
+        if (!import.winner)
+        {
+            if (import.addend != 0 || slot.inline_addend != 0)
+            {
+                return std::unexpected(
+                    ParseError{ErrorCode::unsupported_binding, file_offset,
+                               "missing weak import has an addend: " + import.name});
+            }
+            // Staging already wrote the null pointer.
+            continue;
+        }
         auto value = bound_pointer(*import.winner, import.addend, slot.inline_addend, import.name,
                                    file_offset);
         if (!value)
         {
             return std::unexpected(std::move(value.error()));
         }
-        // Classic pointer destinations were validated as file-backed, writable and non-executable.
+        // Classic pointer destinations were validated as file-backed, writable and non-executable;
+        // the graph checks chained ones when it stages their image.
         std::memcpy(mapping.host_base() + slot.location, &*value, sizeof(*value));
     }
     return {};
 }
 
+// Where a graph image's unresolved lazy imports go instead of failing its bind.
+struct LazyFallback
+{
+    detail::MissingLazyTraps& traps;
+    const DependencyGraph& graph;
+    usize importer;
+    u64& metadata_budget;
+};
+
+// An import can wait for its first call only if every slot bound to it is a lazy pointer.
+auto lazy_only_imports(const ChainedFixups& fixups) -> std::vector<bool>
+{
+    std::vector<bool> lazy(fixups.imports.size());
+    std::vector<bool> strict(fixups.imports.size());
+    for (const auto& bind : fixups.binds)
+    {
+        const bool deferrable = bind.lazy && bind.inline_addend == 0;
+        (deferrable ? lazy : strict)[bind.import_index] = true;
+    }
+    for (usize index = 0; index < lazy.size(); ++index)
+    {
+        lazy[index] = lazy[index] && !strict[index] && fixups.imports[index].addend == 0;
+    }
+    return lazy;
+}
+
 std::expected<std::vector<ResolvedBind>, ParseError>
 resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>> ordinals,
               std::span<const BindProvider> providers, u64 consumer_offset,
-              usize& remaining_reexport_probes, LegacyLookup* legacy = nullptr)
+              usize& remaining_reexport_probes, LegacyLookup* legacy = nullptr,
+              const LazyFallback* fallback = nullptr, bool chained_weak_lookups = false)
 {
     const auto failure = [&](ErrorCode code, std::string message)
     {
@@ -1414,11 +1493,12 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
     {
         return failure(ErrorCode::unsupported_binding, std::move(message));
     };
+    const auto lazy_only = fallback ? lazy_only_imports(fixups) : std::vector<bool>{};
     std::vector<std::optional<BindTarget>> targets;
     targets.reserve(fixups.imports.size());
     for (const auto& import : fixups.imports)
     {
-        if (import.coalesced)
+        if (binds_through_graph(import, chained_weak_lookups))
         {
             targets.push_back(std::nullopt);
             continue;
@@ -1468,12 +1548,25 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
         }
         if (!target && !import.weak_import)
         {
-            auto message = "missing strong import " + import.symbol;
-            if (const auto* host = provider.view->host_image)
+            if (!fallback || !lazy_only[targets.size()])
             {
-                message += " from host image " + std::string(host->install_name);
+                auto message = "missing strong import " + import.symbol;
+                if (const auto* host = provider.view->host_image)
+                {
+                    message += " from host image " + std::string(host->install_name);
+                }
+                return failure(ErrorCode::unresolved_symbol, std::move(message));
             }
-            return failure(ErrorCode::unresolved_symbol, std::move(message));
+            const auto& images = fallback->graph.images;
+            auto entry =
+                fallback->traps.add({import.symbol, images[fallback->importer].path.string(),
+                                     images[*index].path.string()},
+                                    fallback->metadata_budget);
+            if (!entry)
+            {
+                return failure(entry.error().code, std::move(entry.error().message));
+            }
+            target = BindTarget{reinterpret_cast<const std::byte*>(*entry), 0, 0, 1, *index};
         }
         targets.push_back(target);
     }
@@ -1484,7 +1577,7 @@ resolve_binds(const ChainedFixups& fixups, std::span<const std::optional<usize>>
     {
         const auto& target = targets[bind.import_index];
         const auto& import = fixups.imports[bind.import_index];
-        if (import.coalesced)
+        if (binds_through_graph(import, chained_weak_lookups))
         {
             // The graph will fill this writable slot once the executable is mapped.
             binds.push_back({bind.location, 0, pending_weak_provider});
@@ -1786,12 +1879,24 @@ BoundGraph::BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
                        std::vector<Inspection> inspections, InitializerPlan initializers,
                        MainEntryPlan main_entry, std::vector<BoundClassImport> class_imports,
                        std::vector<BoundObjcDataImport> objc_data_imports,
-                       std::vector<HostExports> host_exports) noexcept
+                       std::vector<HostExports> host_exports,
+                       std::vector<detail::ImageQueries> queries,
+                       std::unique_ptr<detail::MissingLazyTraps> lazy_traps) noexcept
     : graph_(std::move(graph)), mappings_(std::move(mappings)),
       inspections_(std::move(inspections)), initializers_(std::move(initializers)),
       main_entry_(std::move(main_entry)), class_imports_(std::move(class_imports)),
-      objc_data_imports_(std::move(objc_data_imports)), host_exports_(std::move(host_exports))
+      objc_data_imports_(std::move(objc_data_imports)), host_exports_(std::move(host_exports)),
+      queries_(std::move(queries)), lazy_traps_(std::move(lazy_traps))
 {
+}
+
+BoundGraph::BoundGraph(BoundGraph&&) noexcept = default;
+BoundGraph& BoundGraph::operator=(BoundGraph&&) noexcept = default;
+BoundGraph::~BoundGraph() = default;
+
+auto BoundGraph::missing_lazy_imports() const noexcept -> std::span<const MissingLazyImport>
+{
+    return lazy_traps_ ? lazy_traps_->imports() : std::span<const MissingLazyImport>{};
 }
 
 std::expected<std::byte*, ParseError>
@@ -1925,15 +2030,26 @@ std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& en
                                                  AbsoluteInstallNames absolute_names,
                                                  std::span<const HostImage> host_images)
 {
+    return bind_graph(entry, allowed_root, absolute_names, host_images, nullptr);
+}
+
+std::expected<BoundGraph, ParseError> bind_graph(const std::filesystem::path& entry,
+                                                 const std::filesystem::path& allowed_root,
+                                                 AbsoluteInstallNames absolute_names,
+                                                 std::span<const HostImage> host_images,
+                                                 MissingLazyHandler on_missing_call)
+{
     return detail::GraphBinder::bind(entry, allowed_root, absolute_names, host_images,
-                                     detail::max_source_bytes);
+                                     detail::max_source_bytes, detail::max_legacy_reread_bytes,
+                                     on_missing_call);
 }
 
 auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                                const std::filesystem::path& allowed_root,
                                AbsoluteInstallNames absolute_names,
                                std::span<const HostImage> host_images, u64 source_budget,
-                               u64 reread_budget) -> std::expected<BoundGraph, ParseError>
+                               u64 reread_budget, MissingLazyHandler on_missing_call)
+    -> std::expected<BoundGraph, ParseError>
 {
     std::vector<std::string_view> host_names;
     std::unordered_map<std::string_view, HostSymbols> host_symbols;
@@ -1979,10 +2095,17 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     std::vector<BoundObjcDataImport> objc_data_imports;
     std::uint64_t remaining_span = max_image_span;
     u64 remaining_source = std::min(source_budget, detail::max_source_bytes);
-    u64 remaining_metadata = max_graph_metadata_bytes;
+    std::vector<detail::ImageQueries> queries(graph->images.size());
+    u64 remaining_metadata =
+        max_graph_metadata_bytes - queries.capacity() * sizeof(queries.front());
     usize remaining_reexport_probes = max_graph_reexport_probes;
     LegacyLookup legacy(*graph, sources.authorities,
                         std::min(reread_budget, max_legacy_reread_bytes));
+    std::unique_ptr<detail::MissingLazyTraps> lazy_traps;
+    if (on_missing_call)
+    {
+        lazy_traps = std::make_unique<detail::MissingLazyTraps>(on_missing_call);
+    }
     std::vector<std::vector<Region>> reserved_regions(graph->images.size());
     for (const auto& [index, stage, reserve_only] : staging_steps(sources.staging_order, providers))
     {
@@ -2097,15 +2220,25 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         {
             ordinals.push_back(edge.image_index);
         }
+        std::optional<LazyFallback> fallback;
+        if (lazy_traps)
+        {
+            fallback.emplace(*lazy_traps, *graph, index, remaining_metadata);
+        }
+        // Discovery retained the weak providers only if it saw this image's weak lookups.
+        const bool chained_weak = sources.has_weak_writes && image.chained_fixups;
         auto binds = resolve_binds(*fixups, ordinals, providers, image.slice_offset,
-                                   remaining_reexport_probes, &legacy);
+                                   remaining_reexport_probes, &legacy,
+                                   fallback ? &*fallback : nullptr, chained_weak);
         if (!binds)
         {
             return with_path(std::move(binds.error()));
         }
-        if (sources.has_weak_writes && image.dyld_info && image.dyld_info->weak_bind.size != 0)
+        if (chained_weak ||
+            (sources.has_weak_writes && image.dyld_info && image.dyld_info->weak_bind.size != 0))
         {
-            auto uses = collect_weak_uses(*fixups, remaining_metadata, image.slice_offset);
+            auto uses =
+                collect_weak_uses(*fixups, chained_weak, remaining_metadata, image.slice_offset);
             if (!uses)
             {
                 return with_path(std::move(uses.error()));
@@ -2129,6 +2262,21 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         if (!populated)
         {
             return with_path(std::move(populated.error()));
+        }
+        // dyld writes every chained fixup in place, so it cannot bind a read-only slot either.
+        // The graph writes these after the segment has its final protection, and requires
+        // write access whatever the lookup later finds.
+        if (chained_weak &&
+            !std::ranges::all_of(weak_uses[index].slots,
+                                 [&](const ChainedBind& slot)
+                                 {
+                                     const auto* segment =
+                                         export_segment(*mapping, image, slot.location);
+                                     return segment && (segment->initial_protection & vm_write);
+                                 }))
+        {
+            return with_path({ErrorCode::unsupported_binding, image.slice_offset,
+                              "chained weak lookup slot is outside writable data"});
         }
         auto tlv = detail::plan_intel_tlv(image, *mapping, *fixups, remaining_metadata);
         if (!tlv)
@@ -2167,7 +2315,10 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 {
                     const auto& import = fixups->imports[bind->import_index];
                     const std::string_view symbol = import.symbol;
-                    if (import.weak_import || import.addend != 0 || bind->inline_addend != 0)
+                    const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
+                    const auto target = (*binds)[slot].value;
+                    if (import.weak_import || import.addend != 0 || bind->inline_addend != 0 ||
+                        (lazy_traps && lazy_traps->contains(target)))
                     {
                         continue;
                     }
@@ -2177,9 +2328,7 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                     {
                         continue;
                     }
-                    const auto slot = static_cast<std::size_t>(bind - fixups->binds.begin());
                     const auto provider = (*binds)[slot].provider_index;
-                    const auto target = (*binds)[slot].value;
                     const auto name = symbol.substr(prefix.size());
                     bool appended;
                     if (classrefs)
@@ -2220,6 +2369,12 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 main_entry = with_path(std::move(main_entry.error()));
             }
         }
+        auto image_queries = detail::prepare_image_queries(*source, *mapping, remaining_metadata);
+        if (!image_queries)
+        {
+            return with_path(std::move(image_queries.error()));
+        }
+        queries[index] = std::move(*image_queries);
         if (!was_reserved)
         {
             auto status = publish_exports(providers[index].last_use > stage);
@@ -2286,6 +2441,13 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                            graph->images[index].path.string() + ": " + error.what()});
         }
     }
+    if (lazy_traps)
+    {
+        if (auto sealed = lazy_traps->seal(); !sealed)
+        {
+            return std::unexpected(std::move(sealed.error()));
+        }
+    }
     std::vector<MappedImage> mappings;
     mappings.reserve(staged.size());
     for (auto& mapping : staged)
@@ -2294,7 +2456,8 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     }
     return BoundGraph(std::move(*graph), std::move(mappings), std::move(inspections),
                       std::move(initializers), std::move(main_entry), std::move(class_imports),
-                      std::move(objc_data_imports), std::move(host_exports));
+                      std::move(objc_data_imports), std::move(host_exports), std::move(queries),
+                      std::move(lazy_traps));
 }
 
 } // namespace logic_compat::macho

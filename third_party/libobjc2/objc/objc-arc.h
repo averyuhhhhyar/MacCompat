@@ -15,6 +15,11 @@ extern "C" {
  */
 OBJC_PUBLIC id objc_autorelease(id obj);
 /**
+ * Enqueues one deferred release without sending -autorelease to obj.
+ * Returns obj unchanged. Nil and small objects need no pool entry.
+ */
+OBJC_PUBLIC id objc_root_autorelease_np(id obj) OBJC_NONPORTABLE;
+/**
  * Autoreleases a return value.  This is equivalent to [obj autorelease], but
  * may also store the object somewhere where it can be quickly removed without
  * the need for any message sending.

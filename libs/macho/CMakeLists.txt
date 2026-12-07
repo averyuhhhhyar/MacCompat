@@ -6,7 +6,8 @@ target_link_libraries(logic_macho_host INTERFACE MacCompat::utils)
 add_library(logic_macho
     intel_tlv.S intel_tlv_layout.cpp macho_tlv.cpp
     macho_compact_unwind.cpp macho_dependencies.cpp macho_dyld_info.cpp macho_exports.cpp
-    macho_initializers.cpp macho_inspector.cpp macho_mapping.cpp macho_text_stub.cpp)
+    macho_image_queries.cpp macho_initializers.cpp macho_inspector.cpp macho_lazy_traps.cpp macho_mapping.cpp
+    macho_text_stub.cpp)
 add_library(MacCompat::macho ALIAS logic_macho)
 set_target_properties(logic_macho PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Objects from the static archive must not pin a dlopen client via GNU-unique data.
@@ -46,7 +47,7 @@ if(BUILD_TESTING)
         tests/intel_tlv_storage_test.cpp
         tests/macho_exports_fuzz.cpp
         tests/macho_compact_unwind_test.cpp tests/macho_dependencies_test.cpp tests/macho_dyld_info_test.cpp
-        tests/macho_inspector_test.cpp tests/macho_mapping_test.cpp)
+        tests/macho_inspector_test.cpp tests/macho_lazy_traps_test.cpp tests/macho_mapping_test.cpp)
     target_link_libraries(macho-inspector-unit-tests PRIVATE
         logic_warnings logic_options MacCompat::macho MacCompat::host logic_macho_tlv_storage
         GTest::gtest_main Threads::Threads)

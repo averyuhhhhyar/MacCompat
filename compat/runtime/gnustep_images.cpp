@@ -2,6 +2,8 @@
 // Host images when Foundation is GNUstep base on the GNU runtime.
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "image_queries.hpp"
+#include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
 #include <logic_compat/apple_archive/image.hpp>
@@ -11,8 +13,11 @@
 #include <logic_compat/corefoundation/cf_preferences.h>
 #include <logic_compat/corefoundation/cf_string_encoding.hpp>
 #include <logic_compat/darwin/assert.hpp>
+#include <logic_compat/darwin/file_status.hpp>
+#include <logic_compat/darwin/integer_conversion.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
+#include <logic_compat/darwin/numeric_locale.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
@@ -35,6 +40,7 @@
 #include <array>
 #include <bit>
 #include <cerrno>
+#include <cmath>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -185,11 +191,21 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strstr", static_cast<char* (*)(char*, const char*)>(&std::strstr)),
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
+         function("_strtol", &darwin::parse_long),
+         function("_strtoll", &darwin::parse_long_long),
+         function("_strtoul", &darwin::parse_unsigned_long),
+         function("_strtoull", &darwin::parse_unsigned_long_long),
+         function("_newlocale", &darwin::create_numeric_locale),
+         function("_freelocale", &darwin::free_numeric_locale),
+         function("_strtof_l", &darwin::parse_locale_float),
+         function("_strtod_l", &darwin::parse_locale_double),
+         function("_strtold_l", &darwin::parse_locale_long_double),
          function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
          function("_aligned_alloc", &darwin_aligned_alloc),
          function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
          function("_realloc", &darwin_realloc),
          function("_free", static_cast<void (*)(void*)>(&std::free)),
+         function("_arc4random_buf", &::arc4random_buf),
          function("_arc4random_uniform", &::arc4random_uniform)});
 }
 
@@ -440,10 +456,59 @@ struct Tables
         system.push_back(function("_pthread_cond_broadcast", &darwin::condition_broadcast));
         system.push_back(function("_pow", &darwin::power));
         system.push_back(function("___fpclassifyd", &darwin::classify_double));
+        // Host libm shares Darwin's prototypes and convention; HostMath discards math errno.
+        system.push_back(function("_cos", &darwin::HostMath<f64(f64), ::cos>::call));
+        system.push_back(function("_cosf", &darwin::HostMath<f32(f32), ::cosf>::call));
+        system.push_back(function("_cosl", &darwin::HostMath<fext(fext), ::cosl>::call));
+        system.push_back(function("_sin", &darwin::HostMath<f64(f64), ::sin>::call));
+        system.push_back(function("_sinf", &darwin::HostMath<f32(f32), ::sinf>::call));
+        system.push_back(function("_sinl", &darwin::HostMath<fext(fext), ::sinl>::call));
+        system.push_back(function("_exp", &darwin::HostMath<f64(f64), ::exp>::call));
+        system.push_back(function("_expf", &darwin::HostMath<f32(f32), ::expf>::call));
+        system.push_back(function("_expl", &darwin::HostMath<fext(fext), ::expl>::call));
+        system.push_back(function("_exp2", &darwin::HostMath<f64(f64), ::exp2>::call));
+        system.push_back(function("_exp2f", &darwin::HostMath<f32(f32), ::exp2f>::call));
+        system.push_back(function("_exp2l", &darwin::HostMath<fext(fext), ::exp2l>::call));
+        system.push_back(function("_log", &darwin::HostMath<f64(f64), ::log>::call));
+        system.push_back(function("_logf", &darwin::HostMath<f32(f32), ::logf>::call));
+        system.push_back(function("_logl", &darwin::HostMath<fext(fext), ::logl>::call));
+        system.push_back(function("_log10", &darwin::HostMath<f64(f64), ::log10>::call));
+        system.push_back(function("_log10f", &darwin::HostMath<f32(f32), ::log10f>::call));
+        system.push_back(function("_log10l", &darwin::HostMath<fext(fext), ::log10l>::call));
+        system.push_back(function("_log2", &darwin::HostMath<f64(f64), ::log2>::call));
+        system.push_back(function("_log2f", &darwin::HostMath<f32(f32), ::log2f>::call));
+        system.push_back(function("_log2l", &darwin::HostMath<fext(fext), ::log2l>::call));
+        system.push_back(function("_fmod", &darwin::HostMath<f64(f64, f64), ::fmod>::call));
+        system.push_back(function("_fmodf", &darwin::HostMath<f32(f32, f32), ::fmodf>::call));
+        system.push_back(function("_fmodl", &darwin::HostMath<fext(fext, fext), ::fmodl>::call));
+        system.push_back(
+            function("_remainder", &darwin::HostMath<f64(f64, f64), ::remainder>::call));
+        system.push_back(
+            function("_remainderf", &darwin::HostMath<f32(f32, f32), ::remainderf>::call));
+        system.push_back(
+            function("_remainderl", &darwin::HostMath<fext(fext, fext), ::remainderl>::call));
+        // glibc never sets errno in these.
+        system.push_back(function("_fma", static_cast<f64 (*)(f64, f64, f64)>(&::fma)));
+        system.push_back(function("_fmaf", static_cast<f32 (*)(f32, f32, f32)>(&::fmaf)));
+        system.push_back(function("_fmal", static_cast<fext (*)(fext, fext, fext)>(&::fmal)));
+        system.push_back(function("_ceill", static_cast<fext (*)(fext)>(&::ceill)));
+        system.push_back(function("_floorl", static_cast<fext (*)(fext)>(&::floorl)));
+        system.push_back(function("_truncl", static_cast<fext (*)(fext)>(&::truncl)));
+        system.push_back(function("_roundl", static_cast<fext (*)(fext)>(&::roundl)));
+        system.push_back(function("_rintl", static_cast<fext (*)(fext)>(&::rintl)));
+        system.push_back(function("_nearbyintl", static_cast<fext (*)(fext)>(&::nearbyintl)));
+        system.push_back(function("___divti3", &darwin::divide_i128));
+        system.push_back(function("___modti3", &darwin::remainder_i128));
+        system.push_back(function("___udivti3", &darwin::divide_u128));
+        system.push_back(function("___umodti3", &darwin::remainder_u128));
+        system.push_back(function("___truncsfhf2", &darwin::truncate_to_half));
         system.push_back(function("_write", &logic_compat_darwin_write));
         system.push_back(function("_close", &darwin::close_descriptor));
         system.push_back(function("_open", &darwin::open_path));
         system.push_back(function("_fchown", &darwin::change_descriptor_owner));
+        system.push_back(function("_stat$INODE64", &darwin::file_status));
+        system.push_back(function("_lstat$INODE64", &darwin::link_status));
+        system.push_back(function("_fstat$INODE64", &darwin::descriptor_status));
         system.push_back(function("_statfs$INODE64", &darwin::filesystem_status));
         system.push_back(function("_getxattr", &darwin::get_extended_attribute));
         system.push_back(function("_removexattr", &darwin::remove_extended_attribute));
@@ -465,6 +530,8 @@ struct Tables
         system.push_back(function("_vasprintf", &darwin::vprint_allocated_string));
         system.push_back(function("_syslog$DARWIN_EXTSN", &darwin::syslog_ext));
         system.push_back(function("_vfprintf", &darwin::vprint_stream));
+        system.push_back(function("_vsnprintf", &darwin::vprint_string));
+        system.push_back(function("_asprintf", &darwin::print_allocated_string));
         system.push_back(function("_putc", &darwin::put_character));
         system.push_back(function("_ferror", &darwin::stream_error));
         system.push_back(function("_clearerr", &darwin::clear_stream_error));
@@ -488,10 +555,13 @@ struct Tables
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));
         system.push_back(function("_sscanf", &darwin::scan_string));
+        append_process_vars_symbols(system);
         system.push_back(function("_dlopen", &guest_dlopen));
         system.push_back(function("_dlclose", &guest_dlclose));
         system.push_back(function("_dlerror", &guest_dlerror));
         system.push_back(function("_dlsym", &guest_dlsym));
+        system.push_back(function("_dladdr", &guest_dladdr));
+        system.push_back(function("_getsectiondata", &guest_getsectiondata));
         system.push_back(function("___error", &logic_compat_darwin_error));
         system.push_back(function("___cxa_atexit", &guest_cxa_atexit));
         system.push_back(function("___cxa_finalize", &guest_cxa_finalize));
@@ -544,6 +614,7 @@ struct Tables
         core_foundation.push_back({"___CFConstantStringClassReference",
                                    reinterpret_cast<std::uintptr_t>(constant_string::define()),
                                    sizeof(void*)});
+        core_foundation.push_back(objc::darwin::ns_exception_type_symbol());
         core_foundation.push_back(function("_CFRetain", &::objc_retain));
         core_foundation.push_back(function("_CFRelease", &::objc_release));
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));

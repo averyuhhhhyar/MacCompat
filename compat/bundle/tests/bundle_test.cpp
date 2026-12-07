@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include <logic_compat/runtime/bundle.hpp>
+#include "../bundle_internal.hpp"
 
+#include <cerrno>
 #include <cstdlib>
 #include <fstream>
 #include <string_view>
@@ -78,6 +79,55 @@ TEST_F(BundleMetadata, RejectsDuplicateKeysAndIgnoresStandaloneExecutables)
     const auto standalone = logic_compat::bundle_info(root_ / "Metadata");
     ASSERT_TRUE(standalone);
     EXPECT_FALSE(*standalone);
+}
+
+TEST_F(BundleMetadata, SelectsOneUnqualifiedStoryboardName)
+{
+    write_plist("<key>NSMainStoryboardFile</key><string>Main</string>");
+    const auto info = logic_compat::bundle_info(executable());
+    ASSERT_TRUE(info && *info);
+    EXPECT_EQ((*info)->main_storyboard, "Main");
+    for (const auto keys : {"<key>NSMainStoryboardFile</key><string>../Main</string>",
+                            "<key>NSMainStoryboardFile</key><string/>",
+                            "<key>NSMainStoryboardFile~mac</key><string>Main</string>",
+                            "<key>NSMainStoryboardFile</key><string>Main</string>"
+                            "<key>NSMainNibFile</key><string>Menu</string>"})
+    {
+        write_plist(keys);
+        EXPECT_FALSE(logic_compat::bundle_info(executable())) << keys;
+    }
+}
+
+TEST_F(BundleMetadata, RejectsPlistSymlinkOutsideBundle)
+{
+    write_plist("<key>NSMainStoryboardFile</key><string>Main</string>");
+    fs::rename(contents_ / "Info.plist", root_ / "other.plist");
+    fs::create_symlink(root_ / "other.plist", contents_ / "Info.plist");
+    EXPECT_FALSE(logic_compat::bundle_info(executable()));
+}
+
+TEST_F(BundleMetadata, ReadsMetadataFromSearchableDirectory)
+{
+    write_plist("<key>NSMainNibFile</key><string>Menu</string>");
+    fs::permissions(contents_, fs::perms::owner_exec);
+    const auto info = logic_compat::bundle_info(executable());
+    fs::permissions(contents_, fs::perms::owner_all);
+    ASSERT_TRUE(info && *info);
+    EXPECT_EQ((*info)->main_nib, "Menu");
+}
+
+TEST_F(BundleMetadata, ReportsUnavailableScopedLookup)
+{
+    write_plist("<key>NSMainNibFile</key><string>Menu</string>");
+    const auto unavailable = [](int) noexcept
+    {
+        errno = ENOSYS;
+        return -1;
+    };
+    const auto info = logic_compat::bundle_detail::read_bundle_info(executable(), unavailable);
+    ASSERT_FALSE(info);
+    EXPECT_EQ(info.error(),
+              "opening Info.plist beneath the application bundle requires Linux openat2");
 }
 
 } // namespace
