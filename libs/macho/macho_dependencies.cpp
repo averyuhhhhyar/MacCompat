@@ -19,7 +19,8 @@ namespace fs = std::filesystem;
 
 constexpr std::size_t max_images = 256;
 constexpr std::size_t max_depth = 32;
-constexpr std::size_t max_edges = 1024;
+constexpr std::size_t max_graph_edges = 2048;
+constexpr std::size_t max_image_dependencies = 1024;
 constexpr std::size_t max_run_paths = 64;
 constexpr std::size_t max_candidates = 8192;
 constexpr std::size_t max_path_bytes = 4095;
@@ -110,7 +111,11 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
     {
         return error(ErrorCode::unsupported_dependency, path, "unexpected dependency image type");
     }
-    if (image.run_paths.size() > max_run_paths || image.dynamic_libraries.size() > max_edges + 1)
+    const bool has_install_id =
+        std::ranges::find(image.dynamic_libraries, "id", &DynamicLibrary::kind) !=
+        image.dynamic_libraries.end();
+    if (image.run_paths.size() > max_run_paths ||
+        image.dynamic_libraries.size() > max_image_dependencies + (has_install_id ? 1U : 0U))
     {
         return error(ErrorCode::dependency_limit, path, "too many run paths or dylib commands");
     }
@@ -347,7 +352,7 @@ class Discovery
             {
                 continue;
             }
-            if (++edges_ > max_edges)
+            if (++edges_ > max_graph_edges)
             {
                 return error(ErrorCode::dependency_limit, path, "too many dependency edges");
             }
