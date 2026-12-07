@@ -5450,7 +5450,21 @@ static NSView* findByTag(NSView *view, NSInteger aTag, NSUInteger *level)
 
 - (void) setTranslatesAutoresizingMaskIntoConstraints: (BOOL)translate
 {
+  if (_translatesAutoresizingMaskIntoConstraints == translate)
+    return;
   _translatesAutoresizingMaskIntoConstraints = translate;
+  GSAutoLayoutEngine *engine = [self _layoutEngine];
+  if (translate && [engine removeManagedFrameForView: self])
+    {
+      // The selected tab's frame is still valid here, before a resize can
+      // change it. Install its equivalent mask equations in the same engine.
+      [self updateConstraints];
+    }
+  else if (!translate && engine != nil)
+    {
+      [engine removeMaskConstraintsForView: self];
+      [[self superview] setNeedsLayout: YES];
+    }
 }
 
 - (BOOL) translatesAutoresizingMaskIntoConstraints
