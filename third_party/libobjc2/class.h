@@ -424,6 +424,8 @@ static BOOL isSmallObject(id obj)
 	return (addr & OBJC_SMALL_OBJECT_MASK) != 0;
 }
 
+#include "maccompat_foreign.h"
+
 __attribute__((always_inline))
 static inline Class classForObject(id obj)
 {
@@ -439,7 +441,7 @@ static inline Class classForObject(id obj)
 			return SmallObjectClasses[(addr & OBJC_SMALL_OBJECT_MASK)];
 		}
 	}
-	return obj->isa;
+	return nativeClassForRawIsa(obj->isa);
 }
 
 static inline BOOL classIsOrInherits(Class cls, Class base)

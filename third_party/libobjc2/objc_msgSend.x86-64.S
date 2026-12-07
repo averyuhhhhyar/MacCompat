@@ -33,6 +33,12 @@
 	jnz   6f                              # Get the small object class
 
 	mov   (\receiver), %r10               # Load the dtable from the class
+#ifdef MACCOMPAT_FOREIGN_ISA
+	cmp   maccompat_guest_isa(%rip), %r10
+	je    .Lguest_instance\@
+	cmp   maccompat_guest_metaclass(%rip), %r10
+	je    maccompat_invalid_receiver
+#endif
 1:	                                      # classLoaded
 	mov   DTABLE_OFFSET(%r10), %r10       # Load the dtable from the class into r10
 	mov   %rax, -8(%rsp)                  # %rax contains information for variadic calls
@@ -269,6 +275,11 @@
 	lea   CDECL(SmallObjectClasses)(%rip), %r11
 	mov   (%r11, %r10, 8), %r10
 	jmp   1b 
+#ifdef MACCOMPAT_FOREIGN_ISA
+.Lguest_instance\@:
+	mov   maccompat_native_isa(%rip), %r10
+	jmp   1b
+#endif
 	END_PROC(\fnname)
 .endm
 #ifdef _WIN64

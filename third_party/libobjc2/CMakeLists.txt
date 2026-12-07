@@ -80,6 +80,14 @@ set(libobjc_C_SRCS
 	sendmsg2.c
 	fast_paths.m
 	)
+option(MACCOMPAT_FOREIGN_ISA "Enable the MacCompat Intel foreign-isa registration path" OFF)
+if (MACCOMPAT_FOREIGN_ISA)
+	if (NOT (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64"))
+		message(FATAL_ERROR "MacCompat foreign isa requires x86_64 Linux")
+	endif()
+	add_compile_definitions(MACCOMPAT_FOREIGN_ISA=1)
+	list(APPEND libobjc_C_SRCS maccompat_foreign.c)
+endif()
 set(libobjc_HDRS
 	objc/Availability.h
 	objc/Object.h

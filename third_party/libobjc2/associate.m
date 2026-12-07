@@ -284,6 +284,11 @@ static void deallocHiddenClass(id obj, SEL _cmd)
 
 static struct reference_list* referenceListForObject(id object, BOOL create)
 {
+	if (isForeignGuestRecord(object) || nativeClassForRawIsa(object->isa) != object->isa)
+	{
+		if (create) { abort(); }
+		return NULL;
+	}
 	if (class_isMetaClass(object->isa))
 	{
 		Class cls = (Class)object;
@@ -426,6 +431,10 @@ int objc_sync_exit(id object)
 static Class hiddenClassForObject(id object)
 {
 	if (isSmallObject(object)) { return nil; }
+	if (isForeignPairMember((Class)object) || nativeClassForRawIsa(object->isa) != object->isa)
+	{
+		abort();
+	}
 	if (class_isMetaClass(object->isa))
 	{
 		return object->isa;

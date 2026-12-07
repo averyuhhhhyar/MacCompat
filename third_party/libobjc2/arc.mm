@@ -317,13 +317,13 @@ static inline BOOL isPersistentObject(id obj)
 	}
 	// Persistent objects are persistent.  Safe to access isa directly here
 	// because we've already handled the small object case separately.
-	return objc_test_class_flag(obj->isa, objc_class_flag_permanent_instances);
+	return objc_test_class_flag(nativeClassForRawIsa(obj->isa), objc_class_flag_permanent_instances);
 }
 
 static inline id retain(id obj, BOOL isWeak)
 {
 	if (isPersistentObject(obj)) { return obj; }
-	Class cls = obj->isa;
+	Class cls = nativeClassForRawIsa(obj->isa);
 	if (UNLIKELY(objc_test_class_flag(cls, objc_class_flag_is_block)))
 	{
 		return Block_copy(obj);
@@ -383,7 +383,7 @@ extern "C" OBJC_PUBLIC void objc_release_fast_np(id obj)
 static inline void release(id obj)
 {
 	if (isPersistentObject(obj)) { return; }
-	Class cls = obj->isa;
+	Class cls = nativeClassForRawIsa(obj->isa);
 	if (UNLIKELY(objc_test_class_flag(cls, objc_class_flag_is_block)))
 	{
 		if (cls == static_cast<void*>(&_NSConcreteStackBlock))
@@ -775,7 +775,7 @@ extern "C" void* block_load_weak(void *block);
 static BOOL setObjectHasWeakRefs(id obj)
 {
 	BOOL isGlobalObject = isPersistentObject(obj);
-	Class cls = isGlobalObject ? Nil : obj->isa;
+	Class cls = isGlobalObject ? Nil : nativeClassForRawIsa(obj->isa);
 	if (obj && cls && objc_test_class_flag(cls, objc_class_flag_fast_arc))
 	{
 		uintptr_t *refCount = ((uintptr_t*)obj) - 1;

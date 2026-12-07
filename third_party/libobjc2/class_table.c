@@ -127,12 +127,18 @@ PRIVATE void class_table_insert(Class class)
 
 PRIVATE Class class_table_get_safe(const char *class_name)
 {
+#ifdef MACCOMPAT_FOREIGN_ISA
+	LOCK_RUNTIME_FOR_SCOPE();
+#endif
 	if (NULL == class_name) { return Nil; }
 	return class_table_internal_table_get(class_table, class_name);
 }
 
 PRIVATE Class class_table_next(void **e)
 {
+#ifdef MACCOMPAT_FOREIGN_ISA
+	LOCK_RUNTIME_FOR_SCOPE();
+#endif
 	return class_table_internal_next(class_table,
 			(struct class_table_internal_table_enumerator**)e);
 }
@@ -505,6 +511,9 @@ PRIVATE void class_table_remove(Class cls)
 
 int objc_getClassList(Class *buffer, int bufferLen)
 {
+#ifdef MACCOMPAT_FOREIGN_ISA
+	LOCK_RUNTIME_FOR_SCOPE();
+#endif
 	if (buffer == NULL || bufferLen == 0)
 	{
 		return class_table->table_used;
@@ -522,6 +531,9 @@ int objc_getClassList(Class *buffer, int bufferLen)
 }
 Class *objc_copyClassList(unsigned int *outCount)
 {
+#ifdef MACCOMPAT_FOREIGN_ISA
+	LOCK_RUNTIME_FOR_SCOPE();
+#endif
 	int count = class_table->table_used;
 	Class *buffer = calloc(sizeof(Class), count);
 	if (NULL != outCount)
