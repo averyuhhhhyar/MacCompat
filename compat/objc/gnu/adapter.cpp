@@ -102,6 +102,7 @@ struct Adapter
 
     std::mutex mutex;
     std::unordered_map<const void*, GnuClass> converted;
+    std::unordered_map<GnuClass, std::vector<Ivar>> declared_ivars;
     std::unordered_set<const void*> runtime_classes;
     GnuClass root = nullptr;
     GnuClass pool = nullptr;
@@ -310,7 +311,15 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
         const auto size = layouts.find(record.cls)->second.size;
         if (const auto current = class_getInstanceSize(cls); current < size)
         {
-            class_addIvar(cls, "$padding", size - current, 0, "?");
+            std::string padding_name = "$padding";
+            while (class_getInstanceVariable(cls, padding_name.c_str()))
+            {
+                padding_name += '$';
+            }
+            if (!class_addIvar(cls, padding_name.c_str(), size - current, 0, "?"))
+            {
+                fatal("the runtime refused layout padding for class ", record.name.data());
+            }
         }
         const auto meta = object_getClass(reinterpret_cast<GnuId>(cls));
         const auto parent = class_getSuperclass(cls);
@@ -326,10 +335,13 @@ std::expected<std::vector<LoadCall>, std::string> commit_image(const StagedImage
         }
         objc_registerClassPair(cls);
         // Read back after registration, when the runtime's layout is final.
+        auto& declared = state.declared_ivars[cls];
+        declared.reserve(offsets.size());
         for (const auto& [offset, name] : offsets)
         {
-            *offset = static_cast<std::int32_t>(
-                ivar_getOffset(class_getInstanceVariable(cls, name.c_str())));
+            const Ivar ivar = class_getInstanceVariable(cls, name.c_str());
+            *offset = static_cast<std::int32_t>(ivar_getOffset(ivar));
+            declared.push_back(ivar);
         }
         if (class_getInstanceSize(cls) != size)
         {
@@ -490,6 +502,35 @@ GnuClass get_meta_class(const char* name)
     return cls ? object_getClass(reinterpret_cast<GnuId>(cls)) : nullptr;
 }
 
+Ivar* copy_ivar_list(Class cls, unsigned int* out_count)
+{
+    auto& state = adapter();
+    const std::scoped_lock lock(state.mutex);
+    const auto resolved = state.resolve(cls);
+    const auto found = state.declared_ivars.find(resolved);
+    if (found == state.declared_ivars.end())
+    {
+        return class_copyIvarList(resolved, out_count);
+    }
+
+    const auto& declared = found->second;
+    Ivar* list = nullptr;
+    if (!declared.empty())
+    {
+        list = static_cast<Ivar*>(std::malloc((declared.size() + 1) * sizeof(Ivar)));
+        if (list)
+        {
+            std::ranges::copy(declared, list);
+            list[declared.size()] = nullptr;
+        }
+    }
+    if (out_count)
+    {
+        *out_count = list ? static_cast<unsigned int>(declared.size()) : 0;
+    }
+    return list;
+}
+
 struct ThrownObject
 {
     explicit ThrownObject(GnuId value) : object(objc_retain(value))
@@ -575,6 +616,8 @@ auto libobjc_symbols() -> std::span<const macho::HostSymbol>
             function("_class_getName", &::class_getName),
             function("_class_getSuperclass", &::class_getSuperclass),
             function("_class_getInstanceSize", &::class_getInstanceSize),
+            function("_class_copyIvarList", &guest::copy_ivar_list),
+            function("_ivar_getOffset", &::ivar_getOffset),
             function("_class_respondsToSelector", &::class_respondsToSelector),
             function("_sel_registerName", &::sel_registerName),
             function("_sel_getUid", &::sel_registerName),

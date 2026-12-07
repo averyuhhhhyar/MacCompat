@@ -16,6 +16,12 @@ if(LOGIC_GNUSTEP_GUI)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(objc-ivar-reflection-tests tests/ivar_reflection_test.cpp)
+    target_link_libraries(objc-ivar-reflection-tests PRIVATE logic_warnings logic_options
+        GTest::gtest_main MacCompat::objc MacCompat::objc_host)
+    add_test(NAME objc.ivar-reflection COMMAND objc-ivar-reflection-tests)
+    set_tests_properties(objc.ivar-reflection PROPERTIES LABELS "fast;unit"
+        ENVIRONMENT "${gnustep_test_environment}")
     add_executable(objc-exception-table-tests tests/exception_table_test.cpp darwin/exception_table.cpp)
     target_link_libraries(objc-exception-table-tests PRIVATE logic_warnings logic_options
         MacCompat::utils GTest::gtest_main)
