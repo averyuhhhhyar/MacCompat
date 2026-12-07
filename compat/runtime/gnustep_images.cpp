@@ -19,6 +19,7 @@
 #include <logic_compat/dispatch/dispatch_bridge.h>
 #include <logic_compat/gameplaykit/rtree.h>
 #include <logic_compat/item_provider/data.h>
+#include <logic_compat/itunes_library/library.h>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
@@ -540,6 +541,8 @@ struct Tables
         append_core_foundation_classes(core_foundation);
         append_class(gameplaykit, "_OBJC_CLASS_$_GKRTree", "_OBJC_METACLASS_$_GKRTree",
                      static_cast<Class>(logic_compat_gameplaykit_rtree_class()));
+        append_class(itunes_library, "_OBJC_CLASS_$_ITLibrary", "_OBJC_METACLASS_$_ITLibrary",
+                     static_cast<Class>(logic_compat_itunes_library_class()));
         append_class(core_data, "_OBJC_CLASS_$_NSPropertyDescription",
                      "_OBJC_METACLASS_$_NSPropertyDescription",
                      static_cast<Class>(logic_compat_coredata_property_description_class()));
@@ -566,6 +569,9 @@ struct Tables
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             apple_archive::image(),
+            macho::HostImage{
+                "/System/Library/Frameworks/iTunesLibrary.framework/Versions/A/iTunesLibrary",
+                itunes_library},
             macho::HostImage{
                 "/System/Library/Frameworks/GameplayKit.framework/Versions/A/GameplayKit",
                 gameplaykit},
@@ -660,6 +666,7 @@ struct Tables
     std::vector<macho::HostSymbol> core_foundation;
     std::vector<macho::HostSymbol> core_data;
     std::vector<macho::HostSymbol> gameplaykit;
+    std::vector<macho::HostSymbol> itunes_library;
     // The exported symbols name pointer slots, owned for the lifetime of the host images.
     ::id const empty_array = message<::id>(class_object("NSArray"), "new");
     ::id const empty_dictionary = message<::id>(class_object("NSDictionary"), "new");
