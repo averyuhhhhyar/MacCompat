@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/logging.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 #include <logic_compat/os_log/exports.hpp>
 
@@ -6,6 +7,7 @@
 #include <array>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <span>
 #include <sstream>
@@ -79,12 +81,48 @@ TEST(OSLogExports, ConcurrentGeneratorsReturnDistinctUsableIdentifiers)
     EXPECT_EQ(std::ranges::adjacent_find(ids), ids.end());
 }
 
+using Emit = void (*)(const void*, id, std::uint8_t, std::uint64_t, const char*, const char*,
+                      const std::uint8_t*, std::uint32_t) noexcept;
+
+void run_exit_signpost()
+{
+    using logic_compat::macho::HostSymbol;
+    const auto symbols = logic_compat::os_log::exports();
+    const auto create = std::ranges::find(symbols, "_os_log_create", &HostSymbol::name);
+    const auto emit =
+        std::ranges::find(symbols, "__os_signpost_emit_with_name_impl", &HostSymbol::name);
+    if (create == symbols.end() || emit == symbols.end())
+    {
+        std::_Exit(1);
+    }
+    using Create = id (*)(const char*, const char*) noexcept;
+    static const auto handle = reinterpret_cast<Create>(create->address)("test", "late");
+    static const auto record = reinterpret_cast<Emit>(emit->address);
+    logic_compat::initialize_logging();
+    logic_compat::set_log_level(logic_compat::LogLevel::trace);
+    if (std::atexit(
+            []
+            {
+                record(nullptr, handle, 2, 42, "late_interval", "finished", nullptr, 0);
+                objc_release(handle);
+            }) != 0)
+    {
+        std::_Exit(1);
+    }
+    record(nullptr, handle, 1, 42, "late_interval", "start", nullptr, 0);
+    std::exit(0);
+}
+
+TEST(OSLogExports, ExitHandlerRegisteredBeforeFirstSignpostCanFinishItsInterval)
+{
+    EXPECT_EXIT(run_exit_signpost(), ::testing::ExitedWithCode(0),
+                "os_signpost test/late end late_interval id=[0-9a-f]+ finished");
+}
+
 TEST(OSLogExports, ForkedProcessUsesItsOwnLabelForAnInheritedSignpost)
 {
     using logic_compat::macho::HostSymbol;
     using Create = id (*)(const char*, const char*) noexcept;
-    using Emit = void (*)(const void*, id, std::uint8_t, std::uint64_t, const char*, const char*,
-                          const std::uint8_t*, std::uint32_t) noexcept;
     const auto symbols = logic_compat::os_log::exports();
     const auto create = std::ranges::find(symbols, "_os_log_create", &HostSymbol::name);
     const auto emit =

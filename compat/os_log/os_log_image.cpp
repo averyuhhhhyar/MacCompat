@@ -3,6 +3,8 @@
 #include <logic_compat/objc/gnu/runtime_api.hpp>
 #include <logic_compat/os_log/exports.hpp>
 
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
 #include <openssl/hmac.h>
 #include <openssl/rand.h>
 
@@ -30,9 +32,27 @@ namespace
 {
 using LogName = std::pair<std::string, std::string>;
 using LogHandle = std::unique_ptr<std::remove_pointer_t<::id>, decltype(&::objc_release)>;
+std::atomic<bool> signpost_crypto_live{false};
 
 struct LogRegistry
 {
+    LogRegistry()
+    {
+        // Initialize Crypto before exposing a handle that an exit callback could retain.
+        if (EVP_MD* digest = EVP_MD_fetch(nullptr, "SHA256", nullptr))
+        {
+            EVP_MD_free(digest);
+            const auto stop = []
+            {
+                signpost_crypto_live.store(false);
+            };
+            signpost_crypto_live.store(OPENSSL_atexit(stop) == 1);
+        }
+    }
+    ~LogRegistry()
+    {
+        signpost_crypto_live.store(false);
+    }
     std::mutex mutex;
     std::map<LogName, LogHandle> handles;
 };
@@ -199,7 +219,8 @@ bool signpost_enabled(::id handle) noexcept
 {
     try
     {
-        return handle && should_log(LogLevel::trace) && find_log(handle);
+        return handle && signpost_crypto_live.load() && should_log(LogLevel::trace) &&
+               find_log(handle);
     }
     catch (...)
     {
@@ -209,51 +230,48 @@ bool signpost_enabled(::id handle) noexcept
 
 using SignpostKey = std::array<unsigned char, 32>;
 
-const SignpostKey& process_key()
+SignpostKey process_key()
 {
-    struct KeyPage
+    // Only the validity flag is wiped. An interrupted HMAC must never observe erased key bytes.
+    using Valid = std::atomic<bool>;
+    static_assert(Valid::is_always_lock_free);
+    static const auto valid = []
     {
-        SignpostKey bytes;
-        bool ready;
-    };
-    // A child starts with an uninitialized key even when a PID namespace reuses the parent's PID.
-    static const auto page = []
-    {
-        auto* mapping = mmap(nullptr, sizeof(KeyPage), PROT_READ | PROT_WRITE,
+        auto* mapping = mmap(nullptr, sizeof(Valid), PROT_READ | PROT_WRITE,
                              MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
         if (mapping == MAP_FAILED)
         {
             throw std::runtime_error("signpost correlation key unavailable");
         }
-        const auto release = [](KeyPage* key)
+        if (madvise(mapping, sizeof(Valid), MADV_WIPEONFORK) != 0)
         {
-            munmap(key, sizeof(KeyPage));
-        };
-        std::unique_ptr<KeyPage, decltype(release)> key(new (mapping) KeyPage{}, release);
-        if (madvise(mapping, sizeof(KeyPage), MADV_WIPEONFORK) != 0)
-        {
+            munmap(mapping, sizeof(Valid));
             throw std::runtime_error("cannot isolate signpost correlation key");
         }
-        return key;
+        // Earlier atexit handlers may still trace; the kernel reclaims this page on exit.
+        return new (mapping) Valid{false};
     }();
+    static SignpostKey bytes;
     static std::mutex mutex;
     const std::scoped_lock lock(mutex);
-    if (!page->ready)
+    if (!valid->load())
     {
-        if (RAND_priv_bytes(page->bytes.data(), page->bytes.size()) != 1)
+        // A fork that interrupts generation must leave the flag clear in the child.
+        valid->store(true);
+        if (RAND_priv_bytes(bytes.data(), bytes.size()) != 1 || !valid->load())
         {
+            valid->store(false);
             throw std::runtime_error("signpost correlation key unavailable");
         }
-        page->ready = true;
     }
-    return page->bytes;
+    return bytes;
 }
 
 // IDs can be cast guest addresses. A keyed label correlates endpoints without exposing
 // addresses or retaining an unbounded table of unfinished intervals.
 auto signpost_label(::id handle, std::uint64_t id) -> std::optional<std::array<std::uint64_t, 2>>
 {
-    const auto& key = process_key();
+    const auto key = process_key();
     const std::array<std::uint64_t, 2> input{reinterpret_cast<std::uintptr_t>(handle), id};
     std::array<unsigned char, 32> digest;
     if (!HMAC(EVP_sha256(), key.data(), key.size(),
@@ -326,8 +344,8 @@ void emit_signpost(const void*, ::id handle, std::uint8_t type, std::uint64_t id
     try
     {
         constexpr std::array phases{"event", "begin", "end"};
-        if (!handle || !name || !should_log(LogLevel::trace) || id == 0 || id == invalid_id ||
-            type >= phases.size())
+        if (!handle || !name || !signpost_crypto_live.load() || !should_log(LogLevel::trace) ||
+            id == 0 || id == invalid_id || type >= phases.size())
         {
             return;
         }
