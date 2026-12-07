@@ -6,8 +6,10 @@
 
 #include <array>
 #include <cstddef>
+#include <ctime>
 #include <expected>
 #include <map>
+#include <sys/types.h>
 
 namespace logic_compat::runtime
 {
@@ -27,8 +29,6 @@ class GuestThreadKeys
     static void* get(u64 key) noexcept;
     static int set(u64 key, const void* value) noexcept;
 
-    // Publishing an identity requires a readable Linux /proc/thread-self/stat in the
-    // shared FD table. Failure to establish or verify task liveness is fatal.
     static void* self() noexcept;
     static u32 mach_thread(const void* pthread) noexcept;
     static void* from_mach_thread(u32 name) noexcept;
@@ -71,6 +71,12 @@ class GuestThreadKeys
     struct Thread
     {
         Pthread pthread;
+        struct TimerOwner
+        {
+            pid_t tid;
+            timer_t timer;
+        };
+        TimerOwner* timer_owner = nullptr;
         int stat_fd = -1;
         bool keys_armed = false;
 
@@ -78,6 +84,11 @@ class GuestThreadKeys
         Thread(const Thread&) = delete;
         Thread& operator=(const Thread&) = delete;
         ~Thread();
+        bool inherited_timer() const noexcept;
+        bool published() const noexcept
+        {
+            return timer_owner || stat_fd >= 0;
+        }
         bool exited() const noexcept;
         void publish_identity() noexcept;
     };
