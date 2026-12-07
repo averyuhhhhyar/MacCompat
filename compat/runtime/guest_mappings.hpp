@@ -3,7 +3,7 @@
 
 #include <logic_compat/macho/binding.hpp>
 
-#include <list>
+#include <map>
 
 namespace logic_compat::runtime
 {
@@ -35,7 +35,9 @@ class GuestMappings
         bool changed = false;
     };
     std::vector<ImagePages> image_pages_;
-    std::list<Range> anonymous_;
+    using Extents = std::map<uptr, uptr>; // Start -> exclusive end; adjacent ranges are coalesced.
+    Extents anonymous_;
+    auto containing_extent(uptr begin, uptr end) noexcept -> Extents::iterator;
 };
 
 } // namespace logic_compat::runtime

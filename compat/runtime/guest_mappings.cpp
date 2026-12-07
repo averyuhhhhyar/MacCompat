@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <iterator>
 #include <mutex>
 #include <new>
 
@@ -126,9 +127,9 @@ GuestMappings::~GuestMappings()
 {
     const std::scoped_lock lock(mapping_mutex);
     active = nullptr;
-    for (const auto& range : anonymous_)
+    for (const auto& [start, end] : anonymous_)
     {
-        ::munmap(reinterpret_cast<void*>(range.begin), range.end - range.begin);
+        ::munmap(reinterpret_cast<void*>(start), end - start);
     }
     for (const auto& [pages, changed] : image_pages_)
     {
@@ -158,10 +159,11 @@ void* GuestMappings::map(void* address, usize length, i32 protection, i32 flags,
         return MAP_FAILED;
     }
     const i32 saved_errno = errno;
-    auto& ranges = active->anonymous_;
+    // Reserve the bookkeeping node before acquiring any guest pages.
+    Extents pending;
     try
     {
-        ranges.emplace_front();
+        pending.emplace(0, 0);
     }
     catch (const std::bad_alloc&)
     {
@@ -173,31 +175,44 @@ void* GuestMappings::map(void* address, usize length, i32 protection, i32 flags,
     darwin::finish_io_call(saved_errno, result == MAP_FAILED);
     if (result == MAP_FAILED)
     {
-        ranges.pop_front();
+        return result;
     }
-    else
+    const auto start = reinterpret_cast<uptr>(result);
+    auto node = pending.extract(pending.begin());
+    node.key() = start;
+    node.mapped() = start + size;
+    auto& ranges = active->anonymous_;
+    const auto region = ranges.insert(std::move(node)).position;
+    const auto right = std::next(region);
+    if (right != ranges.end() && region->second == right->first)
     {
-        const auto start = reinterpret_cast<uptr>(result);
-        auto& joined = ranges.front();
-        joined = {start, start + size};
-        // Protection and release span contiguous owned pages, regardless of their mmap origin.
-        ranges.remove_if(
-            [&](const Range& range)
-            {
-                if (range.end == joined.begin)
-                {
-                    joined.begin = range.begin;
-                    return true;
-                }
-                if (range.begin == joined.end)
-                {
-                    joined.end = range.end;
-                    return true;
-                }
-                return false;
-            });
+        region->second = right->second;
+        ranges.erase(right);
+    }
+    if (region != ranges.begin())
+    {
+        const auto left = std::prev(region);
+        if (left->second == start)
+        {
+            left->second = region->second;
+            ranges.erase(region);
+        }
     }
     return result;
+}
+
+auto GuestMappings::containing_extent(uptr begin, uptr end) noexcept -> Extents::iterator
+{
+    const auto next = anonymous_.upper_bound(begin);
+    if (next != anonymous_.begin())
+    {
+        const auto region = std::prev(next);
+        if (end <= region->second)
+        {
+            return region;
+        }
+    }
+    return anonymous_.end();
 }
 
 i32 GuestMappings::protect(void* address, usize length, i32 protection) noexcept
@@ -215,11 +230,7 @@ i32 GuestMappings::protect(void* address, usize length, i32 protection) noexcept
         return 0;
     }
     ImagePages* borrowed = nullptr;
-    if (std::ranges::none_of(active->anonymous_,
-                             [&](const Range& range)
-                             {
-                                 return range.contains(start, end);
-                             }))
+    if (active->containing_extent(start, end) == active->anonymous_.end())
     {
         auto image = std::ranges::find_if(active->image_pages_,
                                           [&](const ImagePages& region)
@@ -256,22 +267,18 @@ i32 GuestMappings::unmap(void* address, usize length) noexcept
         return fail(darwin_einval);
     }
     auto& ranges = active->anonymous_;
-    const auto region = std::ranges::find_if(ranges,
-                                             [&](const Range& range)
-                                             {
-                                                 return range.contains(start, end);
-                                             });
+    const auto region = active->containing_extent(start, end);
     if (region == ranges.end())
     {
         return fail(darwin_einval);
     }
     const i32 saved_errno = errno;
-    const bool split = region->begin < start && end < region->end;
+    const bool split = region->first < start && end < region->second;
     if (split)
     {
         try
         {
-            ranges.push_front({end, region->end});
+            ranges.emplace(end, region->second);
         }
         catch (const std::bad_alloc&)
         {
@@ -285,17 +292,19 @@ i32 GuestMappings::unmap(void* address, usize length) noexcept
     {
         if (split)
         {
-            ranges.pop_front();
+            ranges.erase(end);
         }
         return result;
     }
-    if (start > region->begin)
+    if (start > region->first)
     {
-        region->end = start;
+        region->second = start;
     }
-    else if (end < region->end)
+    else if (end < region->second)
     {
-        region->begin = end;
+        auto suffix = ranges.extract(region);
+        suffix.key() = end;
+        ranges.insert(std::move(suffix));
     }
     else
     {
