@@ -20,6 +20,23 @@
 namespace
 {
 
+TEST(OSLogExports, DefaultDataSymbolIsTheImmortalObject)
+{
+    using logic_compat::macho::HostSymbol;
+    const auto symbols = logic_compat::os_log::exports();
+    const auto symbol = std::ranges::find(symbols, "__os_log_default", &HostSymbol::name);
+    ASSERT_NE(symbol, symbols.end());
+    const auto object = reinterpret_cast<id>(symbol->address);
+    ASSERT_NE(object, nullptr);
+    const auto cls = object_getClass(object);
+    ASSERT_NE(cls, nullptr);
+    EXPECT_FALSE(class_isMetaClass(cls));
+    EXPECT_EQ(objc_retain(object), object);
+    EXPECT_EQ(logic_compat::objc::gnu::message<unsigned long>(object, "retainCount"), ~0UL);
+    objc_release(object);
+    EXPECT_EQ(logic_compat::objc::gnu::message<unsigned long>(object, "retainCount"), ~0UL);
+}
+
 TEST(OSLogExports, RejectsMissingNamesAndReusesHandlesForTheSameName)
 {
     using logic_compat::macho::HostSymbol;
