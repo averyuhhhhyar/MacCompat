@@ -20,6 +20,7 @@
 #include <logic_compat/gameplaykit/rtree.h>
 #include <logic_compat/item_provider/data.h>
 #include <logic_compat/itunes_library/library.h>
+#include <logic_compat/libutil/expand_number.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
@@ -578,6 +579,8 @@ struct Tables
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             apple_archive::image(),
+            macho::HostImage{"/usr/lib/libutil.dylib", libutil_symbols},
+            macho::HostImage{"/usr/lib/libutil1.0.dylib", libutil_symbols},
             macho::HostImage{
                 "/System/Library/Frameworks/iTunesLibrary.framework/Versions/A/iTunesLibrary",
                 itunes_library},
@@ -671,6 +674,8 @@ struct Tables
     const std::array<macho::HostSymbol, 1> foundation{macho::HostSymbol{
         "_NSZeroRect", reinterpret_cast<uptr>(ns_zero_rect.data()), sizeof(ns_zero_rect)}};
     const std::array<std::uint64_t, 8> stack_guard = make_stack_chk_guard();
+    const std::array<macho::HostSymbol, 1> libutil_symbols{
+        function("_expand_number", &libutil::expand_number)};
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
     std::vector<macho::HostSymbol> core_data;
