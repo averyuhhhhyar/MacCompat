@@ -1442,18 +1442,16 @@ static NSSize _computeScale(NSSize fs, NSSize bs)
 
 - (void) setFrameRotation: (CGFloat)angle
 {
-  CGFloat oldAngle = [self frameRotation];
+  if (angle == 0 && _frameMatrix == nil)
+    return;
 
-  if (oldAngle != angle)
+  // The frame matrix contains rotation alone. Composing a delta from a
+  // previous angle can leave cross-axis terms even at an exact half turn.
+  NSAffineTransform *rotation = [NSAffineTransform transform];
+  [rotation rotateByDegrees: angle];
+  if (![rotation isEqual: _frameMatrix])
     {
-      /* no frame matrix, create one since it is needed for rotation */
-      if (_frameMatrix == nil)
-        {
-          // Map from superview to frame
-          _frameMatrix = [NSAffineTransform new];
-        }
-
-      [_frameMatrix rotateByDegrees: angle - oldAngle];
+      ASSIGN(_frameMatrix, rotation);
       _is_rotated_from_base = _is_rotated_or_scaled_from_base = YES;
 
       if (_coordinates_valid)
