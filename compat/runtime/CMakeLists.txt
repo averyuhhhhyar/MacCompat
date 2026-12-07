@@ -1,4 +1,4 @@
-add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp launch.cpp pthread_keys.cpp)
+add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp launch.cpp libsystem_forwards.cpp pthread_keys.cpp)
 add_library(MacCompat::runtime ALIAS logic_runtime)
 target_include_directories(logic_runtime PUBLIC include)
 target_link_libraries(logic_runtime
@@ -15,6 +15,12 @@ if(LOGIC_GNUSTEP_GUI)
 endif()
 
 if(BUILD_TESTING)
+    add_executable(libsystem-forwards-tests tests/libsystem_forwards_test.cpp)
+    target_link_libraries(libsystem-forwards-tests PRIVATE logic_warnings logic_options
+        MacCompat::runtime GTest::gtest_main)
+    add_test(NAME runtime.libsystem-forwards COMMAND libsystem-forwards-tests)
+    set_tests_properties(runtime.libsystem-forwards PROPERTIES LABELS "fast;unit")
+
     find_package(Threads REQUIRED)
     add_executable(runtime-exit-unit-tests tests/exit_handlers_test.cpp)
     target_link_libraries(runtime-exit-unit-tests PRIVATE logic_warnings logic_options

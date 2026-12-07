@@ -7,6 +7,7 @@ static_assert(sizeof(Size) == 8 && sizeof(wchar_t) == 4 && alignof(wchar_t) == 4
 extern "C" void* intel_bzero(void*, Size) asm("___bzero");
 extern "C" wchar_t* wmemchr(const wchar_t*, wchar_t, Size);
 extern "C" int wmemcmp(const wchar_t*, const wchar_t*, Size);
+extern "C" Size wcslen(const wchar_t*);
 
 namespace
 {
@@ -45,5 +46,8 @@ int main()
         wmemcmp(first, other, 4) >= 0 || wmemcmp(other, first, 4) <= 0 ||
         wmemcmp(first + 1, text, 1) >= 0 || wmemcmp(text, first + 1, 1) <= 0)
         return 3;
+    constexpr wchar_t terminated[] = {0x10441, -1, L'\0', L'x', L'\0'};
+    if (wcslen(terminated) != 2 || wcslen(terminated + 2) != 0 || wcslen(terminated + 3) != 1)
+        return 4;
     return 0;
 }

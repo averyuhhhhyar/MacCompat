@@ -103,6 +103,23 @@ replace GCC's warning policy. Editors can use the shared `.clang-format`,
   wrapper need not emulate an unavailable builtin. Use optimization hints only with
   a measured need or an invariant that holds for every supported input.
 
+## Intel libSystem function bindings
+
+For a direct forward, add the **exact Mach-O name and a host function pointer** to
+`approved` in `compat/runtime/libsystem_forwards.cpp`. For example, `_wcslen`
+uses `std::wcslen`: both Intel ABIs pass a pointer to signed 32-bit `wchar_t` and
+return a 64-bit count up to the first zero. Check the guest declaration, calling
+convention, layouts, return value and side effects (including ownership, locale
+and Darwin errno) before approving a name. Select the overload explicitly when
+needed. Add a guest fixture that calls it in classic and chained modes.
+
+If translation is required, register `function("_name", &adapter)` in the
+`system` table in `compat/runtime/gnustep_images.cpp`, before
+`append_libsystem_forwards(system)`. Explicit entries win for the same spelling;
+for example, `_realloc` implements Darwin's zero-size semantics. The resulting
+`/usr/lib/libSystem.B.dylib` table serves binding, guest symbol lookup and link
+stub generation. Unlisted names and suffix variants get no implicit host lookup.
+
 ## Numeric types
 
 Include [`logic_compat/types.hpp`](libs/utils/include/logic_compat/types.hpp) for the

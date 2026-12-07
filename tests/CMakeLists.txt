@@ -51,6 +51,7 @@ target_link_libraries(pattern-fill-fixture-test PRIVATE logic_warnings logic_opt
 add_runtime_fixture(libsystem.pattern-fill pattern-fill/run.sh guest.c "$<TARGET_FILE:pattern-fill-fixture-test>")
 add_runtime_fixture(libsystem.memory-primitives pattern-fill/run.sh memory.c)
 add_runtime_fixture(libsystem.wide-memory pattern-fill/run.sh wide_memory.cpp)
+add_runtime_fixture(libsystem.unapproved-forwards libsystem-forwards/reject.sh)
 
 add_executable(intel-tlv-fixture-test fixtures/intel-tlv/fixture_test.cpp)
 find_package(Threads REQUIRED)
