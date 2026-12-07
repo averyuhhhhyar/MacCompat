@@ -5,16 +5,21 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <cstdlib>
 #include <ctime>
 #include <fcntl.h>
 #include <limits>
 #include <linux/futex.h>
+#include <linux/magic.h>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <poll.h>
 #include <signal.h>
+#include <string_view>
 #include <sys/syscall.h>
+#include <sys/vfs.h>
 #include <unistd.h>
 #include <utility>
 
@@ -56,7 +61,7 @@ auto robust_list_head(pid_t tid) noexcept -> std::expected<void*, int>
     return head;
 }
 
-bool local_thread(pid_t leader, pid_t tid) noexcept
+auto local_thread(pid_t leader, pid_t tid) noexcept -> std::expected<bool, int>
 {
     if (::syscall(SYS_tgkill, leader, tid, 0) == 0)
     {
@@ -64,9 +69,54 @@ bool local_thread(pid_t leader, pid_t tid) noexcept
     }
     if (errno != ESRCH)
     {
-        std::abort();
+        return std::unexpected(errno);
     }
     return false;
+}
+
+using TaskStatus = std::unique_ptr<std::FILE, int (*)(std::FILE*)>;
+
+auto pin_proc_task(pid_t tid) noexcept -> TaskStatus
+{
+    char path[64];
+    std::snprintf(path, sizeof(path), "/proc/self/task/%d/status", tid);
+    TaskStatus status{std::fopen(path, "rce"), std::fclose};
+    struct statfs fs{};
+    if (status && ::fstatfs(::fileno(status.get()), &fs) == 0 && fs.f_type == PROC_SUPER_MAGIC)
+    {
+        // A proc mount can number our group in an ancestor PID namespace. Only the
+        // innermost NSpid identifies the task used by our numeric robust-list checks.
+        char id[16];
+        std::snprintf(id, sizeof(id), "\t%d\n", tid);
+        char line[512]; // NSpid has at most 33 tab-separated pid_t values.
+        bool pid_matches = false;
+        while (std::fgets(line, sizeof(line), status.get()))
+        {
+            const std::string_view field(line);
+            if (field.starts_with("Pid:"))
+            {
+                pid_matches = field.substr(4) == id;
+            }
+            else if (field.starts_with("NSpid:"))
+            {
+                if (field.ends_with(id))
+                {
+                    return status;
+                }
+                break;
+            }
+            else if (field.starts_with("Threads:"))
+            {
+                // Without CONFIG_PID_NS there is only Pid and no translation.
+                if (pid_matches)
+                {
+                    return status;
+                }
+                break;
+            }
+        }
+    }
+    return {nullptr, std::fclose};
 }
 } // namespace
 
@@ -232,18 +282,18 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
 
     // A single mismatch rules out the original owner. A match without a task pin
     // suffices to defer reclamation, but not to return the handle to a guest.
-    const auto definitely_gone = [&]
+    const auto local_match = [&]() -> std::expected<bool, int>
     {
-        if (!local_thread(leader, owner_tid))
+        const auto member = local_thread(leader, owner_tid);
+        if (!member.value_or(false))
         {
-            return true;
+            return member;
         }
-        const auto match = matches_nptl_owner(owner_tid, registered_name);
-        return match.has_value() && !*match;
+        return matches_nptl_owner(owner_tid, registered_name);
     };
     if (check == LivenessCheck::reclaim)
     {
-        return definitely_gone();
+        return !local_match().value_or(true);
     }
 
     // Bind the membership, robust registration and TLS comparisons to one task, not
@@ -255,8 +305,7 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
     const int fd = static_cast<int>(::syscall(SYS_pidfd_open, owner_tid, pidfd_thread));
     if (fd >= 0)
     {
-        const bool member = local_thread(leader, owner_tid);
-        const auto match = member ? matches_nptl_owner(owner_tid, registered_name) : false;
+        const auto match = local_match();
         pollfd pfd{fd, POLLIN, 0};
         long ready;
         do
@@ -264,40 +313,71 @@ bool GuestThreadKeys::Thread::exited(u32 registered_name, LivenessCheck check) c
             ready = ::syscall(SYS_poll, &pfd, 1, 0);
         } while (ready < 0 && errno == EINTR);
         ::syscall(SYS_close, fd);
-        if (ready < 0 || (ready && !(pfd.revents & (POLLIN | POLLHUP))))
+        if (ready > 0 && (pfd.revents & (POLLIN | POLLHUP)))
         {
-            std::abort();
+            return true;
         }
-        return ready || !match.value();
+        if (ready == 0 && match)
+        {
+            return !*match;
+        }
     }
-    if (errno == ESRCH)
+    else if (errno == ESRCH)
     {
         return true;
     }
 #endif
 
-    // Without an FD, Linux's encoded per-thread scheduler clock selects only members
-    // of this thread group. The disarmed timer pins the selected struct pid.
+    // The disarmed per-thread CPU timer pins a local group member without an FD.
     const auto clock = static_cast<clockid_t>((~static_cast<u32>(owner_tid) << 3) | 6U);
     sigevent event{};
     event.sigev_notify = SIGEV_NONE;
     timer_t pin;
-    if (::timer_create(clock, &event, &pin) != 0)
+    if (::timer_create(clock, &event, &pin) == 0)
     {
-        if (definitely_gone())
+        const auto match = matches_nptl_owner(owner_tid, registered_name);
+        constexpr itimerspec disarmed{};
+        const int error = ::timer_settime(pin, 0, &disarmed, nullptr) == 0 ? 0 : errno;
+        if (::timer_delete(pin) != 0)
+        {
+            std::abort();
+        }
+        if (error == ESRCH || !match.value_or(true))
         {
             return true;
         }
-        std::abort();
+        if (!error && match)
+        {
+            return false;
+        }
     }
-    const auto match = matches_nptl_owner(owner_tid, registered_name);
-    constexpr itimerspec disarmed{};
-    const bool gone = ::timer_settime(pin, 0, &disarmed, nullptr) != 0;
-    if ((gone && errno != ESRCH) || ::timer_delete(pin) != 0)
+
+    if (const auto status = pin_proc_task(owner_tid))
     {
-        std::abort();
+        const auto match = matches_nptl_owner(owner_tid, registered_name);
+        // The robust/TLS check excludes joined-but-still-attached tasks. A fresh
+        // offset-zero read (not stdio's buffer) excludes recycling during that check.
+        char byte;
+        long n;
+        do
+        {
+            n = ::syscall(SYS_pread64, ::fileno(status.get()), &byte, 1, 0);
+        } while (n < 0 && errno == EINTR);
+        if ((n < 0 && errno == ESRCH) || !match.value_or(true))
+        {
+            return true;
+        }
+        if (n == 1 && match)
+        {
+            return false;
+        }
     }
-    return gone || !match.value();
+
+    if (!local_match().value_or(true))
+    {
+        return true;
+    }
+    std::abort();
 }
 
 void GuestThreadKeys::Thread::publish_identity() noexcept

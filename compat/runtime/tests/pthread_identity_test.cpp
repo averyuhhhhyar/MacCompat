@@ -2,15 +2,22 @@
 #include "../exit_handlers.hpp"
 #include "../pthread_keys.hpp"
 
+#include <array>
 #include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <latch>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <pthread.h>
+#include <signal.h>
 #include <string>
+#include <sys/prctl.h>
 #include <sys/resource.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
@@ -161,25 +168,34 @@ TEST(PthreadIdentity, JoiningWithoutLookingUpRetiredHandlesDoesNotAccumulateTime
     EXPECT_EQ(process_timer_count(), before);
 }
 
+void wait_for_stop(std::stop_token stop)
+{
+    std::latch release(1);
+    std::stop_callback on_stop(stop,
+                               [&]
+                               {
+                                   release.count_down();
+                               });
+    release.wait();
+}
+
 TEST(PthreadIdentity, JoinedBatchReleasesTimerQuotaWithoutFurtherIdentityCalls)
 {
     GuestThreadKeys keys;
     const int before = process_timer_count();
-    std::latch release(1);
+    std::array publications{std::latch{1}, std::latch{1}, std::latch{1}, std::latch{1}};
     std::vector<std::jthread> workers;
-    for (int i = 0; i < 4; ++i)
+    for (auto& published : publications)
     {
-        std::latch published(1);
         workers.emplace_back(
-            [&]
+            [&](std::stop_token stop)
             {
                 EXPECT_NE(self_at_fd_limit(), nullptr);
                 published.count_down();
-                release.wait();
+                wait_for_stop(stop);
             });
         published.wait();
     }
-    release.count_down();
     workers.clear();
     EXPECT_EQ(process_timer_count(), before);
 }
@@ -190,25 +206,88 @@ int process_fd_count()
                          std::filesystem::directory_iterator{});
 }
 
+TEST(PthreadIdentity, ProcfsResolvesPeerWithoutThreadPidfdOrTimerQuota)
+{
+    GuestThreadKeys keys;
+    std::latch published(1);
+    void* handle = nullptr;
+    u32 name = 0;
+    std::jthread peer(
+        [&](std::stop_token stop)
+        {
+            handle = GuestThreadKeys::self();
+            name = GuestThreadKeys::mach_thread(handle);
+            published.count_down();
+            wait_for_stop(stop);
+        });
+    published.wait();
+    const int fds = process_fd_count(), timers = process_timer_count();
+    std::jthread observer(
+        [&]
+        {
+#ifdef SYS_pidfd_open
+            // Model the old kernel's EINVAL in this thread only, not in the test runner.
+            sock_filter filter[]{BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+                                 BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_pidfd_open, 0, 1),
+                                 BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EINVAL),
+                                 BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+            sock_fprog program{std::size(filter), filter};
+            ASSERT_EQ(::prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0), 0);
+            ASSERT_EQ(::prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program), 0);
+#endif
+            rlimit saved{};
+            ASSERT_EQ(::getrlimit(RLIMIT_SIGPENDING, &saved), 0);
+            const rlimit none{0, saved.rlim_max};
+            ASSERT_EQ(::setrlimit(RLIMIT_SIGPENDING, &none), 0);
+            sigevent event{};
+            event.sigev_notify = SIGEV_NONE;
+            timer_t timer;
+            if (::timer_create(CLOCK_THREAD_CPUTIME_ID, &event, &timer) == 0)
+            {
+                ADD_FAILURE() << "timer quota was not exhausted";
+                EXPECT_EQ(::timer_delete(timer), 0);
+            }
+            else
+            {
+                EXPECT_EQ(errno, EAGAIN);
+            }
+            EXPECT_NE(name, 0U);
+            EXPECT_EQ(GuestThreadKeys::from_mach_thread(name), handle);
+            EXPECT_EQ(GuestThreadKeys::mach_thread(handle), name);
+            EXPECT_EQ(process_fd_count(), fds);
+            EXPECT_EQ(process_timer_count(), timers);
+            peer.request_stop();
+            peer.join();
+            EXPECT_EQ(GuestThreadKeys::from_mach_thread(name), nullptr);
+            EXPECT_EQ(GuestThreadKeys::mach_thread(handle), 0U);
+            if (::setrlimit(RLIMIT_SIGPENDING, &saved) != 0)
+            {
+                std::abort();
+            }
+        });
+    observer.join();
+    EXPECT_EQ(process_fd_count(), fds);
+    EXPECT_EQ(process_timer_count(), timers);
+}
+
 TEST(PthreadIdentity, JoinedBatchReleasesFdsWithoutFurtherIdentityCalls)
 {
     GuestThreadKeys keys;
     const int before = process_fd_count();
     constexpr int count = 8;
-    std::latch published(count), release(1);
+    std::latch published(count);
     std::vector<std::jthread> workers;
     for (int i = 0; i < count; ++i)
     {
         workers.emplace_back(
-            [&]
+            [&](std::stop_token stop)
             {
                 GuestThreadKeys::self();
                 published.count_down();
-                release.wait();
+                wait_for_stop(stop);
             });
     }
     published.wait();
-    release.count_down();
     workers.clear();
     EXPECT_EQ(process_fd_count(), before);
 }
