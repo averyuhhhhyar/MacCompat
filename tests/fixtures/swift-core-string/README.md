@@ -173,8 +173,10 @@ With the [repeated binds](../weak-import/) accepted, both exited 1 with
 lookup was libc++'s `__Znam` import from `libc++abi.dylib`: the reader rejected
 an empty edge in the provider's export trie.
 After the reader accepted [ld64's prefix edges](../export-prefix/), both unchanged
-guests exit 1 at `libc++.1.dylib: missing strong import ___stdinp from host image /usr/lib/libSystem.B.dylib`.
+guests exited 1 at `libc++.1.dylib: missing strong import ___stdinp from host image /usr/lib/libSystem.B.dylib`.
 LLVM's Intel bind table places this ordinary pointer bind in `__DATA,__got`.
+With the [standard streams](../run_stderr_fixture.sh) registered, both exited 1
+binding `libswiftCore.dylib`'s strong `__NSGetArgc` import from `/usr/lib/libSystem.B.dylib`.
 Neither reached initializers or `LC_MAIN`, ran `DtorsManager`, or returned a string length.
 
 ## Runtime layout

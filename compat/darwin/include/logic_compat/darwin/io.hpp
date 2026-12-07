@@ -37,7 +37,9 @@ namespace logic_compat::darwin
 [[nodiscard]] auto create_temporary_directory(char* path_template) noexcept -> char*;
 [[nodiscard]] auto create_temporary_file(char* path_template, i32 suffix_length) noexcept -> i32;
 
-// The writable Intel __stderrp slot. fopen handles are still opaque.
+// Writable pointer slots; the original Intel FILE objects retain their identity on reassignment.
+extern void* standard_input_pointer;
+extern void* standard_output_pointer;
 extern void* standard_error_pointer;
 // Close consumes a live handle even on error.
 [[nodiscard]] auto open_stream(const char* path, const char* mode) noexcept -> void*;
@@ -48,6 +50,12 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto write_stream(const void* data, usize size, usize count, void* stream) noexcept
     -> usize;
 [[nodiscard]] auto put_character(i32 character, void* stream) noexcept -> i32;
+[[nodiscard]] auto get_character(void* stream) noexcept -> i32;
+[[nodiscard]] auto unget_character(i32 character, void* stream) noexcept -> i32;
+[[nodiscard]] auto read_stream_line(char** line, usize* capacity, void* stream) noexcept -> i64;
+[[nodiscard]] auto flush_stream(void* stream) noexcept -> i32;
+void lock_stream(void* stream) noexcept;
+void unlock_stream(void* stream) noexcept;
 [[nodiscard]] auto put_string(const char* text, void* stream) noexcept -> i32;
 // Narrow character, string and integer diagnostics using the Intel variadic ABI.
 [[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
@@ -65,6 +73,7 @@ extern void* standard_error_pointer;
 [[nodiscard]] auto vprint_allocated_string(char** result, const char* format,
                                            std::va_list arguments) noexcept -> i32;
 [[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
+[[nodiscard]] auto stream_eof(void* stream) noexcept -> i32;
 void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;
 [[nodiscard]] auto tell_stream(void* stream) noexcept -> i64;

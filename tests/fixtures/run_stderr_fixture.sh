@@ -25,4 +25,12 @@ for fixups in -no_fixup_chains -fixup_chains; do
                 exit 1
             }
     done
+    printf 'A\377\nlast' >"$scratch/input"
+    printf 'A:1\377B!' >"$scratch/expected"
+    LOGIC_COMPAT_LOG_LEVEL=error "$launcher" "$scratch/Stderr" "$scratch/stdout" streams \
+        "$scratch/buffered" <"$scratch/input" >"$scratch/stdout" || {
+            echo "standard stream guest ($fixups) failed with status $?" >&2
+            exit 1
+        }
+    cmp "$scratch/expected" "$scratch/stdout"
 done

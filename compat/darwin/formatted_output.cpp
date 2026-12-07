@@ -2,6 +2,7 @@
 #include <logic_compat/darwin/io.hpp>
 
 #include "io_internal.hpp"
+#include "standard_stream.hpp"
 
 #include <cerrno>
 #include <cstdio>
@@ -108,9 +109,9 @@ auto vprint_stream(void* stream, const char* format, std::va_list arguments) noe
         *logic_compat_darwin_error() = darwin_einval;
         return EOF;
     }
-    if (standard_error::owns(stream))
+    if (auto* file = StandardStream::lookup(stream))
     {
-        return standard_error::print(format, arguments);
+        return file->print(format, arguments);
     }
     const auto saved_errno = errno;
     const auto result = std::vfprintf(static_cast<std::FILE*>(stream), format, arguments);
