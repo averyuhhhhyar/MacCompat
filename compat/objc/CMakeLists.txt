@@ -16,6 +16,7 @@ if(LOGIC_GNUSTEP_GUI)
 endif()
 
 if(BUILD_TESTING)
+    add_subdirectory(tests/dynamic-ivars)
     add_executable(objc-ivar-reflection-tests tests/ivar_reflection_test.cpp)
     target_link_libraries(objc-ivar-reflection-tests PRIVATE logic_warnings logic_options
         GTest::gtest_main MacCompat::objc MacCompat::objc_host)

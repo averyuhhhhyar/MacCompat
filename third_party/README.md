@@ -67,6 +67,10 @@ in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-
 The make and base release tarballs were not checked against their `.sig` files. The
 four GNUstep revisions in the table are the commits referenced by the upstream release tags.
 
+Local MIT patch: `libobjc2/runtime.c` records the supplied size and log2 alignment in
+`class_addIvar` and initializes all other flag bits to zero. The API takes no ownership
+qualifier. Upstream `d0b8a0401d030a23e1ca1218290b83b9ba892ed6` still has the v2.3 code.
+
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
 unsafe schemes/downgrades. It handles empty successful downloads and
