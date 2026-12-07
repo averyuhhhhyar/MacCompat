@@ -29,6 +29,8 @@
 
 #include <gtest/gtest.h>
 
+extern "C" void __lsan_do_leak_check() __attribute__((weak));
+
 namespace logic_compat::runtime
 {
 namespace
@@ -432,8 +434,10 @@ int main(int argc, char** argv)
             ::mount("proc", "/proc", "proc", MS_RDONLY | MS_NODEV | MS_NOEXEC | MS_NOSUID,
                     nullptr) != 0)
         {
+            const bool denied = errno == EPERM || errno == EACCES;
             std::perror("mount private teardown procfs");
-            return EXIT_FAILURE;
+            // Only an uninstrumented run can finish without a matching mount on a restricted host.
+            return denied && !__lsan_do_leak_check ? result : EXIT_FAILURE;
         }
         if (std::filesystem::read_symlink("/proc/self") != std::to_string(::getpid()))
         {
