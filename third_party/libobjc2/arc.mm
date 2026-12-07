@@ -428,9 +428,8 @@ static inline void initAutorelease(void)
 	}
 }
 
-static inline id autorelease(id obj)
+static inline bool autoreleaseInARCPool(id obj)
 {
-	//fprintf(stderr, "Autoreleasing %p\n", obj);
 	if (useARCAutoreleasePool)
 	{
 		struct arc_tls *tls = getARCThreadData();
@@ -446,8 +445,17 @@ static inline id autorelease(id obj)
 			}
 			*pool->insert = obj;
 			pool->insert++;
-			return obj;
+			return true;
 		}
+	}
+	return false;
+}
+
+static inline id autorelease(id obj)
+{
+	if (autoreleaseInARCPool(obj))
+	{
+		return obj;
 	}
 	if (objc_test_class_flag(classForObject(obj), objc_class_flag_fast_arc))
 	{
@@ -459,6 +467,24 @@ static inline id autorelease(id obj)
 		return obj;
 	}
 	return ManualRetainReleaseMessage(obj, autorelease, id(*)(id, SEL));
+}
+
+extern "C" OBJC_PUBLIC id objc_root_autorelease_np(id obj)
+{
+	if (obj == nil || isSmallObject(obj)) { return obj; }
+	initAutorelease();
+	if (!autoreleaseInARCPool(obj))
+	{
+		if (!AutoreleaseAdd)
+		{
+			fputs("Objective-C: root autorelease requires a thread-local pool\n", stderr);
+			abort();
+		}
+		// Use the legacy pool's class method, never the receiver's -autorelease.
+		reinterpret_cast<void(*)(Class, SEL, id)>(AutoreleaseAdd)(
+			AutoreleasePool, SELECTOR(addObject:), obj);
+	}
+	return obj;
 }
 
 extern "C" OBJC_PUBLIC unsigned long objc_arc_autorelease_count_np(void)
