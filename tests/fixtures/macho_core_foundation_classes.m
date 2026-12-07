@@ -7,10 +7,21 @@ __attribute__((objc_root_class))
 - (signed char)isKindOfClass:(Class)classObject;
 @end
 
+typedef struct
+{
+    unsigned long state;
+    __unsafe_unretained id* itemsPtr;
+    unsigned long* mutationsPtr;
+    unsigned long extra[5];
+} EnumerationState;
+
 @interface NSArray : NSObject
 + (instancetype)arrayWithObjects:(const id[])objects count:(unsigned long)count;
 - (unsigned long)count;
 - (id)objectAtIndex:(unsigned long)index;
+- (unsigned long)countByEnumeratingWithState:(EnumerationState*)state
+                                     objects:(__unsafe_unretained id[])buffer
+                                       count:(unsigned long)count;
 @end
 
 @interface NSMutableArray : NSArray
@@ -53,6 +64,10 @@ __attribute__((objc_root_class))
 @end
 @interface NSString : NSObject
 - (signed char)isEqualToString:(NSString*)string;
+@end
+@interface NSProcessInfo : NSObject
++ (instancetype)processInfo;
+- (NSArray*)arguments;
 @end
 @interface NSNumber : NSObject
 + (instancetype)numberWithBool:(signed char)value;
@@ -204,6 +219,38 @@ static int check_file_stream(const char* path, const char* missing_path)
            [missing streamError] != 0;
 }
 
+static int check_process_arguments(int argc, const char** argv)
+{
+    NSProcessInfo* process = [(id)objc_lookUpClass("NSProcessInfo") processInfo];
+    NSArray* args = [process arguments];
+    if (!args || [args count] != (unsigned long)argc)
+    {
+        return 0;
+    }
+    EnumerationState state = {0};
+    __unsafe_unretained id buffer[16];
+    unsigned long index = 0;
+    unsigned long batch;
+    while ((batch = [args countByEnumeratingWithState:&state objects:buffer count:16]) != 0)
+    {
+        if (!state.itemsPtr || (unsigned long)state.itemsPtr % _Alignof(id) != 0 ||
+            batch > (unsigned long)argc - index)
+        {
+            return 0;
+        }
+        for (unsigned long i = 0; i < batch; ++i, ++index)
+        {
+            NSString* item = state.itemsPtr[i];
+            if (item != [args objectAtIndex:index] ||
+                ![item isEqualToString:[NSString stringWithUTF8String:argv[index]]])
+            {
+                return 0;
+            }
+        }
+    }
+    return index == (unsigned long)argc;
+}
+
 __attribute__((constructor)) static void check_empty_collections(void)
 {
     initialized = [__NSArray0__ isKindOfClass:[NSArray class]] && [__NSArray0__ count] == 0 &&
@@ -274,6 +321,10 @@ int main(int argc, const char** argv)
         if (!check_array_reads())
         {
             return 7;
+        }
+        if (!check_process_arguments(argc, argv))
+        {
+            return 8;
         }
     }
     return 0;

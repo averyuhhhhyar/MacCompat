@@ -170,6 +170,7 @@ if(LOGIC_GNUSTEP)
         BUILD_BYPRODUCTS "${gnustep_base}")
 
     set(gnustep_base_patched_sources
+        "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/GSArray.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSKVOSupport.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSThread.m"
         "${CMAKE_CURRENT_SOURCE_DIR}/gnustep-base/Source/NSURLSession.m"

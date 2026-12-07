@@ -67,6 +67,13 @@ in `#ifdef HAVE_LIBXSLT`, without which 1.32.0 does not compile with `--disable-
 The make and base release tarballs were not checked against their `.sig` files. The
 four GNUstep revisions in the table are the commits referenced by the upstream release tags.
 
+`gnustep-base/Source/GSArray.m` declares the private inline element storage as
+a flexible array of object pointers. On x86_64, libobjc2 reports a 20-byte
+superclass instance; appending pointers directly at that offset misaligned
+both ordinary indexed access and the pointer returned by fast enumeration.
+The declared tail lets the runtime include the required alignment padding.
+Object ownership and the archive formats are unchanged.
+
 In the URLSession transport, `Source/NSURLSessionTask.m` defers automatic
 redirects out of libcurl callbacks, bounds the redirect chain and rejects
 unsafe schemes/downgrades. It handles empty successful downloads and
@@ -87,8 +94,8 @@ a parse error when a tag's attribute name or value cannot be read. The
 raised `NSInvalidArgumentException` out of `NSPropertyListSerialization`
 and leaked the tag and its attributes. A libFuzzer run against the
 CFBundle info reader found it with an unterminated quoted value in the
-XML declaration. The build refreshes this file on change like the four
-above. Not reported upstream.
+XML declaration. The build refreshes this file on change like the other
+patched sources above. Not reported upstream.
 `NSURLSession.m` creates operations for the main delegate queue on the
 main thread, so the transport thread's autorelease pool cannot tear down
 their synchronization objects.
