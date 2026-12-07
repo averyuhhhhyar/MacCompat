@@ -134,6 +134,9 @@ cat >"$fake/headers" <<'TEXT'
           cmd LC_LOAD_DYLIB
       cmdsize 80
          name /Library/Frameworks/Foo.Bar.framework/Versions/A/Foo.Bar (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 48
+         name @rpath/libFoo.é.dylib (offset 24)
 Section
   sectname __la_symbol_ptr
    segname __DATA
@@ -185,8 +188,9 @@ B __DATA __data 0x00001000 pointer 0 libTwin _f
 B __DATA __data 0x00001000 pointer 0 libTwin _f
 ROWS
 repeated 'repeated bind' 'bind 0x1000 ordinal 3 _f addend 0'
-# libB.1.dylib, Foo and Foo.Bar each have a name of their own.
-for provider in libB:2 Foo:5 Foo.Bar:6; do
+# libB.1.dylib, Foo and Foo.Bar each have a name of their own. LLVM strips a version
+# of one byte, which the two-byte letter after libFoo is not.
+for provider in libB:2 Foo:5 Foo.Bar:6 libFoo.é:7; do
     sed "s/ [^ ]* _f\$/ ${provider%:*} _f/" "$fake/rows" >"$fake/moved"
     mv "$fake/moved" "$fake/rows"
     repeated MATCH "bind 0x1000 ordinal ${provider#*:} _f addend 0"
