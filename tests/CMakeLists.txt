@@ -56,6 +56,11 @@ target_link_libraries(string-operations-fixture-test PRIVATE logic_warnings logi
 add_runtime_fixture(libsystem.string-operations string-operations/run.sh
     "$<TARGET_FILE:string-operations-fixture-test>")
 
+add_executable(pattern-fill-fixture-test fixtures/pattern-fill/fixture_test.cpp)
+target_link_libraries(pattern-fill-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.pattern-fill pattern-fill/run.sh "$<TARGET_FILE:pattern-fill-fixture-test>")
+
 add_executable(intel-tlv-fixture-test fixtures/intel-tlv/fixture_test.cpp)
 find_package(Threads REQUIRED)
 target_link_libraries(intel-tlv-fixture-test PRIVATE logic_warnings logic_options
