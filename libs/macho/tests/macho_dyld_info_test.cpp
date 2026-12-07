@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <array>
+#include <csignal>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -82,8 +85,26 @@ void put_text(std::vector<std::byte>& bytes, std::size_t offset, std::string_vie
     std::memcpy(bytes.data() + offset, text.data(), text.size());
 }
 
+struct DataSection
+{
+    std::uint64_t address;
+    std::uint64_t size;
+    std::uint32_t flags;
+    std::string_view name = "__la_symbol_ptr";
+};
+
+constexpr std::uint32_t non_lazy_symbol_pointers = 6;
+constexpr std::uint32_t lazy_symbol_pointers = 7;
+
+// A lazy symbol pointer section covering whole __DATA slots.
+constexpr DataSection lazy_pointers(std::size_t first_slot, std::size_t slots)
+{
+    return {image_base + data_offset + first_slot * 8, slots * 8, lazy_symbol_pointers};
+}
+
 // A dylib with __TEXT (one page holding the header), __DATA (two pages, 256
-// file-backed bytes) and __LINKEDIT holding five fixed-capacity tables.
+// file-backed bytes, at most one section) and __LINKEDIT holding five
+// fixed-capacity tables.
 struct LegacyImage
 {
     Opcodes rebase;
@@ -93,6 +114,7 @@ struct LegacyImage
     Opcodes exports;
     std::vector<std::string> dependencies;
     std::array<std::uint64_t, data_file_size / 8> data{};
+    std::optional<DataSection> data_section;
     bool add_chained_command = false;
     bool repeat_dyld_info = false;
     std::size_t linkedit_file_size = 5 * table_capacity;
@@ -131,6 +153,18 @@ struct LegacyImage
         segment("__PAGEZERO", 0, image_base, 0, 0, 0);
         segment("__TEXT", image_base, 0x1000, 0, 0x1000, 5);
         segment("__DATA", image_base + data_offset, 0x2000, data_offset, data_file_size, 3);
+        if (data_section)
+        {
+            put_le(bytes, command - 72 + 4, 72 + 80);
+            put_le(bytes, command - 72 + 64, 1);
+            put_text(bytes, command, data_section->name);
+            put_text(bytes, command + 16, "__DATA");
+            put_le(bytes, command + 32, data_section->address, 8);
+            put_le(bytes, command + 40, data_section->size, 8);
+            put_le(bytes, command + 48, data_offset);
+            put_le(bytes, command + 64, data_section->flags);
+            command += 80;
+        }
         segment("__LINKEDIT", image_base + 0x3000, 0x1000, linkedit_offset, linkedit_file_size, 1);
         dylib(0x0d, "@loader_path/self");
         for (const auto& dependency : dependencies)
@@ -266,6 +300,76 @@ TEST(MachODyldInfo, LazyEntriesContinuePastTerminatorsAndReplaceTheirRebase)
     EXPECT_EQ(fixups->binds[1].location, data_offset + 16);
     EXPECT_EQ(fixups->imports[fixups->binds[1].import_index].library_ordinal, 0);
     EXPECT_TRUE(fixups->imports[fixups->binds[1].import_index].weak_import);
+}
+
+// One lazy bind of _lazy per listed __DATA byte offset below 128.
+Opcodes lazy_binds(std::initializer_list<std::uint8_t> offsets)
+{
+    Opcodes table;
+    for (const auto offset : offsets)
+    {
+        table = table + Opcodes{bind_segment | data_segment_index, offset, bind_ordinal | 1} +
+                symbol(0, "_lazy") + Opcodes{bind_do, done};
+    }
+    return table;
+}
+
+TEST(MachODyldInfo, MarksOnlyLazyStreamSlotsInsideALazyPointerSection)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.data_section = lazy_pointers(2, 2);
+    // Slot 1 ends where the section begins and slot 4 begins where it ends.
+    image.lazy_bind = lazy_binds({8, 16, 24, 32});
+    image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 40, bind_ordinal | 1} +
+                 symbol(0, "_lazy") + Opcodes{bind_do, done};
+    auto fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->imports.size(), 1);
+    ASSERT_EQ(fixups->binds.size(), 5);
+    const std::array expected{false, true, true, false, false};
+    for (std::size_t index = 0; index < expected.size(); ++index)
+    {
+        EXPECT_EQ(fixups->binds[index].location, data_offset + 8 + index * 8);
+        EXPECT_EQ(fixups->binds[index].lazy, expected[index]) << index;
+    }
+
+    // Slots straddling either end of the section are not lazy pointers.
+    image.bind.clear();
+    image.lazy_bind = lazy_binds({12, 28});
+    fixups = inspect_fixups(image.build());
+    ASSERT_TRUE(fixups) << fixups.error().message;
+    ASSERT_EQ(fixups->binds.size(), 2);
+    EXPECT_FALSE(fixups->binds[0].lazy);
+    EXPECT_FALSE(fixups->binds[1].lazy);
+}
+
+TEST(MachODyldInfo, LazyStreamSlotsNeedALazyPointerSectionOfTheirOwnSegment)
+{
+    LegacyImage image;
+    image.dependencies = {"@loader_path/a"};
+    image.lazy_bind = lazy_binds({0, 120});
+    const auto lazy = [&]
+    {
+        const auto fixups = inspect_fixups(image.build());
+        EXPECT_TRUE(fixups) << fixups.error().message;
+        return fixups && fixups->binds.size() == 2
+                   ? std::pair{fixups->binds[0].lazy, fixups->binds[1].lazy}
+                   : std::pair{true, true};
+    };
+    EXPECT_EQ(lazy(), std::pair(false, false));
+    image.data_section = lazy_pointers(0, 16);
+    EXPECT_EQ(lazy(), std::pair(true, true));
+    image.data_section->flags = non_lazy_symbol_pointers;
+    EXPECT_EQ(lazy(), std::pair(false, false));
+    // Attribute bits above the section type do not change it.
+    image.data_section->flags = 0x8000'0000 | lazy_symbol_pointers;
+    EXPECT_EQ(lazy(), std::pair(true, true));
+    // An extent wrapping the address space covers no slot.
+    image.data_section = DataSection{~std::uint64_t{0} - 7, 16, lazy_symbol_pointers};
+    EXPECT_EQ(lazy(), std::pair(false, false));
+    image.data_section = DataSection{0, data_file_size, lazy_symbol_pointers};
+    EXPECT_EQ(lazy(), std::pair(false, false));
 }
 
 TEST(MachODyldInfo, WeakDefinitionMarkerNeedsNoPointerStateAndEmitsNoFixup)
@@ -855,6 +959,189 @@ TEST_F(MachODyldInfoGraph, DeferredHostRejectsLazyImportsAndCannotSupplyAnExport
     const auto contradictory = bind();
     ASSERT_FALSE(contradictory);
     EXPECT_EQ(contradictory.error().code, ErrorCode::unsupported_binding);
+}
+
+// Returns, which a real handler must not: the entry still may not return.
+void report_missing(const logic_compat::macho::MissingLazyImport& import) noexcept
+{
+    std::fprintf(stderr, "missing %s for %s in %s\n", import.symbol.c_str(),
+                 import.importer.c_str(), import.provider.c_str());
+}
+
+class MachOLazyImports : public MachODyldInfoGraph
+{
+  protected:
+    static constexpr std::string_view host_name = "/maccompat-test/libhost.dylib";
+    static inline std::array<char, 16> first{};
+    static inline const char second = 0;
+
+    template <typename Object> static std::uintptr_t address(const Object& object)
+    {
+        return reinterpret_cast<std::uintptr_t>(&object);
+    }
+
+    // consumer() with its lazy pointer to _second in a lazy symbol pointer section.
+    static LegacyImage lazy_consumer()
+    {
+        auto image = consumer();
+        image.dependencies = {std::string(host_name)};
+        image.data_section = lazy_pointers(0, 1);
+        return image;
+    }
+
+    auto bind(const LegacyImage& image, bool provide_second,
+              logic_compat::macho::MissingLazyHandler handler = &report_missing)
+    {
+        using logic_compat::macho::HostImage;
+        using logic_compat::macho::HostSymbol;
+        write("consumer", image);
+        const std::array symbols{HostSymbol{"_first", address(first), sizeof(first)},
+                                 HostSymbol{"_second", address(second)}};
+        const std::array hosts{
+            HostImage{host_name, std::span(symbols).first(provide_second ? 2 : 1)}};
+        return logic_compat::macho::bind_graph(
+            root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
+            handler);
+    }
+};
+
+TEST_F(MachOLazyImports, DefersAMissingLazyPointerImportUntilItIsCalled)
+{
+    const auto bound = bind(lazy_consumer(), false);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto missing = bound->missing_lazy_imports();
+    ASSERT_EQ(missing.size(), 1);
+    EXPECT_EQ(missing[0].symbol, "_second");
+    EXPECT_EQ(missing[0].importer, bound->graph().images[0].path.string());
+    EXPECT_EQ(missing[0].provider, host_name);
+    const auto& mapping = bound->mappings()[0];
+    EXPECT_EQ(slot(mapping, 12), address(first) + 5);
+    EXPECT_EQ(slot(mapping, 13), 0);
+    const auto entry = slot(mapping, 0);
+    ASSERT_NE(entry, 0);
+    EXPECT_EXIT(reinterpret_cast<void (*)()>(entry)(), ::testing::KilledBySignal(SIGABRT),
+                "^missing _second for .*/consumer in /maccompat-test/libhost.dylib\n$");
+
+    const auto strict = bind(lazy_consumer(), false, nullptr);
+    ASSERT_FALSE(strict);
+    EXPECT_EQ(strict.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(strict.error().message.find(
+                  "missing strong import _second from host image /maccompat-test/libhost.dylib"),
+              std::string::npos)
+        << strict.error().message;
+}
+
+TEST_F(MachOLazyImports, ProvidedAndWeakLazyImportsGetNoEntry)
+{
+    const auto provided = bind(lazy_consumer(), true);
+    ASSERT_TRUE(provided) << provided.error().message;
+    EXPECT_TRUE(provided->missing_lazy_imports().empty());
+    EXPECT_EQ(slot(provided->mappings()[0], 0), address(second));
+
+    auto image = lazy_consumer();
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                      symbol(1, "_second") + Opcodes{bind_do, done};
+    const auto weak = bind(image, false);
+    ASSERT_TRUE(weak) << weak.error().message;
+    EXPECT_TRUE(weak->missing_lazy_imports().empty());
+    EXPECT_EQ(slot(weak->mappings()[0], 0), 0);
+}
+
+TEST_F(MachOLazyImports, EveryOtherMissingStrongImportStillFailsTheBind)
+{
+    struct Case
+    {
+        const char* name;
+        void (*mutate)(LegacyImage&);
+    };
+    const std::array cases{
+        Case{"lazy stream outside a lazy pointer section",
+             [](LegacyImage& image)
+             {
+                 image.data_section.reset();
+             }},
+        Case{"lazy stream into a non-lazy pointer section",
+             [](LegacyImage& image)
+             {
+                 image.data_section->flags = non_lazy_symbol_pointers;
+             }},
+        Case{"lazy pointer section ending inside the slot",
+             [](LegacyImage& image)
+             {
+                 image.data_section->size = 7;
+             }},
+        Case{"import also bound through a non-lazy slot",
+             [](LegacyImage& image)
+             {
+                 image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 24,
+                                      bind_ordinal | 1} +
+                              symbol(0, "_second") + Opcodes{bind_do, done};
+             }},
+        Case{"lazy import with an addend",
+             [](LegacyImage& image)
+             {
+                 image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1,
+                                           bind_addend, 1} +
+                                   symbol(0, "_second") + Opcodes{bind_do, done};
+             }},
+        Case{"import in the regular bind table",
+             [](LegacyImage& image)
+             {
+                 image.lazy_bind.clear();
+                 image.bind = Opcodes{bind_type | 1, bind_segment | data_segment_index, 0,
+                                      bind_ordinal | 1} +
+                              symbol(0, "_second") + Opcodes{bind_do, done};
+             }},
+    };
+    for (const auto& entry : cases)
+    {
+        auto image = lazy_consumer();
+        entry.mutate(image);
+        const auto bound = bind(image, false);
+        ASSERT_FALSE(bound) << entry.name;
+        EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol) << entry.name;
+        EXPECT_NE(bound.error().message.find("missing strong import _second from host image " +
+                                             std::string(host_name)),
+                  std::string::npos)
+            << entry.name << ": " << bound.error().message;
+    }
+}
+
+TEST_F(MachOLazyImports, AnEntryIsNeverSnapshottedAsAnObjectiveCClass)
+{
+    using logic_compat::macho::HostImage;
+    using logic_compat::macho::HostSymbol;
+    auto image = lazy_consumer();
+    image.data_section->name = "__objc_classrefs";
+    image.bind.clear();
+    image.lazy_bind = Opcodes{bind_segment | data_segment_index, 0, bind_ordinal | 1} +
+                      symbol(0, "_OBJC_CLASS_$_Gone") + Opcodes{bind_do, done};
+    write("consumer", image);
+    const std::array symbols{HostSymbol{"_OBJC_CLASS_$_Gone", address(first)}};
+    for (const bool provided : {true, false})
+    {
+        const std::array hosts{HostImage{host_name, std::span(symbols).first(provided ? 1 : 0)}};
+        const auto bound = logic_compat::macho::bind_graph(
+            root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
+            &report_missing);
+        ASSERT_TRUE(bound) << bound.error().message;
+        EXPECT_EQ(bound->class_imports().size(), provided ? 1U : 0U);
+        EXPECT_EQ(bound->missing_lazy_imports().size(), provided ? 0U : 1U);
+    }
+}
+
+TEST_F(MachOLazyImports, ADeferredHostImageStillRejectsALazyPointerImport)
+{
+    using logic_compat::macho::HostImage;
+    write("consumer", lazy_consumer());
+    const std::array hosts{HostImage{.install_name = host_name, .symbols = {}, .deferred = true}};
+    const auto bound = logic_compat::macho::bind_graph(
+        root_ / "consumer", root_, logic_compat::macho::AbsoluteInstallNames::host_paths, hosts,
+        &report_missing);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::unresolved_symbol);
+    EXPECT_NE(bound.error().message.find("cannot defer"), std::string::npos)
+        << bound.error().message;
 }
 
 TEST(MachOTextStub, ListsSymbolsAndFoldsClassPairsIntoObjcClasses)

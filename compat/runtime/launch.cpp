@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
@@ -336,6 +337,13 @@ void* guest_dlsym(void* handle, const char* symbol) noexcept
     {
         return dl_failure("guest export lookup failed");
     }
+}
+
+void missing_lazy_import_called(const macho::MissingLazyImport& import) noexcept
+{
+    log_critical("missing symbol called: {} (referenced from {}, expected in {})", import.symbol,
+                 import.importer, import.provider);
+    std::abort();
 }
 
 auto run_main(const macho::BoundGraph& bound, int argc, char** argv)

@@ -19,6 +19,10 @@ namespace logic_compat::runtime
 // guest can link against.
 [[nodiscard]] auto host_image_stubs() -> std::vector<std::pair<std::string, std::string>>;
 
+// The macho::MissingLazyHandler for guests: logs the symbol, its importing image
+// and the expected provider as a critical error, then aborts the process.
+[[noreturn]] void missing_lazy_import_called(const macho::MissingLazyImport& import) noexcept;
+
 // Registers each file image's Objective-C metadata (sending +load) and runs
 // its initializers, dependencies first, then calls the executable's LC_MAIN
 // entry inside an autorelease pool. Guest C++ exit handlers run before the pool
