@@ -178,7 +178,6 @@ bool verify_mapped_owner(int fd) noexcept
         return false;
     }
     // Only an off-to-on transition checks ownership in the mount's ID mapping.
-    // Keep the probe out of the open flags forwarded to a backing filesystem.
     if ((flags & O_NOATIME) && ::fcntl(fd, F_SETFL, flags & ~O_NOATIME) < 0)
     {
         return false;
@@ -213,7 +212,11 @@ int open_regular_reference(int fd, int flags) noexcept
     char path[64];
     std::snprintf(path, sizeof(path), "/proc/thread-self/fd/%d", fd);
     const int reopened_flags = flags & ~(O_NOFOLLOW | O_CREAT | O_EXCL | O_TRUNC);
-    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, reopened_flags, 0));
+    // A writable open can copy up an OverlayFS file. Check mapped ownership
+    // during may_open, before the filesystem's writable open handler runs.
+    const bool guard_open = check_owner && (flags & O_ACCMODE) != O_RDONLY;
+    const int open_mode = guard_open ? reopened_flags | O_NOATIME : reopened_flags;
+    const int opened = static_cast<int>(::syscall(SYS_openat, AT_FDCWD, path, open_mode, 0));
     if (opened < 0)
     {
         return -1;
@@ -229,7 +232,12 @@ int open_regular_reference(int fd, int flags) noexcept
         {
             errno = EACCES;
         }
-        else if (!check_owner || verify_mapped_owner(opened))
+        else if (!check_owner)
+        {
+            return opened;
+        }
+        else if (guard_open ? ::fcntl(opened, F_SETFL, reopened_flags) == 0
+                            : verify_mapped_owner(opened))
         {
             return opened;
         }
