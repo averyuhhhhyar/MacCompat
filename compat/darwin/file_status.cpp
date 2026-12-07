@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/darwin/file_status.hpp>
+#include <logic_compat/darwin/io.hpp>
 
 #include "file_status.hpp"
-#include "io_internal.hpp"
 
 #include <algorithm>
 #include <array>

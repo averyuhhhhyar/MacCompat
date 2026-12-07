@@ -41,7 +41,7 @@ run() {
     name=$1
     shift
     status=0
-    "$launcher" "$scratch/$name/App" "$@" >"$scratch/log" 2>&1 || status=$?
+    "$launcher" ${defer_missing:+--defer-missing-lazy} "$scratch/$name/App" "$@" >"$scratch/log" 2>&1 || status=$?
     cat "$scratch/log"
 }
 fail() {
@@ -70,6 +70,9 @@ tables classic
 grep -Eq "$lazy_slot" "$scratch/lazy-table" || fail "classic import is not in the lazy table"
 ! grep -q _maccompat_absent "$scratch/bind-table" || fail "classic import has a non-lazy bind"
 
+defer_missing=''
+refuses_load classic _maccompat_absent_function
+defer_missing=yes
 run classic
 [ "$status" -eq 42 ] || fail "uncalled lazy import should not stop the guest"
 grep -Fq "guest main returned 42" "$scratch/log" || fail "guest main did not return 42"

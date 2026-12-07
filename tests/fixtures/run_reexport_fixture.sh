@@ -39,7 +39,7 @@ link() {
 }
 run_client() {
     status=0
-    "$launcher" "$scratch/Client" >"$scratch/log" 2>&1 || status=$?
+    "$launcher" ${3:+--defer-missing-lazy} "$scratch/Client" >"$scratch/log" 2>&1 || status=$?
     if [ "$status" -ne "$1" ] || ! grep -F "$2" "$scratch/log"; then
         echo "$fixups: expected status $1 and '$2', got $status:" >&2
         cat "$scratch/log" >&2
@@ -83,7 +83,8 @@ path.write_bytes(image)
 PY
     if [ "$fixups" = -no_fixup_chains ]; then
         # The client's only use is a lazy pointer, so the load succeeds and the call aborts.
-        run_client 134 'missing symbol called: _reexport_answer (referenced from '
+        run_client 1 'missing strong import _reexport_answer'
+        run_client 134 'missing symbol called: _reexport_answer (referenced from ' defer
         grep -F "expected in $(cd "$frameworks" && pwd -P)/libUmbrella.dylib)" "$scratch/log"
     else
         run_client 1 'missing strong import _reexport_answer'

@@ -47,22 +47,22 @@ link -dylib -install_name @loader_path/libFacade.dylib -o libFacade.dylib facade
 link -e _main -o Client client.o libConsumer.dylib write.tbd
 check_refused() {
     status=0
-    "$1" "$PWD/Client" call >log 2>&1 || status=$?
+    "$1" --defer-missing-lazy "$PWD/Client" call >log 2>&1 || status=$?
     cat log
     [ "$status" = 1 ]
     grep -Fq "libConsumer.dylib: _pthread_self from $PWD/libFacade.dylib requires host libSystem" log
     if grep -Eq '^fixture (init|entry)$' log; then exit 1; fi
 }
-if [ "$native_identity" = yes ]; then "$launcher" "$PWD/Client" call; else check_refused "$launcher"; fi
+if [ "$native_identity" = yes ]; then "$launcher" --defer-missing-lazy "$PWD/Client" call; else check_refused "$launcher"; fi
 check_refused "$unavailable"
 
 # Same ordinal, same mapped facade and same dependency, but now LC_LOAD_DYLIB.
 link -dylib -install_name @loader_path/libFacade.dylib -o libFacade.dylib facade.o system.tbd
-"$unavailable" "$PWD/Client" >log 2>&1
+"$unavailable" --defer-missing-lazy "$PWD/Client" >log 2>&1
 grep -Fxq 'fixture init' log
 grep -Fxq 'fixture entry' log
 status=0
-"$unavailable" "$PWD/Client" call >log 2>&1 || status=$?
+"$unavailable" --defer-missing-lazy "$PWD/Client" call >log 2>&1 || status=$?
 cat log
 [ "$status" = 134 ]
 awk '/^fixture init$/ {init=NR} /^fixture entry$/ {entry=NR}
