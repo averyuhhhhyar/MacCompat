@@ -54,6 +54,12 @@ __attribute__((objc_root_class))
 @interface NSString : NSObject
 - (signed char)isEqualToString:(NSString*)string;
 @end
+@interface NSProcessInfo : NSObject
++ (instancetype)processInfo;
+- (NSArray*)arguments;
+@end
+extern int* _NSGetArgc(void);
+extern char*** _NSGetArgv(void);
 @interface NSNumber : NSObject
 + (instancetype)numberWithBool:(signed char)value;
 @end
@@ -274,6 +280,20 @@ int main(int argc, const char** argv)
         if (!check_array_reads())
         {
             return 7;
+        }
+        NSArray* arguments = [[(id)objc_lookUpClass("NSProcessInfo") processInfo] arguments];
+        if (*_NSGetArgc() != argc || (const void*)*_NSGetArgv() != argv ||
+            [arguments count] != (unsigned long)argc)
+        {
+            return 8;
+        }
+        for (int i = 0; i < argc; ++i)
+        {
+            if (![[arguments objectAtIndex:(unsigned long)i]
+                    isEqualToString:[NSString stringWithUTF8String:argv[i]]])
+            {
+                return 9;
+            }
         }
     }
     return 0;

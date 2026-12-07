@@ -87,6 +87,11 @@ target_link_libraries(pthread-identity-capability-probe PRIVATE logic_warnings l
 add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capability/run.sh
     "$<TARGET_FILE:pthread-identity-unavailable>" "$<TARGET_FILE:pthread-identity-capability-probe>")
 
+add_executable(process-vars-fixture-test fixtures/process-vars/fixture_test.cpp)
+target_link_libraries(process-vars-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main)
+add_runtime_fixture(libsystem.process-vars process-vars/run.sh "$<TARGET_FILE:process-vars-fixture-test>")
+
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
 add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh)

@@ -38,8 +38,8 @@ static int initializer_arguments_valid;
 __attribute__((constructor)) static void initialize(int argc, char** argv, char** envp,
                                                     char** apple, const void* vars)
 {
-    initializer_arguments_valid =
-        argc >= 1 && argv && argv[0] && !argv[argc] && envp && !*envp && apple && !*apple && !vars;
+    initializer_arguments_valid = argc >= 1 && argv && argv[0] && !argv[argc] && envp && !*envp &&
+                                  apple && *apple && !apple[1] && vars;
     initializer_order = launch_next_sequence();
 }
 

@@ -19,7 +19,9 @@ namespace logic_compat::runtime
 // guest can link against.
 [[nodiscard]] auto host_image_stubs() -> std::vector<std::pair<std::string, std::string>>;
 
-// Registers each file image's Objective-C metadata (sending +load) and runs
+// Copies argc (at least one) NUL-terminated guest arguments into writable startup
+// storage shared by guest threads until launch teardown. Registers each file
+// image's Objective-C metadata (sending +load) and runs
 // its initializers, dependencies first, then calls the executable's LC_MAIN
 // entry inside an autorelease pool. Guest C++ exit handlers run before the pool
 // drains; handlers registered during pool teardown run before return. On normal
