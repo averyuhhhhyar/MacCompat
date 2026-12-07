@@ -54,6 +54,10 @@
 #include <unistd.h>
 #include <unwind.h>
 
+#ifdef LOGIC_HAVE_BZIP2
+#include "bzip2_image.hpp"
+#endif
+
 #ifdef LOGIC_GNUSTEP_GUI
 #include <logic_compat/appkit/gnustep_appkit.hpp>
 #include <logic_compat/appkit/guest_exports.hpp>
@@ -705,6 +709,9 @@ struct Tables
             macho::HostImage{
                 "/System/Library/Frameworks/GameplayKit.framework/Versions/A/GameplayKit",
                 gameplaykit},
+#ifdef LOGIC_HAVE_BZIP2
+            bzip2_image(),
+#endif
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security::image(),
             service_management::image(),

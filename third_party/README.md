@@ -41,6 +41,17 @@ upstream release-asset digest. For spdlog the hash was measured on the official 
 [GoogleTest v1.17.0](https://github.com/google/googletest/tree/52eb8108c5bdec04579160ae17225d66034bd723)
 (BSD-3-Clause). MacCompat carries no GoogleTest sources or patches.
 
+**System bzip2 (optional):** The Intel `/usr/lib/libbz2.1.0.dylib` stream
+fallback links the local host library when its development package is version 1.0.8 or newer.
+Tested with Ubuntu `libbz2-dev` and `libbz2-1.0` `1.0.8-6ubuntu0.1` amd64
+([source package](https://launchpad.net/ubuntu/+source/bzip2/1.0.8-6ubuntu0.1),
+[bzip2 1.0.8](https://sourceware.org/bzip2/), bzip2 license).
+`-DCMAKE_DISABLE_FIND_PACKAGE_BZip2=ON` omits the host image.
+For the independent guest declarations, `darling-bzip2/` contains only the
+unmodified [`bzip2/bzlib.h`](https://github.com/darlinghq/darling-bzip2/blob/f5d283e9316e3f6aaa88b07afb81d63a8503b130/bzip2/bzlib.h)
+of bzip2 1.0.6 (SHA-256 `b360bfe8e0769adaa8ee6ae26324e26c40ccbdb557677a6b8ad506214984d2e8`)
+and its [license](darling-bzip2/LICENSE). Only the guest fixture includes that header.
+
 ### System OpenSSL
 
 `logic_macho` privately links the system Crypto component of OpenSSL 3 for
