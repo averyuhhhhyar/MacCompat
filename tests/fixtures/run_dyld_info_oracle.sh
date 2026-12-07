@@ -158,7 +158,13 @@ PY
     END { exit !(n == 3 && !bad) }
 '
 "$inspector" --fixups "$scratch/equal" >"$fake/decoded"
-nm=$(dirname "$objdump")/$(basename "$objdump" | sed 's/objdump/nm/')
+installed_objdump=$(realpath "$objdump")
+tool_name=${installed_objdump##*/}
+case $tool_name in
+    llvm-objdump*) ;;
+    *) tool_name=${objdump##*/} ;;
+esac
+nm=${installed_objdump%/*}/$(echo "$tool_name" | sed 's/objdump/nm/')
 for image in equal mixed; do
     "$objdump" --macho --lazy-bind "$scratch/$image" | sed -n '/Lazy bind table:/,$p' >"$scratch/$image.rows"
     "$nm" --arch=x86_64 -m -u "$scratch/$image" >"$scratch/$image.nm"
@@ -351,3 +357,8 @@ if PATH="$fake:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyl
     exit 1
 fi
 grep -F "missing $fake/obj2yaml" "$fake/log"
+
+mkdir "$fake/alias"
+ln -s "$objdump" "$fake/alias/llvm-objdump"
+PATH="$fake/alias:$fake/other:$PATH" "$python" "$fixtures/../../scripts/compare-dyld-info.py" \
+    "$inspector" llvm-objdump "$scratch/equal"

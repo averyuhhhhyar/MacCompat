@@ -133,7 +133,9 @@ def lazy_pointer(ranges, segment, section, address, path):
 
 
 def lazy_write_flags(objdump, path):
-    directory, name = os.path.split(objdump)
+    directory, name = os.path.split(os.path.realpath(objdump))
+    if not name.startswith("llvm-objdump"):
+        name = os.path.basename(objdump)  # Preserve the tool name for a multicall executable.
     tool = os.path.join(directory, name.replace("llvm-objdump", "obj2yaml"))
     if not shutil.which(tool):
         sys.exit(f"{path}: missing {tool} to verify lazy weak-import flags")
