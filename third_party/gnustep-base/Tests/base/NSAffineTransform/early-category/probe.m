@@ -6,6 +6,7 @@
 #endif
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 static CGFloat observed;
 
@@ -20,9 +21,10 @@ int main(int argc, char **argv)
 {
 #ifdef TEST_BUFFERED_CATEGORY
   // Link with libobjc alone so the category is buffered until Base is opened.
-  if (argc != 2 || objc_lookUpClass("NSAffineTransform") != Nil)
+  const char *library = argc == 2 ? argv[1] : getenv("GSTEST_AFFINE_BASE");
+  if (argc > 2 || library == NULL || objc_lookUpClass("NSAffineTransform") != Nil)
     return 1;
-  if (dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL) == NULL)
+  if (dlopen(library, RTLD_NOW | RTLD_GLOBAL) == NULL)
     {
       fprintf(stderr, "%s\n", dlerror());
       return 2;
@@ -37,5 +39,12 @@ int main(int argc, char **argv)
   [t rotateByDegrees: 90];
   BOOL exact = observed == acos(-1.0) / 2;
   [t release];
-  return ordinary && exact ? 0 : 3;
+  if (!ordinary || !exact)
+    {
+      fprintf(stderr, "Failed test: category radians replacement: ordinary=%d exact=%d\n",
+              ordinary, exact);
+      return 3;
+    }
+  fprintf(stderr, "Passed test: category radians replacement received both degree rotations\n");
+  return 0;
 }
