@@ -3,6 +3,9 @@
 #include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
 #include "pthread_keys.hpp"
+#ifdef LOGIC_HOST_SQLITE3
+#include "sqlite_image.hpp"
+#endif
 
 #include <logic_compat/apple_archive/image.hpp>
 #include <logic_compat/application_services/image.hpp>
@@ -596,6 +599,9 @@ struct Tables
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
             apple_archive::image(),
+#ifdef LOGIC_HOST_SQLITE3
+            sqlite_image(),
+#endif
             macho::HostImage{
                 "/System/Library/Frameworks/iTunesLibrary.framework/Versions/A/iTunesLibrary",
                 itunes_library},
