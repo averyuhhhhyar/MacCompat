@@ -5,6 +5,7 @@
 #include "image_queries.hpp"
 #include "process_vars.hpp"
 #include "pthread_keys.hpp"
+#include "unfair_lock.hpp"
 
 #include <logic_compat/apple_archive/image.hpp>
 #include <logic_compat/application_services/image.hpp>
@@ -473,6 +474,8 @@ struct Tables
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
+        system.push_back(function("_os_unfair_lock_lock", &unfair_lock_lock));
+        system.push_back(function("_os_unfair_lock_unlock", &unfair_lock_unlock));
         if (GuestThreadKeys::identity_available())
         {
             system.push_back(function("_pthread_self", &GuestThreadKeys::self));

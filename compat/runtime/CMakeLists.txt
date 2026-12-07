@@ -1,5 +1,5 @@
 add_library(logic_runtime exit_handlers.cpp gnustep_images.cpp image_queries.cpp launch.cpp
-    process_vars.cpp pthread_keys.cpp timezone.cpp timezone_rules.c)
+    process_vars.cpp pthread_keys.cpp unfair_lock.cpp timezone.cpp timezone_rules.c)
 add_library(MacCompat::runtime ALIAS logic_runtime)
 target_include_directories(logic_runtime PUBLIC include)
 target_include_directories(logic_runtime SYSTEM PRIVATE
