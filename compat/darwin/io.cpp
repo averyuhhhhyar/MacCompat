@@ -401,7 +401,7 @@ auto logic_compat::darwin::stream_descriptor(void* stream) noexcept -> i32
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        const std::scoped_lock lock(*file);
+        const std::scoped_lock lock(file->mutex());
         return file->fd;
     }
     if (!stream)
@@ -534,7 +534,7 @@ void logic_compat::darwin::lock_stream(void* stream) noexcept
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        file->lock();
+        file->mutex().lock();
     }
     else if (stream)
     {
@@ -550,7 +550,7 @@ void logic_compat::darwin::unlock_stream(void* stream) noexcept
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        file->unlock();
+        file->mutex().unlock();
     }
     else if (stream)
     {
@@ -566,7 +566,7 @@ auto logic_compat::darwin::stream_eof(void* stream) noexcept -> i32
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        const std::scoped_lock lock(*file);
+        const std::scoped_lock lock(file->mutex());
         return (file->flags & StandardStream::end_of_file) != 0;
     }
     if (!stream)
@@ -581,7 +581,7 @@ auto logic_compat::darwin::stream_error(void* stream) noexcept -> i32
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        const std::scoped_lock lock(*file);
+        const std::scoped_lock lock(file->mutex());
         return (file->flags & StandardStream::failed) != 0;
     }
     if (!stream)
@@ -596,7 +596,7 @@ void logic_compat::darwin::clear_stream_error(void* stream) noexcept
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        const std::scoped_lock lock(*file);
+        const std::scoped_lock lock(file->mutex());
         file->flags &= ~(StandardStream::failed | StandardStream::end_of_file);
         return;
     }
@@ -653,7 +653,7 @@ void logic_compat::darwin::rewind_stream(void* stream) noexcept
 {
     if (auto* file = StandardStream::lookup(stream))
     {
-        const std::scoped_lock lock(*file);
+        const std::scoped_lock lock(file->mutex());
         (void)file->seek(0, SEEK_SET);
         clear_stream_error(file);
         return;

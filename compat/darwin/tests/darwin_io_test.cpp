@@ -2,12 +2,14 @@
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/process.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <barrier>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
+#include <latch>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -342,6 +344,30 @@ TEST(DarwinStandardStreams, RecursiveLockKeepsPushbackAndReadTogether)
     EXPECT_TRUE(matched.load());
 }
 
+auto fill_terminal(int slave) -> usize
+{
+    const auto flags = ::fcntl(slave, F_GETFL);
+    if (flags < 0 || ::fcntl(slave, F_SETFL, flags | O_NONBLOCK) < 0)
+    {
+        return 0;
+    }
+    std::array<char, 1024> padding{};
+    usize queued = 0;
+    for (const auto chunk : {padding.size(), usize{1}})
+    {
+        ssize_t sent{};
+        while ((sent = ::write(slave, padding.data(), chunk)) > 0)
+        {
+            queued += static_cast<usize>(sent);
+        }
+        if (sent != -1 || errno != EAGAIN)
+        {
+            return 0;
+        }
+    }
+    return ::fcntl(slave, F_SETFL, flags) == 0 ? queued : 0;
+}
+
 TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerminalRead)
 {
     using namespace logic_compat::darwin;
@@ -396,29 +422,47 @@ TEST(DarwinStandardStreamsDeathTest, FlushesTerminalOutputOnNewlineAndBeforeTerm
                 std::_Exit(6);
             }
 
-            // Keep stdout locked until a second terminal refill has actually finished.
+            // The writer will only drain the output queue after its last unlock returns.
+            auto queued = fill_terminal(slave);
             lock_stream(out);
             lock_stream(out);
-            if (put_character('>', out) != '>' || ::write(master, "y", 1) != 1)
+            if (!queued || put_character('>', out) != '>')
             {
                 std::_Exit(7);
             }
+            std::latch started(1);
             std::jthread contender(
                 [&]
                 {
+                    lock_stream(standard_input_pointer);
+                    started.count_down();
                     input = get_character(standard_input_pointer);
+                    unlock_stream(standard_input_pointer);
                 });
-            contender.join();
+            started.wait();
             unlock_stream(out);
-            if (input != 'y' || ::read(master, bytes, sizeof(bytes)) != -1 || errno != EAGAIN)
+            unlock_stream(out);
+            char padding[1024];
+            while (queued)
             {
-                std::_Exit(8);
+                if (::poll(&available, 1, 2000) != 1)
+                {
+                    std::_Exit(8);
+                }
+                const auto count = ::read(master, padding, std::min(queued, sizeof(padding)));
+                if (count <= 0)
+                {
+                    std::_Exit(9);
+                }
+                queued -= static_cast<usize>(count);
             }
-            unlock_stream(out);
-            std::_Exit(::poll(&available, 1, 2000) == 1 &&
-                               ::read(master, bytes, sizeof(bytes)) == 1 && bytes[0] == '>'
-                           ? 0
-                           : 9);
+            if (::poll(&available, 1, 2000) != 1 || ::read(master, bytes, sizeof(bytes)) != 1 ||
+                bytes[0] != '>' || ::write(master, "y", 1) != 1)
+            {
+                std::_Exit(10);
+            }
+            contender.join();
+            std::_Exit(input == 'y' ? 0 : 11);
         },
         ::testing::ExitedWithCode(0), "");
 }
