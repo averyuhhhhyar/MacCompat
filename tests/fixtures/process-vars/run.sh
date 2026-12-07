@@ -8,6 +8,7 @@ linker=$4
 driver=$5
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
+scratch=$(CDPATH='' cd -- "$scratch" && pwd -P)
 export LOGIC_COMPAT_HOME=$scratch/home MACCOMPAT_HOST_ONLY=hidden
 mkdir "$scratch/stubs"
 "$writer" --stubs "$scratch/stubs"
