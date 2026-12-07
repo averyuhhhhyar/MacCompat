@@ -3,6 +3,8 @@
 
 #include <logic_compat/types.hpp>
 
+#include <cstdarg>
+
 // The returned Darwin errno slot belongs to the calling host thread.
 extern "C" [[nodiscard]] auto logic_compat_darwin_error() noexcept -> i32*;
 
@@ -12,6 +14,8 @@ extern "C" [[nodiscard]] auto logic_compat_darwin_write(i32 descriptor, const vo
 
 namespace logic_compat::darwin
 {
+
+[[nodiscard]] auto read_descriptor(i32 descriptor, void* buffer, usize length) noexcept -> i64;
 
 // Closes a host descriptor once. On failure returns -1 and sets Darwin errno.
 [[nodiscard]] auto close_descriptor(i32 descriptor) noexcept -> i32;
@@ -35,7 +39,9 @@ namespace logic_compat::darwin
 [[nodiscard]] auto create_temporary_directory(char* path_template) noexcept -> char*;
 [[nodiscard]] auto create_temporary_file(char* path_template, i32 suffix_length) noexcept -> i32;
 
-// Streams are opaque guest handles. Close consumes a live handle even on error.
+// The writable Intel __stderrp slot. fopen handles are still opaque.
+extern void* standard_error_pointer;
+// Close consumes a live handle even on error.
 [[nodiscard]] auto open_stream(const char* path, const char* mode) noexcept -> void*;
 [[nodiscard]] auto close_stream(void* stream) noexcept -> i32;
 [[nodiscard]] auto stream_descriptor(void* stream) noexcept -> i32;
@@ -43,6 +49,14 @@ namespace logic_compat::darwin
     -> usize;
 [[nodiscard]] auto write_stream(const void* data, usize size, usize count, void* stream) noexcept
     -> usize;
+[[nodiscard]] auto put_character(i32 character, void* stream) noexcept -> i32;
+[[nodiscard]] auto put_string(const char* text, void* stream) noexcept -> i32;
+// Narrow character, string and integer diagnostics using the Intel variadic ABI.
+[[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept
+    -> i32;
+[[nodiscard]] auto stream_error(void* stream) noexcept -> i32;
+void clear_stream_error(void* stream) noexcept;
 [[nodiscard]] auto seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32;
 [[nodiscard]] auto tell_stream(void* stream) noexcept -> i64;
 void rewind_stream(void* stream) noexcept;

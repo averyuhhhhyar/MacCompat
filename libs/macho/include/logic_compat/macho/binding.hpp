@@ -78,6 +78,9 @@ struct BoundObjcDataImport
 // Mach-O linker can link an x86_64 macOS image against it.
 [[nodiscard]] std::string text_stub(const HostImage& image);
 
+// The Intel libSystem marker recognized by bind_graph in thread-local descriptors.
+[[nodiscard]] auto intel_tlv_bootstrap_export() noexcept -> HostSymbol;
+
 class BoundGraph
 {
   public:
@@ -96,7 +99,7 @@ class BoundGraph
     {
         return inspections_;
     }
-    // Snapshot of validated metadata at bind time, in dependency-first order.
+    // Snapshot in depth-first completion order. An in-progress umbrella is not revisited.
     // Each target is relative to its mapping. A plan error does not invalidate
     // the mappings; no initializer is called by this API.
     [[nodiscard]] const InitializerPlan& initializers() const noexcept
@@ -129,6 +132,12 @@ class BoundGraph
     // means absent. Includes regular mapped and explicitly supplied host exports.
     [[nodiscard]] auto find_export(std::string_view name) const -> std::expected<uptr, ParseError>;
 
+    // Ordinary Intel dyld2 handle: search the root, then each image's direct
+    // dependencies before descending by branch in load-command order. Whole-library
+    // reexports are visited as dependencies. Zero means absent.
+    [[nodiscard]] auto find_export(usize root_image, std::string_view name) const
+        -> std::expected<uptr, ParseError>;
+
     // Finds the image containing a host instruction address in file-backed
     // executable bytes. The caller adjusts return addresses if appropriate.
     // Empty spans mean absent sections. Section contents are not decoded.
@@ -138,6 +147,9 @@ class BoundGraph
 
   private:
     using HostExports = std::vector<std::pair<std::string, uptr>>;
+
+    auto find_direct_export(usize index, std::string_view name) const
+        -> std::expected<uptr, ParseError>;
 
     friend class detail::GraphBinder;
     BoundGraph(DependencyGraph graph, std::vector<MappedImage> mappings,
@@ -156,11 +168,13 @@ class BoundGraph
     std::vector<HostExports> host_exports_;
 };
 
-// Discovers and stages the supported acyclic graph. Mapping indices match graph
+// Discovers and stages the supported dependency graph. Mapping indices match graph
 // image indices. Absolute dependency names can opt in to resolving under
 // allowed_root with no host fallback. A changed discovery input is rejected
 // when revalidated for staging. Uses the same host requirements as dependency
-// discovery. No guest code runs.
+// discovery. Image-local Intel TLS is prepared before publication; TLS pointers
+// remain valid only for their originating thread and while the graph is live.
+// No guest code runs.
 [[nodiscard]] std::expected<BoundGraph, ParseError>
 bind_graph(const std::filesystem::path& entry, const std::filesystem::path& allowed_root);
 [[nodiscard]] std::expected<BoundGraph, ParseError>

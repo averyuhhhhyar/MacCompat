@@ -1,15 +1,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/runtime/launch.hpp>
 
+#include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "pthread_keys.hpp"
 
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/exception_frames.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cstring>
+#include <limits>
+#include <map>
 #include <mutex>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 namespace logic_compat::runtime
@@ -22,8 +29,30 @@ using Entry = int (*)(int, char**, const char**, const char**);
 using Initializer = void (*)(int, const char* const*, const char**, const char**,
                              const ProgramVars*);
 
+class ExportScope;
 std::mutex export_scope_mutex;
-const macho::BoundGraph* active_graph = nullptr;
+ExportScope* active_scope = nullptr;
+u64 export_epoch = 0;
+// Keep small sentinels and Darwin's negative magic handles out of the token range.
+// Tokens are never dereferenced or reissued, even after a close or relaunch.
+uptr last_handle_token = 0xffff;
+
+struct DlError
+{
+    u64 epoch;
+    bool pending;
+    std::array<char, 256> message;
+};
+thread_local DlError dl_error{};
+
+void* dl_failure(std::string_view message) noexcept
+{
+    const auto size = message.copy(dl_error.message.data(), dl_error.message.size() - 1);
+    dl_error.message[size] = '\0';
+    dl_error.epoch = export_epoch;
+    dl_error.pending = true;
+    return nullptr;
+}
 
 class AutoreleasePool
 {
@@ -34,10 +63,23 @@ class AutoreleasePool
 
     ~AutoreleasePool()
     {
-        objc::darwin::pool_pop(token_);
+        exit_handlers_.stop_worker_admission();
+        for (;;)
+        {
+            exit_handlers_.drain_before_pool_pop();
+            objc::darwin::pool_pop(token_);
+            if (exit_handlers_.close_if_idle())
+            {
+                return;
+            }
+            // A guest -dealloc registered another handler. Its autoreleases need a pool too.
+            token_ = objc::darwin::pool_push();
+        }
     }
 
   private:
+    GuestThreadKeys thread_keys_;
+    GuestExitScope exit_handlers_;
     void* token_ = objc::darwin::pool_push();
 };
 
@@ -45,11 +87,32 @@ class ExportScope
 {
   public:
     explicit ExportScope(const macho::BoundGraph& bound)
+        : graph(bound), handles_(bound.graph().images.size())
     {
-        const std::scoped_lock lock(export_scope_mutex);
-        if (!active_graph)
+        const auto& images = graph.graph().images;
+        for (usize i = 0; i < images.size(); ++i)
         {
-            active_graph = &bound;
+            add_identity(images[i].path.native(), i);
+            for (const auto& dylib : graph.inspections()[i].dynamic_libraries)
+            {
+                if (dylib.kind == "id")
+                {
+                    add_identity(dylib.path, i);
+                }
+            }
+            for (const auto& edge : images[i].dependencies)
+            {
+                if (edge.image_index)
+                {
+                    add_identity(edge.load_path, *edge.image_index);
+                }
+            }
+        }
+        const std::scoped_lock lock(export_scope_mutex);
+        if (!active_scope)
+        {
+            ++export_epoch;
+            active_scope = this;
             active_ = true;
         }
     }
@@ -59,7 +122,8 @@ class ExportScope
         if (active_)
         {
             const std::scoped_lock lock(export_scope_mutex);
-            active_graph = nullptr;
+            active_scope = nullptr;
+            ++export_epoch;
         }
     }
 
@@ -71,7 +135,82 @@ class ExportScope
         return active_;
     }
 
+    void* open(std::string_view path) noexcept
+    {
+        const auto found = identities_.find(path);
+        if (found == identities_.end())
+        {
+            if (!path.starts_with('/') && !path.starts_with("@loader_path/") &&
+                !path.starts_with("@executable_path/") && !path.starts_with("@rpath/"))
+            {
+                return dl_failure(
+                    "dlopen path search is unsupported: expected an exact loaded image identity");
+            }
+            return dl_failure("image not already loaded");
+        }
+        if (!found->second)
+        {
+            return dl_failure("ambiguous loaded image identity");
+        }
+        auto& handle = handles_[*found->second];
+        if (!handle.token)
+        {
+            if (last_handle_token == static_cast<uptr>(std::numeric_limits<iptr>::max()))
+            {
+                return dl_failure("dlopen handle tokens exhausted");
+            }
+            handle.token = reinterpret_cast<void*>(++last_handle_token);
+        }
+        if (handle.references == std::numeric_limits<usize>::max())
+        {
+            return dl_failure("dlopen reference count exhausted");
+        }
+        ++handle.references;
+        return handle.token;
+    }
+
+    auto image_for(void* token) const noexcept -> std::optional<usize>
+    {
+        if (token)
+        {
+            const auto found = std::ranges::find(handles_, token, &Handle::token);
+            if (found != handles_.end())
+            {
+                return static_cast<usize>(found - handles_.begin());
+            }
+        }
+        return std::nullopt;
+    }
+
+    void release(usize index) noexcept
+    {
+        auto& handle = handles_[index];
+        if (--handle.references == 0)
+        {
+            handle.token = nullptr;
+        }
+    }
+
+    const macho::BoundGraph& graph;
+
   private:
+    void add_identity(std::string_view name, usize index)
+    {
+        const auto [it, inserted] = identities_.try_emplace(name, index);
+        if (!inserted && it->second != index)
+        {
+            it->second.reset();
+        }
+    }
+
+    struct Handle
+    {
+        void* token = nullptr;
+        usize references = 0;
+    };
+    // Keys borrow the immutable bound graph. A disputed spelling has no target.
+    std::map<std::string_view, std::optional<usize>> identities_;
+    std::vector<Handle> handles_;
     bool active_ = false;
 };
 
@@ -98,38 +237,105 @@ void append_dependencies_first(const macho::DependencyGraph& graph, std::size_t 
 
 } // namespace
 
+void* guest_dlopen(const char* path, int mode) noexcept
+{
+    constexpr int darwin_rtld_lazy = 0x01;
+    constexpr int darwin_rtld_noload = 0x10;
+    const std::scoped_lock lock(export_scope_mutex);
+    dl_error.pending = false;
+    if (mode != darwin_rtld_noload && mode != (darwin_rtld_noload | darwin_rtld_lazy))
+    {
+        return dl_failure("unsupported dlopen mode: expected RTLD_NOLOAD with optional RTLD_LAZY");
+    }
+    if (!path)
+    {
+        return dl_failure("dlopen with a null path is unsupported");
+    }
+    constexpr usize path_capacity = 4096;
+    const auto length = ::strnlen(path, path_capacity);
+    if (length == 0 || length == path_capacity)
+    {
+        return dl_failure("empty or oversized dlopen path");
+    }
+    if (!active_scope)
+    {
+        return dl_failure("no active guest launch");
+    }
+    return active_scope->open({path, length});
+}
+
+int guest_dlclose(void* handle) noexcept
+{
+    const std::scoped_lock lock(export_scope_mutex);
+    dl_error.pending = false;
+    if (active_scope)
+    {
+        if (const auto index = active_scope->image_for(handle))
+        {
+            active_scope->release(*index);
+            return 0;
+        }
+    }
+    dl_failure("invalid handle passed to dlclose()");
+    return -1;
+}
+
+char* guest_dlerror() noexcept
+{
+    const std::scoped_lock lock(export_scope_mutex);
+    if (dl_error.pending && dl_error.epoch == export_epoch)
+    {
+        dl_error.pending = false;
+        return dl_error.message.data();
+    }
+    return nullptr;
+}
+
 void* guest_dlsym(void* handle, const char* symbol) noexcept
 {
     constexpr iptr darwin_rtld_default = -2;
-    if (reinterpret_cast<iptr>(handle) != darwin_rtld_default || !symbol)
+    const std::scoped_lock lock(export_scope_mutex);
+    dl_error.pending = false;
+    if (!active_scope)
     {
-        return nullptr;
+        return dl_failure("no active guest launch");
     }
     std::array<char, 4096> macho_name;
-    const auto length = ::strnlen(symbol, macho_name.size());
+    const auto length = symbol ? ::strnlen(symbol, macho_name.size()) : 0;
     if (length == 0 || length == macho_name.size())
     {
-        return nullptr;
+        return dl_failure("empty or oversized dlsym symbol name");
     }
     macho_name[0] = '_';
     std::memcpy(macho_name.data() + 1, symbol, length);
+    const std::string_view name(macho_name.data(), length + 1);
+    std::optional<usize> index;
+    if (reinterpret_cast<iptr>(handle) != darwin_rtld_default)
+    {
+        if (reinterpret_cast<iptr>(handle) <= 0)
+        {
+            return dl_failure("unsupported dlsym search handle");
+        }
+        index = active_scope->image_for(handle);
+        if (!index)
+        {
+            return dl_failure("invalid handle passed to dlsym()");
+        }
+    }
     try
     {
-        const std::scoped_lock lock(export_scope_mutex);
-        if (active_graph)
+        const auto& graph = active_scope->graph;
+        const auto address = index ? graph.find_export(*index, name) : graph.find_export(name);
+        if (!address)
         {
-            const auto address = active_graph->find_export({macho_name.data(), length + 1});
-            if (address && *address != 0)
-            {
-                return reinterpret_cast<void*>(*address);
-            }
+            return dl_failure(address.error().message);
         }
+        return *address ? reinterpret_cast<void*>(*address) : dl_failure("symbol not found");
     }
     catch (...)
     {
-        // Lookup failures cannot unwind through a guest caller.
+        return dl_failure("guest export lookup failed");
     }
-    return nullptr;
 }
 
 auto run_main(const macho::BoundGraph& bound, int argc, char** argv)

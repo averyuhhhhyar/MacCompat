@@ -12,9 +12,10 @@ here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
-printf '%s  %s\n' "$digest" "$archive" | sha256sum -c -
+cp -- "$archive" "$work/source.tar.gz"
+printf '%s  %s\n' "$digest" "$work/source.tar.gz" | sha256sum -c -
 mkdir "$work/src" "$work/stubs"
-tar -xzf "$archive" --strip-components=3 -C "$work/src" "tests-examples-$revision/gui/Calculator"
+tar -xzf "$work/source.tar.gz" --strip-components=3 -C "$work/src" "tests-examples-$revision/gui/Calculator"
 "$build/bin/objc-fixture-test" --stubs "$work/stubs"
 for unit in main CalcBrain CalcFace; do
     "${CLANG:-clang-21}" -target x86_64-apple-macos13 -O2 -I"$here/include" \

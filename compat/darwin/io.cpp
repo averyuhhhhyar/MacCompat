@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/darwin/io.hpp>
 
+#include "io_internal.hpp"
 #include "statfs_internal.hpp"
 
 #include <array>
@@ -22,10 +23,10 @@ namespace
 
 constinit thread_local i32 darwin_errno = 0;
 constexpr i32 darwin_eperm = 1;
-constexpr i32 darwin_eio = 5;
-constexpr i32 darwin_ebadf = 9;
+using logic_compat::darwin::darwin_ebadf;
+using logic_compat::darwin::darwin_einval;
+using logic_compat::darwin::darwin_eio;
 constexpr i32 darwin_efault = 14;
-constexpr i32 darwin_einval = 22;
 constexpr i32 darwin_erange = 34;
 constexpr i32 darwin_enametoolong = 63;
 constexpr i32 darwin_enoattr = 93;
@@ -122,15 +123,6 @@ constexpr auto translate_io_error(i32 host_error) noexcept -> i32
     }
 }
 
-void finish_io_call(i32 saved_errno, bool failed) noexcept
-{
-    if (failed)
-    {
-        darwin_errno = translate_io_error(errno);
-    }
-    errno = saved_errno;
-}
-
 auto valid_stream_transfer(const void* buffer, usize size, usize count, void* stream) noexcept
     -> bool
 {
@@ -158,7 +150,7 @@ template <typename... Arguments> auto io_syscall(i64 number, Arguments... argume
     const i32 saved_errno = errno;
     // Guest pthread cancellation is not implemented.
     const auto result = ::syscall(number, arguments...);
-    finish_io_call(saved_errno, result == -1);
+    logic_compat::darwin::finish_io_call(saved_errno, result == -1);
     return result;
 }
 
@@ -190,6 +182,15 @@ auto map_xattr_name(const char* name, HostXattrName& mapped) noexcept -> bool
 
 } // namespace
 
+void logic_compat::darwin::finish_io_call(i32 saved_errno, bool failed) noexcept
+{
+    if (failed)
+    {
+        darwin_errno = translate_io_error(errno);
+    }
+    errno = saved_errno;
+}
+
 auto logic_compat_darwin_error() noexcept -> i32*
 {
     return &darwin_errno;
@@ -198,6 +199,12 @@ auto logic_compat_darwin_error() noexcept -> i32*
 auto logic_compat_darwin_write(i32 descriptor, const void* buffer, usize length) noexcept -> i64
 {
     return io_syscall(SYS_write, descriptor, buffer, length);
+}
+
+auto logic_compat::darwin::read_descriptor(i32 descriptor, void* buffer, usize length) noexcept
+    -> i64
+{
+    return io_syscall(SYS_read, descriptor, buffer, length);
 }
 
 auto logic_compat::darwin::close_descriptor(i32 descriptor) noexcept -> i32
@@ -380,6 +387,10 @@ auto logic_compat::darwin::open_stream(const char* path, const char* mode) noexc
 auto logic_compat::darwin::close_stream(void* stream) noexcept -> i32
 {
     static_assert(EOF == -1);
+    if (standard_error::owns(stream))
+    {
+        return standard_error::close();
+    }
     if (!stream)
     {
         darwin_errno = darwin_efault;
@@ -393,6 +404,10 @@ auto logic_compat::darwin::close_stream(void* stream) noexcept -> i32
 
 auto logic_compat::darwin::stream_descriptor(void* stream) noexcept -> i32
 {
+    if (standard_error::owns(stream))
+    {
+        return standard_error::descriptor();
+    }
     if (!stream)
     {
         darwin_errno = darwin_efault;
@@ -409,6 +424,11 @@ auto logic_compat::darwin::read_stream(void* buffer, usize size, usize count, vo
 {
     if (!valid_stream_transfer(buffer, size, count, stream))
     {
+        return 0;
+    }
+    if (standard_error::owns(stream))
+    {
+        standard_error::reject_read();
         return 0;
     }
     auto* const file = static_cast<std::FILE*>(stream);
@@ -430,11 +450,62 @@ auto logic_compat::darwin::write_stream(const void* data, usize size, usize coun
     {
         return 0;
     }
+    if (standard_error::owns(stream))
+    {
+        return standard_error::write(data, size * count) / size;
+    }
     const i32 saved_errno = errno;
     errno = 0;
     const auto written = std::fwrite(data, size, count, static_cast<std::FILE*>(stream));
     finish_io_call(saved_errno, written != count);
     return written;
+}
+
+auto logic_compat::darwin::put_character(i32 character, void* stream) noexcept -> i32
+{
+    if (standard_error::owns(stream))
+    {
+        const auto byte = static_cast<u8>(character);
+        return standard_error::write(&byte, 1) == 1 ? byte : EOF;
+    }
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return EOF;
+    }
+    const auto saved_errno = errno;
+    const auto result = std::fputc(character, static_cast<std::FILE*>(stream));
+    finish_io_call(saved_errno, result == EOF);
+    return result;
+}
+
+auto logic_compat::darwin::stream_error(void* stream) noexcept -> i32
+{
+    if (standard_error::owns(stream))
+    {
+        return standard_error::error_indicator();
+    }
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return 0;
+    }
+    return std::ferror(static_cast<std::FILE*>(stream)) != 0;
+}
+
+void logic_compat::darwin::clear_stream_error(void* stream) noexcept
+{
+    if (standard_error::owns(stream))
+    {
+        standard_error::clear_indicators();
+        return;
+    }
+    if (!stream)
+    {
+        darwin_errno = darwin_efault;
+        return;
+    }
+    std::clearerr(static_cast<std::FILE*>(stream));
 }
 
 auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noexcept -> i32
@@ -450,6 +521,10 @@ auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noe
         darwin_errno = darwin_einval;
         return -1;
     }
+    if (standard_error::owns(stream))
+    {
+        return standard_error::seek(offset, origin);
+    }
     const i32 saved_errno = errno;
     const auto status = std::fseek(static_cast<std::FILE*>(stream), offset, origin);
     finish_io_call(saved_errno, status != 0);
@@ -458,6 +533,10 @@ auto logic_compat::darwin::seek_stream(void* stream, i64 offset, i32 origin) noe
 
 auto logic_compat::darwin::tell_stream(void* stream) noexcept -> i64
 {
+    if (standard_error::owns(stream))
+    {
+        return standard_error::tell();
+    }
     if (!stream)
     {
         darwin_errno = darwin_efault;
@@ -472,6 +551,11 @@ auto logic_compat::darwin::tell_stream(void* stream) noexcept -> i64
 
 void logic_compat::darwin::rewind_stream(void* stream) noexcept
 {
+    if (standard_error::owns(stream))
+    {
+        standard_error::rewind();
+        return;
+    }
     if (!stream)
     {
         darwin_errno = darwin_efault;

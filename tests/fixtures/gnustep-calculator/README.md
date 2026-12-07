@@ -25,7 +25,8 @@ LOGIC_COMPAT_HOME="$PWD/$out/home" "$BUILD/bin/macho-run" "$out/Calculator-fixup
 ```
 
 Click **2**, **+**, **3**, **=**. Verify that the display changes from **0**
-to **5**. Open the application menu and select **Quit**; the launcher should
-exit with status 0. Repeat with `Calculator-no_fixup_chains`. This exercises
+to **5** and that both digits appear at the right edge of the display. Open
+the application menu and select **Quit**; the launcher should exit with
+status 0. Repeat with `Calculator-no_fixup_chains`. This exercises
 guest code, AppKit drawing, input and normal termination. It is independent
 of the SwiftUI Hello App and of Logic Pro validation.

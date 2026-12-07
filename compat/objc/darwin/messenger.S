@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Darwin x86_64 Objective-C messengers on libobjc2. Plain sends go to the
+// Darwin x86_64 Objective-C messengers on libobjc2. Ordinary sends use the
 // runtime's own messengers, which share the calling convention but zero fewer
 // return registers for a nil receiver than Darwin promises, so nil is answered
 // here. Super sends call the C++ lookup, then tail-call the implementation
@@ -76,12 +76,26 @@
 Entry logic_compat_objc_msgSend
     testq %rdi, %rdi
     jz 1f
+#ifdef LOGIC_GNUSTEP_GUI
+    cmpq logic_compat_text_field_get_alignment(%rip), %rsi
+    je 2f
+    cmpq logic_compat_text_field_set_alignment(%rip), %rsi
+    je 2f
+#endif
     jmp *objc_msgSend@GOTPCREL(%rip)
 1:  xorl %eax, %eax
     xorl %edx, %edx
     xorps %xmm0, %xmm0
     xorps %xmm1, %xmm1
     ret
+#ifdef LOGIC_GNUSTEP_GUI
+2:  SaveArguments
+    // The runtime may forward to a different receiver during lookup.
+    leaq -0x10(%rbp), %rdi
+    call logic_compat_objc_lookup_alignment
+    RestoreArguments
+    jmp *%r11
+#endif
 End logic_compat_objc_msgSend
 
 // long double objc_msgSend_fpret(id self, SEL _cmd, ...)

@@ -45,13 +45,60 @@ function(add_runtime_fixture name script)
         ENVIRONMENT "${gnustep_test_environment}")
 endfunction()
 
+add_executable(intel-tlv-fixture-test fixtures/intel-tlv/fixture_test.cpp)
+find_package(Threads REQUIRED)
+target_link_libraries(intel-tlv-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main Threads::Threads)
+add_test(NAME launch.intel-tlv
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/intel-tlv/run.sh"
+        "$<TARGET_FILE:macho-run>" "$<TARGET_FILE:intel-tlv-fixture-test>"
+        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+set_tests_properties(launch.intel-tlv PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
+add_executable(pthread-cond-fixture-test fixtures/pthread-cond/fixture_test.cpp)
+target_link_libraries(pthread-cond-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main Threads::Threads)
+add_test(NAME libsystem.pthread-cond
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pthread-cond/run.sh"
+        "$<TARGET_FILE:pthread-cond-fixture-test>" "$<TARGET_FILE:objc-fixture-test>"
+        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+set_tests_properties(libsystem.pthread-cond PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
+add_executable(pthread-key-fixture-test fixtures/pthread-key/fixture_test.cpp)
+target_link_libraries(pthread-key-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime GTest::gtest_main Threads::Threads)
+add_test(NAME libsystem.pthread-key
+    COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/pthread-key/run.sh"
+        "$<TARGET_FILE:pthread-key-fixture-test>" "$<TARGET_FILE:objc-fixture-test>"
+        "${LOGIC_FIXTURE_CLANG}" "${LOGIC_FIXTURE_LD64}")
+set_tests_properties(libsystem.pthread-key PROPERTIES LABELS "integration" TIMEOUT 60
+    ENVIRONMENT "${gnustep_test_environment}")
+
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(apple-archive.file-stream apple-archive/run.sh)
+add_runtime_fixture(gameplaykit.rtree gameplaykit/run.sh)
+add_runtime_fixture(foundation.item-provider-data item-provider/run.sh)
+add_runtime_fixture(itunes-library.music-folder itunes-library/run.sh)
 add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(launch.reexport-cycle reexport-cycle/run.sh)
+add_runtime_fixture(launch.intel-tlv-layout intel-tlv-negative/test.sh "${LOGIC_FIXTURE_PYTHON}")
 if(LOGIC_FIXTURE_OBJDUMP)
     add_runtime_fixture(launch.weak-definition run_weak_definition_fixture.sh "${LOGIC_FIXTURE_OBJDUMP}")
 endif()
-add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh)
+add_executable(unwind-context-fixture-test integration/macho_unwind_context_fixture.cpp)
+target_link_libraries(unwind-context-fixture-test PRIVATE logic_warnings logic_options MacCompat::runtime)
+add_executable(unwind-install-fixture-test integration/macho_unwind_install_fixture.cpp)
+target_link_libraries(unwind-install-fixture-test PRIVATE logic_warnings logic_options
+    MacCompat::runtime MacCompat::elf)
+add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
+    "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
+add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
+add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)
+add_runtime_fixture(libsystem.cxa-atexit cxa-atexit/run.sh)
+add_runtime_fixture(libsystem.dlopen-noload dlopen-noload/run.sh)
 add_runtime_fixture(libsystem.rune-locale run_rune_locale_fixture.sh)
 add_runtime_fixture(security.fixture run_security_fixture.sh)
 add_runtime_fixture(service-management.fixture run_service_management_fixture.sh)

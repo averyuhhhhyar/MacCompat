@@ -3,9 +3,9 @@
 
 #include <cstdlib>
 #include <fstream>
-#include <initializer_list>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -17,6 +17,7 @@ using logic_compat::macho::discover_dependencies;
 using logic_compat::macho::ErrorCode;
 
 constexpr std::uint32_t load = 0x0c;
+constexpr std::uint32_t install_id = 0x0d;
 constexpr std::uint32_t weak_load = 0x80000018;
 constexpr std::uint32_t run_path = 0x8000001c;
 constexpr std::uint32_t reexport = 0x8000001f;
@@ -36,7 +37,7 @@ void put_u32(std::vector<std::byte>& bytes, std::size_t offset, std::uint32_t va
     }
 }
 
-void write_image(const fs::path& path, std::initializer_list<PathCommand> commands,
+void write_image(const fs::path& path, const std::vector<PathCommand>& commands,
                  bool executable = false)
 {
     constexpr std::size_t header_size = 32;
@@ -215,6 +216,15 @@ TEST_F(MachODependencies, DiagnosesMissingTransitiveDependencyAndCycle)
     EXPECT_EQ(cycle.error().code, ErrorCode::dependency_cycle);
 }
 
+TEST_F(MachODependencies, RejectsAnExecutableUsedAsTheUmbrellaInALoadCycle)
+{
+    write_image(root_ / "entry", {{reexport, "@loader_path/overlay"}}, true);
+    write_image(root_ / "overlay", {{load, "@loader_path/entry"}});
+    const auto graph = discover_dependencies(root_ / "entry", root_);
+    ASSERT_FALSE(graph);
+    EXPECT_EQ(graph.error().code, ErrorCode::dependency_cycle);
+}
+
 TEST_F(MachODependencies, MissingWeakProviderKeepsItsOrdinalWithoutAddingAnImage)
 {
     const auto entry = root_ / "entry";
@@ -293,6 +303,54 @@ TEST_F(MachODependencies, BoundsDepthAndFileReads)
     ASSERT_FALSE(file);
     EXPECT_EQ(file.error().code, ErrorCode::io);
     EXPECT_NE(file.error().message.find("size limit"), std::string::npos);
+}
+
+TEST_F(MachODependencies, BoundsGraphEdgesAcrossImagesAt2048)
+{
+    const auto entry = root_ / "entry";
+    const auto right = root_ / "right";
+    write_image(entry, {{load, "@loader_path/left"}, {load, "@loader_path/right"}}, true);
+    write_image(root_ / "leaf", {});
+
+    std::vector<PathCommand> left_commands(1024, {load, "@loader_path/leaf"});
+    left_commands.push_back({install_id, "/left"});
+    write_image(root_ / "left", left_commands);
+    std::vector<PathCommand> right_commands(1022, {weak_load, "@loader_path/absent"});
+    write_image(right, right_commands);
+
+    const auto graph = discover_dependencies(entry, root_);
+    ASSERT_TRUE(graph) << graph.error().message;
+    ASSERT_EQ(graph->images.size(), 4U);
+    EXPECT_EQ(graph->images[0].dependencies.size(), 2U);
+    EXPECT_EQ(graph->images[1].dependencies.size(), 1024U);
+    EXPECT_TRUE(graph->images[2].dependencies.empty());
+    ASSERT_EQ(graph->images[3].dependencies.size(), 1022U);
+    EXPECT_FALSE(graph->images[3].dependencies.back().image_index);
+
+    right_commands.push_back({load, "@loader_path/leaf"});
+    write_image(right, right_commands);
+    const auto overflow = discover_dependencies(entry, root_);
+    ASSERT_FALSE(overflow);
+    EXPECT_EQ(overflow.error().code, ErrorCode::dependency_limit);
+    EXPECT_EQ(overflow.error().message, right.string() + ": too many dependency edges");
+}
+
+TEST_F(MachODependencies, KeepsDependencyLimitPerImageAt1024)
+{
+    const auto entry = root_ / "entry";
+    write_image(root_ / "leaf", {});
+    std::vector<PathCommand> commands(1025, {load, "@loader_path/leaf"});
+    for (const bool include_id : {false, true})
+    {
+        if (include_id)
+        {
+            commands.push_back({install_id, "/entry"});
+        }
+        write_image(entry, commands);
+        const auto overflow = discover_dependencies(entry, root_);
+        ASSERT_FALSE(overflow) << include_id;
+        EXPECT_EQ(overflow.error().code, ErrorCode::dependency_limit);
+    }
 }
 
 } // namespace

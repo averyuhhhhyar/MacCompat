@@ -1281,6 +1281,41 @@ TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
     check(entry.size(), 'X', ErrorCode::io, 0, "changed since dependency discovery", true);
 }
 
+TEST_F(MachOGraph, RevalidatesReservedUmbrellaBeforePopulatingIt)
+{
+    using namespace logic_compat::macho;
+    auto umbrella = binding_provider(true);
+    graph_dependency_commands(umbrella, {"@loader_path/overlay"}, true, lc_reexport_dylib);
+    write("umbrella", umbrella);
+    auto overlay = host_consumer();
+    graph_dependency_commands(overlay, {"@loader_path/host", "@loader_path/umbrella"}, false);
+    write("overlay", overlay);
+
+    struct Mutation
+    {
+        std::filesystem::path path;
+        bool written = false;
+    } mutation{root_ / "umbrella"};
+    const auto change_umbrella = [](std::string_view, void* context) -> uptr
+    {
+        auto& state = *static_cast<Mutation*>(context);
+        std::fstream file(state.path, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(data_file_offset);
+        file.put('X');
+        file.close();
+        state.written = static_cast<bool>(file);
+        return reinterpret_cast<uptr>(context);
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, change_umbrella, &mutation}};
+    const auto bound = bind_graph(mutation.path, root_, AbsoluteInstallNames::host_paths, hosts);
+    ASSERT_TRUE(mutation.written);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::io);
+    EXPECT_NE(
+        bound.error().message.find("umbrella: Mach-O source changed since dependency discovery"),
+        std::string::npos);
+}
+
 TEST_F(MachOGraph, ConfinesStagingToTheValidatedProviderRoot)
 {
     using namespace logic_compat::macho;
@@ -1549,6 +1584,187 @@ TEST_F(MachOGraph, ResolvesMappedExportsAndRejectsMalformedTrie)
     const auto malformed = bind_graph(root_ / "malformed", root_);
     ASSERT_TRUE(malformed) << malformed.error().message;
     EXPECT_FALSE(malformed->find_export(name));
+    EXPECT_FALSE(malformed->find_export(0, name));
+}
+
+TEST_F(MachOGraph, ContinuesPastAnEmptyMappedExportTrieButRejectsNonemptyDataAtOffsetZero)
+{
+    auto intermediate = binding_provider(false);
+    graph_dependency_commands(intermediate, {"@loader_path/leaf"}, true);
+    constexpr auto export_command = first_library + 48; // follows one dependency command
+    put_le(intermediate, export_command + 8, 0, 8);     // dataoff = datasize = 0
+    write("middle", intermediate);
+    write("leaf", symbol_provider("_leaf_bias"));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "middle", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto leaf = bound->graph().images[0].dependencies.at(0).image_index.value();
+    const auto address =
+        reinterpret_cast<uptr>(bound->mappings()[leaf].host_base() + 3 * page + 32);
+    EXPECT_EQ(bound->find_export(0, "_leaf_bias"), address);
+    EXPECT_EQ(bound->find_export("_leaf_bias"), address);
+
+    put_le(intermediate, export_command + 12, 1);
+    write("invalid", intermediate);
+    const auto invalid = logic_compat::macho::bind_graph(root_ / "invalid", root_);
+    ASSERT_TRUE(invalid) << invalid.error().message;
+    const auto result = invalid->find_export(0, "_leaf_bias");
+    ASSERT_FALSE(result);
+    EXPECT_EQ(result.error().code, ErrorCode::unsupported_binding);
+}
+
+TEST_F(MachOGraph, SearchesOnlyTheHandleAndItsDependencies)
+{
+    using namespace logic_compat::macho;
+    auto entry = symbol_provider("_entry");
+    graph_dependency_commands(entry, {"@loader_path/branch", "/host", "@loader_path/peer"}, true);
+    write("entry", entry);
+    auto branch = binding_provider(false);
+    constexpr u32 weak_load = 0x80000018;
+    graph_dependency_commands(branch, {"@loader_path/missing", "@loader_path/leaf"}, false,
+                              weak_load);
+    write("branch", branch);
+    write("leaf", binding_provider(true));
+    write("peer", binding_provider(true));
+
+    u64 host_data = 0;
+    const auto host_address = reinterpret_cast<uptr>(&host_data);
+    const std::array symbols{HostSymbol{"_first", host_address},
+                             HostSymbol{"_entry", host_address}};
+    const std::array hosts{HostImage{"/host", symbols}};
+    const auto bound =
+        bind_graph(root_ / "entry", root_, AbsoluteInstallNames::under_provider_root, hosts);
+    ASSERT_TRUE(bound) << bound.error().message;
+    ASSERT_EQ(bound->graph().images.size(), 5U);
+    const auto& edges = bound->graph().images.front().dependencies;
+    const auto branch_index = edges.at(0).image_index.value();
+    const auto host_index = edges.at(1).image_index.value();
+    const auto peer_index = edges.at(2).image_index.value();
+    const auto leaf_index =
+        bound->graph().images[branch_index].dependencies.at(1).image_index.value();
+    const auto leaf_first =
+        reinterpret_cast<uptr>(bound->mappings()[leaf_index].host_base() + 3 * page + 32);
+    const auto peer_second =
+        reinterpret_cast<uptr>(bound->mappings()[peer_index].host_base() + 3 * page + 64);
+
+    EXPECT_EQ(bound->find_export(0, "_entry"),
+              reinterpret_cast<uptr>(bound->mappings()[0].host_base() + 3 * page + 32));
+    EXPECT_EQ(bound->find_export(0, "_first"), host_address);
+    EXPECT_EQ(bound->find_export(0, "_second"), peer_second);
+    EXPECT_EQ(bound->find_export("_first"), leaf_first); // Global discovery order is unchanged.
+    EXPECT_EQ(bound->find_export(branch_index, "_first"), leaf_first);
+    EXPECT_EQ(bound->find_export(branch_index, "_entry"), 0U);
+    EXPECT_EQ(bound->find_export(host_index, "_entry"), host_address);
+    EXPECT_EQ(bound->find_export(host_index, "_second"), 0U);
+    EXPECT_EQ(bound->find_export(0, "_absent"), 0U);
+    const auto invalid = bound->find_export(bound->graph().images.size(), "_first");
+    ASSERT_FALSE(invalid);
+    EXPECT_EQ(invalid.error().code, ErrorCode::unsupported_binding);
+}
+
+TEST_F(MachOGraph, HandleSearchChecksDirectChildrenThenDescendsByBranch)
+{
+    auto image = binding_provider(false);
+    graph_dependency_commands(image, {"@loader_path/left", "@loader_path/right"}, false);
+    write("entry", image);
+    graph_dependency_commands(image, {"@loader_path/middle"}, false);
+    write("left", image);
+    graph_dependency_commands(image, {"@loader_path/deep"}, false);
+    write("middle", image);
+    write("deep", binding_provider(true));
+    auto right = symbol_provider("_second");
+    graph_dependency_commands(right, {"@loader_path/shallow"}, true);
+    write("right", right);
+    write("shallow", binding_provider(true));
+
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto& images = bound->graph().images;
+    const auto left_index = images[0].dependencies.at(0).image_index.value();
+    const auto right_index = images[0].dependencies.at(1).image_index.value();
+    const auto middle = images[left_index].dependencies.at(0).image_index.value();
+    const auto deep = images[middle].dependencies.at(0).image_index.value();
+    // Strict breadth-first would find _first at shallow; depth-first would find _second at deep.
+    EXPECT_EQ(bound->find_export(0, "_first"),
+              reinterpret_cast<uptr>(bound->mappings()[deep].host_base() + 3 * page + 32));
+    EXPECT_EQ(bound->find_export(0, "_second"),
+              reinterpret_cast<uptr>(bound->mappings()[right_index].host_base() + 3 * page + 32));
+}
+
+TEST_F(MachOGraph, HandleSearchVisitsAWholeLibraryReexportAsADependency)
+{
+    auto image = binding_provider(false);
+    graph_dependency_commands(image, {"@loader_path/umbrella", "@loader_path/direct"}, false);
+    write("entry", image);
+    graph_dependency_commands(image, {"@loader_path/leaf"}, true, lc_reexport_dylib);
+    write("umbrella", image);
+    write("leaf", binding_provider(true));
+    write("direct", binding_provider(true));
+    const auto bound = logic_compat::macho::bind_graph(root_ / "entry", root_);
+    ASSERT_TRUE(bound) << bound.error().message;
+    const auto umbrella = bound->graph().images[0].dependencies.at(0).image_index.value();
+    const auto direct = bound->graph().images[0].dependencies.at(1).image_index.value();
+    const auto leaf = bound->graph().images[umbrella].dependencies.at(0).image_index.value();
+    EXPECT_EQ(bound->find_export(0, "_first"),
+              reinterpret_cast<uptr>(bound->mappings()[umbrella].host_base() + 3 * page + 32));
+    EXPECT_EQ(bound->find_export(0, "_second"),
+              reinterpret_cast<uptr>(bound->mappings()[direct].host_base() + 3 * page + 64));
+    EXPECT_EQ(bound->find_export(umbrella, "_second"),
+              reinterpret_cast<uptr>(bound->mappings()[leaf].host_base() + 3 * page + 64));
+}
+
+TEST_F(MachOGraph, BoundsFileAndHostImagesTogetherAt256)
+{
+    using namespace logic_compat::macho;
+    constexpr auto policy = AbsoluteInstallNames::under_provider_root;
+    const std::array hosts{HostImage{"/host", {}}, HostImage{"/extra-host", {}}};
+
+    constexpr unsigned image_limit = 256;
+    constexpr unsigned tree_nodes = image_limit - 1;
+    const auto last_name = std::to_string(tree_nodes);
+
+    // A shallow binary tree fits the fixture's small Mach-O headers without hitting the depth cap.
+    auto leaf = binding_provider(false);
+    graph_dependency_commands(leaf, {}, false);
+    for (unsigned i = 1; i <= tree_nodes; ++i)
+    {
+        auto node = leaf;
+        if (i <= tree_nodes / 2)
+        {
+            const auto left = "/" + std::to_string(2 * i);
+            const auto right = "/" + std::to_string(2 * i + 1);
+            graph_dependency_commands(node, {left, right}, false);
+        }
+        write(std::to_string(i).c_str(), node);
+    }
+
+    auto last = leaf;
+    write("extra-file", leaf);
+    for (const std::string_view target : {"/extra-file", "/host"})
+    {
+        graph_dependency_commands(last, {target, target}, false);
+        write(last_name.c_str(), last);
+        const auto bound = bind_graph(root_ / "1", root_, policy, hosts);
+        ASSERT_TRUE(bound) << bound.error().message;
+        const auto& images = bound->graph().images;
+        ASSERT_EQ(images.size(), image_limit);
+        EXPECT_EQ(images.back().host_provided, target == "/host");
+        const auto& last_node = images[tree_nodes - 1];
+        ASSERT_EQ(last_node.path, root_ / last_name);
+        ASSERT_EQ(last_node.dependencies.size(), 2U);
+        EXPECT_EQ(last_node.dependencies[0].image_index, tree_nodes);
+        EXPECT_EQ(last_node.dependencies[1].image_index, tree_nodes);
+    }
+
+    for (const std::string_view extra : {"/extra-file", "/extra-host"})
+    {
+        graph_dependency_commands(last, {"/host", extra}, false);
+        write(last_name.c_str(), last);
+        const auto rejected = bind_graph(root_ / "1", root_, policy, hosts);
+        ASSERT_FALSE(rejected) << extra;
+        EXPECT_EQ(rejected.error().code, ErrorCode::dependency_limit);
+        EXPECT_NE(rejected.error().message.find(extra), std::string::npos);
+    }
 }
 
 TEST_F(MachOGraph, SnapshotsOnlyLoadedHostExports)

@@ -10,6 +10,10 @@ target_include_directories(logic_objc PUBLIC include)
 target_link_libraries(logic_objc
     PUBLIC MacCompat::macho
     PRIVATE MacCompat::objc_host logic_warnings logic_options)
+if(LOGIC_GNUSTEP_GUI)
+    target_compile_definitions(logic_objc PRIVATE LOGIC_GNUSTEP_GUI)
+    target_sources(logic_objc PRIVATE gnu/text_field_alignment.cpp)
+endif()
 
 if(BUILD_TESTING)
     add_executable(objc-exception-table-tests tests/exception_table_test.cpp darwin/exception_table.cpp)

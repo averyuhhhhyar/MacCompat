@@ -3,13 +3,17 @@
 
 #include <logic_compat/macho/inspector.hpp>
 
+#include <memory>
+
 namespace logic_compat::macho
 {
 
 namespace detail
 {
 class ImageStager;
-}
+class GraphBinder;
+class IntelTlvStorage;
+} // namespace detail
 
 enum class MappingMode
 {
@@ -43,12 +47,14 @@ class MappedImage
 
   private:
     friend class detail::ImageStager;
+    friend class detail::GraphBinder;
     MappedImage(std::byte* base, std::uint64_t guest_base, std::size_t size) noexcept;
     void unmap() noexcept;
 
     std::byte* base_;
     std::uint64_t guest_base_;
     std::size_t size_;
+    std::unique_ptr<detail::IntelTlvStorage> tlv_storage_;
 };
 
 // Copies the selected Intel image into an anonymous reservation. Does not bind,

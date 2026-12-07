@@ -29,7 +29,7 @@ enum
     NSTitledWindowMask = 1,
     NSMiniaturizableWindowMask = 4,
     NSBackingStoreBuffered = 2,
-    NSRightTextAlignment = 2,
+    NSRightTextAlignment = 1,
     NSToggleButton = 2
 };
 

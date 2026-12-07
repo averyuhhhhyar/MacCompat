@@ -13,6 +13,9 @@ template <typename Function> macho::HostSymbol function(std::string_view name, F
     return macho::host_function(name, target);
 }
 
+[[nodiscard]] void* guest_dlopen(const char* path, int mode) noexcept;
+[[nodiscard]] int guest_dlclose(void* handle) noexcept;
+[[nodiscard]] char* guest_dlerror() noexcept;
 [[nodiscard]] void* guest_dlsym(void* handle, const char* symbol) noexcept;
 
 // The canonical path NSApplicationMain uses to find the bundle.

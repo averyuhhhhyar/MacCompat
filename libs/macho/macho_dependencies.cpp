@@ -17,9 +17,10 @@ namespace
 
 namespace fs = std::filesystem;
 
-constexpr std::size_t max_images = 64;
+constexpr std::size_t max_images = 256;
 constexpr std::size_t max_depth = 32;
-constexpr std::size_t max_edges = 1024;
+constexpr std::size_t max_graph_edges = 2048;
+constexpr std::size_t max_image_dependencies = 1024;
 constexpr std::size_t max_run_paths = 64;
 constexpr std::size_t max_candidates = 8192;
 constexpr std::size_t max_path_bytes = 4095;
@@ -32,6 +33,8 @@ struct RunPathFrame
     const fs::path& image;
     const std::vector<std::string>& run_paths;
     const RunPathFrame* parent;
+    bool reexported;
+    bool dylib;
 };
 
 struct ImagePaths
@@ -39,6 +42,7 @@ struct ImagePaths
     std::vector<std::string> run_paths;
     std::vector<DynamicLibrary> libraries;
     bool executable;
+    bool dylib;
 };
 
 struct Candidate
@@ -107,7 +111,11 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
     {
         return error(ErrorCode::unsupported_dependency, path, "unexpected dependency image type");
     }
-    if (image.run_paths.size() > max_run_paths || image.dynamic_libraries.size() > max_edges + 1)
+    const bool has_install_id =
+        std::ranges::find(image.dynamic_libraries, "id", &DynamicLibrary::kind) !=
+        image.dynamic_libraries.end();
+    if (image.run_paths.size() > max_run_paths ||
+        image.dynamic_libraries.size() > max_image_dependencies + (has_install_id ? 1U : 0U))
     {
         return error(ErrorCode::dependency_limit, path, "too many run paths or dylib commands");
     }
@@ -125,7 +133,7 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
         }
     }
     return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
-                      image.file_type == "executable"};
+                      image.file_type == "executable", image.file_type == "dynamic library"};
 }
 
 class Discovery
@@ -293,7 +301,7 @@ class Discovery
     }
 
     std::expected<std::size_t, ParseError> visit(Candidate candidate, const RunPathFrame* parent,
-                                                 std::size_t depth)
+                                                 std::size_t depth, std::string_view kind = {})
     {
         const auto& path = candidate.path;
         auto file = authorities_.open(path, &candidate.file);
@@ -311,7 +319,10 @@ class Discovery
         if (existing != graph_.images.end())
         {
             const auto index = static_cast<std::size_t>(existing - graph_.images.begin());
-            if (active_[index])
+            const bool loads_own_umbrella = kind == "load" && parent && parent->reexported &&
+                                            parent->parent && parent->parent->dylib &&
+                                            parent->parent->image == path;
+            if (active_[index] && !loads_own_umbrella)
             {
                 return error(ErrorCode::dependency_cycle, path, "dependency cycle is unsupported");
             }
@@ -334,14 +345,14 @@ class Discovery
             executable_directory_ = path.parent_path();
         }
         active_[index] = true;
-        const RunPathFrame frame{path, image->run_paths, parent};
+        const RunPathFrame frame{path, image->run_paths, parent, kind == "re-export", image->dylib};
         for (const auto& library : image->libraries)
         {
             if (library.kind == "id")
             {
                 continue;
             }
-            if (++edges_ > max_edges)
+            if (++edges_ > max_graph_edges)
             {
                 return error(ErrorCode::dependency_limit, path, "too many dependency edges");
             }
@@ -366,8 +377,9 @@ class Discovery
                 graph_.images[index].dependencies.push_back({library.path, std::nullopt, weak});
                 continue;
             }
-            auto target = dependency ? visit(std::move(*dependency), &frame, depth + 1)
-                                     : visit_host(library.path);
+            auto target = dependency
+                              ? visit(std::move(*dependency), &frame, depth + 1, library.kind)
+                              : visit_host(library.path);
             if (!target)
             {
                 return std::unexpected(std::move(target.error()));

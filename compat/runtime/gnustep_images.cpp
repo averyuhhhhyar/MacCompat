@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Host images when Foundation is GNUstep base on the GNU runtime.
+#include "exit_handlers.hpp"
 #include "host_images_internal.hpp"
+#include "pthread_keys.hpp"
 
+#include <logic_compat/apple_archive/image.hpp>
 #include <logic_compat/application_services/image.hpp>
 #include <logic_compat/coredata/descriptors.h>
 #include <logic_compat/corefoundation/cf_bundle.h>
@@ -11,8 +14,12 @@
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
 #include <logic_compat/darwin/process.hpp>
+#include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
 #include <logic_compat/dispatch/dispatch_bridge.h>
+#include <logic_compat/gameplaykit/rtree.h>
+#include <logic_compat/item_provider/data.h>
+#include <logic_compat/itunes_library/library.h>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/gnu/runtime_api.hpp>
@@ -26,10 +33,13 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cerrno>
+#include <cstddef>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <optional>
 
 #include <sys/random.h>
@@ -51,6 +61,11 @@ namespace
 // Darwin's LP64 NSRect stores x, y, width, and height as consecutive doubles.
 constexpr std::array<f64, 4> ns_zero_rect{};
 static_assert(sizeof(ns_zero_rect) == 32 && alignof(decltype(ns_zero_rect)) == 8);
+
+// The Intel foreign-exception header and cleanup reason match the host unwinder.
+static_assert(sizeof(_Unwind_Exception) == 32 && alignof(_Unwind_Exception) == 16 &&
+              offsetof(_Unwind_Exception, exception_cleanup) == 8 &&
+              _URC_FOREIGN_EXCEPTION_CAUGHT == 1);
 
 using objc::gnu::implementation;
 using objc::gnu::message;
@@ -119,6 +134,30 @@ void* darwin_realloc(void* pointer, std::size_t size) noexcept
     return std::realloc(pointer, size != 0 ? size : 1);
 }
 
+void* darwin_aligned_alloc(std::size_t alignment, std::size_t size) noexcept
+{
+    constexpr int darwin_enomem = 12;
+    constexpr int darwin_einval = 22;
+    // Intel libmalloc reserves two 4 KiB pages before checking C11 alignment.
+    constexpr auto max_size = std::numeric_limits<std::size_t>::max() - 2 * 4096;
+    if (size > max_size)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+        return nullptr;
+    }
+    if (alignment < sizeof(void*) || !std::has_single_bit(alignment) || size % alignment != 0)
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return nullptr;
+    }
+    void* block = nullptr;
+    if (::posix_memalign(&block, alignment, size != 0 ? size : 1) != 0)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+    }
+    return block;
+}
+
 void* darwin_bzero(void* destination, std::size_t length) noexcept
 {
     // Intel Darwin leaves the destination in RAX despite the void declaration.
@@ -147,6 +186,7 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strcpy", static_cast<char* (*)(char*, const char*)>(&std::strcpy)),
          function("_strncpy", static_cast<char* (*)(char*, const char*, Size)>(&std::strncpy)),
          function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
+         function("_aligned_alloc", &darwin_aligned_alloc),
          function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),
          function("_realloc", &darwin_realloc),
          function("_free", static_cast<void (*)(void*)>(&std::free)),
@@ -235,6 +275,8 @@ using platform::NativeLibrary;
 constexpr std::string_view class_prefix = "_OBJC_CLASS_$_";
 constexpr std::string_view metaclass_prefix = "_OBJC_METACLASS_$_";
 constexpr std::string_view native_class_prefix = "._OBJC_CLASS_";
+// GNUstep's GSPrintf accepts a host FILE*. It is not a macOS framework export.
+constexpr std::string_view gnustep_printf = "GSPrintf";
 
 std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& library,
                                  bool require_class_export)
@@ -253,7 +295,12 @@ std::uintptr_t resolve_framework(std::string_view name, const NativeLibrary& lib
         return reinterpret_cast<std::uintptr_t>(
             cls && metaclass ? object_getClass(reinterpret_cast<::id>(cls)) : cls);
     }
-    return name.starts_with('_') ? library.own_export(std::string(name.substr(1)).c_str()) : 0;
+    if (!name.starts_with('_'))
+    {
+        return 0;
+    }
+    const auto native_name = name.substr(1);
+    return native_name == gnustep_printf ? 0 : library.own_export(std::string(native_name).c_str());
 }
 
 std::uintptr_t resolve_native(std::string_view name, void* context)
@@ -306,7 +353,7 @@ void append_native_exports(const NativeLibrary& library, std::vector<std::string
             names.push_back(std::string(class_prefix) + cls);
             names.push_back(std::string(metaclass_prefix) + cls);
         }
-        else if (!name.starts_with('.') && !name.starts_with("_OBJC_") &&
+        else if (name != gnustep_printf && !name.starts_with('.') && !name.starts_with("_OBJC_") &&
                  !name.starts_with("__objc_"))
         {
             names.push_back("_" + name);
@@ -359,13 +406,31 @@ struct Tables
 {
     Tables()
     {
+        logic_compat_install_item_provider_data();
         system.push_back(function("dyld_stub_binder", &dyld_stub_binder));
+        system.push_back(function("__Unwind_RaiseException", &_Unwind_RaiseException));
         system.push_back(function("__Unwind_Resume", &_Unwind_Resume));
+        system.push_back(function("__Unwind_DeleteException", &_Unwind_DeleteException));
+        // Registered guest frames use contexts created and interpreted by the host unwinder.
+        system.push_back(function("__Unwind_GetIP", &_Unwind_GetIP));
+        system.push_back(function("__Unwind_SetIP", &_Unwind_SetIP));
+        system.push_back(function("__Unwind_SetGR", &_Unwind_SetGR));
+        system.push_back(function("__Unwind_GetRegionStart", &_Unwind_GetRegionStart));
+        system.push_back(
+            function("__Unwind_GetLanguageSpecificData", &_Unwind_GetLanguageSpecificData));
         // The process and descriptors are the host's; errno is Darwin's.
         system.push_back(function("_getpid", &logic_compat_darwin_getpid));
         system.push_back(function("_geteuid", &logic_compat_darwin_geteuid));
         system.push_back(function("_mach_absolute_time", &darwin::mach_absolute_time));
         system.push_back(function("_mach_timebase_info", &darwin::mach_timebase_info));
+        system.push_back(function("_pthread_mutex_lock", &darwin::mutex_lock));
+        system.push_back(function("_pthread_key_create", &GuestThreadKeys::create));
+        system.push_back(function("_pthread_key_delete", &GuestThreadKeys::remove));
+        system.push_back(function("_pthread_getspecific", &GuestThreadKeys::get));
+        system.push_back(function("_pthread_setspecific", &GuestThreadKeys::set));
+        system.push_back(function("_pthread_mutex_unlock", &darwin::mutex_unlock));
+        system.push_back(function("_pthread_cond_wait$NOCANCEL", &darwin::condition_wait_nocancel));
+        system.push_back(function("_pthread_cond_broadcast", &darwin::condition_broadcast));
         system.push_back(function("_pow", &darwin::power));
         system.push_back(function("___fpclassifyd", &darwin::classify_double));
         system.push_back(function("_write", &logic_compat_darwin_write));
@@ -382,13 +447,28 @@ struct Tables
         system.push_back(function("_fileno", &darwin::stream_descriptor));
         system.push_back(function("_fread", &darwin::read_stream));
         system.push_back(function("_fwrite", &darwin::write_stream));
+        system.push_back(function("_fputc", &darwin::put_character));
+        system.push_back(function("_fputs", &darwin::put_string));
+        system.push_back(function("_fprintf", &darwin::print_stream));
+        system.push_back(function("_vfprintf", &darwin::vprint_stream));
+        system.push_back(function("_putc", &darwin::put_character));
+        system.push_back(function("_ferror", &darwin::stream_error));
+        system.push_back(function("_clearerr", &darwin::clear_stream_error));
+        system.push_back({"___stderrp", reinterpret_cast<uptr>(&darwin::standard_error_pointer),
+                          sizeof(darwin::standard_error_pointer)});
+        system.push_back(macho::intel_tlv_bootstrap_export());
         system.push_back(function("_fseek", &darwin::seek_stream));
         system.push_back(function("_ftell", &darwin::tell_stream));
         system.push_back(function("_rewind", &darwin::rewind_stream));
         system.push_back(function("_sscanf", &darwin::scan_string));
+        system.push_back(function("_dlopen", &guest_dlopen));
+        system.push_back(function("_dlclose", &guest_dlclose));
+        system.push_back(function("_dlerror", &guest_dlerror));
         system.push_back(function("_dlsym", &guest_dlsym));
         system.push_back(function("___error", &logic_compat_darwin_error));
-        system.push_back(function("_exit", static_cast<void (*)(int)>(&std::exit)));
+        system.push_back(function("___cxa_atexit", &guest_cxa_atexit));
+        system.push_back(function("___cxa_finalize", &guest_cxa_finalize));
+        system.push_back(function("_exit", &guest_exit));
         system.push_back(function("_abort", static_cast<void (*)()>(&std::abort)));
         system.push_back(function("___assert_rtn", &logic_compat_darwin_assert_rtn));
         system.push_back({"__DefaultRuneLocale",
@@ -459,6 +539,10 @@ struct Tables
         core_foundation.push_back(function("_CFArrayGetCount", &cf_array_count));
         core_foundation.push_back(function("_CFArrayGetValueAtIndex", &cf_array_value_at_index));
         append_core_foundation_classes(core_foundation);
+        append_class(gameplaykit, "_OBJC_CLASS_$_GKRTree", "_OBJC_METACLASS_$_GKRTree",
+                     static_cast<Class>(logic_compat_gameplaykit_rtree_class()));
+        append_class(itunes_library, "_OBJC_CLASS_$_ITLibrary", "_OBJC_METACLASS_$_ITLibrary",
+                     static_cast<Class>(logic_compat_itunes_library_class()));
         append_class(core_data, "_OBJC_CLASS_$_NSPropertyDescription",
                      "_OBJC_METACLASS_$_NSPropertyDescription",
                      static_cast<Class>(logic_compat_coredata_property_description_class()));
@@ -484,6 +568,13 @@ struct Tables
         images = {
             macho::HostImage{"/usr/lib/libobjc.A.dylib", objc::darwin::libobjc_symbols()},
             macho::HostImage{"/usr/lib/libSystem.B.dylib", system},
+            apple_archive::image(),
+            macho::HostImage{
+                "/System/Library/Frameworks/iTunesLibrary.framework/Versions/A/iTunesLibrary",
+                itunes_library},
+            macho::HostImage{
+                "/System/Library/Frameworks/GameplayKit.framework/Versions/A/GameplayKit",
+                gameplaykit},
             macho::HostImage{"/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit", iokit},
             security::image(),
             service_management::image(),
@@ -574,6 +665,8 @@ struct Tables
     std::vector<macho::HostSymbol> system;
     std::vector<macho::HostSymbol> core_foundation;
     std::vector<macho::HostSymbol> core_data;
+    std::vector<macho::HostSymbol> gameplaykit;
+    std::vector<macho::HostSymbol> itunes_library;
     // The exported symbols name pointer slots, owned for the lifetime of the host images.
     ::id const empty_array = message<::id>(class_object("NSArray"), "new");
     ::id const empty_dictionary = message<::id>(class_object("NSDictionary"), "new");
