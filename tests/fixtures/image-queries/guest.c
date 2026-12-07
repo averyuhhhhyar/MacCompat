@@ -12,9 +12,11 @@ extern int dladdr(const void*, DlInfo*);
 extern int strcmp(const char*, const char*);
 extern void* dlsym(void*, const char*);
 extern const unsigned char replacement[16];
+extern const unsigned char execute_only[];
 extern const unsigned char _mh_execute_header[];
 
 __attribute__((section("__DATA,__foreign"))) const void* foreign_header;
+__attribute__((section("__DATA,__foreign"))) unsigned char* page_boundaries[2];
 unsigned char zeros[8193];
 __attribute__((section("__DATA,__app_marker"))) int app_marker = 37;
 
@@ -91,5 +93,25 @@ int main(int argc, char** argv)
     if (foreign_header && (dladdr(foreign_header, &info) ||
                            getsectiondata(foreign_header, "__DATA", "__app_marker", &size)))
         return 26;
+    if (page_boundaries[0])
+    {
+        unsigned char* writable = page_boundaries[0];
+        unsigned char* readonly = page_boundaries[1];
+        DlInfo* output = (DlInfo*)(writable - 8);
+        if (!dladdr(main_image.base, output) || output->base != main_image.base ||
+            strcmp(output->name, "__dso_handle"))
+            return 32;
+        if (dladdr(main_image.base, (DlInfo*)(readonly - 8)) ||
+            getsectiondata(main_image.base, "__DATA", "__app_marker",
+                           (unsigned long*)(readonly - 4)))
+            return 29;
+        for (int i = -8; i < 24; ++i)
+            if (readonly[i] != 0xa5)
+                return 30;
+    }
+    if (!dladdr(execute_only, &info) || info.base != library.base || !info.name ||
+        strcmp(info.name, "execute_only") || info.symbol != execute_only ||
+        getsectiondata(library.base, "__XONLY", "__instructions", &size) || size != 111)
+        return 31;
     return strcmp(library.name, "replacement") || strcmp(library.path, argv[2]);
 }

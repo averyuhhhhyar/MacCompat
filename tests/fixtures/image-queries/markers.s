@@ -8,3 +8,7 @@ _local_record:
     .quad 0x98765432
 .section __DATA,__unnamed
     .quad 93
+.section __XONLY,__instructions,regular,pure_instructions
+.globl _execute_only
+_execute_only:
+    ret

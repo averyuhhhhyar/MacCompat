@@ -40,7 +40,7 @@ template <typename T> bool reserve_records(std::vector<T>& records, usize count,
 
 bool mapped_section(const Segment& segment, const Section& section)
 {
-    if (!(segment.initial_protection & vm_read) || section.segment_name != segment.name ||
+    if (segment.initial_protection == 0 || section.segment_name != segment.name ||
         section.address < segment.virtual_address || segment.virtual_size == 0)
     {
         return false;
@@ -231,7 +231,7 @@ auto detail::prepare_image_queries(const ImageSource& source, const MappedImage&
         for (const auto& section : segment.sections)
         {
             const auto* valid = mapped_section(segment, section) ? &section : nullptr;
-            if (valid)
+            if (valid && (segment.initial_protection & vm_read))
             {
                 queries.named_sections.push_back(valid);
             }

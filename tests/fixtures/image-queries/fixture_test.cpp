@@ -6,6 +6,8 @@
 #include <cstring>
 
 #include <gtest/gtest.h>
+#include <sys/mman.h>
+#include <unistd.h>
 
 namespace
 {
@@ -33,6 +35,20 @@ TEST(ImageQueries, OnlyTheRunningGraphAnswers)
     using Section = std::byte* (*)(const void*, const char*, const char*, u64*) noexcept;
     std::string executable(path), library((entry.parent_path() / "markers.dylib").string());
     std::array<char*, 4> args{executable.data(), executable.data(), library.data(), nullptr};
+    const long page = ::sysconf(_SC_PAGESIZE);
+    ASSERT_GT(page, 0);
+    void* pages =
+        ::mmap(nullptr, 3 * page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    ASSERT_NE(pages, MAP_FAILED);
+    const auto unmap = [page](void* p)
+    {
+        ::munmap(p, 3 * page);
+    };
+    const std::unique_ptr<void, decltype(unmap)> memory(pages, unmap);
+    auto* boundary = static_cast<unsigned char*>(pages) + page;
+    std::array boundaries{boundary, boundary + page};
+    std::memset(boundaries[1] - 8, 0xa5, 32);
+    ASSERT_EQ(::mprotect(boundaries[1], page, PROT_READ), 0);
     for (const auto* graph : {&*first, &*second, &*first})
     {
         const auto* foreign = (graph == &*first ? second : first)->image_header(0);
@@ -40,6 +56,9 @@ TEST(ImageQueries, OnlyTheRunningGraphAnswers)
         const auto slot = graph->writable_export(0, "_foreign_header", sizeof(foreign));
         ASSERT_TRUE(slot) << slot.error().message;
         std::memcpy(*slot, &foreign, sizeof(foreign));
+        const auto out = graph->writable_export(0, "_page_boundaries", sizeof(boundaries));
+        ASSERT_TRUE(out) << out.error().message;
+        std::memcpy(*out, boundaries.data(), sizeof(boundaries));
         const auto result = runtime::run_main(*graph, 3, args.data());
         ASSERT_TRUE(result) << result.error().message;
         EXPECT_EQ(*result, 0);
