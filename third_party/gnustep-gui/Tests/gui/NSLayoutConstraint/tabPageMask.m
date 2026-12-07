@@ -93,6 +93,12 @@ int main(void)
   NSSize localSize = [fixed frame].size;
   PASS(fabs(localSize.width - 20) < 0.001 && fabs(localSize.height - 12) < 0.001,
        "reversing both axes preserves the fixed local size");
+  [scaled setFrameRotation: 135];
+  [scaled scaleUnitSquareToSize: NSMakeSize(1e-10, 1e-10)];
+  [window layoutIfNeeded];
+  projected = [scaled convertRect: [fixed frame] toView: root];
+  PASS(projected.size.width >= 19.999 && projected.size.height >= 11.999,
+       "mixed axes at a tiny scale do not collapse the solver dimensions");
   END_SET("mixed mask and constrained tab page geometry")
   return 0;
 }

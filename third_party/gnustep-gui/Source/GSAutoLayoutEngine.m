@@ -442,7 +442,8 @@ BOOL GSAutoLayoutEngineExists = NO;
   NSSize y = [fromWindow transformSize: [toWindow transformSize: NSMakeSize(0, 1)]];
   // These equations name content-space X and Y. Do not apply local-axis
   // scales to them when the transform mixes the two axes.
-  if (fabs(x.height) > 1e-9 || fabs(y.width) > 1e-9)
+  if (fabs(x.height) > 1e-9 * fabs(x.width) ||
+      fabs(y.width) > 1e-9 * fabs(y.height) || x.width == 0 || y.height == 0)
     return constant;
   BOOL fixedSize = [constraint secondItem] == nil &&
     (axis == GSLayoutAttributeWidth || axis == GSLayoutAttributeHeight);
