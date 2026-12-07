@@ -14,7 +14,8 @@ LLVM lists every write of a slot. Following dyld's order (bind, lazy bind, then
 weak bind), a repeated identical entry and a weak bind over a bind of the same
 symbol and addend leave the later entry; any other repeat is reported. Entries
 are identical only if they also name the same library and agree on being a lazy
-bind of a lazy symbol pointer.
+bind of a lazy symbol pointer. LLVM prints a library's leaf name without version
+or extension, so a repeat is also reported when that name fits several dependencies.
 """
 import os
 import re
@@ -32,7 +33,18 @@ def record_bind(binds, location, binding, path):
     binds[location] = binding
 
 
-def record_write(binds, writes, location, binding, provider, lazy, path):
+SPECIAL_PROVIDERS = {"this-image", "main-executable", "flat-namespace", "weak"}
+
+
+def names_one_provider(provider, dependencies):
+    matches = sum(
+        leaf == provider or leaf.startswith(provider + ".")
+        for leaf in (dependency.rsplit("/", 1)[-1] for dependency in dependencies)
+    )
+    return matches == (0 if provider in SPECIAL_PROVIDERS else 1)
+
+
+def record_write(binds, writes, location, binding, provider, lazy, path, dependencies):
     write = (binding, provider, lazy)
     previous = writes.get(location)
     replaces = (
@@ -40,6 +52,8 @@ def record_write(binds, writes, location, binding, provider, lazy, path):
     )
     if previous is not None and previous != write and not replaces:
         sys.exit(f"{path}: conflicting binds at 0x{location:x}: {previous} and {write}")
+    if previous == write and provider and not names_one_provider(provider, dependencies):
+        sys.exit(f"{path}: repeated bind at 0x{location:x} from ambiguous library {provider}")
     writes[location] = write
     binds[location] = binding
 
@@ -90,6 +104,13 @@ def reference(objdump, path):
             headers,
         )
     ]
+    dependencies = [
+        name
+        for command, name in re.findall(
+            r"cmd (LC_\w+_DYLIB)\n\s+cmdsize \d+\n\s+name (.+) \(offset \d+\)", headers
+        )
+        if command != "LC_ID_DYLIB"
+    ]
     table = None
     rebases, binds, writes, markers = set(), {}, {}, []
     for line in tables.splitlines():
@@ -110,7 +131,7 @@ def reference(objdump, path):
             weak = fields[-1] == "(weak_import)"
             symbol = fields[-2] if weak else fields[-1]
             binding = ("bind", symbol, int(fields[4]), weak)
-            record_write(binds, writes, location, binding, fields[5], False, path)
+            record_write(binds, writes, location, binding, fields[5], False, path, dependencies)
         elif table == "lazy":
             # segment section address dylib symbol
             symbol = fields[-1]
@@ -118,14 +139,14 @@ def reference(objdump, path):
                 start <= location and location + 8 <= start + size for start, size in lazy_sections
             )
             binding = ("bind", symbol, 0, symbol in weak_undefined)
-            record_write(binds, writes, location, binding, fields[3], lazy, path)
+            record_write(binds, writes, location, binding, fields[3], lazy, path, dependencies)
         elif table == "weak":
             # segment section address type addend symbol
             if fields[3] != "pointer":
                 sys.exit(f"{path}: unsupported LLVM weak bind type {fields[3]} at {fields[2]}")
             symbol = line.split(maxsplit=5)[5]
             binding = ("weak-bind", symbol, int(fields[4]))
-            record_write(binds, writes, location, binding, None, False, path)
+            record_write(binds, writes, location, binding, None, False, path, dependencies)
     return rebases, binds, sorted(markers)
 
 

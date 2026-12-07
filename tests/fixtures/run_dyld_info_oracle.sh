@@ -116,6 +116,18 @@ chmod +x "$fake/llvm-objdump" "$fake/llvm-nm" "$fake/inspect"
 cat >"$fake/headers" <<'TEXT'
   segname __TEXT
    vmaddr 0x0000000000000000
+          cmd LC_LOAD_DYLIB
+      cmdsize 48
+         name @rpath/libA.dylib (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 48
+         name @rpath/libB.1.dylib (offset 24)
+          cmd LC_LOAD_DYLIB
+      cmdsize 56
+         name @rpath/first/libTwin.dylib (offset 24)
+          cmd LC_LOAD_WEAK_DYLIB
+      cmdsize 56
+         name @rpath/second/libTwin.A.dylib (offset 24)
 Section
   sectname __la_symbol_ptr
    segname __DATA
@@ -136,7 +148,8 @@ repeated() {
     echo "  $2" >"$fake/decoded"
     outcome=MATCH
     "$python" "$fixtures/../../scripts/compare-dyld-info.py" "$fake/inspect" "$fake/llvm-objdump" \
-        "$fake/image" >"$fake/log" 2>&1 || outcome=$(sed -n 's/.*: \(conflicting binds\) .*/\1/p' "$fake/log")
+        "$fake/image" >"$fake/log" 2>&1 ||
+        outcome=$(sed -n -E 's/.*: (conflicting binds|repeated bind) at .*/\1/p' "$fake/log")
     cat "$fake/log"
     if [ "$outcome" != "$1" ]; then
         echo "comparison of a repeated slot: expected $1" >&2
@@ -160,6 +173,19 @@ B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
 L __DATA __la_symbol_ptr 0x00002000 libA _f
 ROWS
 repeated 'conflicting binds' 'bind 0x2000 ordinal 1 _f addend 0'
+# LLVM prints the same name for both libTwin dependencies.
+cat >"$fake/rows" <<'ROWS'
+B __DATA __data 0x00001000 pointer 0 libTwin _f
+B __DATA __data 0x00001000 pointer 0 libTwin _f
+ROWS
+repeated 'repeated bind' 'bind 0x1000 ordinal 3 _f addend 0'
+sed 's/libTwin/libB/' "$fake/rows" >"$fake/moved"
+mv "$fake/moved" "$fake/rows"
+repeated MATCH 'bind 0x1000 ordinal 2 _f addend 0'
+cat >"$fake/rows" <<'ROWS'
+B __DATA __la_symbol_ptr 0x00002000 pointer 0 libA _f
+L __DATA __la_symbol_ptr 0x00002000 libA _f
+ROWS
 # Outside a lazy symbol pointer section a lazy-table entry is an ordinary bind.
 sed 's/0x00002000/0x00001000/' "$fake/rows" >"$fake/moved"
 mv "$fake/moved" "$fake/rows"
