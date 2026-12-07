@@ -5,6 +5,8 @@ launcher=$1
 clang=$3
 linker=$4
 unavailable=$5
+native_identity=$("$6")
+case "$native_identity" in yes|no) ;; *) exit 1 ;; esac
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
 export LOGIC_COMPAT_HOME=$scratch/home
@@ -46,13 +48,7 @@ for symbol in keys _pthread_self _pthread_mach_thread_np _pthread_from_mach_thre
         "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
             -o "$scratch/App" "$scratch/main.o" "$scratch/system.tbd"
         launch "$launcher"
-        if [ "$symbol" = keys ]; then
-            check_started
-            native_identity=yes
-            if grep -Fq 'pthread identity exports unavailable' "$scratch/log"; then
-                native_identity=no
-            fi
-        elif [ "$native_identity" = yes ]; then
+        if [ "$symbol" = keys ] || [ "$native_identity" = yes ]; then
             check_started
         else
             check_refused

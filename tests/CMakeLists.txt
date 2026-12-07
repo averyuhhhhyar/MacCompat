@@ -82,8 +82,10 @@ target_link_libraries(pthread-identity-unavailable PRIVATE logic_warnings logic_
     MacCompat::runtime MacCompat::bundle MacCompat::logging)
 target_link_options(pthread-identity-unavailable PRIVATE
     "LINKER:--wrap=prctl" "LINKER:--wrap=gnu_get_libc_version")
+add_executable(pthread-identity-capability-probe fixtures/pthread-identity-capability/probe.c)
+target_link_libraries(pthread-identity-capability-probe PRIVATE logic_warnings logic_options)
 add_runtime_fixture(libsystem.pthread-identity-capability pthread-identity-capability/run.sh
-    "$<TARGET_FILE:pthread-identity-unavailable>")
+    "$<TARGET_FILE:pthread-identity-unavailable>" "$<TARGET_FILE:pthread-identity-capability-probe>")
 
 add_runtime_fixture(launch.fixture run_launch_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(launch.reexport run_reexport_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
