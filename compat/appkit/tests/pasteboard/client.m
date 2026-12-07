@@ -3,23 +3,51 @@
 
 #import <AppKit/NSPasteboard.h>
 #import <Foundation/Foundation.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <time.h>
 
 static NSString* const service = @"GNUstepGSPasteboardServer";
 
-@interface RegistrationSampler : NSObject
-@property(nonatomic, readonly) unsigned readySamples;
-@end
-
-@implementation RegistrationSampler
-- (void)sample:(NSTimer*)timer
+typedef struct
 {
-    NSPortNameServer* names = [timer userInfo];
-    if ([names portForName:service] != nil)
-    {
-        ++_readySamples;
-    }
+    atomic_bool finished;
+    double registeredAt;
+} Registration;
+
+static double monotonicTime(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec + now.tv_nsec * 1e-9;
 }
-@end
+
+static void* observeRegistration(void* argument)
+{
+    Registration* registration = argument;
+    @autoreleasepool
+    {
+        NSPortNameServer* names = [NSPortNameServer systemDefaultPortNameServer];
+        for (;;)
+        {
+            @autoreleasepool
+            {
+                bool finalLookup = atomic_load(&registration->finished);
+                if ([names portForName:service] != nil)
+                {
+                    registration->registeredAt = monotonicTime();
+                    break;
+                }
+                if (finalLookup)
+                {
+                    break;
+                }
+                [NSThread sleepForTimeInterval:0.05];
+            }
+        }
+    }
+    return NULL;
+}
 
 int main(void)
 {
@@ -33,24 +61,26 @@ int main(void)
             return 1;
         }
 
-        // Only count run-loop turns after gpbs has registered.
-        RegistrationSampler* sampler = [[[RegistrationSampler alloc] init] autorelease];
-        NSTimer* timer = [NSTimer scheduledTimerWithTimeInterval:0.25
-                                                          target:sampler
-                                                        selector:@selector(sample:)
-                                                        userInfo:names
-                                                         repeats:YES];
+        Registration registration = {.finished = false, .registeredAt = -1.0};
+        pthread_t observer;
+        if (pthread_create(&observer, NULL, observeRegistration, &registration) != 0)
+        {
+            NSLog(@"Could not start pasteboard registration observer");
+            return 1;
+        }
         NSPasteboard* board = [NSPasteboard pasteboardWithUniqueName];
-        [timer invalidate];
-        if (!board || [names portForName:service] == nil)
+        double completedAt = monotonicTime();
+        atomic_store(&registration.finished, true);
+        pthread_join(observer, NULL);
+        if (!board || registration.registeredAt < 0.0)
         {
             NSLog(@"Cold pasteboard lookup did not produce a registered server");
             return 1;
         }
-        if (sampler.readySamples >= 12)
+        double delay = completedAt - registration.registeredAt;
+        if (delay >= 3.0)
         {
-            NSLog(@"Pasteboard lookup still pending for %u samples with gpbs registered",
-                  sampler.readySamples);
+            NSLog(@"Pasteboard lookup returned %.3f s after gpbs registered", delay);
             return 1;
         }
         [board declareTypes:@[ NSStringPboardType ] owner:nil];
