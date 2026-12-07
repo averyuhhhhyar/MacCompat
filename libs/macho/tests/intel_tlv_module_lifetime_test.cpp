@@ -8,7 +8,7 @@
 
 int main(int argc, char** argv)
 {
-    if (argc != 2)
+    if (argc != 3)
     {
         return EXIT_FAILURE;
     }
@@ -41,11 +41,16 @@ int main(int argc, char** argv)
     {
         std::fprintf(stderr, "dlclose: %s\n", dlerror());
     }
-    // Verify the pending destructor still has a resident module before permitting thread exit.
-    void* resident = dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD);
+    void* client = dlopen(argv[1], RTLD_NOW | RTLD_NOLOAD);
+    if (client)
+    {
+        std::fputs("TLV client remained loaded after dlclose\n", stderr);
+        dlclose(client);
+    }
+    void* resident = dlopen(argv[2], RTLD_NOW | RTLD_NOLOAD);
     if (!resident)
     {
-        std::fputs("TLV module was unloaded before worker exit\n", stderr);
+        std::fputs("TLV cleanup was unloaded before worker exit\n", stderr);
         std::_Exit(EXIT_FAILURE);
     }
     const bool released = dlclose(resident) == 0;
@@ -55,5 +60,5 @@ int main(int argc, char** argv)
     {
         std::fputs("worker did not read the TLV template value\n", stderr);
     }
-    return value_matches && closed && released ? EXIT_SUCCESS : EXIT_FAILURE;
+    return value_matches && closed && !client && released ? EXIT_SUCCESS : EXIT_FAILURE;
 }
