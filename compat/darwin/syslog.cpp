@@ -27,9 +27,10 @@ void vlog_message(i32 priority, const char* format, std::va_list arguments) noex
     {
         return;
     }
-    // Bound the message body before allocating. Desktop ASL applies its 8,192,000-byte
-    // ceiling to the serialized record, including metadata; we do not serialize ASL.
-    if (length > 8192000)
+    // Leave room for the Linux transport header. syslog() cannot report EMSGSIZE
+    // if a Darwin-sized record exceeds the Unix datagram send buffer.
+    constexpr i32 max_body_bytes = 4096;
+    if (length > max_body_bytes)
     {
         ::syslog(facility | LOG_CRIT, "%s", "guest syslog message exceeds size limit");
         return;

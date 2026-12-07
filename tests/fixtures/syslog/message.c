@@ -4,6 +4,13 @@ extern void guest_syslog(int priority, const char* format, ...) __asm__("_syslog
 int main(int argc, char** argv)
 {
     (void)argv;
+    if (argc > 2)
+    {
+        guest_syslog(3, "%4096s", "end");
+        guest_syslog(3, "%4097s", "end");
+        guest_syslog(3, "%262144s", "end");
+        return 73;
+    }
     if (argc > 1)
     {
         char name[705];

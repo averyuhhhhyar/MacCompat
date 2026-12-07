@@ -18,12 +18,15 @@ EOF
 printf '%s long:%%:' "$priority" > "$scratch/long"
 awk 'BEGIN { for (i=0; i<702; ++i) printf "A"; print "" }' >> "$scratch/long"
 printf '%s before NUL\n' "$priority" >> "$scratch/long"
+printf '%s %4096s\n' "$priority" end > "$scratch/limits"
+printf '%s guest syslog message exceeds size limit\n' "$((priority - 1))" "$((priority - 1))" >> "$scratch/limits"
 for fixups in -fixup_chains -no_fixup_chains; do
     "$linker" -arch x86_64 -platform_version macos 13 13 "$fixups" -e _main \
         -o "$scratch/Guest" "$scratch/message.o" "$scratch/stubs/libSystem.B.dylib.tbd"
-    for mode in expected long; do
+    for mode in expected long limits; do
         set --
         if [ "$mode" = long ]; then set -- boundaries; fi
+        if [ "$mode" = limits ]; then set -- check limits; fi
         status=0
         "$capture" "$scratch/Guest" "$@" > "$scratch/actual" || status=$?
         test "$status" = 73
