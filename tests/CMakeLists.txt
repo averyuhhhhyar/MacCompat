@@ -103,6 +103,7 @@ target_link_libraries(unwind-install-fixture-test PRIVATE logic_warnings logic_o
     MacCompat::runtime MacCompat::elf)
 add_runtime_fixture(objc.compact-exception run_compact_exception_fixture.sh
     "$<TARGET_FILE:unwind-context-fixture-test>" "$<TARGET_FILE:unwind-install-fixture-test>")
+add_runtime_fixture(objc.typed-exception typed-exception/run.sh "$<TARGET_FILE:macho-inspect>")
 add_runtime_fixture(libsystem.statfs run_statfs_fixture.sh "${LOGIC_FIXTURE_PYTHON}")
 add_runtime_fixture(libsystem.stderr run_stderr_fixture.sh)
 add_runtime_fixture(libsystem.formatted-output formatted-output/run.sh)

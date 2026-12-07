@@ -567,6 +567,7 @@ struct Tables
         core_foundation.push_back({"___CFConstantStringClassReference",
                                    reinterpret_cast<std::uintptr_t>(constant_string::define()),
                                    sizeof(void*)});
+        core_foundation.push_back(objc::darwin::ns_exception_type_symbol());
         core_foundation.push_back(function("_CFRetain", &::objc_retain));
         core_foundation.push_back(function("_CFRelease", &::objc_release));
         core_foundation.push_back(function("_CFDataGetBytePtr", &cf_data_bytes));

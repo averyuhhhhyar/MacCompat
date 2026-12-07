@@ -22,7 +22,8 @@ if(BUILD_TESTING)
     add_test(NAME objc.ivar-reflection COMMAND objc-ivar-reflection-tests)
     set_tests_properties(objc.ivar-reflection PROPERTIES LABELS "fast;unit"
         ENVIRONMENT "${gnustep_test_environment}")
-    add_executable(objc-exception-table-tests tests/exception_table_test.cpp darwin/exception_table.cpp)
+    add_executable(objc-exception-table-tests tests/exception_table_test.cpp darwin/exception_table.cpp
+        "${PROJECT_SOURCE_DIR}/tests/fixtures/typed-exception/table_test.cpp")
     target_link_libraries(objc-exception-table-tests PRIVATE logic_warnings logic_options
         MacCompat::utils GTest::gtest_main)
     add_test(NAME objc.exception-table COMMAND objc-exception-table-tests)

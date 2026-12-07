@@ -28,66 +28,108 @@ bool uleb(Bytes bytes, usize& pos, u32& value)
     }
     return false;
 }
-} // namespace
 
-// Validate every path the native personality can read before giving it an owned
-// LSDA. A zero type entry is a catch-all and remains zero when copied.
-usize catchall_table_size(Bytes bytes, u32 code_size)
+bool fixed32(Bytes bytes, usize& pos, u32& value)
+{
+    if (!byte_range_fits(bytes.size(), pos, sizeof(u32)))
+    {
+        return false;
+    }
+    value = decode_integer<u32>(bytes.subspan(pos).first<4>(), std::endian::little);
+    pos += sizeof(u32);
+    return true;
+}
+
+bool supported_action(Bytes records, usize offset, bool allow_cleanup_chain)
+{
+    if (!byte_range_fits(records.size(), offset, 2) || records[offset] != std::byte{1})
+    {
+        return false;
+    }
+    // A terminal type-1 handler, optionally followed by Clang's preceding
+    // terminal cleanup record (SLEB -3 from the displacement byte).
+    return records[offset + 1] == std::byte{0} ||
+           (allow_cleanup_chain && records[offset + 1] == std::byte{0x7d} && offset >= 2 &&
+            records[offset - 2] == std::byte{0} && records[offset - 1] == std::byte{0});
+}
+
+SingleTypeTable read_table(Bytes bytes, u32 code_size, bool allow_nonnull)
 {
     if (bytes.size() < 4 || bytes[0] != std::byte{0xff})
     {
-        return 0;
+        return {};
     }
     const bool typed = bytes[1] == std::byte{0x9b};
     if (!typed && bytes[1] != std::byte{0xff})
     {
-        return 0;
+        return {};
     }
     usize pos = 2;
     u32 length = 0;
     usize types_end = 0;
+    i32 displacement = 0;
     if (typed)
     {
         if (!uleb(bytes, pos, length) || !byte_range_fits(bytes.size(), pos, length) || length < 4)
         {
-            return 0;
+            return {};
         }
         types_end = pos + length;
+        displacement = std::bit_cast<i32>(
+            decode_integer<u32>(bytes.first(types_end).last<4>(), std::endian::little));
     }
-    if (pos >= bytes.size() || bytes[pos++] != std::byte{1} || !uleb(bytes, pos, length) ||
-        !byte_range_fits(bytes.size(), pos, length))
+    if (pos >= bytes.size())
     {
-        return 0;
+        return {};
+    }
+    const auto encoding = bytes[pos++];
+    const bool typed_handler = allow_nonnull && displacement != 0;
+    if ((encoding != std::byte{1} && !(typed_handler && encoding == std::byte{3})) ||
+        !uleb(bytes, pos, length) || !byte_range_fits(bytes.size(), pos, length))
+    {
+        return {};
     }
     const usize actions = pos + length;
     if (typed && types_end - 4 < actions)
     {
-        return 0;
+        return {};
     }
     const auto calls = bytes.first(actions);
+    const auto field = encoding == std::byte{1} ? uleb : fixed32;
     u32 previous_end = 0;
+    bool has_handler = false;
     while (pos < actions)
     {
         u32 start, size, pad, action;
-        if (!uleb(calls, pos, start) || !uleb(calls, pos, size) || !uleb(calls, pos, pad) ||
+        if (!field(calls, pos, start) || !field(calls, pos, size) || !field(calls, pos, pad) ||
             !uleb(calls, pos, action) || start < previous_end ||
             !byte_range_fits(code_size, start, size) || pad >= code_size)
         {
-            return 0;
+            return {};
         }
         previous_end = start + size;
         if (action)
         {
-            const usize entry = actions + action - 1;
-            if (!typed || !pad || !byte_range_fits(types_end - 4, entry, 2) ||
-                bytes[entry] != std::byte{1} || bytes[entry + 1] != std::byte{0} ||
-                decode_integer<u32>(bytes.subspan(types_end - 4).first<4>(), std::endian::little) !=
-                    0)
+            if (!typed || !pad || (displacement && !allow_nonnull) ||
+                !supported_action(bytes.subspan(actions, types_end - 4 - actions), action - 1,
+                                  typed_handler))
             {
-                return 0;
+                return {};
             }
+            has_handler = true;
         }
     }
-    return typed ? types_end : actions;
+    return {typed ? types_end : actions, has_handler ? displacement : 0};
+}
+} // namespace
+
+SingleTypeTable single_type_table(Bytes bytes, u32 code_size)
+{
+    return read_table(bytes, code_size, true);
+}
+
+usize catchall_table_size(Bytes bytes, u32 code_size)
+{
+    return read_table(bytes, code_size, false).size;
 }
 } // namespace logic_compat::objc::darwin::detail
