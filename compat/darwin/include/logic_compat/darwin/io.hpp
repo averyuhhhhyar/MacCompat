@@ -57,7 +57,11 @@ extern void* standard_error_pointer;
 void lock_stream(void* stream) noexcept;
 void unlock_stream(void* stream) noexcept;
 [[nodiscard]] auto put_string(const char* text, void* stream) noexcept -> i32;
+[[nodiscard]] auto put_line(const char* text) noexcept -> i32;
+[[nodiscard]] auto put_stdout_character(i32 character) noexcept -> i32;
 // Narrow character, string and integer diagnostics using the Intel variadic ABI.
+[[nodiscard]] auto print_stdout(const char* format, ...) noexcept -> i32;
+[[nodiscard]] auto vprint_stdout(const char* format, std::va_list arguments) noexcept -> i32;
 [[nodiscard]] auto print_stream(void* stream, const char* format, ...) noexcept -> i32;
 [[nodiscard]] auto vprint_stream(void* stream, const char* format, std::va_list arguments) noexcept
     -> i32;
