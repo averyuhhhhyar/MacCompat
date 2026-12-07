@@ -32,6 +32,8 @@ struct RunPathFrame
     const fs::path& image;
     const std::vector<std::string>& run_paths;
     const RunPathFrame* parent;
+    bool reexported;
+    bool dylib;
 };
 
 struct ImagePaths
@@ -39,6 +41,7 @@ struct ImagePaths
     std::vector<std::string> run_paths;
     std::vector<DynamicLibrary> libraries;
     bool executable;
+    bool dylib;
 };
 
 struct Candidate
@@ -125,7 +128,7 @@ auto read_image_paths(const fs::path& path, detail::FileDescriptor file, bool de
         }
     }
     return ImagePaths{std::move(image.run_paths), std::move(image.dynamic_libraries),
-                      image.file_type == "executable"};
+                      image.file_type == "executable", image.file_type == "dynamic library"};
 }
 
 class Discovery
@@ -293,7 +296,7 @@ class Discovery
     }
 
     std::expected<std::size_t, ParseError> visit(Candidate candidate, const RunPathFrame* parent,
-                                                 std::size_t depth)
+                                                 std::size_t depth, std::string_view kind = {})
     {
         const auto& path = candidate.path;
         auto file = authorities_.open(path, &candidate.file);
@@ -311,7 +314,10 @@ class Discovery
         if (existing != graph_.images.end())
         {
             const auto index = static_cast<std::size_t>(existing - graph_.images.begin());
-            if (active_[index])
+            const bool loads_own_umbrella = kind == "load" && parent && parent->reexported &&
+                                            parent->parent && parent->parent->dylib &&
+                                            parent->parent->image == path;
+            if (active_[index] && !loads_own_umbrella)
             {
                 return error(ErrorCode::dependency_cycle, path, "dependency cycle is unsupported");
             }
@@ -334,7 +340,7 @@ class Discovery
             executable_directory_ = path.parent_path();
         }
         active_[index] = true;
-        const RunPathFrame frame{path, image->run_paths, parent};
+        const RunPathFrame frame{path, image->run_paths, parent, kind == "re-export", image->dylib};
         for (const auto& library : image->libraries)
         {
             if (library.kind == "id")
@@ -366,8 +372,9 @@ class Discovery
                 graph_.images[index].dependencies.push_back({library.path, std::nullopt, weak});
                 continue;
             }
-            auto target = dependency ? visit(std::move(*dependency), &frame, depth + 1)
-                                     : visit_host(library.path);
+            auto target = dependency
+                              ? visit(std::move(*dependency), &frame, depth + 1, library.kind)
+                              : visit_host(library.path);
             if (!target)
             {
                 return std::unexpected(std::move(target.error()));

@@ -437,6 +437,11 @@ std::unexpected<ParseError> os_failure(std::uint64_t offset, const char* operati
 class detail::ImageStager
 {
   public:
+    static auto reserve(const Inspection& image, u64 span_limit, std::vector<Region>& regions)
+        -> std::expected<MappedImage, ParseError>;
+    static auto populate(MappedImage& mapping, Bytes slice, u64 slice_offset,
+                         std::span<const Region> regions, std::span<const ChainedRebase> rebases,
+                         std::span<const ResolvedBind> binds) -> std::expected<void, ParseError>;
     static std::expected<MappedImage, ParseError> stage(Bytes slice, const Inspection& image,
                                                         std::span<const ChainedRebase> rebases,
                                                         std::span<const ResolvedBind> binds,
@@ -537,6 +542,24 @@ detail::ImageStager::stage(Bytes slice, const Inspection& image,
                            std::span<const ChainedRebase> rebases,
                            std::span<const ResolvedBind> binds, std::uint64_t span_limit)
 {
+    std::vector<Region> regions;
+    auto mapping = reserve(image, span_limit, regions);
+    if (!mapping)
+    {
+        return mapping;
+    }
+    auto status = populate(*mapping, slice, image.slice_offset, regions, rebases, binds);
+    if (!status)
+    {
+        return std::unexpected(std::move(status.error()));
+    }
+    return mapping;
+}
+
+auto detail::ImageStager::reserve(const Inspection& image, u64 span_limit,
+                                  std::vector<Region>& regions)
+    -> std::expected<MappedImage, ParseError>
+{
     const auto reject = [&](std::string message)
     {
         return std::unexpected(
@@ -556,7 +579,6 @@ detail::ImageStager::stage(Bytes slice, const Inspection& image,
     }
     const auto page_size = static_cast<std::uint64_t>(host_page_size);
     std::uint64_t page_zero_end = 0;
-    std::vector<Region> regions;
     for (const auto& segment : image.segments)
     {
         if (segment.name == "__PAGEZERO")
@@ -627,13 +649,22 @@ detail::ImageStager::stage(Bytes slice, const Inspection& image,
     {
         return os_failure(image.slice_offset, "cannot reserve segment address space", errno);
     }
-    MappedImage mapping(static_cast<std::byte*>(reservation), guest_base, size);
+    return MappedImage(static_cast<std::byte*>(reservation), guest_base, size);
+}
+
+auto detail::ImageStager::populate(MappedImage& mapping, Bytes slice, u64 slice_offset,
+                                   std::span<const Region> regions,
+                                   std::span<const ChainedRebase> rebases,
+                                   std::span<const ResolvedBind> binds)
+    -> std::expected<void, ParseError>
+{
+    const auto guest_base = mapping.guest_base();
     auto rebase = rebases.begin();
     auto bind = binds.begin();
     for (const auto& region : regions)
     {
         const auto& segment = *region.segment;
-        const auto file_offset = image.slice_offset + segment.file_offset;
+        const auto file_offset = slice_offset + segment.file_offset;
         auto* destination = mapping.host_base() + (segment.virtual_address - guest_base);
         const auto length = static_cast<std::size_t>(region.end - segment.virtual_address);
         if (segment.file_size != 0)
@@ -664,7 +695,7 @@ detail::ImageStager::stage(Bytes slice, const Inspection& image,
             return os_failure(file_offset, "cannot apply initial segment protections", errno);
         }
     }
-    return mapping;
+    return {};
 }
 
 MappedProvider::MappedProvider(MappedImage mapping, Inspection inspection,
@@ -779,7 +810,39 @@ struct BindProvider
     std::vector<usize> search_order;
     usize last_use = 0;
     std::optional<ProviderView> view;
+    usize first_use = std::numeric_limits<usize>::max();
 };
+
+struct StagingStep
+{
+    usize index;
+    usize stage;
+    bool reserve_only;
+};
+
+auto staging_steps(std::span<const usize> order, std::span<const BindProvider> providers)
+    -> std::vector<StagingStep>
+{
+    std::vector<StagingStep> steps;
+    for (usize stage = 0; stage < order.size(); ++stage)
+    {
+        const auto index = order[stage];
+        const auto first = providers[index].first_use;
+        if (first <= stage)
+        {
+            steps.push_back({index, first, true});
+        }
+        steps.push_back({index, stage, false});
+    }
+    // Publish export addresses before a cycle's first bind. Populate from verified
+    // rereads in DFS completion order without keeping all the cycle's slices alive.
+    std::ranges::sort(steps, {},
+                      [](const StagingStep& step)
+                      {
+                          return std::pair{step.stage, !step.reserve_only};
+                      });
+    return steps;
+}
 
 auto plan_providers(const DependencyGraph& graph, std::span<const usize> staging_order)
     -> std::vector<BindProvider>
@@ -808,16 +871,20 @@ auto plan_providers(const DependencyGraph& graph, std::span<const usize> staging
             }
         }
     }
-    // A re-export's original trie must outlive every consumer of its umbrella.
-    for (usize stage = staging_order.size(); stage-- > 0;)
+    // An umbrella's consumers also use its reexports, even across a load back to the umbrella.
+    for (usize stage = 0; stage < staging_order.size(); ++stage)
     {
         const auto index = staging_order[stage];
         for (const auto& edge : graph.images[index].dependencies)
         {
             if (edge.image_index)
             {
-                auto& last = providers[*edge.image_index].last_use;
-                last = std::max(last, edge.reexport ? providers[index].last_use : stage);
+                for (const auto candidate : providers[*edge.image_index].search_order)
+                {
+                    auto& provider = providers[candidate];
+                    provider.first_use = std::min(provider.first_use, stage);
+                    provider.last_use = std::max(provider.last_use, stage);
+                }
             }
         }
     }
@@ -1910,12 +1977,16 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
     usize remaining_reexport_probes = max_graph_reexport_probes;
     LegacyLookup legacy(*graph, sources.authorities,
                         std::min(reread_budget, max_legacy_reread_bytes));
-    for (usize stage = 0; stage < sources.staging_order.size(); ++stage)
+    std::vector<std::vector<Region>> reserved_regions(graph->images.size());
+    for (const auto& [index, stage, reserve_only] : staging_steps(sources.staging_order, providers))
     {
-        const auto index = sources.staging_order[stage];
         const auto& node = graph->images[index];
         if (node.host_provided)
         {
+            if (staged[index])
+            {
+                continue;
+            }
             staged[index].emplace(detail::ImageStager::host_placeholder());
             const auto& host = *hosts_by_name.find(node.path.native())->second;
             providers[index].view.emplace(*staged[index], inspections[index], Bytes{}, 0,
@@ -1953,21 +2024,66 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
             return with_path({ErrorCode::io, image.slice_offset,
                               "Mach-O source changed since dependency discovery"});
         }
-        const auto metadata_bytes = inspection_storage(image);
+        auto& mapping = staged[index];
+        const bool was_reserved = mapping.has_value();
+        const auto metadata_bytes = was_reserved ? 0 : inspection_storage(image);
         if (metadata_bytes > remaining_metadata)
         {
             return with_path({ErrorCode::dependency_limit, image.slice_offset,
                               "graph inspection metadata exceeds size limit"});
         }
         remaining_metadata -= metadata_bytes;
+        if (sources.has_weak_writes && (image.flags & mh_weak_defines) != 0)
+        {
+            providers[index].last_use = sources.staging_order.size();
+        }
+        auto& regions = reserved_regions[index];
+        if (!was_reserved)
+        {
+            auto reservation = detail::ImageStager::reserve(image, remaining_span, regions);
+            if (!reservation)
+            {
+                return with_path(std::move(reservation.error()));
+            }
+            remaining_span -= reservation->size();
+            mapping.emplace(std::move(*reservation));
+        }
+        const auto publish_exports = [&](bool keep) -> std::expected<void, ParseError>
+        {
+            auto& retained = export_data[index];
+            LegacyTables tables{};
+            if (keep)
+            {
+                if (image.exports_trie.value_or(LinkEditData{}).size == 0 &&
+                    source->symbols.symbol_count != 0)
+                {
+                    auto verified = fingerprint_tables(*source);
+                    if (!verified)
+                    {
+                        return with_path(std::move(verified.error()));
+                    }
+                    tables = *verified;
+                }
+                retained.retain(*source, remaining_source, legacy);
+            }
+            inspections[index] = std::move(source->inspection);
+            providers[index].view.emplace(*mapping, inspections[index], retained.view(),
+                                          node.dependencies.size(), nullptr, nullptr, tables);
+            return {};
+        };
+        if (reserve_only)
+        {
+            auto status = publish_exports(true);
+            if (!status)
+            {
+                return std::unexpected(std::move(status.error()));
+            }
+            continue;
+        }
         auto fixups = decode_fixups(source->slice.view(), image, false);
         if (!fixups)
         {
             return with_path(std::move(fixups.error()));
-        }
-        if (sources.has_weak_writes && (image.flags & mh_weak_defines) != 0)
-        {
-            providers[index].last_use = sources.staging_order.size();
         }
         std::vector<std::optional<usize>> ordinals;
         ordinals.reserve(node.dependencies.size());
@@ -2001,11 +2117,12 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 retained = {};
             }
         }
-        auto mapping = detail::ImageStager::stage(source->slice.view(), image, fixups->rebases,
-                                                  *binds, remaining_span);
-        if (!mapping)
+        auto populated = detail::ImageStager::populate(
+            *mapping, source->slice.view(), image.slice_offset, regions, fixups->rebases, *binds);
+        regions.clear();
+        if (!populated)
         {
-            return with_path(std::move(mapping.error()));
+            return with_path(std::move(populated.error()));
         }
         auto tlv = detail::plan_intel_tlv(image, *mapping, *fixups, remaining_metadata);
         if (!tlv)
@@ -2097,27 +2214,14 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
                 main_entry = with_path(std::move(main_entry.error()));
             }
         }
-        remaining_span -= mapping->size();
-        staged[index].emplace(std::move(*mapping));
-        auto& retained = export_data[index];
-        LegacyTables tables{};
-        if (providers[index].last_use > stage)
+        if (!was_reserved)
         {
-            const auto trie = image.exports_trie.value_or(LinkEditData{});
-            if (trie.size == 0 && source->symbols.symbol_count != 0)
+            auto status = publish_exports(providers[index].last_use > stage);
+            if (!status)
             {
-                auto verified = fingerprint_tables(*source);
-                if (!verified)
-                {
-                    return with_path(std::move(verified.error()));
-                }
-                tables = *verified;
+                return std::unexpected(std::move(status.error()));
             }
-            retained.retain(*source, remaining_source, legacy);
         }
-        inspections[index] = std::move(source->inspection);
-        providers[index].view.emplace(*staged[index], inspections[index], retained.view(),
-                                      node.dependencies.size(), nullptr, nullptr, tables);
     }
     if (sources.has_weak_writes)
     {

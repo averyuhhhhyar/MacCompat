@@ -1281,6 +1281,41 @@ TEST_F(MachOGraph, RevalidatesTheContainerAndRejectsChangedBytesBeforeStaging)
     check(entry.size(), 'X', ErrorCode::io, 0, "changed since dependency discovery", true);
 }
 
+TEST_F(MachOGraph, RevalidatesReservedUmbrellaBeforePopulatingIt)
+{
+    using namespace logic_compat::macho;
+    auto umbrella = binding_provider(true);
+    graph_dependency_commands(umbrella, {"@loader_path/overlay"}, true, lc_reexport_dylib);
+    write("umbrella", umbrella);
+    auto overlay = host_consumer();
+    graph_dependency_commands(overlay, {"@loader_path/host", "@loader_path/umbrella"}, false);
+    write("overlay", overlay);
+
+    struct Mutation
+    {
+        std::filesystem::path path;
+        bool written = false;
+    } mutation{root_ / "umbrella"};
+    const auto change_umbrella = [](std::string_view, void* context) -> uptr
+    {
+        auto& state = *static_cast<Mutation*>(context);
+        std::fstream file(state.path, std::ios::binary | std::ios::in | std::ios::out);
+        file.seekp(data_file_offset);
+        file.put('X');
+        file.close();
+        state.written = static_cast<bool>(file);
+        return reinterpret_cast<uptr>(context);
+    };
+    const std::array hosts{HostImage{"@loader_path/host", {}, change_umbrella, &mutation}};
+    const auto bound = bind_graph(mutation.path, root_, AbsoluteInstallNames::host_paths, hosts);
+    ASSERT_TRUE(mutation.written);
+    ASSERT_FALSE(bound);
+    EXPECT_EQ(bound.error().code, ErrorCode::io);
+    EXPECT_NE(
+        bound.error().message.find("umbrella: Mach-O source changed since dependency discovery"),
+        std::string::npos);
+}
+
 TEST_F(MachOGraph, ConfinesStagingToTheValidatedProviderRoot)
 {
     using namespace logic_compat::macho;

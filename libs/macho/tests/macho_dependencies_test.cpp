@@ -215,6 +215,15 @@ TEST_F(MachODependencies, DiagnosesMissingTransitiveDependencyAndCycle)
     EXPECT_EQ(cycle.error().code, ErrorCode::dependency_cycle);
 }
 
+TEST_F(MachODependencies, RejectsAnExecutableUsedAsTheUmbrellaInALoadCycle)
+{
+    write_image(root_ / "entry", {{reexport, "@loader_path/overlay"}}, true);
+    write_image(root_ / "overlay", {{load, "@loader_path/entry"}});
+    const auto graph = discover_dependencies(root_ / "entry", root_);
+    ASSERT_FALSE(graph);
+    EXPECT_EQ(graph.error().code, ErrorCode::dependency_cycle);
+}
+
 TEST_F(MachODependencies, MissingWeakProviderKeepsItsOrdinalWithoutAddingAnImage)
 {
     const auto entry = root_ / "entry";

@@ -99,7 +99,7 @@ class BoundGraph
     {
         return inspections_;
     }
-    // Snapshot of validated metadata at bind time, in dependency-first order.
+    // Snapshot in depth-first completion order. An in-progress umbrella is not revisited.
     // Each target is relative to its mapping. A plan error does not invalidate
     // the mappings; no initializer is called by this API.
     [[nodiscard]] const InitializerPlan& initializers() const noexcept
@@ -168,7 +168,7 @@ class BoundGraph
     std::vector<HostExports> host_exports_;
 };
 
-// Discovers and stages the supported acyclic graph. Mapping indices match graph
+// Discovers and stages the supported dependency graph. Mapping indices match graph
 // image indices. Absolute dependency names can opt in to resolving under
 // allowed_root with no host fallback. A changed discovery input is rejected
 // when revalidated for staging. Uses the same host requirements as dependency
