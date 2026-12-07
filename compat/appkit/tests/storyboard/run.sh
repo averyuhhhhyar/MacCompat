@@ -39,6 +39,7 @@ for pair in 'duplicate|duplicate storyboard scene name' 'traversal|invalid or du
     'cycle|cyclic external view nib' 'unresolved|unresolved storyboard placeholder' \
     'outlet|unconnected storyboard outlet' 'view-cycle|invalid storyboard keyed archive' \
     'aliased-outlet|invalid storyboard keyed archive' \
+    'custom-window|invalid storyboard keyed archive' \
     'double-outlet|invalid storyboard keyed archive' 'duplicate-key|invalid binary storyboard resource' \
     'binary-cycle|invalid binary storyboard resource'; do
     "$python" "$here/archive.py" "$board" "${pair%%|*}"

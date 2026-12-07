@@ -263,30 +263,17 @@ auto bundle_info(const std::filesystem::path& canonical_executable)
     const open_how how{.flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC,
                        .mode = 0,
                        .resolve = RESOLVE_BENEATH | RESOLVE_NO_MAGICLINKS};
-    int fd =
+    const int fd =
         static_cast<int>(::syscall(SYS_openat2, root, "Contents/Info.plist", &how, sizeof(how)));
-    if (fd < 0 && errno == ENOSYS)
-    {
-        // Without scoped resolution, check the kernel's path for the pinned file before reading.
-        // Checking directory components before opening the file would race a directory rename.
-        const int pinned = ::openat(root, "Contents/Info.plist", O_PATH | O_CLOEXEC | O_NOFOLLOW);
-        if (pinned >= 0)
-        {
-            const auto descriptor = std::filesystem::path("/proc/self/fd") / std::to_string(pinned);
-            std::error_code error;
-            struct stat metadata{};
-            if (::fstat(pinned, &metadata) == 0 && S_ISREG(metadata.st_mode) &&
-                std::filesystem::read_symlink(descriptor, error) == *contents / "Info.plist" &&
-                !error)
-            {
-                fd = ::open(descriptor.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-            }
-            ::close(pinned);
-        }
-    }
+    const int open_error = errno;
     ::close(root);
     if (fd < 0)
     {
+        if (open_error == ENOSYS)
+        {
+            return std::unexpected(
+                "opening Info.plist beneath the application bundle requires Linux openat2");
+        }
         return std::unexpected("cannot open Info.plist beneath application bundle");
     }
     auto close = [](std::FILE* file)

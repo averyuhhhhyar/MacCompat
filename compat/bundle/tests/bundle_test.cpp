@@ -1,9 +1,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include <logic_compat/runtime/bundle.hpp>
 
+#include <cerrno>
+#include <cstddef>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 #include <string_view>
+#include <sys/prctl.h>
+#include <sys/syscall.h>
+#include <unistd.h>
 
 #include <gtest/gtest.h>
 
@@ -113,6 +121,33 @@ TEST_F(BundleMetadata, ReadsMetadataFromSearchableDirectory)
     fs::permissions(contents_, fs::perms::owner_all);
     ASSERT_TRUE(info && *info);
     EXPECT_EQ((*info)->main_nib, "Menu");
+}
+
+TEST_F(BundleMetadata, ReportsUnavailableScopedLookup)
+{
+    write_plist("<key>NSMainNibFile</key><string>Menu</string>");
+    sock_filter rules[]{
+        BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(seccomp_data, nr)),
+        BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, SYS_openat2, 0, 1),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+        BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+    };
+    const sock_fprog filter{static_cast<unsigned short>(std::size(rules)), rules};
+    ASSERT_EXIT(
+        {
+            if (prctl(PR_SET_NO_NEW_PRIVS, 1L, 0L, 0L, 0L) != 0 ||
+                prctl(PR_SET_SECCOMP, static_cast<unsigned long>(SECCOMP_MODE_FILTER), &filter, 0L,
+                      0L) != 0)
+            {
+                _exit(2);
+            }
+            const auto info = logic_compat::bundle_info(executable());
+            _exit(!info && info.error() == "opening Info.plist beneath the application bundle "
+                                           "requires Linux openat2"
+                      ? 0
+                      : 1);
+        },
+        ::testing::ExitedWithCode(0), "");
 }
 
 } // namespace

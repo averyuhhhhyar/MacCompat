@@ -67,7 +67,8 @@ def create(directory, mode):
     menu.write(directory / "Menu.nib")
 
     scene = Nib()
-    template = scene.object("NSWindowTemplate", NSWindowClass=scene.add("NSWindow"),
+    window_class = "SceneWrappingWindow" if mode == "custom-window" else "NSWindow"
+    template = scene.object("NSWindowTemplate", NSWindowClass=scene.add(window_class),
                             NSWindowStyleMask=15, NSWindowBacking=2,
                             NSWindowTitle=scene.add("Storyboard fixture"),
                             NSWindowRect=scene.add("{{100, 100}, {320, 180}}"))
