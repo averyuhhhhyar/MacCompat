@@ -1,0 +1,250 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include <logic_compat/darwin/numeric_locale.hpp>
+
+#include "io_internal.hpp"
+
+#include <logic_compat/darwin/io.hpp>
+
+#include <cerrno>
+#include <cfenv>
+#include <cmath>
+#include <cstdlib>
+#include <cstring>
+#include <exception>
+#include <limits>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <type_traits>
+
+#include <locale.h>
+#include <pmmintrin.h>
+#include <strings.h>
+
+namespace logic_compat::darwin
+{
+namespace
+{
+
+static_assert(sizeof(LocaleHandle) == 8);
+static_assert(sizeof(float) == 4 && std::numeric_limits<float>::digits == 24);
+static_assert(sizeof(double) == 8 && std::numeric_limits<double>::digits == 53);
+static_assert(sizeof(long double) == 16 && alignof(long double) == 16 &&
+              std::numeric_limits<long double>::digits == 64 &&
+              std::numeric_limits<long double>::max_exponent == 16384);
+
+constexpr LocaleHandle global_locale = std::numeric_limits<LocaleHandle>::max();
+constexpr int darwin_all_mask = 0x3f;
+constexpr int darwin_enomem = 12;
+constexpr int darwin_erange = 34;
+
+struct PreserveHostErrno
+{
+    int saved = errno;
+    ~PreserveHostErrno()
+    {
+        errno = saved;
+    }
+};
+
+struct FreeHostLocale
+{
+    void operator()(locale_t locale) const noexcept
+    {
+        ::freelocale(locale);
+    }
+};
+using HostLocale = std::unique_ptr<std::remove_pointer_t<locale_t>, FreeHostLocale>;
+
+struct Locales
+{
+    std::mutex mutex;
+    std::map<LocaleHandle, HostLocale> live;
+    LocaleHandle next = 1;
+    bool active = false;
+};
+
+Locales& locales()
+{
+    static Locales state;
+    return state;
+}
+
+HostLocale host_c_locale()
+{
+    return HostLocale{::newlocale(LC_ALL_MASK, "C", nullptr)};
+}
+
+HostLocale acquire_locale(LocaleHandle handle)
+{
+    if (handle == 0 || handle == global_locale)
+    {
+        // Null means C for Darwin's *_l APIs. The only supported guest global locale is C.
+        return host_c_locale();
+    }
+    auto& state = locales();
+    const std::scoped_lock lock(state.mutex);
+    const auto it = state.live.find(handle);
+    if (it == state.live.end())
+    {
+        errno = EINVAL;
+        return {};
+    }
+    // The guest can release its own reference while another thread is parsing.
+    return HostLocale{::duplocale(it->second.get())};
+}
+
+template <typename Float>
+Float parse(const char* input, char** end, LocaleHandle handle,
+            Float (*convert)(const char*, char**, locale_t)) noexcept
+{
+    const PreserveHostErrno preserve;
+    if (end)
+    {
+        *end = const_cast<char*>(input);
+    }
+    constexpr auto unsupported_mxcsr =
+        _MM_ROUND_MASK | _MM_FLUSH_ZERO_MASK | _MM_DENORMALS_ZERO_MASK;
+    if (!input || std::fegetround() != FE_TONEAREST || (_mm_getcsr() & unsupported_mxcsr) != 0)
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return 0;
+    }
+    const auto locale = acquire_locale(handle);
+    if (!locale)
+    {
+        finish_io_call(preserve.saved, true);
+        return 0;
+    }
+    const char* subject = input + std::strspn(input, " \t\n\v\f\r");
+    if (*subject == '+' || *subject == '-')
+    {
+        ++subject;
+    }
+    if (::strncasecmp_l(subject, "nan(", 4, locale.get()) == 0)
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return 0;
+    }
+
+    char* next = nullptr;
+    errno = 0;
+    const Float value = convert(input, &next, locale.get());
+    const int parse_error = errno;
+    // Stay below gdtoa's shortest decimal digit-truncation threshold (binary32: 115).
+    // Darwin strtofp, Darling gdtoa and glibc differ on errno for tiny nonzero results.
+    if (next - subject > 114 || std::fpclassify(value) == FP_SUBNORMAL ||
+        (parse_error == ERANGE && value != 0 && std::isfinite(value)))
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return 0;
+    }
+    if (parse_error != 0 && parse_error != ERANGE)
+    {
+        errno = parse_error;
+        finish_io_call(preserve.saved, true);
+        return 0;
+    }
+    if (end)
+    {
+        *end = next;
+    }
+    if (parse_error == ERANGE)
+    {
+        *logic_compat_darwin_error() = darwin_erange;
+    }
+    return value;
+}
+
+} // namespace
+
+NumericLocaleScope::NumericLocaleScope()
+{
+    auto& state = locales();
+    const std::scoped_lock lock(state.mutex);
+    if (state.active)
+    {
+        std::terminate();
+    }
+    state.active = true;
+}
+
+NumericLocaleScope::~NumericLocaleScope()
+{
+    const PreserveHostErrno preserve;
+    auto& state = locales();
+    const std::scoped_lock lock(state.mutex);
+    state.active = false;
+    state.live.clear();
+}
+
+LocaleHandle create_numeric_locale(int mask, const char* name, LocaleHandle base) noexcept
+{
+    const PreserveHostErrno preserve;
+    if ((mask & ~darwin_all_mask) != 0 ||
+        (name && std::strcmp(name, "C") != 0 && std::strcmp(name, "POSIX") != 0))
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return 0;
+    }
+    auto& state = locales();
+    const std::scoped_lock lock(state.mutex);
+    // Darwin ignores base for LC_ALL_MASK and copies (never consumes) it for subsets.
+    if (!state.active || (mask != darwin_all_mask && base != 0 && base != global_locale &&
+                          !state.live.contains(base)))
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return 0;
+    }
+    auto locale = host_c_locale();
+    if (!locale)
+    {
+        finish_io_call(preserve.saved, true);
+        return 0;
+    }
+    if (state.next == global_locale)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+        return 0;
+    }
+    try
+    {
+        state.live.emplace(state.next, std::move(locale));
+        return state.next++;
+    }
+    catch (const std::bad_alloc&)
+    {
+        *logic_compat_darwin_error() = darwin_enomem;
+        return 0;
+    }
+}
+
+int free_numeric_locale(LocaleHandle locale) noexcept
+{
+    const PreserveHostErrno preserve;
+    auto& state = locales();
+    const std::scoped_lock lock(state.mutex);
+    if (state.live.erase(locale) == 0)
+    {
+        *logic_compat_darwin_error() = darwin_einval;
+        return -1;
+    }
+    return 0;
+}
+
+float parse_locale_float(const char* input, char** end, LocaleHandle locale) noexcept
+{
+    return parse(input, end, locale, ::strtof_l);
+}
+
+double parse_locale_double(const char* input, char** end, LocaleHandle locale) noexcept
+{
+    return parse(input, end, locale, ::strtod_l);
+}
+
+long double parse_locale_long_double(const char* input, char** end, LocaleHandle locale) noexcept
+{
+    return parse(input, end, locale, ::strtold_l);
+}
+
+} // namespace logic_compat::darwin

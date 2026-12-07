@@ -15,6 +15,7 @@
 #include <logic_compat/darwin/integer_conversion.hpp>
 #include <logic_compat/darwin/io.hpp>
 #include <logic_compat/darwin/math.hpp>
+#include <logic_compat/darwin/numeric_locale.hpp>
 #include <logic_compat/darwin/process.hpp>
 #include <logic_compat/darwin/pthread.hpp>
 #include <logic_compat/darwin/rune_locale.hpp>
@@ -189,6 +190,11 @@ void append_shared_c_library(std::vector<macho::HostSymbol>& system)
          function("_strtoll", &darwin::parse_long_long),
          function("_strtoul", &darwin::parse_unsigned_long),
          function("_strtoull", &darwin::parse_unsigned_long_long),
+         function("_newlocale", &darwin::create_numeric_locale),
+         function("_freelocale", &darwin::free_numeric_locale),
+         function("_strtof_l", &darwin::parse_locale_float),
+         function("_strtod_l", &darwin::parse_locale_double),
+         function("_strtold_l", &darwin::parse_locale_long_double),
          function("_malloc", static_cast<void* (*)(Size)>(&std::malloc)),
          function("_aligned_alloc", &darwin_aligned_alloc),
          function("_calloc", static_cast<void* (*)(Size, Size)>(&std::calloc)),

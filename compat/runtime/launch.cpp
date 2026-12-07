@@ -6,6 +6,7 @@
 #include "process_vars.hpp"
 #include "pthread_keys.hpp"
 
+#include <logic_compat/darwin/numeric_locale.hpp>
 #include <logic_compat/logging.hpp>
 #include <logic_compat/objc/darwin.hpp>
 #include <logic_compat/objc/exception_frames.hpp>
@@ -421,6 +422,7 @@ auto run_main(const macho::BoundGraph& bound, int argc, char** argv)
         }
         log_warn("guest exception frames unavailable: {}", installed.error().message);
     }
+    const darwin::NumericLocaleScope numeric_locales;
     GuestProcessVars process(header, graph.images.front().path, arguments);
     prepare_guest_process(argc, process.argv);
     const AutoreleasePool pool;
