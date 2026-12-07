@@ -18,6 +18,11 @@ using namespace logic_compat;
 constexpr std::array<std::size_t, 4> lengths{8, 8, 0, 257};
 std::size_t calls = 0;
 
+u32 record_word()
+{
+    return 0xfedcba98U;
+}
+
 void record_fill(void* buffer, std::size_t length)
 {
     ASSERT_LT(calls, lengths.size());
@@ -41,6 +46,10 @@ TEST(RandomBuffer, NativeExportAndGuestWriteExtents)
     ASSERT_EQ(entry->address, reinterpret_cast<uptr>(native));
 
     *entry = macho::host_function(entry->name, record_fill);
+    const auto word = std::ranges::find(symbols, "_arc4random", &macho::HostSymbol::name);
+    ASSERT_NE(word, symbols.end());
+    ASSERT_EQ(word->address, macho::host_function(word->name, &::arc4random).address);
+    *word = macho::host_function(word->name, record_word);
     const std::array providers{macho::HostImage{system->install_name, symbols}};
     const char* const path = std::getenv("MACCOMPAT_RANDOM_BUFFER_GUEST");
     ASSERT_NE(path, nullptr);

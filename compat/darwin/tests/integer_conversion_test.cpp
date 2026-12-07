@@ -16,15 +16,15 @@ constexpr int preserved_errno = 77;
 constexpr int darwin_einval = 22;
 constexpr int darwin_erange = 34;
 
-template <typename Integer, typename Expected>
-void check(Integer (*parse)(const char*, char**, int) noexcept, const char* input, int base,
+template <typename Integer, typename Char, typename Expected>
+void check(Integer (*parse)(const Char*, Char**, int) noexcept, const Char* input, int base,
            Expected expected, std::ptrdiff_t consumed, int expected_errno = preserved_errno)
 {
     SCOPED_TRACE(::testing::Message() << "input: " << input << ", base: " << base);
     const int saved_host = errno;
     int& guest_errno = *logic_compat_darwin_error();
     const int saved_guest = guest_errno;
-    char* end = nullptr;
+    Char* end = nullptr;
     guest_errno = preserved_errno;
     errno = EBUSY;
     const Integer result = parse(input, &end, base);
@@ -100,6 +100,24 @@ TEST(IntegerConversion, UnsignedSyntaxAndLimits)
     };
     verify(parse_unsigned_long);
     verify(parse_unsigned_long_long);
+}
+
+TEST(IntegerConversion, WideConsumesWholeRunesAndPreservesHostErrno)
+{
+    const wchar_t negative_rune[] = {L'1', -1, L'7', L'\0'};
+    const auto verify = [&](auto parse)
+    {
+        check(parse, negative_rune, 10, 1, 1);
+        check(parse, L"\u0131", 10, 0, 0, darwin_einval);
+        check(parse, L"-0X", 16, 0, 0, darwin_einval);
+        check(parse, L"+0xFf", 0, 255, 5);
+        using Limits = std::numeric_limits<decltype(parse(L"", nullptr, 0))>;
+        check(parse, L"184467440737095516160!", 10, Limits::max(), 21, darwin_erange);
+    };
+    verify(parse_wide_long);
+    verify(parse_wide_long_long);
+    verify(parse_wide_unsigned_long);
+    verify(parse_wide_unsigned_long_long);
 }
 
 } // namespace

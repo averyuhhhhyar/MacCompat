@@ -2,6 +2,7 @@ Darwin integer conversion (Darling Libc stdlib/FreeBSD/strtol.c and strtoul.c)
 Source revision: 47cb739db04b209e0f6d981dbaaadc3f685dc363
 SHA-256, strtol.c: d5444a8d7263c6a8fe5538bd87e22b90246b8fe86e1fbfdd396e73f0021a5d79
 SHA-256, strtoul.c: 4fe7c612a3dec5235a616586513046c4830089f6e03e123e1b1b667a925c1c5d
+SHA-256, locale/FreeBSD/wcstol.c: f9e0d36a43d21e47ebfe67d3d8f0987e46c6c153219b9284aa47b95c89512893
 
 Copyright (c) 1990, 1993
 	The Regents of the University of California.  All rights reserved.

@@ -34,7 +34,7 @@
 namespace darling_libc
 {
 
-constexpr unsigned digit_value(char c) noexcept
+constexpr unsigned digit_value(int c) noexcept
 {
     if (c >= '0' && c <= '9')
     {
@@ -51,14 +51,14 @@ constexpr unsigned digit_value(char c) noexcept
     return 36;
 }
 
-template <typename Integer>
-Integer strtointeger(const char* input, char** end, int base, int& guest_errno) noexcept
+template <typename Integer, typename Char>
+Integer strtointeger(const Char* input, Char** end, int base, int& guest_errno) noexcept
 {
     constexpr int darwin_einval = 22;
     constexpr int darwin_erange = 34;
     if (end)
     {
-        *end = const_cast<char*>(input);
+        *end = const_cast<Char*>(input);
     }
     if (base != 0 && (base < 2 || base > 36))
     {
@@ -66,7 +66,7 @@ Integer strtointeger(const char* input, char** end, int base, int& guest_errno) 
         return 0;
     }
 
-    const char* cursor = input;
+    const Char* cursor = input;
     while (*cursor == ' ' || (*cursor >= '\t' && *cursor <= '\r'))
     {
         ++cursor;
@@ -76,8 +76,9 @@ Integer strtointeger(const char* input, char** end, int base, int& guest_errno) 
     {
         ++cursor;
     }
+    // Darwin wcsto* consumes the prefix even without a hex digit (then no conversion).
     if ((base == 0 || base == 16) && cursor[0] == '0' && (cursor[1] == 'x' || cursor[1] == 'X') &&
-        digit_value(cursor[2]) < 16)
+        (std::is_same_v<Char, wchar_t> || digit_value(cursor[2]) < 16))
     {
         cursor += 2;
         base = 16;
@@ -93,7 +94,7 @@ Integer strtointeger(const char* input, char** end, int base, int& guest_errno) 
     const unsigned radix = static_cast<unsigned>(base);
     const Unsigned cutoff = limit / radix;
     const Unsigned cutlim = limit % radix;
-    const char* const digits = cursor;
+    const Char* const digits = cursor;
     Unsigned magnitude = 0;
     bool overflow = false;
     for (;; ++cursor)
@@ -119,7 +120,7 @@ Integer strtointeger(const char* input, char** end, int base, int& guest_errno) 
     }
     if (end)
     {
-        *end = const_cast<char*>(cursor);
+        *end = const_cast<Char*>(cursor);
     }
     if (overflow)
     {

@@ -299,9 +299,16 @@ in [CMakeLists.txt](CMakeLists.txt) rather than editing upstream build files.
   from Darling Libc `47cb739db04b209e0f6d981dbaaadc3f685dc363`, pinned by CI
   parent `4e7da7330ff7192b940cebb001f46dfec4c7c1e0`. The shared parser uses
   C-locale whitespace, type-specific integer limits and the guest errno slot
-  in place of Darwin's private locale and errno machinery. Include the
+  in place of Darwin's private locale and errno machinery. The wide forms use the
+  prefix rule in [`locale/FreeBSD/wcstol.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/locale/FreeBSD/wcstol.c)
+  from the same revision. Include the
   [Regents' three-clause BSD notice](darling-libc/INTEGER-CONVERSION-NOTICE)
-  with binary distributions; it also records the two source hashes.
+  with binary distributions; it also records the source hashes.
+* [`darling-libc/strtonum.hpp`](darling-libc/strtonum.hpp) adapts the range checks and error
+  strings from [`stdlib/FreeBSD/strtonum.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/stdlib/FreeBSD/strtonum.c)
+  at that same pin (SHA-256 `3f331196ffd43ea08ab20428e962fb5418ccc070665879f96ed57c5668275220`).
+  It uses the C-locale parser with a local error slot; only failures change the caller's Darwin errno.
+  Retain the included Unangst/Miller ISC notice with distributions.
 * [`darling-libc/default_rune_locale.inc`](darling-libc/default_rune_locale.inc) supplies
   the Intel libSystem data export `__DefaultRuneLocale`. It adapts only the first
   initializer in Darling Libc's [`locale/FreeBSD/table.c`](https://github.com/darlinghq/darling-Libc/blob/47cb739db04b209e0f6d981dbaaadc3f685dc363/locale/FreeBSD/table.c#L46-L249).
