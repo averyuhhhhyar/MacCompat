@@ -23,14 +23,21 @@ class IntelTlvStorage
     IntelTlvStorage& operator=(const IntelTlvStorage&) = delete;
 
     // The caller must finish using the address before thread exit or image destruction.
+    // Once the thread's exit hook has run with no TLV to retire, storage comes from a fixed
+    // native arena of 4096 bytes and 8 images per thread; exceeding it aborts, as does access
+    // after TLV was retired. If a thread's first access comes from another native destructor
+    // after this hook's slot on the final pass, its blocks last until their image is destroyed
+    // and its block index until process exit.
     [[nodiscard]] void* address(usize offset) noexcept;
 
   private:
     friend struct ThreadBlocks;
+    friend struct IntelTlvStorageTestAccess;
 
     pthread_key_t thread_key_;
     usize alignment_;
     usize prefix_size_;
+    u64 late_id_{};
     std::vector<std::byte> template_;
     std::set<ThreadBlocks*> threads_;
 };

@@ -4,6 +4,7 @@
 #include <logic_compat/macho/thread_exit.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <bit>
 #include <cstdlib>
@@ -15,6 +16,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <system_error>
+#include <utility>
 
 namespace logic_compat::macho
 {
@@ -29,12 +31,55 @@ u64 observer_epoch = 0;
 constinit std::mutex membership_mutex;
 enum class CleanupPhase
 {
-    observer_allowed,
-    observer_finished,
+    active,
+    in_observer,
+    late_tlv,
     tlv_retired
 };
-constinit thread_local CleanupPhase cleanup_phase = CleanupPhase::observer_allowed;
-constinit thread_local detail::ThreadBlocks* exiting_blocks = nullptr;
+constinit thread_local CleanupPhase cleanup_phase = CleanupPhase::active;
+constinit thread_local u64 armed_epoch = 0;
+constinit thread_local detail::ThreadBlocks* thread_blocks = nullptr;
+// After observer-only cleanup, another native destructor can still need TLV. There may
+// be no later destructor pass. These bytes belong to native TLS and need no callback.
+struct LateStorage
+{
+    struct Entry
+    {
+        u64 image_id;
+        usize base;
+    };
+
+    std::array<std::byte, 4096> bytes;
+    std::array<Entry, 8> images;
+    usize used;
+    usize count;
+
+    std::byte* base(u64 id, usize alignment, usize prefix,
+                    std::span<const std::byte> source) noexcept
+    {
+        for (const auto& entry : std::span(images).first(count))
+        {
+            if (entry.image_id == id)
+            {
+                return bytes.data() + entry.base;
+            }
+        }
+        const usize padding =
+            (prefix - reinterpret_cast<uptr>(bytes.data() + used)) & (alignment - 1);
+        const usize remaining = bytes.size() - used;
+        if (count == images.size() || padding > remaining || source.size() > remaining - padding)
+        {
+            std::abort();
+        }
+        const usize start = used + padding;
+        used = start + source.size();
+        images[count++] = {id, start};
+        return static_cast<std::byte*>(
+            std::memcpy(bytes.data() + start, source.data(), source.size()));
+    }
+};
+constinit thread_local LateStorage late_storage{};
+u64 last_late_image_id = 0;
 
 struct FreeBlock
 {
@@ -55,10 +100,8 @@ struct ThreadBlocks
     // Only the owner uses cached_base. Image teardown invalidates the tag under membership_mutex.
     std::atomic<IntelTlvStorage*> cached_image = nullptr;
     std::byte* cached_base = nullptr;
-    u64 armed_epoch = 0;
-    bool allocated_tlv = false; // Remains true even after the last image detaches.
 
-    void notify_observer() const noexcept
+    static void notify_observer() noexcept
     {
         if (!armed_epoch)
         {
@@ -81,16 +124,23 @@ struct ThreadBlocks
         }
     }
 
-    static void destroy(void* thread) noexcept
+    static void retire() noexcept
     {
-        // pthread has cleared the key. Recursive TLV access or arming must use these same blocks.
-        auto* blocks = static_cast<ThreadBlocks*>(thread);
-        exiting_blocks = blocks;
-        blocks->notify_observer();
-        exiting_blocks = nullptr;
-        cleanup_phase =
-            blocks->allocated_tlv ? CleanupPhase::tlv_retired : CleanupPhase::observer_finished;
-        delete blocks;
+        cleanup_phase = CleanupPhase::tlv_retired;
+        delete std::exchange(thread_blocks, nullptr);
+    }
+
+    static void destroy(void*) noexcept
+    {
+        cleanup_phase = CleanupPhase::in_observer;
+        notify_observer();
+        if (thread_blocks)
+        {
+            // Allocation is sticky even if the last image detached during the callback.
+            retire();
+            return;
+        }
+        cleanup_phase = CleanupPhase::late_tlv;
     }
 
     static pthread_key_t exit_key()
@@ -111,20 +161,17 @@ struct ThreadBlocks
 
     static ThreadBlocks* current(pthread_key_t key)
     {
-        if (auto* thread = static_cast<ThreadBlocks*>(::pthread_getspecific(key)))
+        if (thread_blocks || cleanup_phase == CleanupPhase::tlv_retired)
         {
-            return thread;
+            return thread_blocks;
         }
-        if (exiting_blocks || cleanup_phase == CleanupPhase::tlv_retired)
-        {
-            return exiting_blocks;
-        }
-        auto thread = std::make_unique<ThreadBlocks>();
-        if (::pthread_setspecific(key, thread.get()) != 0)
+        if (cleanup_phase == CleanupPhase::active &&
+            ::pthread_setspecific(key, &cleanup_phase) != 0)
         {
             return nullptr;
         }
-        return thread.release();
+        thread_blocks = new ThreadBlocks;
+        return thread_blocks;
     }
 
     ~ThreadBlocks()
@@ -174,6 +221,20 @@ try
     {
         std::abort();
     }
+    if (cleanup_phase == CleanupPhase::late_tlv)
+    {
+        const std::scoped_lock lock(membership_mutex);
+        if (!late_id_)
+        {
+            // A new image can reuse a descriptor address before this native thread exits.
+            if (last_late_image_id == std::numeric_limits<u64>::max())
+            {
+                std::abort();
+            }
+            late_id_ = ++last_late_image_id;
+        }
+        return late_storage.base(late_id_, alignment_, prefix_size_, template_) + offset;
+    }
     auto* current = ThreadBlocks::current(thread_key_);
     if (!current)
     {
@@ -197,7 +258,6 @@ try
         entry->second.reset(static_cast<std::byte*>(base));
         std::memcpy(entry->second.get() + prefix_size_, template_.data(), template_.size());
         threads_.insert(&thread);
-        thread.allocated_tlv = true;
     }
     thread.cached_base = entry->second.get() + prefix_size_;
     thread.cached_image.store(this);
@@ -234,16 +294,20 @@ try
     {
         return true;
     }
-    if (cleanup_phase != CleanupPhase::observer_allowed)
+    if (cleanup_phase == CleanupPhase::in_observer)
+    {
+        return true;
+    }
+    if (cleanup_phase != CleanupPhase::active)
     {
         return false;
     }
-    auto* thread = detail::ThreadBlocks::current(detail::ThreadBlocks::exit_key());
-    if (!thread)
+    // A first arm can itself occur in the final native destructor pass. Leave only a marker.
+    if (::pthread_setspecific(detail::ThreadBlocks::exit_key(), &cleanup_phase) != 0)
     {
         return false;
     }
-    thread->armed_epoch = observer_epoch;
+    armed_epoch = observer_epoch;
     return true;
 }
 catch (...)
