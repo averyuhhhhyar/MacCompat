@@ -105,4 +105,14 @@ TEST_F(BundleMetadata, RejectsPlistSymlinkOutsideBundle)
     EXPECT_FALSE(logic_compat::bundle_info(executable()));
 }
 
+TEST_F(BundleMetadata, ReadsMetadataFromSearchableDirectory)
+{
+    write_plist("<key>NSMainNibFile</key><string>Menu</string>");
+    fs::permissions(contents_, fs::perms::owner_exec);
+    const auto info = logic_compat::bundle_info(executable());
+    fs::permissions(contents_, fs::perms::owner_all);
+    ASSERT_TRUE(info && *info);
+    EXPECT_EQ((*info)->main_nib, "Menu");
+}
+
 } // namespace

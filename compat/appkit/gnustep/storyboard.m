@@ -267,6 +267,15 @@ static char main_storyboard_key;
 
 static char content_controller_key;
 
+typedef struct
+{
+    NSWindow* window;
+    NSView* view;
+    NSViewController* controller;
+} ContentAssignment;
+
+static _Thread_local ContentAssignment* pending_content;
+
 @implementation NSWindow (LogicCompatStoryboardContent)
 + (void)load
 {
@@ -276,9 +285,15 @@ static char content_controller_key;
 }
 - (void)logicCompatSetContentView:(NSView*)view
 {
-    if (objc_getAssociatedObject(self, &content_controller_key))
+    NSViewController* controller = nil;
+    if (pending_content && pending_content->window == self && pending_content->view == view)
     {
-        objc_setAssociatedObject(self, &content_controller_key, nil,
+        controller = pending_content->controller;
+        pending_content = NULL;
+    }
+    if (controller || objc_getAssociatedObject(self, &content_controller_key))
+    {
+        objc_setAssociatedObject(self, &content_controller_key, controller,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [self logicCompatSetContentView:view];
@@ -289,9 +304,18 @@ static char content_controller_key;
 }
 - (void)logicCompatInstallStoryboardController:(NSViewController*)controller
 {
-    objc_setAssociatedObject(self, &content_controller_key, controller,
-                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [self logicCompatSetContentView:[controller view]];
+    // Attaching the view calls viewDidAppear synchronously inside the native setter.
+    ContentAssignment assignment = {self, [controller view], controller};
+    ContentAssignment* previous = pending_content;
+    pending_content = &assignment;
+    @try
+    {
+        [self setContentView:assignment.view];
+    }
+    @finally
+    {
+        pending_content = previous;
+    }
 }
 @end
 

@@ -255,7 +255,7 @@ auto bundle_info(const std::filesystem::path& canonical_executable)
         return std::nullopt;
     }
     const int root =
-        ::open(contents->parent_path().c_str(), O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+        ::open(contents->parent_path().c_str(), O_DIRECTORY | O_PATH | O_CLOEXEC | O_NOFOLLOW);
     if (root < 0)
     {
         return std::unexpected("cannot open application bundle");
@@ -267,12 +267,21 @@ auto bundle_info(const std::filesystem::path& canonical_executable)
         static_cast<int>(::syscall(SYS_openat2, root, "Contents/Info.plist", &how, sizeof(how)));
     if (fd < 0 && errno == ENOSYS)
     {
-        const int directory =
-            ::openat(root, "Contents", O_DIRECTORY | O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
-        if (directory >= 0)
+        // Without scoped resolution, check the kernel's path for the pinned file before reading.
+        // Checking directory components before opening the file would race a directory rename.
+        const int pinned = ::openat(root, "Contents/Info.plist", O_PATH | O_CLOEXEC | O_NOFOLLOW);
+        if (pinned >= 0)
         {
-            fd = ::openat(directory, "Info.plist", O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-            ::close(directory);
+            const auto descriptor = std::filesystem::path("/proc/self/fd") / std::to_string(pinned);
+            std::error_code error;
+            struct stat metadata{};
+            if (::fstat(pinned, &metadata) == 0 && S_ISREG(metadata.st_mode) &&
+                std::filesystem::read_symlink(descriptor, error) == *contents / "Info.plist" &&
+                !error)
+            {
+                fd = ::open(descriptor.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+            }
+            ::close(pinned);
         }
     }
     ::close(root);
