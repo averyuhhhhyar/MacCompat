@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-@TESTOPTS@
-
 all: probe
 
 .PHONY: all probe clean
-probe: $(GNUSTEP_OBJ_DIR)/probe
+probe: obj/probe
 
-$(GNUSTEP_OBJ_DIR)/probe: probe.m
-	mkdir -p "$(GNUSTEP_OBJ_DIR)"
+obj/probe: probe.m
+	mkdir -p obj
 	$(shell gnustep-config --variable=CC) $(shell gnustep-config --objc-flags) \
 	  $(ADDITIONAL_INCLUDE_DIRS) -DTEST_BUFFERED_CATEGORY "$<" -o "$@" \
 	  $(ADDITIONAL_LIB_DIRS) $(ADDITIONAL_LDFLAGS) $(shell gnustep-config --objc-libs) -ldl
 
 clean:
-	rm -f "$(GNUSTEP_OBJ_DIR)/probe" "$(GNUSTEP_OBJ_DIR)/probe.d"
+	rm -f obj/probe obj/probe.d

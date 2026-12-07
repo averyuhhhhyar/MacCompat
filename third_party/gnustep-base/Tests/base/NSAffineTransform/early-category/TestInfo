@@ -1,2 +1,1 @@
-# make check runs against the library in the configured Base source tree.
-export GSTEST_AFFINE_BASE="${GSTEST_AFFINE_BASE:-$PWD/../../../../Source/obj/libgnustep-base.so}"
+# make check exports GSTEST_AFFINE_BASE. Set it explicitly for gnustep-tests alone.

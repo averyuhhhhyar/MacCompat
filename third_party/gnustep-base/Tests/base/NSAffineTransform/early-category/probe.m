@@ -22,8 +22,11 @@ int main(int argc, char **argv)
 #ifdef TEST_BUFFERED_CATEGORY
   // Link with libobjc alone so the category is buffered until Base is opened.
   const char *library = argc == 2 ? argv[1] : getenv("GSTEST_AFFINE_BASE");
-  if (argc > 2 || library == NULL || objc_lookUpClass("NSAffineTransform") != Nil)
-    return 1;
+  if (argc > 2 || library == NULL || *library == '\0' || objc_lookUpClass("NSAffineTransform") != Nil)
+    {
+      fprintf(stderr, "Expected an explicit Base library path and a runtime without Foundation\n");
+      return 1;
+    }
   if (dlopen(library, RTLD_NOW | RTLD_GLOBAL) == NULL)
     {
       fprintf(stderr, "%s\n", dlerror());
