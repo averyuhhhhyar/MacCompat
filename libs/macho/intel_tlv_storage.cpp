@@ -10,7 +10,6 @@
 #include <map>
 #include <memory>
 #include <mutex>
-#include <pthread.h>
 #include <stdexcept>
 
 namespace logic_compat::macho::detail
@@ -39,43 +38,20 @@ struct IntelTlvStorage::ThreadBlocks
     std::atomic<IntelTlvStorage*> cached_image = nullptr;
     std::byte* cached_base = nullptr;
 
-    static void destroy(void* thread) noexcept
-    {
-        thread_blocks_retired = true;
-        delete static_cast<ThreadBlocks*>(thread);
-    }
-
     static ThreadBlocks& current()
     {
-        // One process-wide exit hook, independent of the number and lifetimes of images.
-        static const pthread_key_t key = []
+        if (thread_blocks_retired)
         {
-            pthread_key_t created;
-            if (::pthread_key_create(&created, destroy) != 0)
-            {
-                std::abort();
-            }
-            return created;
-        }();
-        auto* thread = static_cast<ThreadBlocks*>(::pthread_getspecific(key));
-        if (!thread)
-        {
-            // A later pthread exit callback must not resurrect already retired guest TLVs.
-            if (thread_blocks_retired)
-            {
-                std::abort();
-            }
-            thread = new ThreadBlocks;
-            if (::pthread_setspecific(key, thread) != 0)
-            {
-                std::abort();
-            }
+            std::abort();
         }
-        return *thread;
+        // C++ TLS destruction keeps a shared library loaded through its last thread destructor.
+        static thread_local ThreadBlocks thread;
+        return thread;
     }
 
     ~ThreadBlocks()
     {
+        thread_blocks_retired = true;
         const std::scoped_lock lock(membership_mutex);
         for (const auto& [image, block] : blocks)
         {

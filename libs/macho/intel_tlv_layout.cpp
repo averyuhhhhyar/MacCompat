@@ -143,6 +143,7 @@ auto inspect_intel_tlv_layout(const Inspection& image, const MappedImage& mappin
         return std::unexpected(ParseError{code, image.slice_offset, message});
     };
     std::vector<const Section*> sections;
+    const bool declares_descriptors = (image.flags & mh_has_tlv_descriptors) != 0;
     bool has_descriptor_section = false;
     usize descriptor_count = 0;
     const Segment* template_segment = nullptr;
@@ -155,7 +156,8 @@ auto inspect_intel_tlv_layout(const Inspection& image, const MappedImage& mappin
             const auto type = section_type(section);
             has_descriptor_section |= type == tlv_variables;
             if (type < tlv_regular || type > tlv_init_pointers ||
-                (section.size == 0 && !is_template(section)))
+                (section.size == 0 && !is_template(section)) ||
+                (is_template(section) && !declares_descriptors))
             {
                 continue;
             }
@@ -211,7 +213,7 @@ auto inspect_intel_tlv_layout(const Inspection& image, const MappedImage& mappin
             alignment = std::max(alignment, section_alignment);
         }
     }
-    if (has_descriptor_section != ((image.flags & mh_has_tlv_descriptors) != 0))
+    if (has_descriptor_section != declares_descriptors)
     {
         return reject(ErrorCode::malformed,
                       "MH_HAS_TLV_DESCRIPTORS does not match descriptor sections");

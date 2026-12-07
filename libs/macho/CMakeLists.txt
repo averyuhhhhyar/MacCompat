@@ -24,6 +24,19 @@ if(BUILD_TESTING)
     if(BUILD_SHARED_LIBS)
         # The linker can only wrap references linked into the test executable.
         target_sources(macho-inspector-unit-tests PRIVATE macho_mapping.cpp)
+
+        add_library(intel-tlv-test-module MODULE intel_tlv_storage.cpp tests/intel_tlv_module.cpp)
+        target_link_libraries(intel-tlv-test-module PRIVATE
+            logic_warnings logic_options MacCompat::utils Threads::Threads)
+        # GNU-unique symbols would pin the module even without a live thread destructor.
+        target_compile_options(intel-tlv-test-module PRIVATE "$<$<CXX_COMPILER_ID:GNU>:-fno-gnu-unique>")
+        add_executable(intel-tlv-module-lifetime-test tests/intel_tlv_module_lifetime_test.cpp)
+        target_link_libraries(intel-tlv-module-lifetime-test PRIVATE
+            logic_warnings logic_options Threads::Threads ${CMAKE_DL_LIBS})
+        add_dependencies(intel-tlv-module-lifetime-test intel-tlv-test-module)
+        add_test(NAME macho-inspector.tlv-module-lifetime COMMAND intel-tlv-module-lifetime-test
+            "$<TARGET_FILE:intel-tlv-test-module>")
+        set_tests_properties(macho-inspector.tlv-module-lifetime PROPERTIES LABELS "fast;integration" TIMEOUT 15)
     endif()
     target_link_options(macho-inspector-unit-tests PRIVATE "LINKER:--wrap=mprotect")
     add_test(NAME macho-inspector.unit COMMAND macho-inspector-unit-tests)

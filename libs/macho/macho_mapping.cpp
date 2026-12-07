@@ -1973,6 +1973,13 @@ auto detail::GraphBinder::bind(const std::filesystem::path& entry,
         {
             return with_path(std::move(tlv.error()));
         }
+        const auto bootstrap_binds = static_cast<usize>(
+            std::ranges::count(*binds, intel_tlv_bootstrap_export().address, &ResolvedBind::value));
+        if (bootstrap_binds != (*tlv ? (**tlv).descriptors.size() : 0))
+        {
+            return with_path({ErrorCode::unsupported_binding, image.slice_offset,
+                              "__tlv_bootstrap bind outside a TLV descriptor"});
+        }
         if (*tlv)
         {
             tlv_layouts.emplace_back(index, std::move(**tlv));

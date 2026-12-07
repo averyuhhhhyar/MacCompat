@@ -117,3 +117,18 @@ link -dylib -install_name @executable_path/libProvider.dylib -o "$provider" \
 run_client 41 'existing client with strong provider'
 link_client "$scratch/override.o" "$provider"
 run_client 41 'relinked all-strong client and provider'
+
+# A weak write into an initialized TLS template must precede the per-thread snapshot.
+compile thread_caller <<'C'
+extern int replaceable(void);
+static _Thread_local int (*volatile selected)(void) = replaceable;
+int through_provider(void) { return selected(); }
+C
+link -dylib -install_name @executable_path/libProvider.dylib -o "$provider" \
+    "$scratch/weak.o" "$scratch/thread_caller.o" "$system"
+"$objdump" --macho --weak-bind "$provider" >"$scratch/thread-table"
+grep -E '^__DATA +__thread_data +0x[[:xdigit:]]+ +pointer +0 +_replaceable$' "$scratch/thread-table"
+link_client "$scratch/fallback.o" "$provider"
+run_client 41 'thread-local weak fallback'
+link_client "$scratch/override.o" "$provider"
+run_client 73 'thread-local executable override'
